@@ -1,6 +1,6 @@
 # hyperi-agent
 
-Collects a host's logs and ships them over HTTPS. One binary for Windows, Linux and macOS, built in that order.
+Collects a host's logs and ships them over HTTPS
 
 > **Agents are a last resort.** Nobody running IT infrastructure wants yet another agent on every host. So we collect in this order, and drop to the next only where the one before cannot reach:
 >
@@ -8,24 +8,71 @@ Collects a host's logs and ships them over HTTPS. One binary for Windows, Linux 
 > 2. Platform-native, opinionated and automated: the platform's own logging, configured and deployed by us. Sysmon and the Windows audit policy (edge-integration-windows), auditd and rsyslog (edge-integration-linux).
 > 3. An agent, for what neither reaches: hosts outside a domain, log files, and channels WEF cannot carry, such as DNS server analytic logging. Ours is hyperi-agent. Third-party agents a site already runs, such as Elastic Beats, are taken natively too.
 
-It reads what a host already logs: Windows Event Log channels and log files first. It never changes what the host logs. Sysmon, audit policy and auditd rules come from [edge-integration-windows](https://github.com/hyperi-io/edge-integration-windows) and [edge-integration-linux](https://github.com/hyperi-io/edge-integration-linux).
+[![CI](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat)](LICENSE)
 
-It posts JSON batches to an HTTP intake. EdgeStream Hub and dfe-receiver both take them, and nothing in the agent is tied to either.
+## What it does
 
-It opens no listening port.
+- Tails log files by glob, and resumes each file where it left off after a restart or a crash.
+- Delivers at least once: a stream's position is saved only after the receiver has stored what came before it.
+- Posts JSON batches to an HTTPS intake, trusting the host's own certificate store plus any CAs you add.
+- Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
+- Detects what a host should send when the config lists no sources, and says why.
+- Opens no listening port. It never changes what the host logs.
 
-## Status
+The Windows Event Log source, the Windows service and the MSI are in progress. Windows comes first, then Linux, then macOS.
 
-Early. The workspace builds and the binary prints its version. The pipeline, the Event Log source, the Windows service and the MSI are being built.
+## Quick start
 
-## Build
+Build from source until the first release:
 
 ```bash
+git clone https://github.com/hyperi-io/hyperi-agent.git && cd hyperi-agent
 cargo build --release
-cargo nextest run
+./target/release/hyperi-agent validate --config agent.yaml --explain
 ```
 
-`hyperi-ci check` runs the same quality and test gates CI does.
+With a config that tails `/var/log/*.log`, the last command prints each source and why it runs:
+
+```text
+logs (file): listed in the config
+agent.yaml: ok, 1 sources
+```
+
+`hyperi-agent run --config agent.yaml` then runs it in the foreground.
+
+## Configuration
+
+One YAML file. A key the agent does not know is an error that names its line.
+
+```yaml
+sources:
+  - type: file
+    name: logs
+    paths: ['/var/log/*.log']
+sink:
+  type: http
+  endpoints:
+    - url: https://intake.example/ingest
+      auth: { type: bearer, token: '...' }
+```
+
+- `sources`: leave it out and the agent picks what this host has.
+- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`.
+- `sink.tls.extra_ca`: CAs added to the ones the host trusts.
+- `state_dir`: where positions are kept. Defaults per OS.
+- `pipeline.heartbeat_secs`: how often the agent reports its own counts. 0 turns it off.
+
+## Documentation
+
+`docs/` arrives with the first release. Until then `hyperi-agent --help` and `hyperi-agent validate --explain` describe a running build.
+
+## Getting help
+
+Open an issue: https://github.com/hyperi-io/hyperi-agent/issues
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
