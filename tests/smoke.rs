@@ -147,12 +147,13 @@ fn run_ships_a_tailed_line_to_the_sink() {
     assert!(shipped, "the line never reached the sink");
 }
 
-/// The "agents are a last resort" banner is shared word for word with edge-integration-windows
-/// and edge-integration-linux. A wording change lands in all three together, with this hash.
+/// The "agents are a last resort" banner is shared word for word with edge-integration-windows,
+/// edge-integration-linux and edge-integration-macos. A wording change lands in all four
+/// together, with this hash.
 #[test]
 fn the_shared_banner_matches_the_edge_integration_repos() {
     use sha2::{Digest, Sha256};
-    const BANNER_SHA256: &str = "359a0dde9503b4e9bc8da370e8984d073867d0ea05e2c613ffa5bbcac0a31469";
+    const BANNER_SHA256: &str = "486b261e72bdfd72d859bdc5f08e7fae5d18666732f9f1bd7708e5c34ac3be41";
 
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
@@ -170,6 +171,6 @@ fn the_shared_banner_matches_the_edge_integration_repos() {
     });
     assert_eq!(
         hex, BANNER_SHA256,
-        "the banner changed: update all three repos together"
+        "the banner changed: update all four repos together"
     );
 }
