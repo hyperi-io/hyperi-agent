@@ -126,3 +126,30 @@ fn run_ships_a_tailed_line_to_the_sink() {
     child.wait().unwrap();
     assert!(shipped, "the line never reached the sink");
 }
+
+/// The "agents are a last resort" banner is shared word for word with edge-integration-windows
+/// and edge-integration-linux. A wording change lands in all three together, with this hash.
+#[test]
+fn the_shared_banner_matches_the_edge_integration_repos() {
+    use sha2::{Digest, Sha256};
+    const BANNER_SHA256: &str = "359a0dde9503b4e9bc8da370e8984d073867d0ea05e2c613ffa5bbcac0a31469";
+
+    let readme =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
+    let block: Vec<&str> = readme
+        .lines()
+        .skip_while(|l| !l.starts_with("> **Agents are a last resort.**"))
+        .take_while(|l| l.starts_with('>'))
+        .collect();
+    assert!(!block.is_empty(), "banner missing from README.md");
+    let digest = Sha256::digest(format!("{}\n", block.join("\n")).as_bytes());
+    let hex = digest.iter().fold(String::new(), |mut out, b| {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+        out
+    });
+    assert_eq!(
+        hex, BANNER_SHA256,
+        "the banner changed: update all three repos together"
+    );
+}

@@ -778,6 +778,7 @@ dependencies = [
  "hostname",
  "scalo",
  "serde_json",
+ "sha2",
  "tempfile",
  "tikv-jemallocator",
  "time",
