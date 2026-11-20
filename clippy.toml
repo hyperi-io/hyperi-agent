@@ -1,0 +1,20 @@
+# Project:   hyperi-agent
+# File:      clippy.toml
+# Purpose:   Clippy thresholds, so local and CI runs agree
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+cognitive-complexity-threshold = 25
+type-complexity-threshold = 250
+stack-size-threshold = 524288
+pass-by-value-size-limit = 256
+too-many-arguments-threshold = 7
+too-many-lines-threshold = 200
+single-char-binding-names-threshold = 4
+trivial-copy-size-limit = 32
+literal-representation-threshold = 1024
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

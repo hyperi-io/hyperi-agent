@@ -1,0 +1,20 @@
+# Project:   hyperi-agent
+# File:      crates/agent-core/Cargo.toml
+# Purpose:   Manifest of the platform-independent core
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+[package]
+name = "agent-core"
+description = "Pipeline, sources and sinks shared by every OS build of hyperi-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

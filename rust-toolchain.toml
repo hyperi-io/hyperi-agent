@@ -1,0 +1,11 @@
+# Project:   hyperi-agent
+# File:      rust-toolchain.toml
+# Purpose:   Toolchain pin
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]

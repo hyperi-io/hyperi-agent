@@ -1,0 +1,73 @@
+# Rust build output. Cargo.lock is committed: this is a binary.
+target/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+
+# Coverage
+coverage/
+coverage-html/
+lcov.info
+
+# cargo: exclude the contents, not the directory, so the negation can match.
+.cargo/*
+!.cargo/config.toml
+
+# Packaging output. Source files for the installers (.wxs, unit files) are tracked.
+dist/
+*.msi
+*.wixpdb
+*.wixobj
+*.deb
+*.rpm
+*.pkg
+
+# Agent runtime state and output from local runs
+/state/
+*.ndjson
+*.log
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# bacon
+.bacon-locations
+
+# Git worktrees
+.worktrees/
+
+# Local working files (not committed)
+.hyperi-ai
+CLAUDE.md
+CLAUDE.local.md
+STATE.md
+TODO.md
+AGENTS.md
+GEMINI.md
+.cursorrules
+.mcp.json
+.claude/
+.codex/
+.cursor/
+.gemini/
+.superpowers/
+docs/superpowers/
+.playwright-mcp/
+.tmp/
+tmp/
