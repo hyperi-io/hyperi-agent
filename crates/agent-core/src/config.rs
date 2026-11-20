@@ -23,7 +23,8 @@ use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{Encoding, FileTailConfig, Identity, Links, Start};
 use crate::http_sink::{Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings};
 use crate::pipeline::PipelineConfig;
-use crate::record::{AgentInfo, Host};
+use crate::record::{AgentInfo, Host, Labels};
+use crate::secret::read_secret_file;
 
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize)]
@@ -49,8 +50,14 @@ pub struct AgentConfig {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSection {
-    /// Stamped on every record. Defaults to the host name.
+    /// Stamped on every record. Defaults to the host's machine id, else its name.
     pub id: Option<String>,
+    /// Stamped on every record as `tags`, such as a site or a role.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Stamped on every record under `fields`.
+    #[serde(default)]
+    pub fields: BTreeMap<String, serde_json::Value>,
 }
 
 /// Batching and retry tuning.
@@ -281,14 +288,46 @@ pub enum AuthSection {
     Basic {
         /// User name.
         user: String,
-        /// Password.
-        password: String,
+        /// Password. Give this or `password_file`.
+        #[serde(default)]
+        password: Option<String>,
+        /// A file holding the password, read at load under the trust check.
+        #[serde(default)]
+        password_file: Option<PathBuf>,
     },
     /// Bearer token.
     Bearer {
-        /// The token.
-        token: String,
+        /// The token. Give this or `token_file`.
+        #[serde(default)]
+        token: Option<String>,
+        /// A file holding the token, read at load under the trust check.
+        #[serde(default)]
+        token_file: Option<PathBuf>,
     },
+}
+
+impl AuthSection {
+    /// Reads a credential named by file into the field beside it.
+    fn resolve(&mut self) -> Result<(), String> {
+        let (value, file, names) = match self {
+            Self::None => return Ok(()),
+            Self::Basic {
+                password,
+                password_file,
+                ..
+            } => (password, password_file, "`password` and `password_file`"),
+            Self::Bearer { token, token_file } => (token, token_file, "`token` and `token_file`"),
+        };
+        match (value.is_some(), file.take()) {
+            (true, None) => Ok(()),
+            (false, Some(path)) => {
+                let secret = read_secret_file(&path).map_err(|e| e.to_string())?;
+                *value = Some(secret);
+                Ok(())
+            }
+            _ => Err(format!("give exactly one of {names}")),
+        }
+    }
 }
 
 impl std::fmt::Debug for AuthSection {
@@ -383,8 +422,10 @@ impl AgentConfig {
                 keys: loaded.unknown_keys,
             });
         }
-        loaded.value.validate(&file)?;
-        Ok(loaded.value)
+        let mut config = loaded.value;
+        config.validate(&file)?;
+        config.resolve_secrets(&file)?;
+        Ok(config)
     }
 
     /// Checks what parsing cannot.
@@ -460,6 +501,24 @@ impl AgentConfig {
         Ok(())
     }
 
+    /// Reads each credential the config names by file.
+    fn resolve_secrets(&mut self, file: &str) -> Result<(), ConfigError> {
+        let SinkSection::Http(http) = &mut self.sink else {
+            return Ok(());
+        };
+        for (i, endpoint) in http.endpoints.iter_mut().enumerate() {
+            endpoint
+                .auth
+                .resolve()
+                .map_err(|message| ConfigError::Invalid {
+                    file: file.to_owned(),
+                    key: format!("sink.endpoints[{i}].auth"),
+                    message,
+                })?;
+        }
+        Ok(())
+    }
+
     /// The pipeline tuning.
     #[must_use]
     pub fn pipeline_config(&self) -> PipelineConfig {
@@ -470,6 +529,10 @@ impl AgentConfig {
             max_wait: Duration::from_millis(p.max_wait_ms),
             attempt_timeout: Duration::from_millis(p.attempt_timeout_ms.max(1)),
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(1)),
+            labels: Labels {
+                tags: self.agent.tags.clone(),
+                fields: self.agent.fields.clone(),
+            },
             ..PipelineConfig::default()
         }
     }
@@ -571,11 +634,13 @@ impl HttpSection {
                 url: e.url.clone(),
                 auth: match &e.auth {
                     AuthSection::None => Auth::None,
-                    AuthSection::Basic { user, password } => Auth::Basic {
+                    AuthSection::Basic { user, password, .. } => Auth::Basic {
                         user: user.clone(),
-                        password: password.clone(),
+                        password: password.clone().unwrap_or_default(),
                     },
-                    AuthSection::Bearer { token } => Auth::Bearer(token.clone()),
+                    AuthSection::Bearer { token, .. } => {
+                        Auth::Bearer(token.clone().unwrap_or_default())
+                    }
                 },
             })
             .collect();
@@ -717,6 +782,18 @@ sink:
                 "sink.endpoints[0].url",
             ),
             (
+                &GOOD.replace("token: abc", "token: abc, token_file: /x"),
+                "exactly one of `token` and `token_file`",
+            ),
+            (
+                &GOOD.replace("type: bearer, token: abc", "type: basic, user: u"),
+                "exactly one of `password` and `password_file`",
+            ),
+            (
+                &GOOD.replace("token: abc", "token_file: /no/such/token"),
+                "sink.endpoints[0].auth",
+            ),
+            (
                 "state_dir: /x\nsources: []\nsink: { type: file, path: /x/out.ndjson }\n",
                 "empty list collects nothing",
             ),
@@ -742,6 +819,43 @@ sink:
             panic!("not a parse error: {err}")
         };
         assert!(yaml.line.is_some(), "no line in {yaml}");
+    }
+
+    #[test]
+    fn tags_and_fields_reach_the_pipeline() {
+        let config = load(&GOOD.replace(
+            "state_dir:",
+            "agent: { tags: [site-a, dc], fields: { team: soc, tier: 1 } }\nstate_dir:",
+        ))
+        .unwrap();
+        let labels = config.pipeline_config().labels;
+        assert_eq!(labels.tags, vec!["site-a", "dc"]);
+        assert_eq!(labels.fields["team"], "soc");
+        assert_eq!(labels.fields["tier"], 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_token_file_only_the_agent_can_read_is_used() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join("token");
+        std::fs::write(&token, "from-file\n").unwrap();
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let text = GOOD.replace("token: abc", &format!("token_file: '{}'", token.display()));
+        let config = load(&text).unwrap();
+        let SinkSection::Http(http) = &config.sink else {
+            panic!("not http")
+        };
+        let Auth::Bearer(read) = &http.to_sink_config().endpoints[0].auth else {
+            panic!("not bearer")
+        };
+        assert_eq!(read, "from-file");
+
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = load(&text).unwrap_err().to_string();
+        assert!(err.contains("sink.endpoints[0].auth"), "{err}");
     }
 
     #[test]

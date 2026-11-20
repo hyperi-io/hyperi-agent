@@ -8,7 +8,9 @@
 
 [advisories]
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, not vulnerable: a build-time proc-macro under fs-mistrust's pwd-grp, so none of it ships" },
+]
 
 [licenses]
 allow = [

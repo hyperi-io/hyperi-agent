@@ -27,7 +27,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
 use crate::cursor::{Cursor, StreamId};
-use crate::record::{AgentInfo, Host, Record, SourceInfo, derive_id};
+use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// Bytes hashed for a fingerprint identity, and re-read to spot a rewritten file.
@@ -635,6 +635,7 @@ impl Tail {
                 kind: "file".into(),
                 name: self.config.name.clone(),
             },
+            labels: Labels::default(),
             event: serde_json::json!({
                 "message": format!("possible gap in {path}: {reason}"),
                 "gap": true,
@@ -681,6 +682,7 @@ impl Tail {
                 kind: "file".into(),
                 name: self.config.name.clone(),
             },
+            labels: Labels::default(),
             event,
         })
     }

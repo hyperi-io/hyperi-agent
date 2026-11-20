@@ -18,7 +18,7 @@ use agent_core::cursor::CursorStore;
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::{Encoding, FileTailConfig, FileTailSource, Identity, Links, Start};
 use agent_core::pipeline::{Pipeline, PipelineConfig};
-use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
+use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
 use agent_core::sink::Sink;
 use regex::Regex;
 use tokio_util::sync::CancellationToken;
@@ -218,6 +218,7 @@ pub fn regex(pattern: &str) -> Regex {
 
 fn host() -> Host {
     Host {
+        id: None,
         name: "test-host".into(),
         os: std::env::consts::OS.into(),
         via: None,
@@ -242,6 +243,7 @@ fn start_record() -> Record {
             kind: "agent".into(),
             name: "start".into(),
         },
+        labels: Labels::default(),
         event: serde_json::json!({ "message": "agent started" }),
     }
 }

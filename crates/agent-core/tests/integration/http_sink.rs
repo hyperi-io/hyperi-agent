@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use agent_core::http_sink::{Auth, Body, Endpoint, HttpSink, HttpSinkConfig};
 use agent_core::pipeline::PipelineConfig;
-use agent_core::record::Record;
+use agent_core::record::{Labels, Record};
 use agent_core::sink::{Delivery, Sink};
 use tokio::time::Instant;
 
@@ -45,6 +45,7 @@ fn records(n: usize) -> Vec<Record> {
             time: None,
             collected: time::OffsetDateTime::UNIX_EPOCH,
             host: agent_core::record::Host {
+                id: None,
                 name: "h".into(),
                 os: "linux".into(),
                 via: None,
@@ -57,6 +58,7 @@ fn records(n: usize) -> Vec<Record> {
                 kind: "file".into(),
                 name: "t".into(),
             },
+            labels: Labels::default(),
             event: serde_json::json!({ "message": format!("m{i}") }),
         })
         .collect()

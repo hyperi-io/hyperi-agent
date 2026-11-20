@@ -8,6 +8,7 @@
 
 //! The record every source emits and every sink ships.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -31,13 +32,31 @@ pub struct Record {
     pub agent: AgentInfo,
     /// The source that read it.
     pub source: SourceInfo,
+    /// Site tags and fields from the config, at the top level of the record.
+    #[serde(flatten, default)]
+    pub labels: Labels,
     /// The event in the source's own shape.
     pub event: serde_json::Value,
+}
+
+/// Tags and static fields the config stamps on every record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Labels {
+    /// Free-form tags, such as a site or a role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Static fields, under `fields` so they never collide with the record's own keys.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, serde_json::Value>,
 }
 
 /// The host an event belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
+    /// Stable machine id, which survives a rename: `MachineGuid`, `/etc/machine-id` or
+    /// `IOPlatformUUID`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub id: Option<String>,
     /// Host name.
     pub name: String,
     /// `windows`, `linux` or `macos`.
@@ -86,7 +105,7 @@ pub fn derive_id(parts: &[&[u8]]) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests_support {
-    use super::{AgentInfo, Host, Record, SourceInfo, derive_id};
+    use super::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 
     /// A record whose event is `{"message": message}`, for tests that only count and compare.
     pub fn record(message: &str) -> Record {
@@ -95,6 +114,7 @@ pub(crate) mod tests_support {
             time: None,
             collected: time::OffsetDateTime::UNIX_EPOCH,
             host: Host {
+                id: None,
                 name: "test".into(),
                 os: "linux".into(),
                 via: None,
@@ -107,6 +127,7 @@ pub(crate) mod tests_support {
                 kind: "test".into(),
                 name: "test".into(),
             },
+            labels: Labels::default(),
             event: serde_json::json!({ "message": message }),
         }
     }
@@ -128,6 +149,7 @@ mod tests {
     #[test]
     fn forwarded_host_round_trips_and_local_host_omits_via() {
         let local = Host {
+            id: None,
             name: "w1".into(),
             os: "windows".into(),
             via: None,
@@ -139,10 +161,30 @@ mod tests {
         );
 
         let forwarded = Host {
+            id: Some("4c4c4544-0044".into()),
             via: Some("wec1".into()),
             ..local
         };
         let back: Host = serde_json::from_str(&serde_json::to_string(&forwarded).unwrap()).unwrap();
         assert_eq!(back, forwarded);
+    }
+
+    #[test]
+    fn labels_sit_at_the_top_level_and_are_left_out_when_empty() {
+        let mut record = tests_support::record("m");
+        let bare = serde_json::to_value(&record).unwrap();
+        assert!(bare.get("tags").is_none() && bare.get("fields").is_none());
+
+        record.labels.tags = vec!["site-a".into()];
+        record
+            .labels
+            .fields
+            .insert("team".into(), serde_json::json!("soc"));
+        let text = serde_json::to_string(&record).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["tags"], serde_json::json!(["site-a"]));
+        assert_eq!(value["fields"]["team"], "soc");
+        let back: Record = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, record);
     }
 }

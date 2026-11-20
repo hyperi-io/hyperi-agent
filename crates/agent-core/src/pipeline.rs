@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
-use crate::record::Record;
+use crate::record::{Labels, Record};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
 
@@ -50,6 +50,8 @@ pub struct PipelineConfig {
     pub probe_after_rejects: u32,
     /// How long shutdown waits for sources to stop.
     pub stop_grace: Duration,
+    /// Stamped on every record, the start record included.
+    pub labels: Labels,
 }
 
 impl Default for PipelineConfig {
@@ -64,6 +66,7 @@ impl Default for PipelineConfig {
             backoff_max: Duration::from_secs(300),
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
+            labels: Labels::default(),
         }
     }
 }
@@ -135,10 +138,11 @@ impl Pipeline {
         sink: Arc<dyn Sink>,
         store: CursorStore,
         rejects: NdjsonFile,
-        start_record: Record,
+        mut start_record: Record,
         config: PipelineConfig,
         stats: Arc<PipelineStats>,
     ) -> Self {
+        start_record.labels.clone_from(&config.labels);
         Self {
             sources,
             sink,
@@ -323,7 +327,10 @@ impl<'p> Batcher<'p> {
     }
 
     /// Adds an envelope, dropping it or older ones when a stream's source has restarted.
-    fn push(&mut self, envelope: Envelope) {
+    fn push(&mut self, mut envelope: Envelope) {
+        if let Some(record) = &mut envelope.record {
+            record.labels.clone_from(&self.config.labels);
+        }
         let latest = self
             .latest_start
             .entry(envelope.stream.clone())

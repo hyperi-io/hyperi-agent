@@ -22,7 +22,7 @@ use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
-use agent_core::record::{AgentInfo, Host, Record, SourceInfo, derive_id};
+use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use anyhow::{Context, Result, bail};
@@ -111,6 +111,7 @@ impl Setup {
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
+            id: facts.id.clone(),
             name: facts.name.clone(),
             os: facts.os.clone(),
             via: None,
@@ -236,6 +237,7 @@ fn start_record(host: &Host, agent: &AgentInfo) -> Record {
             kind: "agent".into(),
             name: "start".into(),
         },
+        labels: Labels::default(),
         event: serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
     }
 }

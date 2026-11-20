@@ -20,7 +20,7 @@ use tokio::time::Instant;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
-use crate::record::{AgentInfo, Host, Record, SourceInfo, derive_id};
+use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 const STREAM: &str = "agent:heartbeat";
@@ -82,6 +82,7 @@ impl HeartbeatSource {
                 kind: "agent".into(),
                 name: "heartbeat".into(),
             },
+            labels: Labels::default(),
             event,
         }
     }
@@ -134,6 +135,7 @@ mod tests {
         stats.delivered.store(42, Ordering::Relaxed);
         stats.rejected.store(2, Ordering::Relaxed);
         let host = Host {
+            id: None,
             name: "h".into(),
             os: "linux".into(),
             via: None,

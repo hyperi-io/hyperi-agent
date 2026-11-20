@@ -20,6 +20,7 @@ pub mod http_sink;
 pub mod pipeline;
 pub mod platform;
 pub mod record;
+pub mod secret;
 pub mod sink;
 pub mod source;
 
