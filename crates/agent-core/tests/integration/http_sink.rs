@@ -253,7 +253,7 @@ async fn an_endpoint_that_refuses_everything_drains_nothing_into_the_reject_file
         rejected(&fixture).is_empty(),
         "records were rejected before the endpoint accepted the start record"
     );
-    assert!(receiver.stored().is_empty());
+    assert_eq!(receiver.stored(), Vec::new());
 
     accepting.store(true, Ordering::SeqCst);
     assert!(
@@ -264,7 +264,7 @@ async fn an_endpoint_that_refuses_everything_drains_nothing_into_the_reject_file
     );
     running.stop().await;
     assert_eq!(messages(&receiver.stored()), lines("x", 0..25));
-    assert!(rejected(&fixture).is_empty());
+    assert_eq!(rejected(&fixture), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -291,7 +291,7 @@ async fn a_busy_receiver_loses_nothing_once_it_recovers() {
         append(&log, chunk);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(receiver.stored().is_empty());
+    assert_eq!(receiver.stored(), Vec::new());
 
     recovered.store(true, Ordering::SeqCst);
     assert!(
