@@ -1,22 +1,52 @@
 // Project:   hyperi-agent
 // File:      tests/smoke.rs
-// Purpose:   The built binary starts and reports its version
+// Purpose:   The built binary starts, checks a config, and ships a line
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Smoke test: the built binary starts and reports its version.
+//! Smoke tests against the built binary.
 
-use std::process::{Command, Output};
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers: a failure is the test failing"
+)]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+fn agent(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(args)
+        .output()
+        .expect("the binary runs")
+}
+
+fn write_config(dir: &Path, sources: &str) -> String {
+    let config = dir.join("agent.yaml");
+    let text = format!(
+        "state_dir: '{state}'\nsources:\n{sources}sink:\n  type: file\n  path: '{out}'\n",
+        state = dir.join("state").display(),
+        out = dir.join("out.ndjson").display(),
+    );
+    fs::write(&config, text).unwrap();
+    config.display().to_string()
+}
+
+fn file_source(dir: &Path) -> String {
+    format!(
+        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    paths: ['{}']\n",
+        dir.join("*.log").display()
+    )
+}
 
 #[test]
 fn binary_reports_its_version() {
-    let output: Output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .arg("--version")
-        .output()
-        .expect("the binary runs");
-
+    let output = agent(&["--version"]);
     assert!(output.status.success(), "exit status {}", output.status);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
@@ -27,10 +57,72 @@ fn binary_reports_its_version() {
 
 #[test]
 fn binary_refuses_an_unknown_argument() {
-    let output: Output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .arg("--no-such-flag")
-        .output()
-        .expect("the binary runs");
+    assert!(!agent(&["--no-such-flag"]).status.success());
+}
 
+#[test]
+fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = write_config(dir.path(), &file_source(dir.path()));
+    let output = agent(&["validate", "--config", &good]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let typo = dir.path().join("typo.yaml");
+    fs::write(
+        &typo,
+        fs::read_to_string(&good)
+            .unwrap()
+            .replace("poll_ms", "pol_ms"),
+    )
+    .unwrap();
+    let output = agent(&["validate", "--config", &typo.display().to_string()]);
     assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("pol_ms"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_windows_only_source_is_refused_by_name_on_another_os() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "  - type: windows_event_log\n    name: sec\n    channel: Security\n",
+    );
+    let output = agent(&["validate", "--config", &config]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("`sec`") && stderr.contains("needs Windows"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn run_ships_a_tailed_line_to_the_sink() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.log"), "hello from the smoke test\n").unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["run", "--config", &config])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let out = dir.path().join("out.ndjson");
+    let until = Instant::now() + Duration::from_secs(15);
+    let mut shipped = false;
+    while Instant::now() < until && !shipped {
+        shipped = fs::read_to_string(&out)
+            .unwrap_or_default()
+            .contains("hello from the smoke test");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(shipped, "the line never reached the sink");
 }

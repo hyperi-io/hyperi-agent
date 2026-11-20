@@ -1,0 +1,656 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/config.rs
+// Purpose:   The agent's config file: schema, parsing and validation
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The agent's config file: schema, parsing and validation.
+//!
+//! One file, named on the command line. Nothing is read from the working directory. A key
+//! the schema does not know is an error, because a misspelt key in a security agent's config
+//! is a source or a destination silently left out.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use regex::Regex;
+use serde::Deserialize;
+
+use crate::file_sink::{NdjsonFile, Rotation};
+use crate::file_tail::{FileTailConfig, Start};
+use crate::http_sink::{Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings};
+use crate::pipeline::PipelineConfig;
+use crate::record::{AgentInfo, Host};
+
+/// The whole config file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConfig {
+    /// How the agent names itself in records.
+    #[serde(default)]
+    pub agent: AgentSection,
+    /// Cursors and the reject file live here.
+    pub state_dir: PathBuf,
+    /// Batching and retry tuning.
+    #[serde(default)]
+    pub pipeline: PipelineSection,
+    /// What to read.
+    pub sources: Vec<SourceSection>,
+    /// Where to send it.
+    pub sink: SinkSection,
+}
+
+/// How the agent names itself in records.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSection {
+    /// Stamped on every record. Defaults to the host name.
+    pub id: Option<String>,
+}
+
+/// Batching and retry tuning.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PipelineSection {
+    /// Records per batch, at most.
+    pub max_events: usize,
+    /// Bytes per batch, at most (estimated).
+    pub max_bytes: usize,
+    /// Milliseconds a batch waits to fill.
+    pub max_wait_ms: u64,
+    /// Milliseconds one delivery attempt may take.
+    pub attempt_timeout_ms: u64,
+    /// Longest wait between attempts, in seconds.
+    pub backoff_max_secs: u64,
+    /// Seconds between heartbeat records. 0 turns them off.
+    pub heartbeat_secs: u64,
+}
+
+impl Default for PipelineSection {
+    fn default() -> Self {
+        let d = PipelineConfig::default();
+        Self {
+            max_events: d.max_events,
+            max_bytes: d.max_bytes,
+            max_wait_ms: duration_ms(d.max_wait),
+            attempt_timeout_ms: duration_ms(d.attempt_timeout),
+            backoff_max_secs: d.backoff_max.as_secs(),
+            heartbeat_secs: 300,
+        }
+    }
+}
+
+/// One source.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SourceSection {
+    /// Tail files.
+    File(FileSection),
+    /// Windows Event Log channels.
+    WindowsEventLog(WindowsEventLogSection),
+}
+
+impl SourceSection {
+    /// The configured name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::File(s) => &s.name,
+            Self::WindowsEventLog(s) => &s.name,
+        }
+    }
+
+    /// The `type` value, as written in the file.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::File(_) => "file",
+            Self::WindowsEventLog(_) => "windows_event_log",
+        }
+    }
+}
+
+/// Where a stream with no stored cursor starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartSection {
+    /// At its current end.
+    #[default]
+    Now,
+    /// At its first event.
+    Oldest,
+}
+
+/// A file source.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSection {
+    /// Unique among sources.
+    pub name: String,
+    /// Glob patterns.
+    pub paths: Vec<String>,
+    /// Keep only lines matching one of these, when any are given.
+    #[serde(default)]
+    pub include: Vec<String>,
+    /// Drop lines matching any of these.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// Where a new file starts.
+    #[serde(default)]
+    pub start: StartSection,
+    /// Milliseconds between polls.
+    #[serde(default = "default_poll_ms")]
+    pub poll_ms: u64,
+    /// Longer lines are cut to this many bytes.
+    #[serde(default = "default_max_line_bytes")]
+    pub max_line_bytes: usize,
+}
+
+/// A Windows Event Log source. Parsed on every OS so a config is checked the same way
+/// everywhere, built only on Windows.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsEventLogSection {
+    /// Unique among sources.
+    pub name: String,
+    /// One channel, with `query` as its `XPath` filter.
+    pub channel: Option<String>,
+    /// `XPath` filter for `channel`.
+    pub query: Option<String>,
+    /// A WEF-format `QueryList` file, in place of `channel`.
+    pub query_list: Option<PathBuf>,
+    /// Channels a host may lack without it being an error.
+    #[serde(default)]
+    pub optional_channels: Vec<String>,
+    /// Where a new channel starts.
+    #[serde(default)]
+    pub start: StartSection,
+}
+
+/// The sink.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SinkSection {
+    /// HTTPS intake.
+    Http(HttpSection),
+    /// NDJSON file.
+    File(FileSinkSection),
+}
+
+/// An HTTPS intake.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpSection {
+    /// Tried in order.
+    pub endpoints: Vec<EndpointSection>,
+    /// Body layout.
+    #[serde(default)]
+    pub body: BodySection,
+    /// Compress request bodies.
+    #[serde(default = "default_true")]
+    pub gzip: bool,
+    /// Statuses that mean stored.
+    #[serde(default = "default_delivered_status")]
+    pub delivered_status: Vec<u16>,
+    /// Sent on every request.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Trust and identity.
+    #[serde(default)]
+    pub tls: TlsSection,
+    /// `none`, `system`, or a proxy URL.
+    #[serde(default = "default_proxy")]
+    pub proxy: String,
+}
+
+/// One intake address.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointSection {
+    /// Full URL.
+    pub url: String,
+    /// Credentials.
+    #[serde(default)]
+    pub auth: AuthSection,
+}
+
+/// Credentials.
+#[derive(Clone, Default, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AuthSection {
+    /// None.
+    #[default]
+    None,
+    /// HTTP basic.
+    Basic {
+        /// User name.
+        user: String,
+        /// Password.
+        password: String,
+    },
+    /// Bearer token.
+    Bearer {
+        /// The token.
+        token: String,
+    },
+}
+
+impl std::fmt::Debug for AuthSection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::None => "None",
+            Self::Basic { .. } => "Basic(<redacted>)",
+            Self::Bearer { .. } => "Bearer(<redacted>)",
+        })
+    }
+}
+
+/// Body layout.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodySection {
+    /// `{"events":[...]}`
+    #[default]
+    Events,
+    /// `[...]`
+    Array,
+    /// One record per line.
+    Ndjson,
+}
+
+/// Trust and identity.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TlsSection {
+    /// PEM roots added to the OS's.
+    #[serde(default)]
+    pub extra_ca: Vec<PathBuf>,
+    /// Trust only `extra_ca`.
+    #[serde(default)]
+    pub exclusive: bool,
+    /// PEM file with a client certificate chain and key.
+    pub client_identity: Option<PathBuf>,
+}
+
+/// An NDJSON file sink.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSinkSection {
+    /// Live file.
+    pub path: PathBuf,
+    /// Rotate past this size.
+    #[serde(default = "default_rotate_bytes")]
+    pub max_bytes: u64,
+    /// Rotated files kept.
+    #[serde(default = "default_keep")]
+    pub keep: u32,
+}
+
+/// A config that cannot be used, and where.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The file is not valid YAML or does not fit the schema.
+    #[error(transparent)]
+    Parse(#[from] scalo::yaml::YamlError),
+    /// Keys the schema does not have.
+    #[error("{file}: unknown keys: {}", keys.join(", "))]
+    UnknownKeys {
+        /// The file.
+        file: String,
+        /// Each key's path.
+        keys: Vec<String>,
+    },
+    /// A value that parses but cannot work.
+    #[error("{file}: {key}: {message}")]
+    Invalid {
+        /// The file.
+        file: String,
+        /// The key's path.
+        key: String,
+        /// What is wrong.
+        message: String,
+    },
+}
+
+impl AgentConfig {
+    /// Reads and checks the config file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] naming the file, and the line or key where it can.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let loaded = scalo::yaml::from_path_reporting::<Self>(path, scalo::yaml::Profile::Config)?;
+        let file = path.display().to_string();
+        if !loaded.unknown_keys.is_empty() {
+            return Err(ConfigError::UnknownKeys {
+                file,
+                keys: loaded.unknown_keys,
+            });
+        }
+        loaded.value.validate(&file)?;
+        Ok(loaded.value)
+    }
+
+    /// Checks what parsing cannot.
+    fn validate(&self, file: &str) -> Result<(), ConfigError> {
+        let invalid = |key: String, message: String| ConfigError::Invalid {
+            file: file.to_owned(),
+            key,
+            message,
+        };
+        if self.sources.is_empty() {
+            return Err(invalid(
+                "sources".into(),
+                "at least one source is needed".into(),
+            ));
+        }
+        let mut names = HashSet::new();
+        for (i, source) in self.sources.iter().enumerate() {
+            let key = format!("sources[{i}]");
+            if source.name().is_empty() || !names.insert(source.name()) {
+                return Err(invalid(
+                    format!("{key}.name"),
+                    format!("`{}` is empty or used twice", source.name()),
+                ));
+            }
+            match source {
+                SourceSection::File(f) => {
+                    if f.paths.is_empty() {
+                        return Err(invalid(
+                            format!("{key}.paths"),
+                            "at least one path is needed".into(),
+                        ));
+                    }
+                    for (j, pattern) in f.include.iter().chain(&f.exclude).enumerate() {
+                        Regex::new(pattern).map_err(|e| {
+                            invalid(format!("{key}.include/exclude[{j}]"), e.to_string())
+                        })?;
+                    }
+                    for (j, pattern) in f.paths.iter().enumerate() {
+                        glob::Pattern::new(pattern)
+                            .map_err(|e| invalid(format!("{key}.paths[{j}]"), e.to_string()))?;
+                    }
+                }
+                SourceSection::WindowsEventLog(w) => {
+                    if w.channel.is_some() == w.query_list.is_some() {
+                        return Err(invalid(
+                            key,
+                            "give exactly one of `channel` and `query_list`".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        match &self.sink {
+            SinkSection::Http(h) => {
+                if h.endpoints.is_empty() {
+                    return Err(invalid(
+                        "sink.endpoints".into(),
+                        "at least one endpoint is needed".into(),
+                    ));
+                }
+                for (i, e) in h.endpoints.iter().enumerate() {
+                    if !(e.url.starts_with("https://") || e.url.starts_with("http://")) {
+                        return Err(invalid(
+                            format!("sink.endpoints[{i}].url"),
+                            format!("`{}` is not an http(s) URL", e.url),
+                        ));
+                    }
+                }
+            }
+            SinkSection::File(_) => {}
+        }
+        Ok(())
+    }
+
+    /// The pipeline tuning.
+    #[must_use]
+    pub fn pipeline_config(&self) -> PipelineConfig {
+        let p = &self.pipeline;
+        PipelineConfig {
+            max_events: p.max_events.max(1),
+            max_bytes: p.max_bytes.max(1),
+            max_wait: Duration::from_millis(p.max_wait_ms),
+            attempt_timeout: Duration::from_millis(p.attempt_timeout_ms.max(1)),
+            backoff_max: Duration::from_secs(p.backoff_max_secs.max(1)),
+            ..PipelineConfig::default()
+        }
+    }
+
+    /// The reject file, beside the cursors.
+    #[must_use]
+    pub fn reject_file(&self) -> NdjsonFile {
+        NdjsonFile::new(
+            self.state_dir.join("rejects.ndjson"),
+            Rotation {
+                max_bytes: 100 << 20,
+                keep: 5,
+            },
+        )
+    }
+
+    /// Where cursors are stored.
+    #[must_use]
+    pub fn cursor_dir(&self) -> PathBuf {
+        self.state_dir.join("cursors")
+    }
+}
+
+impl FileSection {
+    /// The source settings, stamped with this host and agent.
+    ///
+    /// # Panics
+    ///
+    /// Never for a config that passed [`AgentConfig::load`], which compiled every pattern.
+    #[must_use]
+    #[allow(clippy::expect_used, reason = "patterns were compiled by validate")]
+    pub fn to_tail_config(&self, host: &Host, agent: &AgentInfo) -> FileTailConfig {
+        let compile = |p: &String| Regex::new(p).expect("validated at load");
+        FileTailConfig {
+            name: self.name.clone(),
+            paths: self.paths.clone(),
+            include: self.include.iter().map(compile).collect(),
+            exclude: self.exclude.iter().map(compile).collect(),
+            poll: Duration::from_millis(self.poll_ms.max(10)),
+            start: match self.start {
+                StartSection::Now => Start::Now,
+                StartSection::Oldest => Start::Oldest,
+            },
+            max_line_bytes: self.max_line_bytes.max(1),
+            release_after_idle_polls: 30,
+            host: host.clone(),
+            agent: agent.clone(),
+        }
+    }
+}
+
+impl HttpSection {
+    /// The sink settings.
+    #[must_use]
+    pub fn to_sink_config(&self) -> HttpSinkConfig {
+        let endpoints = self
+            .endpoints
+            .iter()
+            .map(|e| Endpoint {
+                url: e.url.clone(),
+                auth: match &e.auth {
+                    AuthSection::None => Auth::None,
+                    AuthSection::Basic { user, password } => Auth::Basic {
+                        user: user.clone(),
+                        password: password.clone(),
+                    },
+                    AuthSection::Bearer { token } => Auth::Bearer(token.clone()),
+                },
+            })
+            .collect();
+        HttpSinkConfig {
+            endpoints,
+            body: match self.body {
+                BodySection::Events => Body::EventsObject,
+                BodySection::Array => Body::Array,
+                BodySection::Ndjson => Body::Ndjson,
+            },
+            gzip: self.gzip,
+            delivered_status: self.delivered_status.clone(),
+            headers: self
+                .headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            tls: TlsSettings {
+                extra_ca: self.tls.extra_ca.clone(),
+                exclusive: self.tls.exclusive,
+                client_identity: self.tls.client_identity.clone(),
+            },
+            proxy: match self.proxy.as_str() {
+                "none" => ProxySetting::None,
+                "system" => ProxySetting::System,
+                url => ProxySetting::Url(url.to_owned()),
+            },
+        }
+    }
+}
+
+fn duration_ms(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+const fn default_poll_ms() -> u64 {
+    1000
+}
+
+const fn default_max_line_bytes() -> usize {
+    1 << 20
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn default_delivered_status() -> Vec<u16> {
+    vec![200, 201, 204]
+}
+
+fn default_proxy() -> String {
+    "none".into()
+}
+
+const fn default_rotate_bytes() -> u64 {
+    100 << 20
+}
+
+const fn default_keep() -> u32 {
+    5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(text: &str) -> Result<AgentConfig, ConfigError> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.yaml");
+        std::fs::write(&path, text).unwrap();
+        AgentConfig::load(&path)
+    }
+
+    const GOOD: &str = "state_dir: /var/lib/hyperi-agent
+sources:
+  - type: file
+    name: syslog
+    paths: ['/var/log/*.log']
+    exclude: ['^debug']
+  - type: windows_event_log
+    name: default
+    query_list: 'C:\\ProgramData\\HyperI\\Agent\\queries.xml'
+    optional_channels: ['Microsoft-Windows-Sysmon/Operational', 'ForwardedEvents']
+sink:
+  type: http
+  endpoints:
+    - url: https://hub.example/ingest
+      auth: { type: bearer, token: abc }
+    - url: https://backup.example/ingest
+";
+
+    #[test]
+    fn a_good_file_loads_with_its_defaults() {
+        let config = load(GOOD).unwrap();
+        assert_eq!(config.sources.len(), 2);
+        let SinkSection::Http(http) = &config.sink else {
+            panic!("not http")
+        };
+        let sink = http.to_sink_config();
+        assert_eq!(sink.endpoints.len(), 2);
+        assert_eq!(sink.delivered_status, vec![200, 201, 204]);
+        assert!(sink.gzip);
+        assert_eq!(sink.proxy, ProxySetting::None);
+        assert_eq!(config.pipeline_config().max_events, 500);
+    }
+
+    #[test]
+    fn each_bad_config_names_what_is_wrong() {
+        let cases: &[(&str, &str)] = &[
+            (&GOOD.replace("exclude:", "exlude:"), "exlude"),
+            (
+                &GOOD.replace("state_dir:", "statedir: /x\nstate_dir:"),
+                "statedir",
+            ),
+            (&GOOD.replace("type: file", "type: journald"), "journald"),
+            (
+                &GOOD.replace("'^debug'", "'(unclosed'"),
+                "sources[0].include/exclude[0]",
+            ),
+            (
+                &GOOD.replace("name: default", "name: syslog"),
+                "sources[1].name",
+            ),
+            (
+                &GOOD.replace("query_list:", "channel: Security\n    query_list:"),
+                "exactly one of",
+            ),
+            (
+                &GOOD.replace("https://hub.example", "ftp://hub.example"),
+                "sink.endpoints[0].url",
+            ),
+            (
+                &GOOD.replace("state_dir: /var/lib/hyperi-agent\n", ""),
+                "state_dir",
+            ),
+            (
+                "state_dir: /x\nsources: []\nsink: { type: file, path: /x/out.ndjson }\n",
+                "at least one source",
+            ),
+        ];
+        for (text, needle) in cases {
+            let err = load(text).expect_err(needle).to_string();
+            assert!(err.contains(needle), "wanted `{needle}` in: {err}");
+            assert!(
+                err.contains("agent.yaml"),
+                "error does not name the file: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_parse_error_carries_its_line() {
+        let err = load(&GOOD.replace(
+            "    paths: ['/var/log/*.log']",
+            "    paths: ['/var/log/*.log'",
+        ))
+        .unwrap_err();
+        let ConfigError::Parse(yaml) = err else {
+            panic!("not a parse error: {err}")
+        };
+        assert!(yaml.line.is_some(), "no line in {yaml}");
+    }
+
+    #[test]
+    fn credentials_never_reach_debug_output() {
+        let config = load(GOOD).unwrap();
+        let text = format!("{config:?}");
+        assert!(!text.contains("abc"), "token in Debug output: {text}");
+    }
+}

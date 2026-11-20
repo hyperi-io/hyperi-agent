@@ -10,17 +10,25 @@
 
 #![forbid(unsafe_code)]
 
+use std::process::ExitCode;
+
 use clap::Parser;
 
 #[cfg(all(feature = "jemalloc", not(target_env = "msvc")))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
-/// Command-line arguments.
-#[derive(Debug, Parser)]
-#[command(name = "hyperi-agent", version = agent_core::VERSION, about)]
-struct Args {}
-
-fn main() {
-    let _args: Args = Args::parse();
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args = hyperi_agent::Args::parse();
+    if let Err(e) = scalo::logger::setup_default() {
+        eprintln!("logger: {e}");
+    }
+    match hyperi_agent::dispatch(args).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("hyperi-agent: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
 }

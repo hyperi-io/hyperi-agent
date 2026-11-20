@@ -1,0 +1,243 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/file_sink.rs
+// Purpose:   NDJSON file sink, also used for the reject file
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! NDJSON file sink, also used for the reject file.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde::Serialize;
+use tokio::time::Instant;
+
+use crate::record::Record;
+use crate::sink::{Delivery, DeliveryFuture, Sink};
+
+/// How a file is rotated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rotation {
+    /// Rotate before a write once the file has reached this size.
+    pub max_bytes: u64,
+    /// Rotated files kept beside the live one, as `<name>.1` to `<name>.<keep>`.
+    pub keep: u32,
+}
+
+/// Appends NDJSON lines to a file and syncs before it answers.
+#[derive(Debug, Clone)]
+pub struct NdjsonFile {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    path: PathBuf,
+    rotation: Rotation,
+    file: Mutex<Option<File>>,
+}
+
+impl NdjsonFile {
+    /// A writer for `path`. Nothing is opened until the first write.
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>, rotation: Rotation) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                path: path.into(),
+                rotation,
+                file: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// The live file's path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.inner.path
+    }
+
+    /// Appends one line per value and syncs the data to disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from serialising, rotating, writing or syncing.
+    pub async fn append<T: Serialize + Sync>(&self, values: &[T]) -> io::Result<()> {
+        let mut body = Vec::new();
+        for value in values {
+            serde_json::to_writer(&mut body, value).map_err(io::Error::other)?;
+            body.push(b'\n');
+        }
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || inner.write(&body))
+            .await
+            .map_err(io::Error::other)?
+    }
+}
+
+impl Inner {
+    fn write(&self, body: &[u8]) -> io::Result<()> {
+        let mut slot = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            if let Some(parent) = self.path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            *slot = Some(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)?,
+            );
+        }
+        if let Some(file) = slot.as_ref()
+            && file.metadata()?.len() >= self.rotation.max_bytes
+        {
+            *slot = None;
+            self.rotate()?;
+            *slot = Some(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)?,
+            );
+        }
+        let Some(file) = slot.as_mut() else {
+            return Err(io::Error::other("file not open after open"));
+        };
+        let result = file.write_all(body).and_then(|()| file.sync_data());
+        if result.is_err() {
+            // A failed write may leave the handle mid-line. Reopen at the next attempt.
+            *slot = None;
+        }
+        result
+    }
+
+    fn rotate(&self) -> io::Result<()> {
+        let numbered = |n: u32| {
+            let mut name = self.path.clone().into_os_string();
+            name.push(format!(".{n}"));
+            PathBuf::from(name)
+        };
+        if self.rotation.keep == 0 {
+            return fs::remove_file(&self.path);
+        }
+        let oldest = numbered(self.rotation.keep);
+        if oldest.exists() {
+            fs::remove_file(&oldest)?;
+        }
+        for n in (1..self.rotation.keep).rev() {
+            let from = numbered(n);
+            if from.exists() {
+                fs::rename(&from, numbered(n + 1))?;
+            }
+        }
+        fs::rename(&self.path, numbered(1))
+    }
+}
+
+/// A sink that writes records to an [`NdjsonFile`].
+#[derive(Debug, Clone)]
+pub struct FileSink {
+    file: NdjsonFile,
+}
+
+impl FileSink {
+    /// A sink writing to `file`.
+    #[must_use]
+    pub const fn new(file: NdjsonFile) -> Self {
+        Self { file }
+    }
+}
+
+impl Sink for FileSink {
+    fn deliver<'a>(&'a self, batch: &'a [Record], _deadline: Instant) -> DeliveryFuture<'a> {
+        Box::pin(async move {
+            match self.file.append(batch).await {
+                Ok(()) => Delivery::Delivered,
+                Err(e) => Delivery::Retry {
+                    after: None,
+                    reason: format!("writing {}: {e}", self.file.path().display()),
+                },
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(path: &Path) -> Vec<String> {
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn appends_one_line_per_value_and_rotates_past_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out").join("events.ndjson");
+        let file = NdjsonFile::new(
+            &path,
+            Rotation {
+                max_bytes: 20,
+                keep: 2,
+            },
+        );
+
+        file.append(&["aaaaaaaaaa", "bbbbbbbbbb"]).await.unwrap();
+        assert_eq!(lines(&path), vec![r#""aaaaaaaaaa""#, r#""bbbbbbbbbb""#]);
+
+        file.append(&["c"]).await.unwrap();
+        file.append(&["dddddddddddddddddddd"]).await.unwrap();
+        file.append(&["e"]).await.unwrap();
+
+        // Rotation happens before a write once the file has reached 20 bytes, so "c" (4 bytes)
+        // and the 23-byte "d" line share a file.
+        assert_eq!(lines(&path), vec![r#""e""#]);
+        assert_eq!(
+            lines(&dir.path().join("out/events.ndjson.1")),
+            vec![r#""c""#, r#""dddddddddddddddddddd""#]
+        );
+        assert_eq!(
+            lines(&dir.path().join("out/events.ndjson.2")),
+            vec![r#""aaaaaaaaaa""#, r#""bbbbbbbbbb""#]
+        );
+        assert!(
+            !dir.path().join("out/events.ndjson.3").exists(),
+            "kept more than 2 rotated files"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_write_failure_is_a_retry_and_the_next_write_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        fs::write(&blocker, b"a file where the sink wants a directory").unwrap();
+        let sink = FileSink::new(NdjsonFile::new(
+            blocker.join("events.ndjson"),
+            Rotation {
+                max_bytes: 1 << 20,
+                keep: 1,
+            },
+        ));
+        let record = crate::record::tests_support::record("x");
+
+        let answer = sink
+            .deliver(std::slice::from_ref(&record), Instant::now())
+            .await;
+        assert!(matches!(answer, Delivery::Retry { .. }), "got {answer:?}");
+
+        fs::remove_file(&blocker).unwrap();
+        let answer = sink
+            .deliver(std::slice::from_ref(&record), Instant::now())
+            .await;
+        assert_eq!(answer, Delivery::Delivered);
+        assert_eq!(lines(&blocker.join("events.ndjson")).len(), 1);
+    }
+}

@@ -22,7 +22,10 @@ build:
   - native
   rust:
     features: all
-    targets: []
+    targets:
+      - x86_64-unknown-linux-gnu
+      - x86_64-pc-windows-msvc
+      - aarch64-apple-darwin
 release:
   enabled: true
   channel: alpha
