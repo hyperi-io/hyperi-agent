@@ -363,6 +363,15 @@ impl Tail {
     fn read_all(&mut self) -> Result<(), Closed> {
         let streams: Vec<StreamId> = self.tracked.keys().cloned().collect();
         for stream in streams {
+            // A file rewritten and grown past the read position looks like an append until
+            // its head is compared, so the head is compared before any growth is read.
+            let has_grown = self
+                .tracked
+                .get(&stream)
+                .is_some_and(|t| t.file.metadata().is_ok_and(|m| m.len() > t.read_at));
+            if has_grown {
+                self.check_head(&stream)?;
+            }
             let grew = self.read_stream(&stream)?;
             let Some(tracked) = self.tracked.get_mut(&stream) else {
                 continue;

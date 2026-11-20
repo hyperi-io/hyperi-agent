@@ -193,8 +193,11 @@ async fn a_file_untouched_for_longer_than_ignore_older_is_not_read() {
 async fn a_file_rewritten_in_place_past_the_read_position_is_read_again_from_its_start() {
     let fixture = Fixture::new();
     let log = fixture.log("app.log");
-    let running = fixture.start(fixture.tail_config("*.log"));
     append(&log, &lines("old", 0..10));
+    // One scan at start and none after, so the rewrite must be caught between scans.
+    let mut tail = fixture.tail_config("*.log");
+    tail.scan = Duration::from_secs(3600);
+    let running = fixture.start(tail);
     assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 10).await);
 
     // Truncated and refilled in one write, so the size never drops below the read position.
