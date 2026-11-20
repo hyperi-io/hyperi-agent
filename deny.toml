@@ -23,6 +23,11 @@ allow = [
     "Unicode-3.0",
 ]
 
+# Mozilla's root certificate list as data, needed by rustls-platform-verifier for OS trust.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
