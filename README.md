@@ -68,7 +68,7 @@ sink:
 
 ## Getting help
 
-Open an issue: https://github.com/hyperi-io/hyperi-agent/issues
+Open an issue: <https://github.com/hyperi-io/hyperi-agent/issues>
 
 ## Contributing
 
