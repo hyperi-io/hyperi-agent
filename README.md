@@ -62,6 +62,8 @@ sink:
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its own counts. 0 turns it off.
 
+Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.

@@ -1,0 +1,731 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentConfig",
+  "description": "The whole config file.",
+  "type": "object",
+  "properties": {
+    "agent": {
+      "description": "How the agent names itself in records.",
+      "$ref": "#/$defs/AgentSection"
+    },
+    "discover": {
+      "description": "Catalogue services to find and read, beside `sources`. Off unless named.",
+      "$ref": "#/$defs/DiscoverSection"
+    },
+    "pipeline": {
+      "description": "Batching and retry tuning.",
+      "$ref": "#/$defs/PipelineSection"
+    },
+    "sink": {
+      "description": "Where to send it.",
+      "$ref": "#/$defs/SinkSection"
+    },
+    "sources": {
+      "description": "What to read. Left out, the platform detects what this host has.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SourceSection"
+      }
+    },
+    "state_dir": {
+      "description": "Cursors and the reject file live here. Defaults to the platform's state directory.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "sink"
+  ],
+  "$defs": {
+    "AgentSection": {
+      "description": "How the agent names itself in records.",
+      "type": "object",
+      "properties": {
+        "fields": {
+          "description": "Stamped on every record under `fields`.",
+          "type": "object",
+          "additionalProperties": true,
+          "default": {}
+        },
+        "id": {
+          "description": "Stamped on every record. Defaults to the host's machine id, else its name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "description": "Stamped on every record as `tags`, such as a site or a role.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AuthSection": {
+      "description": "Credentials.",
+      "oneOf": [
+        {
+          "description": "None.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "HTTP basic.",
+          "type": "object",
+          "properties": {
+            "password": {
+              "description": "Password. Give this or `password_file`.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "password_file": {
+              "description": "A file holding the password, read at load under the trust check.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "basic"
+            },
+            "user": {
+              "description": "User name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "user"
+          ]
+        },
+        {
+          "description": "Bearer token.",
+          "type": "object",
+          "properties": {
+            "token": {
+              "description": "The token. Give this or `token_file`.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "token_file": {
+              "description": "A file holding the token, read at load under the trust check.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "bearer"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "BodySection": {
+      "description": "Body layout.",
+      "oneOf": [
+        {
+          "description": "`{\"events\":[...]}`",
+          "type": "string",
+          "const": "events"
+        },
+        {
+          "description": "`[...]`",
+          "type": "string",
+          "const": "array"
+        },
+        {
+          "description": "One record per line.",
+          "type": "string",
+          "const": "ndjson"
+        }
+      ]
+    },
+    "DiscoverSection": {
+      "description": "Catalogue services to find and read.",
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "description": "With `all`: the ids to leave out.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "overrides": {
+          "description": "Per service: a config file or log paths that replace what discovery reads.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ServiceOverride"
+          }
+        },
+        "rescan_secs": {
+          "description": "Seconds between looks for services installed since the last.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "services": {
+          "description": "`none`, `all`, or a list of catalogue ids.",
+          "$ref": "#/$defs/ServiceSelection"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EncodingSection": {
+      "description": "File text encodings.",
+      "oneOf": [
+        {
+          "description": "From the byte order mark, else UTF-8.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "UTF-8.",
+          "type": "string",
+          "const": "utf-8"
+        },
+        {
+          "description": "UTF-16, little-endian.",
+          "type": "string",
+          "const": "utf-16le"
+        },
+        {
+          "description": "UTF-16, big-endian.",
+          "type": "string",
+          "const": "utf-16be"
+        }
+      ]
+    },
+    "EndpointSection": {
+      "description": "One intake address.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "description": "Credentials.",
+          "$ref": "#/$defs/AuthSection"
+        },
+        "url": {
+          "description": "Full URL.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ]
+    },
+    "IdentitySection": {
+      "description": "File identity.",
+      "oneOf": [
+        {
+          "description": "`fingerprint` on Windows and network file systems, `native` elsewhere.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "Device and inode, or volume and file index.",
+          "type": "string",
+          "const": "native"
+        },
+        {
+          "description": "A hash of the first 1024 bytes.",
+          "type": "string",
+          "const": "fingerprint"
+        }
+      ]
+    },
+    "PipelineSection": {
+      "description": "Batching and retry tuning.",
+      "type": "object",
+      "properties": {
+        "attempt_timeout_ms": {
+          "description": "Milliseconds one delivery attempt may take.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 30000,
+          "minimum": 0
+        },
+        "backoff_max_secs": {
+          "description": "Longest wait between attempts, in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "heartbeat_secs": {
+          "description": "Seconds between heartbeat records. 0 turns them off.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
+          "minimum": 0
+        },
+        "max_bytes": {
+          "description": "Bytes per batch, at most (estimated).",
+          "type": "integer",
+          "format": "uint",
+          "default": 1048576,
+          "minimum": 0
+        },
+        "max_events": {
+          "description": "Records per batch, at most.",
+          "type": "integer",
+          "format": "uint",
+          "default": 500,
+          "minimum": 0
+        },
+        "max_wait_ms": {
+          "description": "Milliseconds a batch waits to fill.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 5000,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "SelectionKeyword": {
+      "description": "`none` or `all`.",
+      "oneOf": [
+        {
+          "description": "No services.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "Every catalogue service on this host.",
+          "type": "string",
+          "const": "all"
+        }
+      ]
+    },
+    "ServiceOverride": {
+      "description": "Fixed places for one service, used instead of what discovery reads.",
+      "type": "object",
+      "properties": {
+        "config": {
+          "description": "The service's config file, in place of the one its registration names.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "paths": {
+          "description": "Log globs, in place of the ones its config names.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServiceSelection": {
+      "description": "Which catalogue services discovery looks for.",
+      "anyOf": [
+        {
+          "description": "`none` or `all`.",
+          "$ref": "#/$defs/SelectionKeyword"
+        },
+        {
+          "description": "These ids, where found.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "SinkSection": {
+      "description": "The sink.",
+      "oneOf": [
+        {
+          "description": "HTTPS intake.",
+          "type": "object",
+          "properties": {
+            "body": {
+              "description": "Body layout.",
+              "$ref": "#/$defs/BodySection"
+            },
+            "delivered_status": {
+              "description": "Statuses that mean stored.",
+              "type": "array",
+              "default": [
+                200,
+                201,
+                204
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              }
+            },
+            "endpoints": {
+              "description": "Tried in order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EndpointSection"
+              }
+            },
+            "gzip": {
+              "description": "Compress request bodies.",
+              "type": "boolean",
+              "default": true
+            },
+            "headers": {
+              "description": "Sent on every request.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {}
+            },
+            "proxy": {
+              "description": "`none`, `system`, or a proxy URL.",
+              "type": "string",
+              "default": "none"
+            },
+            "tls": {
+              "description": "Trust and identity.",
+              "$ref": "#/$defs/TlsSection"
+            },
+            "type": {
+              "type": "string",
+              "const": "http"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "endpoints"
+          ]
+        },
+        {
+          "description": "Syslog over TLS or TCP.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "description": "`host:port`.",
+              "type": "string"
+            },
+            "facility": {
+              "description": "Syslog facility, 0 to 23. Defaults to 16, local0.",
+              "type": "integer",
+              "format": "uint8",
+              "default": 16,
+              "maximum": 255,
+              "minimum": 0
+            },
+            "max_message_bytes": {
+              "description": "A longer message is rejected rather than cut.",
+              "type": "integer",
+              "format": "uint",
+              "default": 65536,
+              "minimum": 0
+            },
+            "tls": {
+              "description": "Trust and identity, for `tls`.",
+              "$ref": "#/$defs/TlsSection"
+            },
+            "transport": {
+              "description": "`tls` or `tcp`.",
+              "$ref": "#/$defs/SyslogTransport"
+            },
+            "type": {
+              "type": "string",
+              "const": "syslog"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "address"
+          ]
+        },
+        {
+          "description": "NDJSON file.",
+          "type": "object",
+          "properties": {
+            "keep": {
+              "description": "Rotated files kept.",
+              "type": "integer",
+              "format": "uint32",
+              "default": 5,
+              "minimum": 0
+            },
+            "max_bytes": {
+              "description": "Rotate past this size.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 104857600,
+              "minimum": 0
+            },
+            "path": {
+              "description": "Live file.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "path"
+          ]
+        }
+      ]
+    },
+    "SourceSection": {
+      "description": "One source.",
+      "oneOf": [
+        {
+          "description": "Tail files.",
+          "type": "object",
+          "properties": {
+            "clean_removed_secs": {
+              "description": "The stored position of a file missing for this many seconds is dropped.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 259200,
+              "minimum": 0
+            },
+            "encoding": {
+              "description": "How file contents are decoded.",
+              "$ref": "#/$defs/EncodingSection"
+            },
+            "exclude": {
+              "description": "Drop lines matching any of these.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "follow_symlinks": {
+              "description": "Read through symbolic links. Off, so a user who can write a log directory cannot\npoint the agent at a file only the service account can read.",
+              "type": "boolean",
+              "default": false
+            },
+            "identity": {
+              "description": "How a file is told apart from others across renames.",
+              "$ref": "#/$defs/IdentitySection"
+            },
+            "ignore_older_secs": {
+              "description": "A file with no stored position, unmodified for this many seconds, is not read.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "default": null,
+              "minimum": 0
+            },
+            "include": {
+              "description": "Keep only lines matching one of these, when any are given.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "max_line_bytes": {
+              "description": "Longer lines are cut to this many bytes.",
+              "type": "integer",
+              "format": "uint",
+              "default": 1048576,
+              "minimum": 0
+            },
+            "name": {
+              "description": "Unique among sources.",
+              "type": "string"
+            },
+            "paths": {
+              "description": "Glob patterns.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "poll_ms": {
+              "description": "Milliseconds between reads of the files already found.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 1000,
+              "minimum": 0
+            },
+            "scan_ms": {
+              "description": "Milliseconds between listings of `paths` for new files.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 10000,
+              "minimum": 0
+            },
+            "start": {
+              "description": "Where a file found at the first listing, with no stored position, starts. A file\nthat appears later is read from its first byte.",
+              "$ref": "#/$defs/StartSection"
+            },
+            "type": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "paths"
+          ]
+        },
+        {
+          "description": "Windows Event Log channels.",
+          "type": "object",
+          "properties": {
+            "channel": {
+              "description": "One channel, with `query` as its `XPath` filter.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Unique among sources.",
+              "type": "string"
+            },
+            "optional_channels": {
+              "description": "Channels a host may lack without it being an error.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "query": {
+              "description": "`XPath` filter for `channel`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "query_list": {
+              "description": "A WEF-format `QueryList` file, in place of `channel`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start": {
+              "description": "Where a new channel starts.",
+              "$ref": "#/$defs/StartSection"
+            },
+            "type": {
+              "type": "string",
+              "const": "windows_event_log"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ]
+        }
+      ]
+    },
+    "StartSection": {
+      "description": "Where a stream with no stored cursor starts.",
+      "oneOf": [
+        {
+          "description": "At its current end.",
+          "type": "string",
+          "const": "now"
+        },
+        {
+          "description": "At its first event.",
+          "type": "string",
+          "const": "oldest"
+        }
+      ]
+    },
+    "SyslogTransport": {
+      "description": "How syslog travels.",
+      "oneOf": [
+        {
+          "description": "TLS, the same trust rules as the HTTPS sink.",
+          "type": "string",
+          "const": "tls"
+        },
+        {
+          "description": "Plain TCP.",
+          "type": "string",
+          "const": "tcp"
+        }
+      ]
+    },
+    "TlsSection": {
+      "description": "Trust and identity.",
+      "type": "object",
+      "properties": {
+        "client_identity": {
+          "description": "PEM file with a client certificate chain and key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exclusive": {
+          "description": "Trust only `extra_ca`.",
+          "type": "boolean",
+          "default": false
+        },
+        "extra_ca": {
+          "description": "PEM roots added to the OS's.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

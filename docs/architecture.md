@@ -60,6 +60,6 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 
 ## What's next
 
-- Config keys: the README's Configuration section lists the main ones.
+- Config keys: [the generated reference](reference/agent-config.md), from `schema/agent-config.schema.json`.
 - Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
 - Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

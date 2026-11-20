@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::file_sink::{NdjsonFile, Rotation};
@@ -28,7 +29,7 @@ use crate::secret::read_secret_file;
 use crate::syslog_sink::SyslogSinkConfig;
 
 /// The whole config file.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     /// How the agent names itself in records.
@@ -51,7 +52,7 @@ pub struct AgentConfig {
 }
 
 /// How the agent names itself in records.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSection {
     /// Stamped on every record. Defaults to the host's machine id, else its name.
@@ -65,7 +66,7 @@ pub struct AgentSection {
 }
 
 /// Batching and retry tuning.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PipelineSection {
     /// Records per batch, at most.
@@ -97,7 +98,7 @@ impl Default for PipelineSection {
 }
 
 /// One source.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SourceSection {
     /// Tail files.
@@ -135,7 +136,7 @@ impl SourceSection {
 }
 
 /// Catalogue services to find and read.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiscoverSection {
     /// `none`, `all`, or a list of catalogue ids.
@@ -189,7 +190,7 @@ impl DiscoverSection {
 }
 
 /// Which catalogue services discovery looks for.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(
     untagged,
     expecting = "`discover.services`: `none`, `all` or a list of service ids"
@@ -208,7 +209,7 @@ impl Default for ServiceSelection {
 }
 
 /// `none` or `all`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionKeyword {
     /// No services.
@@ -218,7 +219,7 @@ pub enum SelectionKeyword {
 }
 
 /// Fixed places for one service, used instead of what discovery reads.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOverride {
     /// The service's config file, in place of the one its registration names.
@@ -228,7 +229,7 @@ pub struct ServiceOverride {
 }
 
 /// Where a stream with no stored cursor starts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StartSection {
     /// At its current end.
@@ -239,7 +240,7 @@ pub enum StartSection {
 }
 
 /// A file source.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileSection {
     /// Unique among sources.
@@ -284,7 +285,7 @@ pub struct FileSection {
 }
 
 /// File text encodings.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum EncodingSection {
     /// From the byte order mark, else UTF-8.
@@ -302,7 +303,7 @@ pub enum EncodingSection {
 }
 
 /// File identity.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentitySection {
     /// `fingerprint` on Windows and network file systems, `native` elsewhere.
@@ -316,7 +317,7 @@ pub enum IdentitySection {
 
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way
 /// everywhere, built only on Windows.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowsEventLogSection {
     /// Unique among sources.
@@ -336,7 +337,7 @@ pub struct WindowsEventLogSection {
 }
 
 /// The sink.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SinkSection {
     /// HTTPS intake.
@@ -349,7 +350,7 @@ pub enum SinkSection {
 
 /// A syslog receiver: RFC 5424 messages, octet-counted (RFC 6587). Syslog has no
 /// acknowledgement, so a receiver that fails after a write loses that batch.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyslogSection {
     /// `host:port`.
@@ -369,7 +370,7 @@ pub struct SyslogSection {
 }
 
 /// How syslog travels.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SyslogTransport {
     /// TLS, the same trust rules as the HTTPS sink.
@@ -410,7 +411,7 @@ impl TlsSection {
 }
 
 /// An HTTPS intake.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// Tried in order.
@@ -436,7 +437,7 @@ pub struct HttpSection {
 }
 
 /// One intake address.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EndpointSection {
     /// Full URL.
@@ -447,7 +448,7 @@ pub struct EndpointSection {
 }
 
 /// Credentials.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AuthSection {
     /// None.
@@ -510,7 +511,7 @@ impl std::fmt::Debug for AuthSection {
 }
 
 /// Body layout.
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BodySection {
     /// `{"events":[...]}`
@@ -523,7 +524,7 @@ pub enum BodySection {
 }
 
 /// Trust and identity.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TlsSection {
     /// PEM roots added to the OS's.
@@ -537,7 +538,7 @@ pub struct TlsSection {
 }
 
 /// An NDJSON file sink.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileSinkSection {
     /// Live file.
@@ -1153,5 +1154,23 @@ sink:
         let config = load(GOOD).unwrap();
         let text = format!("{config:?}");
         assert!(!text.contains("abc"), "token in Debug output: {text}");
+    }
+
+    /// `HYPERI_AGENT_WRITE_SCHEMA=1` rewrites the committed schema from these types.
+    #[test]
+    fn the_committed_config_schema_matches_the_code() {
+        let schema = schemars::schema_for!(AgentConfig);
+        let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/agent-config.schema.json");
+        if std::env::var_os("HYPERI_AGENT_WRITE_SCHEMA").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &text).unwrap();
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            committed == text,
+            "schema/agent-config.schema.json is stale: run this test with HYPERI_AGENT_WRITE_SCHEMA=1"
+        );
     }
 }

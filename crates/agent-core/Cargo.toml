@@ -25,6 +25,7 @@ hostname.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rustls-platform-verifier.workspace = true
+schemars.workspace = true
 scalo = { workspace = true, features = ["yaml"] }
 serde.workspace = true
 serde_json.workspace = true
