@@ -18,6 +18,7 @@ pub mod file_tail;
 pub mod heartbeat;
 pub mod http_sink;
 pub mod pipeline;
+pub mod platform;
 pub mod record;
 pub mod sink;
 pub mod source;

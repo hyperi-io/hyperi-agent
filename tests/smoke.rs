@@ -96,7 +96,7 @@ fn a_windows_only_source_is_refused_by_name_on_another_os() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("`sec`") && stderr.contains("needs Windows"),
+        stderr.contains("`sec`") && stderr.contains("does not have"),
         "{stderr}"
     );
 }

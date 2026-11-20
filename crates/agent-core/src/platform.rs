@@ -1,0 +1,119 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/platform.rs
+// Purpose:   What the core asks of each operating system
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! What the core asks of each operating system.
+//!
+//! Each OS crate implements [`Platform`]. The core never calls an OS API or names an OS path.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::config::SourceSection;
+use crate::record::{AgentInfo, Host};
+use crate::source::Source;
+
+/// Facts about this host, read once at start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostFacts {
+    /// Stable machine id: survives a rename.
+    pub id: Option<String>,
+    /// Short host name.
+    pub name: String,
+    /// Fully qualified name, where the host has one.
+    pub fqdn: Option<String>,
+    /// `windows`, `linux` or `macos`.
+    pub os: String,
+    /// Roles that change what is collected by default.
+    pub roles: BTreeSet<Role>,
+}
+
+/// A host role detection keys on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Role {
+    /// Sysmon's channel exists.
+    Sysmon,
+    /// `ForwardedEvents` has subscriptions: a Windows Event Collector.
+    EventCollector,
+    /// The DNS Server role is installed.
+    DnsServer,
+    /// IIS is installed.
+    Iis,
+}
+
+/// Where things live on this OS when the config does not say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultPaths {
+    /// The config file read when `--config` is not given.
+    pub config: PathBuf,
+    /// Cursors and the reject file.
+    pub state: PathBuf,
+}
+
+/// A source the platform found, and why.
+#[derive(Debug, Clone)]
+pub struct Detected {
+    /// The source, as if written in the config.
+    pub section: SourceSection,
+    /// One line for `validate --explain`.
+    pub reason: String,
+}
+
+/// A source type this OS cannot build.
+#[derive(Debug, thiserror::Error)]
+#[error("source `{name}` is {kind}, which this build for {os} does not have")]
+pub struct UnsupportedSource {
+    /// The configured name.
+    pub name: String,
+    /// The configured type.
+    pub kind: String,
+    /// This OS.
+    pub os: String,
+}
+
+/// Everything OS-shaped the core needs.
+pub trait Platform: Send + Sync {
+    /// Facts about this host.
+    fn host(&self) -> HostFacts;
+
+    /// Default locations.
+    fn paths(&self) -> DefaultPaths;
+
+    /// The sources this host should send when the config names none.
+    fn detect_sources(&self, host: &HostFacts) -> Vec<Detected>;
+
+    /// Builds a source only this OS has. The core builds the shared ones itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnsupportedSource`] for a type this OS does not have.
+    fn build_source(
+        &self,
+        section: &SourceSection,
+        host: &Host,
+        agent: &AgentInfo,
+    ) -> Result<Arc<dyn Source>, UnsupportedSource>;
+}
+
+/// This host's short name, or `unknown` when the OS will not say.
+#[must_use]
+pub fn host_name() -> String {
+    hostname::get().map_or_else(|_| "unknown".into(), |n| n.to_string_lossy().into_owned())
+}
+
+impl UnsupportedSource {
+    /// The error for `section` on this OS.
+    #[must_use]
+    pub fn new(section: &SourceSection) -> Self {
+        Self {
+            name: section.name().to_owned(),
+            kind: section.kind().to_owned(),
+            os: std::env::consts::OS.to_owned(),
+        }
+    }
+}

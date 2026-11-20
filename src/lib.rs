@@ -1,17 +1,18 @@
 // Project:   hyperi-agent
 // File:      src/lib.rs
-// Purpose:   Command handling and per-OS wiring of sources and sinks
+// Purpose:   Command handling and the wiring of sources and sinks for this OS
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Command handling and per-OS wiring of sources and sinks.
+//! Command handling and the wiring of sources and sinks for this OS.
 
 #![forbid(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
 use agent_core::cursor::CursorStore;
@@ -20,6 +21,7 @@ use agent_core::file_tail::FileTailSource;
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::pipeline::{Pipeline, PipelineStats};
+use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Record, SourceInfo, derive_id};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
@@ -40,16 +42,30 @@ pub struct Args {
 pub enum Command {
     /// Run the agent in the foreground until stopped.
     Run {
-        /// The config file.
+        /// The config file. Defaults to this OS's config path.
         #[arg(short, long)]
-        config: PathBuf,
+        config: Option<PathBuf>,
     },
     /// Check a config file and exit.
     Validate {
-        /// The config file.
+        /// The config file. Defaults to this OS's config path.
         #[arg(short, long)]
-        config: PathBuf,
+        config: Option<PathBuf>,
+        /// Also print the sources that will run, and why each was chosen.
+        #[arg(long)]
+        explain: bool,
     },
+}
+
+/// This build's platform.
+#[must_use]
+pub fn platform() -> Box<dyn Platform> {
+    #[cfg(target_os = "linux")]
+    return Box::new(agent_linux::LinuxPlatform);
+    #[cfg(windows)]
+    return Box::new(agent_windows::WindowsPlatform);
+    #[cfg(target_os = "macos")]
+    return Box::new(agent_macos::MacosPlatform);
 }
 
 /// Runs a parsed command.
@@ -58,99 +74,138 @@ pub enum Command {
 ///
 /// Returns the config error, or the error that stopped the agent.
 pub async fn dispatch(args: Args) -> Result<()> {
+    let platform = platform();
     match args.command {
-        Command::Validate { config } => {
-            let loaded = load(&config)?;
-            let (host, agent) = identity(&loaded);
-            build_sources(&loaded, &host, &agent)?;
-            build_sink(&loaded)?;
-            println!("{}: ok", config.display());
+        Command::Validate { config, explain } => {
+            let setup = Setup::load(platform.as_ref(), config)?;
+            let sources = setup.sources(platform.as_ref())?;
+            build_sink(&setup.config)?;
+            if explain {
+                for (section, reason) in &setup.chosen {
+                    println!("{} ({}): {reason}", section.name(), section.kind());
+                }
+            }
+            println!("{}: ok, {} sources", setup.path.display(), sources.len());
             Ok(())
         }
-        Command::Run { config } => run(&config).await,
+        Command::Run { config } => run(platform.as_ref(), config).await,
     }
 }
 
-async fn run(path: &Path) -> Result<()> {
-    let config = load(path)?;
-    let (host, agent) = identity(&config);
+/// A loaded config with everything the platform fills in.
+struct Setup {
+    path: PathBuf,
+    config: AgentConfig,
+    state_dir: PathBuf,
+    facts: HostFacts,
+    host: Host,
+    agent: AgentInfo,
+    chosen: Vec<(SourceSection, String)>,
+}
+
+impl Setup {
+    fn load(platform: &dyn Platform, path: Option<PathBuf>) -> Result<Self> {
+        let defaults = platform.paths();
+        let path = path.unwrap_or(defaults.config);
+        let config = AgentConfig::load(&path)?;
+        let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
+        let facts = platform.host();
+        let host = Host {
+            name: facts.name.clone(),
+            os: facts.os.clone(),
+            via: None,
+        };
+        let id = config
+            .agent
+            .id
+            .clone()
+            .or_else(|| facts.id.clone())
+            .unwrap_or_else(|| facts.name.clone());
+        let agent = AgentInfo {
+            version: agent_core::VERSION.into(),
+            id,
+        };
+        let chosen = config.sources.as_ref().map_or_else(
+            || {
+                platform
+                    .detect_sources(&facts)
+                    .into_iter()
+                    .map(|Detected { section, reason }| (section, reason))
+                    .collect()
+            },
+            |listed| {
+                listed
+                    .iter()
+                    .map(|s| (s.clone(), "listed in the config".to_owned()))
+                    .collect()
+            },
+        );
+        Ok(Self {
+            path,
+            config,
+            state_dir,
+            facts,
+            host,
+            agent,
+            chosen,
+        })
+    }
+
+    fn sources(&self, platform: &dyn Platform) -> Result<Vec<Arc<dyn Source>>> {
+        if self.chosen.is_empty() {
+            bail!(
+                "no sources: the config lists none and nothing was detected on this {} host",
+                self.facts.os
+            );
+        }
+        let mut sources: Vec<Arc<dyn Source>> = Vec::new();
+        for (section, _) in &self.chosen {
+            let source: Arc<dyn Source> = match section {
+                SourceSection::File(file) => Arc::new(FileTailSource::new(
+                    file.to_tail_config(&self.host, &self.agent),
+                )),
+                other @ SourceSection::WindowsEventLog(_) => {
+                    platform.build_source(other, &self.host, &self.agent)?
+                }
+            };
+            sources.push(source);
+        }
+        Ok(sources)
+    }
+}
+
+async fn run(platform: &dyn Platform, path: Option<PathBuf>) -> Result<()> {
+    let setup = Setup::load(platform, path)?;
     let stats = Arc::new(PipelineStats::default());
-    let mut sources = build_sources(&config, &host, &agent)?;
-    if config.pipeline.heartbeat_secs > 0 {
-        let every = std::time::Duration::from_secs(config.pipeline.heartbeat_secs);
-        let beat = HeartbeatSource::new(every, Arc::clone(&stats), host.clone(), agent.clone());
+    let mut sources = setup.sources(platform)?;
+    if setup.config.pipeline.heartbeat_secs > 0 {
+        let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
+        let beat = HeartbeatSource::new(
+            every,
+            Arc::clone(&stats),
+            setup.host.clone(),
+            setup.agent.clone(),
+        );
         sources.push(Arc::new(beat));
     }
-    let sink = build_sink(&config)?;
-    let store = CursorStore::open(config.cursor_dir()).context("opening the cursor store")?;
-    let start = start_record(&host, &agent);
+    let sink = build_sink(&setup.config)?;
+    let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
+        .context("opening the cursor store")?;
     let pipeline = Pipeline::new(
         sources,
         sink,
         store,
-        config.reject_file(),
-        start,
-        config.pipeline_config(),
+        AgentConfig::reject_file(&setup.state_dir),
+        start_record(&setup.host, &setup.agent),
+        setup.config.pipeline_config(),
         stats,
     );
 
     let shutdown = scalo::shutdown::install_signal_handler();
-    tracing::info!(config = %path.display(), version = agent_core::VERSION, "agent starting");
+    tracing::info!(config = %setup.path.display(), version = agent_core::VERSION, "agent starting");
     pipeline.run(shutdown).await.context("pipeline stopped")?;
     tracing::info!("agent stopped");
     Ok(())
-}
-
-fn load(path: &Path) -> Result<AgentConfig> {
-    AgentConfig::load(path).map_err(anyhow::Error::from)
-}
-
-fn identity(config: &AgentConfig) -> (Host, AgentInfo) {
-    let name =
-        hostname::get().map_or_else(|_| "unknown".into(), |n| n.to_string_lossy().into_owned());
-    let id = config.agent.id.clone().unwrap_or_else(|| name.clone());
-    let agent = AgentInfo {
-        version: agent_core::VERSION.into(),
-        id,
-    };
-    (
-        Host {
-            name,
-            os: std::env::consts::OS.into(),
-            via: None,
-        },
-        agent,
-    )
-}
-
-fn build_sources(
-    config: &AgentConfig,
-    host: &Host,
-    agent: &AgentInfo,
-) -> Result<Vec<Arc<dyn Source>>> {
-    let mut sources: Vec<Arc<dyn Source>> = Vec::new();
-    for section in &config.sources {
-        match section {
-            SourceSection::File(file) => {
-                sources.push(Arc::new(FileTailSource::new(
-                    file.to_tail_config(host, agent),
-                )));
-            }
-            SourceSection::WindowsEventLog(_) if cfg!(windows) => {
-                bail!(
-                    "source `{}`: windows_event_log is not in this build yet",
-                    section.name()
-                );
-            }
-            SourceSection::WindowsEventLog(_) => bail!(
-                "source `{}` is {}, which needs Windows; this build is for {}",
-                section.name(),
-                section.kind(),
-                std::env::consts::OS
-            ),
-        }
-    }
-    Ok(sources)
 }
 
 fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {

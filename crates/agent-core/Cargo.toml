@@ -21,6 +21,7 @@ bytes.workspace = true
 file-id.workspace = true
 flate2.workspace = true
 glob.workspace = true
+hostname.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 scalo = { workspace = true, features = ["yaml"] }

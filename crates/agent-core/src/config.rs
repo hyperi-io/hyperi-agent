@@ -32,13 +32,15 @@ pub struct AgentConfig {
     /// How the agent names itself in records.
     #[serde(default)]
     pub agent: AgentSection,
-    /// Cursors and the reject file live here.
-    pub state_dir: PathBuf,
+    /// Cursors and the reject file live here. Defaults to the platform's state directory.
+    #[serde(default)]
+    pub state_dir: Option<PathBuf>,
     /// Batching and retry tuning.
     #[serde(default)]
     pub pipeline: PipelineSection,
-    /// What to read.
-    pub sources: Vec<SourceSection>,
+    /// What to read. Left out, the platform detects what this host has.
+    #[serde(default)]
+    pub sources: Option<Vec<SourceSection>>,
     /// Where to send it.
     pub sink: SinkSection,
 }
@@ -341,14 +343,15 @@ impl AgentConfig {
             key,
             message,
         };
-        if self.sources.is_empty() {
+        let sources = self.sources.as_deref().unwrap_or_default();
+        if self.sources.is_some() && sources.is_empty() {
             return Err(invalid(
                 "sources".into(),
-                "at least one source is needed".into(),
+                "an empty list collects nothing: leave `sources` out to detect them".into(),
             ));
         }
         let mut names = HashSet::new();
-        for (i, source) in self.sources.iter().enumerate() {
+        for (i, source) in sources.iter().enumerate() {
             let key = format!("sources[{i}]");
             if source.name().is_empty() || !names.insert(source.name()) {
                 return Err(invalid(
@@ -420,11 +423,11 @@ impl AgentConfig {
         }
     }
 
-    /// The reject file, beside the cursors.
+    /// The reject file, beside the cursors under `state_dir`.
     #[must_use]
-    pub fn reject_file(&self) -> NdjsonFile {
+    pub fn reject_file(state_dir: &Path) -> NdjsonFile {
         NdjsonFile::new(
-            self.state_dir.join("rejects.ndjson"),
+            state_dir.join("rejects.ndjson"),
             Rotation {
                 max_bytes: 100 << 20,
                 keep: 5,
@@ -432,10 +435,10 @@ impl AgentConfig {
         )
     }
 
-    /// Where cursors are stored.
+    /// Where cursors are stored under `state_dir`.
     #[must_use]
-    pub fn cursor_dir(&self) -> PathBuf {
-        self.state_dir.join("cursors")
+    pub fn cursor_dir(state_dir: &Path) -> PathBuf {
+        state_dir.join("cursors")
     }
 }
 
@@ -578,7 +581,7 @@ sink:
     #[test]
     fn a_good_file_loads_with_its_defaults() {
         let config = load(GOOD).unwrap();
-        assert_eq!(config.sources.len(), 2);
+        assert_eq!(config.sources.as_ref().map(Vec::len), Some(2));
         let SinkSection::Http(http) = &config.sink else {
             panic!("not http")
         };
@@ -616,12 +619,8 @@ sink:
                 "sink.endpoints[0].url",
             ),
             (
-                &GOOD.replace("state_dir: /var/lib/hyperi-agent\n", ""),
-                "state_dir",
-            ),
-            (
                 "state_dir: /x\nsources: []\nsink: { type: file, path: /x/out.ndjson }\n",
-                "at least one source",
+                "empty list collects nothing",
             ),
         ];
         for (text, needle) in cases {

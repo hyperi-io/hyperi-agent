@@ -20,6 +20,9 @@ publish = false
 
 [workspace.dependencies]
 agent-core = { path = "crates/agent-core" }
+agent-linux = { path = "crates/agent-linux" }
+agent-macos = { path = "crates/agent-macos" }
+agent-windows = { path = "crates/agent-windows" }
 
 anyhow = { version = ">=1.0.104, <2" }
 axum = { version = ">=0.8.9, <0.9" }
@@ -88,6 +91,15 @@ tracing.workspace = true
 [dev-dependencies]
 sha2.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+agent-linux.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+agent-windows.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+agent-macos.workspace = true
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { workspace = true, optional = true }
