@@ -78,3 +78,42 @@ as needed.
 Do NOT open a public issue or PR for security vulnerabilities.
 See the repository's `SECURITY.md` (if present) or the
 organisation's security contact for the disclosure process.
+
+## Context
+
+### What this is
+
+hyperi-agent collects a host's log files and delivers them at least once over HTTPS or syslog. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
+
+### Where things live
+
+| Path | Holds |
+|---|---|
+| `src/` | The binary: the command line, and wiring the config into sources, the pipeline and a sink |
+| `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core (no OS implements a catalogue service yet), the sinks, the secret file reader |
+| `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
+| `crates/agent-core/tests/integration.rs` | One integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
+| `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink |
+
+### Commands that test a change
+
+- `cargo clippy --workspace --lib --bins --features jemalloc -- -D warnings` lints as CI does. CI lints tests with `unwrap`, `expect` and `panic` allowed, so `--all-targets -D warnings` fails on the unwraps in the test helpers where CI passes.
+- `cargo nextest run --workspace --features jemalloc` runs every test.
+- `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
+- A passing Linux run proves nothing about Windows code: `cfg(windows)` paths compile on the Windows CI leg and nowhere else.
+
+### What tends to bite
+
+| Don't | Do | Why |
+|---|---|---|
+| Import at the top of a test file what a `cfg(unix)` test alone uses | Import it inside that test | Windows clippy fails on the unused import |
+| Leave a test's file identity on `auto` | Use `Identity::Native` in tests with short files | `auto` is a fingerprint on Windows, which waits for 1024 bytes |
+| Store a cursor from a source | Send it in an envelope and let the pipeline commit it | The pipeline stores a position once its batch is delivered or rejected |
+| Give a catalogue service a fixed log path | Read the path from the service's config, and leave fixed paths to `discover.overrides` | Services move their logs, and a guessed path reads nothing |
+
+### Where this sits
+
+- Depends on scalo-rs: the logger, shutdown handling and the YAML reader come from the `scalo` crate, in the version range `Cargo.toml` pins.
+- Depends on hyperi-ci: `.github/workflows/ci.yml` calls hyperi-ci's reusable `rust-ci.yml`, configured by `.hyperi-ci.yaml`.
+- Shares the "Agents are a last resort" README banner with edge-integration-windows and edge-integration-linux. `tests/smoke.rs` fails if this copy drifts.
+- Sends JSON batches to an HTTPS intake, such as EdgeStream Hub's. Nothing depends on this repo: dfe-infra's `suite.yaml` has no edge to it.

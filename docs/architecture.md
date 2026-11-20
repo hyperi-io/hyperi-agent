@@ -1,0 +1,65 @@
+# hyperi-agent architecture
+
+hyperi-agent tails a host's log files and delivers every line at least once to a receiver over HTTPS or syslog. It is the last resort below agentless and platform-native collection, for what neither reaches.
+
+![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
+![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
+
+*Figure 1. L3 Components -- hyperi-agent. A record's position is stored after the receiver has it, or has rejected it.* Up: none. Down: none. Source: [architecture.mmd](architecture.mmd).
+
+## How data flows
+
+Each step is a box or arrow in Figure 1.
+
+1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log paths from it, and starts a File tail for each log. It looks again every `discover.rescan_secs`.
+2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream and the byte offset, so a resent line keeps its id.
+3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink.
+4. Sink answers delivered, retry or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds. A reject is split in halves until the one rejected record is left, which goes to the reject file.
+5. Once every record in a batch is delivered or rejected, Pipeline writes each stream's last position to the cursor store: temp file, sync, rename. A crash before that resends the batch.
+
+## Components
+
+| Part | Role | Page |
+|---|---|---|
+| Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a File tail per log. Off by default. The catalogue lists seven Windows services, and no build finds any of them yet | this page |
+| File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
+| Pipeline | Batching, the start record probe, delivery retries, reject narrowing and cursor commits | this page |
+| Sink | Delivers a batch: HTTPS, syslog over TCP or TLS, or an NDJSON file | this page |
+
+## External dependencies
+
+The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. The `file` sink writes NDJSON to a local path, for tests and air gaps.
+
+TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
+
+## Deployment variants
+
+One binary per OS, built from a shared core and one crate per OS. All three builds run the same pipeline and sinks. With no `sources` in the config, the Linux build reads `auth.log` or `secure`. The Windows and macOS builds detect nothing, so their config lists its sources.
+
+On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is not read until it grows past that.
+
+## Design considerations
+
+- No listening port. The agent connects out, and nothing connects in.
+- No TLS verification bypass. A self-signed receiver needs its certificate in `tls.extra_ca`.
+- Symbolic links are skipped unless `follow_symlinks` is set, checked by name and at the open, so a user who can write a log folder cannot point the agent at a file they cannot read themselves.
+- `password_file` and `token_file` are read once at load. On Unix the file and every folder above it must be owned by root or the agent's user and writable by nobody else, and the file readable by nobody else. Windows rejects them, having no ACL check.
+- Syslog has no acknowledgement. A syslog batch counts as delivered once written and flushed, so a receiver that fails after that loses it.
+
+## Why it's built this way
+
+- The cursor moves after delivery, not before. Losing a line is worse than sending it twice, and the stable record id lets a receiver drop the duplicate.
+- A key the config does not know is an error naming the file and the key. A misspelt key in a security agent's config would otherwise collect nothing and say nothing.
+- A rejected batch is narrowed by halves. One bad record never holds up the rest, and that one record is set aside.
+- The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before any real record could be rejected.
+- Discovery never assumes a log path. It reads the location from the service's config, because services move their logs and a guessed path reads nothing.
+
+## Diagram map
+
+- Figure 1. L3 Components -- hyperi-agent
+
+## What's next
+
+- Config keys: the README's Configuration section lists the main ones.
+- Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
+- Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

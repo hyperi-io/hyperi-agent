@@ -16,7 +16,7 @@ Collects a host's logs and ships them over HTTPS
 - Delivers at least once: a stream's position is saved only after the receiver has stored what came before it.
 - Posts JSON batches to an HTTPS intake, trusting the host's own certificate store plus any CAs you add.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
-- Detects what a host should send when the config lists no sources, and says why.
+- On Linux, reads `auth.log` or `secure` when the config lists no sources, and says why.
 - Opens no listening port. It never changes what the host logs.
 
 The Windows Event Log source, the Windows service and the MSI are in progress. Windows comes first, then Linux, then macOS.
@@ -42,7 +42,7 @@ agent.yaml: ok, 1 sources
 
 ## Configuration
 
-One YAML file. A key the agent does not know is an error that names its line.
+One YAML file. A key the agent does not know is an error naming the file and the key.
 
 ```yaml
 sources:
@@ -56,7 +56,7 @@ sink:
       auth: { type: bearer, token: '...' }
 ```
 
-- `sources`: leave it out and the agent picks what this host has.
+- `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`. Windows and macOS need it listed.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
 - `state_dir`: where positions are kept. Defaults per OS.
@@ -64,7 +64,9 @@ sink:
 
 ## Documentation
 
-`docs/` arrives with the first release. Until then `hyperi-agent --help` and `hyperi-agent validate --explain` describe a running build.
+- [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
+- [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
+- `hyperi-agent validate --explain` prints what a given config will run, and why.
 
 ## Getting help
 

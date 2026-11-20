@@ -1,0 +1,35 @@
+flowchart TB
+    accTitle: L3 Components -- hyperi-agent
+    accDescr: The agent reads host log files and the configs of installed services. Inside, service discovery starts file tails, which hand lines to the pipeline, and the pipeline hands batches to the sink. The sink sends to a receiver, the pipeline stores positions in the cursor store, and refused records go to the reject file.
+
+    logs[("Log files")]
+
+    subgraph agent["hyperi-agent"]
+        direction LR
+        discovery["Service discovery"]
+        tail["File tail"]
+        pipeline["Pipeline"]
+        sink[["Sink"]]
+        discovery --> tail --> pipeline --> sink
+    end
+
+    receiver["Receiver"]
+    cursors[("Cursor store")]
+    rejects[("Reject file")]
+
+    logs -->|lines| agent
+    agent -->|batches| receiver
+    agent -->|positions| cursors
+    agent -.->|refused records| rejects
+
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef store fill:#DDF3EC,stroke:#00785A,stroke-width:1px,color:#0B3327
+    classDef async fill:#F6E6EF,stroke:#A8517F,stroke-width:1px,color:#3D1529
+    classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05
+    classDef ext fill:#EEF0F2,stroke:#6B7280,stroke-width:1px,stroke-dasharray:4 3,color:#1F2937
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
+    class logs store
+    class cursors store
+    class rejects error
+    class agent group
+    class receiver ext
