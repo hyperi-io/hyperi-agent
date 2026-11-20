@@ -9,7 +9,7 @@
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
 
-use agent_core::file_tail::{Identity, Links, Start};
+use agent_core::file_tail::{Identity, Start};
 
 use crate::common::{Fixture, append, eventually, lines, read_records, regex};
 
@@ -268,6 +268,8 @@ async fn the_position_of_a_file_gone_longer_than_clean_removed_is_dropped() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn links_below_the_pattern_are_skipped_unless_followed() {
     use std::os::unix::fs::symlink;
+
+    use agent_core::file_tail::Links;
 
     let fixture = Fixture::new();
     let outside = fixture.dir.path().join("outside");

@@ -69,7 +69,8 @@ impl Fixture {
             ignore_older: None,
             clean_removed: Duration::from_secs(3600),
             encoding: Encoding::Auto,
-            identity: Identity::Auto,
+            // Auto is a fingerprint on Windows, which waits for 1024 bytes the short test files never reach.
+            identity: Identity::Native,
             host: host(),
             agent: agent(),
         }
