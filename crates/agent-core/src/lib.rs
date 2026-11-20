@@ -24,6 +24,7 @@ pub mod record;
 pub mod secret;
 pub mod sink;
 pub mod source;
+pub mod syslog_sink;
 
 /// The agent's version, from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

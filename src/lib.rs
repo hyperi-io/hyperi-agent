@@ -27,6 +27,7 @@ use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
+use agent_core::syslog_sink::SyslogSink;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
@@ -277,6 +278,9 @@ fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
     Ok(match &config.sink {
         SinkSection::Http(http) => {
             Arc::new(HttpSink::new(http.to_sink_config()).context("building the http sink")?)
+        }
+        SinkSection::Syslog(syslog) => {
+            Arc::new(SyslogSink::new(syslog.to_sink_config()).context("building the syslog sink")?)
         }
         SinkSection::File(file) => {
             let rotation = Rotation {

@@ -25,6 +25,7 @@ use crate::http_sink::{Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSe
 use crate::pipeline::PipelineConfig;
 use crate::record::{AgentInfo, Host, Labels};
 use crate::secret::read_secret_file;
+use crate::syslog_sink::SyslogSinkConfig;
 
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize)]
@@ -340,8 +341,72 @@ pub struct WindowsEventLogSection {
 pub enum SinkSection {
     /// HTTPS intake.
     Http(HttpSection),
+    /// Syslog over TLS or TCP.
+    Syslog(SyslogSection),
     /// NDJSON file.
     File(FileSinkSection),
+}
+
+/// A syslog receiver: RFC 5424 messages, octet-counted (RFC 6587). Syslog has no
+/// acknowledgement, so a receiver that fails after a write loses that batch.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyslogSection {
+    /// `host:port`.
+    pub address: String,
+    /// `tls` or `tcp`.
+    #[serde(default)]
+    pub transport: SyslogTransport,
+    /// Trust and identity, for `tls`.
+    #[serde(default)]
+    pub tls: TlsSection,
+    /// Syslog facility, 0 to 23. Defaults to 16, local0.
+    #[serde(default = "default_facility")]
+    pub facility: u8,
+    /// A longer message is rejected rather than cut.
+    #[serde(default = "default_max_message_bytes")]
+    pub max_message_bytes: usize,
+}
+
+/// How syslog travels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyslogTransport {
+    /// TLS, the same trust rules as the HTTPS sink.
+    #[default]
+    Tls,
+    /// Plain TCP.
+    Tcp,
+}
+
+impl SyslogSection {
+    /// The sink settings.
+    #[must_use]
+    pub fn to_sink_config(&self) -> SyslogSinkConfig {
+        SyslogSinkConfig {
+            address: self.address.clone(),
+            tls: (self.transport == SyslogTransport::Tls).then(|| self.tls.to_settings()),
+            facility: self.facility,
+            app_name: "hyperi-agent".into(),
+            max_message_bytes: self.max_message_bytes,
+        }
+    }
+}
+
+impl TlsSection {
+    /// The settings a sink takes.
+    #[must_use]
+    pub fn to_settings(&self) -> TlsSettings {
+        TlsSettings {
+            extra_ca: self.extra_ca.clone(),
+            exclusive: self.exclusive,
+            client_identity: self.client_identity.clone(),
+        }
+    }
+
+    const fn is_default(&self) -> bool {
+        self.extra_ca.is_empty() && !self.exclusive && self.client_identity.is_none()
+    }
 }
 
 /// An HTTPS intake.
@@ -601,6 +666,36 @@ impl AgentConfig {
                     }
                 }
             }
+            SinkSection::Syslog(s) => {
+                let ok_address = s
+                    .address
+                    .rsplit_once(':')
+                    .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
+                if !ok_address {
+                    return Err(invalid(
+                        "sink.address".into(),
+                        format!("`{}` is not host:port", s.address),
+                    ));
+                }
+                if s.facility > 23 {
+                    return Err(invalid(
+                        "sink.facility".into(),
+                        format!("{} is not a facility: 0 to 23", s.facility),
+                    ));
+                }
+                if s.max_message_bytes < 480 {
+                    return Err(invalid(
+                        "sink.max_message_bytes".into(),
+                        "RFC 5424 receivers take 480 bytes at least".into(),
+                    ));
+                }
+                if s.transport == SyslogTransport::Tcp && !s.tls.is_default() {
+                    return Err(invalid(
+                        "sink.tls".into(),
+                        "TLS settings need `transport: tls`".into(),
+                    ));
+                }
+            }
             SinkSection::File(_) => {}
         }
         Ok(())
@@ -806,11 +901,7 @@ impl HttpSection {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
-            tls: TlsSettings {
-                extra_ca: self.tls.extra_ca.clone(),
-                exclusive: self.tls.exclusive,
-                client_identity: self.tls.client_identity.clone(),
-            },
+            tls: self.tls.to_settings(),
             proxy: match self.proxy.as_str() {
                 "none" => ProxySetting::None,
                 "system" => ProxySetting::System,
@@ -858,6 +949,14 @@ const fn default_rotate_bytes() -> u64 {
 
 const fn default_keep() -> u32 {
     5
+}
+
+const fn default_facility() -> u8 {
+    16
+}
+
+const fn default_max_message_bytes() -> usize {
+    64 * 1024
 }
 
 #[cfg(test)]

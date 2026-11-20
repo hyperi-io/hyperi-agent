@@ -24,13 +24,15 @@ glob.workspace = true
 hostname.workspace = true
 regex.workspace = true
 reqwest.workspace = true
+rustls-platform-verifier.workspace = true
 scalo = { workspace = true, features = ["yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+tokio-rustls.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 
@@ -40,6 +42,8 @@ fs-mistrust.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+rcgen.workspace = true
+syslog_rfc5424.workspace = true
 regex.workspace = true
 tempfile.workspace = true
 time.workspace = true
