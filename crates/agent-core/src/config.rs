@@ -1167,10 +1167,19 @@ sink:
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &text).unwrap();
         }
-        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        // A Windows checkout can turn the committed LF endings into CRLF.
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        let first_difference = committed
+            .lines()
+            .zip(text.lines())
+            .position(|(a, b)| a != b);
         assert!(
             committed == text,
-            "schema/agent-config.schema.json is stale: run this test with HYPERI_AGENT_WRITE_SCHEMA=1"
+            "schema/agent-config.schema.json is stale from line {:?}: run this test with \
+             HYPERI_AGENT_WRITE_SCHEMA=1",
+            first_difference.map(|n| n + 1)
         );
     }
 }
