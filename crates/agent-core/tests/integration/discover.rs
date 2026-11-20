@@ -1,0 +1,249 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/integration/discover.rs
+// Purpose:   Service discovery: the three steps, overrides, selection and rescan
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_core::config::{
+    DiscoverSection, FileSection, SelectionKeyword, ServiceOverride, ServiceSelection,
+    SourceSection, StartSection,
+};
+use agent_core::discover::{BuildSource, Installed, LogSource, Service, ServicesSource, discover};
+use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+use agent_core::file_tail::FileTailSource;
+use agent_core::source::Source;
+
+use crate::common::{Fixture, agent, append, eventually, host, pipeline_config};
+
+/// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
+/// each, and a `log_dir = <dir>` line in that config naming where its logs go.
+struct DirService {
+    root: PathBuf,
+}
+
+impl Service for DirService {
+    fn id(&self) -> &'static str {
+        "testsvc"
+    }
+
+    fn installed(&self) -> Result<Vec<Installed>, String> {
+        let list = fs::read_to_string(self.root.join("installed"))
+            .map_err(|_| "no install marker".to_owned())?;
+        Ok(list
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| Installed {
+                instance: (l != "-").then(|| l.to_owned()),
+                detail: format!("marker lists {l}"),
+            })
+            .collect())
+    }
+
+    fn config_of(&self, installed: &Installed) -> Result<PathBuf, String> {
+        let name = installed.instance.as_deref().unwrap_or("default");
+        let path = self.root.join(format!("{name}.conf"));
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!("no {}", path.display()))
+        }
+    }
+
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+        let text = fs::read_to_string(config).map_err(|e| e.to_string())?;
+        let dir = text
+            .lines()
+            .find_map(|l| l.strip_prefix("log_dir = "))
+            .ok_or_else(|| "no log_dir line".to_owned())?;
+        let mut file = FileSection::new("", vec![format!("{dir}/*.log")]);
+        file.start = StartSection::Oldest;
+        file.poll_ms = 20;
+        file.scan_ms = 20;
+        Ok(vec![LogSource {
+            part: "main",
+            section: SourceSection::File(file),
+        }])
+    }
+}
+
+fn section(services: ServiceSelection) -> DiscoverSection {
+    DiscoverSection {
+        services,
+        ..DiscoverSection::default()
+    }
+}
+
+fn listed() -> DiscoverSection {
+    section(ServiceSelection::List(vec!["testsvc".into()]))
+}
+
+fn names(report: &agent_core::discover::Report) -> Vec<String> {
+    report
+        .found
+        .iter()
+        .map(|d| d.section.name().to_owned())
+        .collect()
+}
+
+fn paths(detected: &agent_core::platform::Detected) -> Vec<String> {
+    let SourceSection::File(file) = &detected.section else {
+        panic!("not a file source")
+    };
+    file.paths.clone()
+}
+
+#[test]
+fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+
+    let report = discover(&services, &listed());
+    assert!(report.found.is_empty());
+    assert_eq!(
+        report.skipped,
+        vec!["testsvc: not installed: no install marker"]
+    );
+
+    fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
+    fs::write(
+        root.join("a.conf"),
+        format!("log_dir = {}\n", root.join("logs").display()),
+    )
+    .unwrap();
+    fs::write(root.join("c.conf"), "port = 1\n").unwrap();
+    let report = discover(&services, &listed());
+    assert_eq!(names(&report), vec!["testsvc-a-main"]);
+    assert_eq!(
+        paths(&report.found[0]),
+        vec![format!("{}/*.log", root.join("logs").display())]
+    );
+    assert!(
+        report.found[0].reason.contains("names its main log"),
+        "{}",
+        report.found[0].reason
+    );
+    assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
+    assert!(report.skipped[0].starts_with("testsvc-b: installed, but its config was not found"));
+    assert!(report.skipped[1].starts_with("testsvc-c: no log read from"));
+}
+
+#[test]
+fn an_override_replaces_the_config_step_or_the_logs_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    let elsewhere = root.join("elsewhere.conf");
+    fs::write(&elsewhere, "log_dir = /srv/custom\n").unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+
+    let mut config_only = listed();
+    config_only.overrides = BTreeMap::from([(
+        "testsvc".into(),
+        ServiceOverride {
+            config: Some(elsewhere),
+            paths: Vec::new(),
+        },
+    )]);
+    let report = discover(&services, &config_only);
+    assert_eq!(names(&report), vec!["testsvc-main"]);
+    assert_eq!(paths(&report.found[0]), vec!["/srv/custom/*.log"]);
+
+    let mut fixed = listed();
+    fixed.overrides = BTreeMap::from([(
+        "testsvc".into(),
+        ServiceOverride {
+            config: None,
+            paths: vec!["/var/fixed/*.txt".into()],
+        },
+    )]);
+    let report = discover(&services, &fixed);
+    assert_eq!(names(&report), vec!["testsvc-files"]);
+    assert_eq!(paths(&report.found[0]), vec!["/var/fixed/*.txt"]);
+}
+
+#[test]
+fn selection_none_all_exclude_and_a_service_for_another_os() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    fs::write(root.join("default.conf"), "log_dir = /x\n").unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+
+    let none = section(ServiceSelection::Keyword(SelectionKeyword::None));
+    let all = section(ServiceSelection::Keyword(SelectionKeyword::All));
+    let mut all_but = all.clone();
+    all_but.exclude = vec!["testsvc".into()];
+    let cases = [(none, 0), (all, 1), (all_but, 0)];
+    for (selection, expected) in cases {
+        let report = discover(&services, &selection);
+        assert_eq!(report.found.len(), expected, "{:?}", selection.services);
+    }
+
+    let elsewhere = section(ServiceSelection::List(vec!["iis".into()]));
+    let report = discover(&services, &elsewhere);
+    assert!(report.found.is_empty());
+    assert_eq!(
+        report.skipped,
+        vec!["iis: IIS runs on windows, not on this host"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    fs::create_dir_all(root.join("logs")).unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.clone() })];
+    let build: BuildSource = Arc::new(|section: &SourceSection| match section {
+        SourceSection::File(file) => {
+            let source: Arc<dyn Source> =
+                Arc::new(FileTailSource::new(file.to_tail_config(&host(), &agent())));
+            Ok(source)
+        }
+        SourceSection::WindowsEventLog(_) => Err("not in this test".into()),
+    });
+    let discovered = ServicesSource::new(
+        services,
+        listed(),
+        Duration::from_millis(50),
+        build,
+        HashSet::new(),
+    );
+    let sink = FileSink::new(NdjsonFile::new(
+        fixture.out(),
+        Rotation {
+            max_bytes: u64::MAX,
+            keep: 1,
+        },
+    ));
+    let running = fixture.start_sources(
+        vec![Arc::new(discovered)],
+        Arc::new(sink),
+        pipeline_config(),
+    );
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    append(
+        &root.join("logs").join("app.log"),
+        &["installed later".into()],
+    );
+    fs::write(
+        root.join("default.conf"),
+        format!("log_dir = {}\n", root.join("logs").display()),
+    )
+    .unwrap();
+    fs::write(root.join("installed"), "-\n").unwrap();
+
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["installed later"]);
+}

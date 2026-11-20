@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::config::SourceSection;
+use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::source::Source;
 
@@ -98,6 +99,11 @@ pub trait Platform: Send + Sync {
         host: &Host,
         agent: &AgentInfo,
     ) -> Result<Arc<dyn Source>, UnsupportedSource>;
+
+    /// The catalogue services this OS can find.
+    fn services(&self) -> Vec<Arc<dyn Service>> {
+        Vec::new()
+    }
 }
 
 /// This host's short name, or `unknown` when the OS will not say.

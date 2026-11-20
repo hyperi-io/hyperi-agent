@@ -42,6 +42,9 @@ pub struct AgentConfig {
     /// What to read. Left out, the platform detects what this host has.
     #[serde(default)]
     pub sources: Option<Vec<SourceSection>>,
+    /// Catalogue services to find and read, beside `sources`. Off unless named.
+    #[serde(default)]
+    pub discover: DiscoverSection,
     /// Where to send it.
     pub sink: SinkSection,
 }
@@ -112,6 +115,14 @@ impl SourceSection {
         }
     }
 
+    /// Renames the source.
+    pub fn set_name(&mut self, name: String) {
+        match self {
+            Self::File(s) => s.name = name,
+            Self::WindowsEventLog(s) => s.name = name,
+        }
+    }
+
     /// The `type` value, as written in the file.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
@@ -120,6 +131,99 @@ impl SourceSection {
             Self::WindowsEventLog(_) => "windows_event_log",
         }
     }
+}
+
+/// Catalogue services to find and read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiscoverSection {
+    /// `none`, `all`, or a list of catalogue ids.
+    pub services: ServiceSelection,
+    /// With `all`: the ids to leave out.
+    pub exclude: Vec<String>,
+    /// Seconds between looks for services installed since the last.
+    pub rescan_secs: u64,
+    /// Per service: a config file or log paths that replace what discovery reads.
+    pub overrides: BTreeMap<String, ServiceOverride>,
+}
+
+impl Default for DiscoverSection {
+    fn default() -> Self {
+        Self {
+            services: ServiceSelection::default(),
+            exclude: Vec::new(),
+            rescan_secs: 300,
+            overrides: BTreeMap::new(),
+        }
+    }
+}
+
+impl DiscoverSection {
+    /// Whether discovery looks for `id`.
+    #[must_use]
+    pub fn selects(&self, id: &str) -> bool {
+        match &self.services {
+            ServiceSelection::Keyword(SelectionKeyword::None) => false,
+            ServiceSelection::Keyword(SelectionKeyword::All) => {
+                !self.exclude.iter().any(|e| e == id)
+            }
+            ServiceSelection::List(ids) => ids.iter().any(|i| i == id),
+        }
+    }
+
+    /// Whether `services` names `id` itself, as opposed to `all`.
+    #[must_use]
+    pub fn lists(&self, id: &str) -> bool {
+        matches!(&self.services, ServiceSelection::List(ids) if ids.iter().any(|i| i == id))
+    }
+
+    /// Whether any service is selected.
+    #[must_use]
+    pub const fn is_on(&self) -> bool {
+        !matches!(
+            self.services,
+            ServiceSelection::Keyword(SelectionKeyword::None)
+        )
+    }
+}
+
+/// Which catalogue services discovery looks for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "`discover.services`: `none`, `all` or a list of service ids"
+)]
+pub enum ServiceSelection {
+    /// `none` or `all`.
+    Keyword(SelectionKeyword),
+    /// These ids, where found.
+    List(Vec<String>),
+}
+
+impl Default for ServiceSelection {
+    fn default() -> Self {
+        Self::Keyword(SelectionKeyword::None)
+    }
+}
+
+/// `none` or `all`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionKeyword {
+    /// No services.
+    None,
+    /// Every catalogue service on this host.
+    All,
+}
+
+/// Fixed places for one service, used instead of what discovery reads.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServiceOverride {
+    /// The service's config file, in place of the one its registration names.
+    pub config: Option<PathBuf>,
+    /// Log globs, in place of the ones its config names.
+    pub paths: Vec<String>,
 }
 
 /// Where a stream with no stored cursor starts.
@@ -479,6 +583,7 @@ impl AgentConfig {
                 }
             }
         }
+        self.validate_discover(&invalid)?;
         match &self.sink {
             SinkSection::Http(h) => {
                 if h.endpoints.is_empty() {
@@ -497,6 +602,49 @@ impl AgentConfig {
                 }
             }
             SinkSection::File(_) => {}
+        }
+        Ok(())
+    }
+
+    fn validate_discover(
+        &self,
+        invalid: &dyn Fn(String, String) -> ConfigError,
+    ) -> Result<(), ConfigError> {
+        let d = &self.discover;
+        let known = |id: &str| crate::discover::catalogue_entry(id).is_some();
+        let listed = match &d.services {
+            ServiceSelection::List(ids) => ids.as_slice(),
+            ServiceSelection::Keyword(_) => &[],
+        };
+        for (key, ids) in [
+            ("discover.services", listed),
+            ("discover.exclude", &d.exclude),
+        ] {
+            if let Some(id) = ids.iter().find(|id| !known(id)) {
+                return Err(invalid(
+                    key.into(),
+                    format!("`{id}` is not in the service catalogue"),
+                ));
+            }
+        }
+        for (id, fixed) in &d.overrides {
+            if !known(id) {
+                return Err(invalid(
+                    format!("discover.overrides.{id}"),
+                    format!("`{id}` is not in the service catalogue"),
+                ));
+            }
+            for (j, pattern) in fixed.paths.iter().enumerate() {
+                glob::Pattern::new(pattern).map_err(|e| {
+                    invalid(format!("discover.overrides.{id}.paths[{j}]"), e.to_string())
+                })?;
+            }
+        }
+        if d.is_on() && d.rescan_secs < 10 {
+            return Err(invalid(
+                "discover.rescan_secs".into(),
+                "rescan at most every 10 seconds".into(),
+            ));
         }
         Ok(())
     }
@@ -754,6 +902,23 @@ sink:
         assert!(sink.gzip);
         assert_eq!(sink.proxy, ProxySetting::None);
         assert_eq!(config.pipeline_config().max_events, 500);
+        assert!(!config.discover.is_on(), "discovery is opt-in");
+        assert_eq!(config.discover.rescan_secs, 300);
+
+        let listed = load(&GOOD.replace(
+            "state_dir:",
+            "discover: { services: [iis, mssql], overrides: { mssql: { config: 'D:\\x.ini' } } }\nstate_dir:",
+        ))
+        .unwrap();
+        assert!(listed.discover.selects("mssql") && listed.discover.lists("iis"));
+        assert!(!listed.discover.selects("exchange"));
+        let all = load(&GOOD.replace(
+            "state_dir:",
+            "discover: { services: all, exclude: [exchange] }\nstate_dir:",
+        ))
+        .unwrap();
+        assert!(all.discover.selects("iis") && !all.discover.selects("exchange"));
+        assert!(!all.discover.lists("iis"), "all names no service itself");
     }
 
     #[test]
@@ -796,6 +961,32 @@ sink:
             (
                 "state_dir: /x\nsources: []\nsink: { type: file, path: /x/out.ndjson }\n",
                 "empty list collects nothing",
+            ),
+            (
+                &GOOD.replace("state_dir:", "discover: { services: [iis, mysqll] }\nstate_dir:"),
+                "discover.services",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "discover: { services: all, exclude: [exchnage] }\nstate_dir:",
+                ),
+                "discover.exclude",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "discover: { services: all, overrides: { webserver: { paths: ['/x'] } } }\nstate_dir:",
+                ),
+                "discover.overrides.webserver",
+            ),
+            (
+                &GOOD.replace("state_dir:", "discover: { services: all, rescan_secs: 1 }\nstate_dir:"),
+                "discover.rescan_secs",
+            ),
+            (
+                &GOOD.replace("state_dir:", "discover: { services: some }\nstate_dir:"),
+                "`none`, `all` or a list of service ids",
             ),
         ];
         for (text, needle) in cases {

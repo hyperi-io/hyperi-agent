@@ -86,6 +86,26 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
 
 #[cfg(not(windows))]
 #[test]
+fn explain_says_why_each_listed_service_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("discover:\n  services: [iis]\n{text}")).unwrap();
+    let output = agent(&["validate", "--config", &config, "--explain"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("no service catalogue for") || stdout.contains("skipped: iis"),
+        "{stdout}"
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
 fn a_windows_only_source_is_refused_by_name_on_another_os() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(

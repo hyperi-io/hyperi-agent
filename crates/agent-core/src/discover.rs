@@ -1,0 +1,334 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/discover.rs
+// Purpose:   Finds catalogue services on this host and the logs each one writes
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Finds catalogue services on this host and the logs each one writes.
+//!
+//! A service is found in three steps, and no log path is assumed: is it installed, where is
+//! its config, and which logs does that config name. An override replaces step 2 or step 3.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::task::JoinHandle;
+
+use crate::config::{DiscoverSection, FileSection, ServiceOverride, SourceSection};
+use crate::cursor::StreamId;
+use crate::platform::Detected;
+use crate::source::{Source, SourceCtx, SourceError};
+
+/// A service the catalogue knows, and the OS that runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogueEntry {
+    /// Used in config and in source names.
+    pub id: &'static str,
+    /// `windows` or `linux`.
+    pub os: &'static str,
+    /// For people.
+    pub name: &'static str,
+}
+
+/// Every service the agent can find, on any OS. A config naming another id is an error.
+pub const CATALOGUE: &[CatalogueEntry] = &[
+    CatalogueEntry {
+        id: "iis",
+        os: "windows",
+        name: "IIS",
+    },
+    CatalogueEntry {
+        id: "mssql",
+        os: "windows",
+        name: "SQL Server",
+    },
+    CatalogueEntry {
+        id: "adcs",
+        os: "windows",
+        name: "AD Certificate Services",
+    },
+    CatalogueEntry {
+        id: "adfs",
+        os: "windows",
+        name: "AD FS",
+    },
+    CatalogueEntry {
+        id: "dhcp",
+        os: "windows",
+        name: "DHCP Server",
+    },
+    CatalogueEntry {
+        id: "nps",
+        os: "windows",
+        name: "Network Policy Server",
+    },
+    CatalogueEntry {
+        id: "exchange",
+        os: "windows",
+        name: "Exchange Server",
+    },
+];
+
+/// The catalogue entry for `id`.
+#[must_use]
+pub fn catalogue_entry(id: &str) -> Option<&'static CatalogueEntry> {
+    CATALOGUE.iter().find(|entry| entry.id == id)
+}
+
+/// One installed copy of a service: the host's only one, or a named instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// The instance name, where a host can run several.
+    pub instance: Option<String>,
+    /// How it was found, for `validate --explain`.
+    pub detail: String,
+}
+
+/// A log a service writes, labelled so its source keeps one name across restarts.
+#[derive(Debug, Clone)]
+pub struct LogSource {
+    /// Short label, such as `w3c` or `errorlog`.
+    pub part: &'static str,
+    /// What reads it. Discovery sets its name.
+    pub section: SourceSection,
+}
+
+/// A service in the catalogue, as one OS finds it.
+pub trait Service: Send + Sync {
+    /// The catalogue id.
+    fn id(&self) -> &'static str;
+
+    /// Step 1: each installed copy.
+    ///
+    /// # Errors
+    ///
+    /// Why the host has none.
+    fn installed(&self) -> Result<Vec<Installed>, String>;
+
+    /// Step 2: where this copy's config is, read from the service's own registration.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not be found.
+    fn config_of(&self, installed: &Installed) -> Result<PathBuf, String>;
+
+    /// Step 3: the logs this copy writes, read out of its config.
+    ///
+    /// # Errors
+    ///
+    /// Why the config names none the agent can read.
+    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String>;
+}
+
+/// What one pass over the selected services found.
+#[derive(Debug, Default)]
+pub struct Report {
+    /// Sources to run, each with why.
+    pub found: Vec<Detected>,
+    /// One line per service or copy skipped, naming the step that failed.
+    pub skipped: Vec<String>,
+}
+
+/// Runs the three steps for every selected service this OS can find.
+#[must_use]
+pub fn discover(services: &[Arc<dyn Service>], section: &DiscoverSection) -> Report {
+    let mut report = Report::default();
+    let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
+    for entry in CATALOGUE {
+        if section.lists(entry.id) && !here.contains(entry.id) {
+            report.skipped.push(format!(
+                "{}: {} runs on {}, not on this host",
+                entry.id, entry.name, entry.os
+            ));
+        }
+    }
+    for service in services.iter().filter(|s| section.selects(s.id())) {
+        find(
+            service.as_ref(),
+            section.overrides.get(service.id()),
+            &mut report,
+        );
+    }
+    report
+}
+
+fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut Report) {
+    let id = service.id();
+    let copies = match service.installed() {
+        Ok(copies) if !copies.is_empty() => copies,
+        Ok(_) => {
+            report.skipped.push(format!("{id}: not installed"));
+            return;
+        }
+        Err(why) => {
+            report.skipped.push(format!("{id}: not installed: {why}"));
+            return;
+        }
+    };
+    for copy in copies {
+        let base = copy
+            .instance
+            .as_ref()
+            .map_or_else(|| id.to_owned(), |instance| format!("{id}-{instance}"));
+        if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
+            let mut section = SourceSection::File(FileSection::new("", fixed.paths.clone()));
+            section.set_name(format!("{base}-files"));
+            report.found.push(Detected {
+                section,
+                reason: format!("{}; paths from discover.overrides.{id}", copy.detail),
+            });
+            continue;
+        }
+        let config = overrides
+            .and_then(|o| o.config.clone())
+            .map_or_else(|| service.config_of(&copy), Ok);
+        let config = match config {
+            Ok(config) => config,
+            Err(why) => {
+                report.skipped.push(format!(
+                    "{base}: installed, but its config was not found: {why}"
+                ));
+                continue;
+            }
+        };
+        match service.logs_from(&copy, &config) {
+            Ok(logs) if !logs.is_empty() => {
+                for log in logs {
+                    let mut section = log.section;
+                    section.set_name(format!("{base}-{}", log.part));
+                    report.found.push(Detected {
+                        section,
+                        reason: format!(
+                            "{}; {} names its {} log",
+                            copy.detail,
+                            config.display(),
+                            log.part
+                        ),
+                    });
+                }
+            }
+            Ok(_) => report
+                .skipped
+                .push(format!("{base}: {} names no log", config.display())),
+            Err(why) => report.skipped.push(format!(
+                "{base}: no log read from {}: {why}",
+                config.display()
+            )),
+        }
+    }
+}
+
+/// Builds a source for a discovered section: the core's own types, or the platform's.
+pub type BuildSource = Arc<dyn Fn(&SourceSection) -> Result<Arc<dyn Source>, String> + Send + Sync>;
+
+/// Runs discovery at start and on every rescan, and reads each service it finds.
+///
+/// Each found log is a child source with its own name, so a service installed after start
+/// is picked up at the next rescan and its cursors survive a restart.
+pub struct ServicesSource {
+    services: Arc<Vec<Arc<dyn Service>>>,
+    section: Arc<DiscoverSection>,
+    rescan: Duration,
+    build: BuildSource,
+    /// Source names the config already uses: an explicit source wins.
+    taken: Arc<HashSet<String>>,
+    prefixes: Vec<String>,
+}
+
+impl ServicesSource {
+    /// A source finding `section`'s services among `services`.
+    #[must_use]
+    pub fn new(
+        services: Vec<Arc<dyn Service>>,
+        section: DiscoverSection,
+        rescan: Duration,
+        build: BuildSource,
+        taken: HashSet<String>,
+    ) -> Self {
+        let prefixes: Vec<String> = services
+            .iter()
+            .filter(|s| section.selects(s.id()))
+            .map(|s| format!("file:{}-", s.id()))
+            .collect();
+        Self {
+            services: Arc::new(services),
+            section: Arc::new(section),
+            rescan,
+            build,
+            taken: Arc::new(taken),
+            prefixes,
+        }
+    }
+}
+
+impl Source for ServicesSource {
+    fn name(&self) -> &'static str {
+        "discover"
+    }
+
+    fn owns(&self, stream: &StreamId) -> bool {
+        self.prefixes.iter().any(|p| stream.0.starts_with(p))
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        let services = Arc::clone(&self.services);
+        let section = Arc::clone(&self.section);
+        let build = Arc::clone(&self.build);
+        let taken = Arc::clone(&self.taken);
+        let rescan = self.rescan;
+        tokio::spawn(async move {
+            let mut children: HashMap<String, JoinHandle<Result<(), SourceError>>> = HashMap::new();
+            loop {
+                children.retain(|name, child| {
+                    let running = !child.is_finished();
+                    if !running {
+                        tracing::warn!(source = %name, "discovered source stopped; it restarts at the next rescan");
+                    }
+                    running
+                });
+                let (services, section) = (Arc::clone(&services), Arc::clone(&section));
+                let report = tokio::task::spawn_blocking(move || discover(&services, &section))
+                    .await
+                    .unwrap_or_default();
+                for found in report.found {
+                    let name = found.section.name().to_owned();
+                    if children.contains_key(&name) || taken.contains(&name) {
+                        continue;
+                    }
+                    match build(&found.section) {
+                        Ok(source) => {
+                            tracing::info!(source = %name, reason = %found.reason, "reading a discovered service");
+                            let child_ctx = SourceCtx {
+                                cursors: ctx
+                                    .cursors
+                                    .iter()
+                                    .filter(|(stream, _)| source.owns(stream))
+                                    .map(|(s, c)| (s.clone(), c.clone()))
+                                    .collect(),
+                                out: ctx.out.clone(),
+                                shutdown: ctx.shutdown.clone(),
+                                start_no: ctx.start_no,
+                            };
+                            children.insert(name, source.spawn(child_ctx));
+                        }
+                        Err(why) => {
+                            tracing::warn!(source = %name, %why, "discovered source cannot be built");
+                        }
+                    }
+                }
+                tokio::select! {
+                    () = ctx.shutdown.cancelled() => break,
+                    () = tokio::time::sleep(rescan) => {}
+                }
+            }
+            for (_, child) in children {
+                let _ = child.await;
+            }
+            Ok(())
+        })
+    }
+}

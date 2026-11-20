@@ -20,6 +20,7 @@ use agent_core::file_tail::{Encoding, FileTailConfig, FileTailSource, Identity, 
 use agent_core::pipeline::{Pipeline, PipelineConfig};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
 use agent_core::sink::Sink;
+use agent_core::source::Source;
 use regex::Regex;
 use tokio_util::sync::CancellationToken;
 
@@ -95,9 +96,19 @@ impl Fixture {
         sink: Arc<dyn Sink>,
         config: PipelineConfig,
     ) -> Running {
+        self.start_sources(vec![Arc::new(FileTailSource::new(tail))], sink, config)
+    }
+
+    /// Starts a pipeline over `sources` into `sink`.
+    pub fn start_sources(
+        &self,
+        sources: Vec<Arc<dyn Source>>,
+        sink: Arc<dyn Sink>,
+        config: PipelineConfig,
+    ) -> Running {
         let store = CursorStore::open(self.dir.path().join("state").join("cursors")).unwrap();
         let pipeline = Pipeline::new(
-            vec![Arc::new(FileTailSource::new(tail))],
+            sources,
             sink,
             store,
             NdjsonFile::new(
@@ -217,7 +228,7 @@ pub fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
 }
 
-fn host() -> Host {
+pub fn host() -> Host {
     Host {
         id: None,
         name: "test-host".into(),
@@ -226,7 +237,7 @@ fn host() -> Host {
     }
 }
 
-fn agent() -> AgentInfo {
+pub fn agent() -> AgentInfo {
     AgentInfo {
         version: agent_core::VERSION.into(),
         id: "test".into(),

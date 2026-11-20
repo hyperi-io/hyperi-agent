@@ -10,6 +10,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "integration/discover.rs"]
+mod discover;
 #[path = "integration/file_tail.rs"]
 mod file_tail;
 #[path = "integration/http_sink.rs"]

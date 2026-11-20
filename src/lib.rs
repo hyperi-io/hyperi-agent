@@ -10,12 +10,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
 use agent_core::cursor::CursorStore;
+use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
 use agent_core::heartbeat::HeartbeatSource;
@@ -59,13 +61,13 @@ pub enum Command {
 
 /// This build's platform.
 #[must_use]
-pub fn platform() -> Box<dyn Platform> {
+pub fn platform() -> Arc<dyn Platform> {
     #[cfg(target_os = "linux")]
-    return Box::new(agent_linux::LinuxPlatform);
+    return Arc::new(agent_linux::LinuxPlatform);
     #[cfg(windows)]
-    return Box::new(agent_windows::WindowsPlatform);
+    return Arc::new(agent_windows::WindowsPlatform);
     #[cfg(target_os = "macos")]
-    return Box::new(agent_macos::MacosPlatform);
+    return Arc::new(agent_macos::MacosPlatform);
 }
 
 /// Runs a parsed command.
@@ -78,17 +80,58 @@ pub async fn dispatch(args: Args) -> Result<()> {
     match args.command {
         Command::Validate { config, explain } => {
             let setup = Setup::load(platform.as_ref(), config)?;
-            let sources = setup.sources(platform.as_ref())?;
+            let sources = setup.sources(&platform)?;
             build_sink(&setup.config)?;
+            let mut found = 0;
+            if setup.config.discover.is_on() {
+                let catalogue = platform.services();
+                let report = discover::discover(&catalogue, &setup.config.discover);
+                found = report.found.len();
+                if explain {
+                    if catalogue.is_empty() {
+                        println!(
+                            "discover: this build has no service catalogue for {}",
+                            setup.facts.os
+                        );
+                    }
+                    for Detected { section, reason } in &report.found {
+                        println!("{} ({}): {reason}", section.name(), section.kind());
+                    }
+                    for skipped in &report.skipped {
+                        println!("skipped: {skipped}");
+                    }
+                }
+            }
             if explain {
                 for (section, reason) in &setup.chosen {
                     println!("{} ({}): {reason}", section.name(), section.kind());
                 }
             }
-            println!("{}: ok, {} sources", setup.path.display(), sources.len());
+            println!(
+                "{}: ok, {} sources",
+                setup.path.display(),
+                sources.len() + found
+            );
             Ok(())
         }
-        Command::Run { config } => run(platform.as_ref(), config).await,
+        Command::Run { config } => run(&platform, config).await,
+    }
+}
+
+/// Builds the source for one section: the core's own types, or this OS's.
+fn build_source(
+    platform: &dyn Platform,
+    section: &SourceSection,
+    host: &Host,
+    agent: &AgentInfo,
+) -> Result<Arc<dyn Source>, String> {
+    match section {
+        SourceSection::File(file) => Ok(Arc::new(FileTailSource::new(
+            file.to_tail_config(host, agent),
+        ))),
+        other @ SourceSection::WindowsEventLog(_) => platform
+            .build_source(other, host, agent)
+            .map_err(|e| e.to_string()),
     }
 }
 
@@ -152,8 +195,9 @@ impl Setup {
         })
     }
 
-    fn sources(&self, platform: &dyn Platform) -> Result<Vec<Arc<dyn Source>>> {
-        if self.chosen.is_empty() {
+    fn sources(&self, platform: &Arc<dyn Platform>) -> Result<Vec<Arc<dyn Source>>> {
+        let discovers = self.config.discover.is_on() && !platform.services().is_empty();
+        if self.chosen.is_empty() && !discovers {
             bail!(
                 "no sources: the config lists none and nothing was detected on this {} host",
                 self.facts.os
@@ -161,24 +205,44 @@ impl Setup {
         }
         let mut sources: Vec<Arc<dyn Source>> = Vec::new();
         for (section, _) in &self.chosen {
-            let source: Arc<dyn Source> = match section {
-                SourceSection::File(file) => Arc::new(FileTailSource::new(
-                    file.to_tail_config(&self.host, &self.agent),
-                )),
-                other @ SourceSection::WindowsEventLog(_) => {
-                    platform.build_source(other, &self.host, &self.agent)?
-                }
-            };
-            sources.push(source);
+            sources.push(
+                build_source(platform.as_ref(), section, &self.host, &self.agent)
+                    .map_err(anyhow::Error::msg)?,
+            );
         }
         Ok(sources)
     }
+
+    /// The source that finds and reads catalogue services, when the config turns it on.
+    fn services_source(&self, platform: &Arc<dyn Platform>) -> Option<Arc<dyn Source>> {
+        let catalogue = platform.services();
+        if !self.config.discover.is_on() || catalogue.is_empty() {
+            return None;
+        }
+        let (platform, host, agent) = (Arc::clone(platform), self.host.clone(), self.agent.clone());
+        let build: BuildSource = Arc::new(move |section: &SourceSection| {
+            build_source(platform.as_ref(), section, &host, &agent)
+        });
+        let taken: HashSet<String> = self
+            .chosen
+            .iter()
+            .map(|(s, _)| s.name().to_owned())
+            .collect();
+        Some(Arc::new(ServicesSource::new(
+            catalogue,
+            self.config.discover.clone(),
+            Duration::from_secs(self.config.discover.rescan_secs),
+            build,
+            taken,
+        )))
+    }
 }
 
-async fn run(platform: &dyn Platform, path: Option<PathBuf>) -> Result<()> {
-    let setup = Setup::load(platform, path)?;
+async fn run(platform: &Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
+    let setup = Setup::load(platform.as_ref(), path)?;
     let stats = Arc::new(PipelineStats::default());
     let mut sources = setup.sources(platform)?;
+    sources.extend(setup.services_source(platform));
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let beat = HeartbeatSource::new(
