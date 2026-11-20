@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use agent_core::cursor::CursorStore;
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
-use agent_core::file_tail::{FileTailConfig, FileTailSource, Start};
+use agent_core::file_tail::{Encoding, FileTailConfig, FileTailSource, Identity, Links, Start};
 use agent_core::pipeline::{Pipeline, PipelineConfig};
 use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::sink::Sink;
@@ -61,9 +61,15 @@ impl Fixture {
             include: Vec::new(),
             exclude: Vec::new(),
             poll: Duration::from_millis(20),
+            scan: Duration::from_millis(20),
             start: Start::Oldest,
             max_line_bytes: 1024,
             release_after_idle_polls: 5,
+            links: Links::Skip,
+            ignore_older: None,
+            clean_removed: Duration::from_secs(3600),
+            encoding: Encoding::Auto,
+            identity: Identity::Auto,
             host: host(),
             agent: agent(),
         }
@@ -107,6 +113,17 @@ impl Fixture {
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(pipeline.run(shutdown.clone()));
         Running { shutdown, task }
+    }
+
+    /// The streams with a stored cursor.
+    pub fn stored_streams(&self) -> Vec<String> {
+        CursorStore::open(self.dir.path().join("state").join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .into_keys()
+            .map(|s| s.0)
+            .collect()
     }
 
     /// The messages the sink wrote for file records, in order, start records left out.

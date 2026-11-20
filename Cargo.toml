@@ -34,6 +34,7 @@ hostname = { version = ">=0.4.2, <0.5" }
 clap = { version = ">=4.6.8, <5", features = ["derive"] }
 file-id = { version = ">=0.2.3, <0.3" }
 glob = { version = ">=0.3.4, <0.4" }
+libc = { version = ">=0.2.191, <0.3" }
 regex = { version = ">=1.12, <2" }
 serde = { version = ">=1.0.229, <2", features = ["derive"] }
 serde_json = { version = ">=1.0.154, <2" }

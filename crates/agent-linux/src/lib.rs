@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::config::{FileSection, SourceSection, StartSection};
+use agent_core::config::{FileSection, SourceSection};
 use agent_core::platform::{
     DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
@@ -55,15 +55,7 @@ impl Platform for LinuxPlatform {
             .iter()
             .filter(|p| Path::new(p).exists())
             .map(|p| Detected {
-                section: SourceSection::File(FileSection {
-                    name: "auth".into(),
-                    paths: vec![format!("{p}*")],
-                    include: Vec::new(),
-                    exclude: Vec::new(),
-                    start: StartSection::Now,
-                    poll_ms: 1000,
-                    max_line_bytes: 1 << 20,
-                }),
+                section: SourceSection::File(FileSection::new("auth", vec![format!("{p}*")])),
                 reason: format!("{p} exists"),
             })
             .take(1)

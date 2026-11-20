@@ -29,9 +29,24 @@ impl fmt::Display for StreamId {
     }
 }
 
-/// A position in a stream, written and read by its source alone.
+/// A position in a stream, written and read by its source alone. An empty cursor
+/// drops the stream's stored position once everything sent before it is resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor(pub Bytes);
+
+impl Cursor {
+    /// The cursor that drops a stream's stored position.
+    #[must_use]
+    pub const fn forget() -> Self {
+        Self(Bytes::new())
+    }
+
+    /// Whether this cursor drops the stream's stored position.
+    #[must_use]
+    pub const fn is_forget(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 /// The last acknowledged cursor of each stream.
 pub type Cursors = HashMap<StreamId, Cursor>;
@@ -128,6 +143,24 @@ impl CursorStore {
             path: self.dir.clone(),
             source,
         })
+    }
+
+    /// Deletes a stream's cursor. A stream with none is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CursorError`] when the file exists and cannot be deleted.
+    pub fn remove(&self, stream: &StreamId) -> Result<(), CursorError> {
+        let name = derive_id(&[stream.0.as_bytes()]);
+        let path = self.dir.join(format!("{name}.json"));
+        match fs::remove_file(&path) {
+            Ok(()) => sync_dir(&self.dir).map_err(|source| CursorError {
+                path: self.dir.clone(),
+                source,
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(CursorError { path, source }),
+        }
     }
 }
 
@@ -229,6 +262,23 @@ mod tests {
 
         let loaded = store.load().unwrap();
         assert_eq!(loaded.keys().collect::<Vec<_>>(), vec![&stream("good")]);
+    }
+
+    #[test]
+    fn a_removed_cursor_stays_gone_and_removing_twice_is_fine() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CursorStore::open(dir.path()).unwrap();
+        store
+            .save(&stream("file:a"), &Cursor(Bytes::from_static(b"1")))
+            .unwrap();
+        store
+            .save(&stream("file:b"), &Cursor(Bytes::from_static(b"2")))
+            .unwrap();
+        store.remove(&stream("file:a")).unwrap();
+        store.remove(&stream("file:a")).unwrap();
+
+        let loaded = CursorStore::open(dir.path()).unwrap().load().unwrap();
+        assert_eq!(loaded.keys().collect::<Vec<_>>(), vec![&stream("file:b")]);
     }
 
     #[test]

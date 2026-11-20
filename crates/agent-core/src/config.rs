@@ -20,7 +20,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use crate::file_sink::{NdjsonFile, Rotation};
-use crate::file_tail::{FileTailConfig, Start};
+use crate::file_tail::{Encoding, FileTailConfig, Identity, Links, Start};
 use crate::http_sink::{Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings};
 use crate::pipeline::PipelineConfig;
 use crate::record::{AgentInfo, Host};
@@ -140,15 +140,66 @@ pub struct FileSection {
     /// Drop lines matching any of these.
     #[serde(default)]
     pub exclude: Vec<String>,
-    /// Where a new file starts.
+    /// Where a file found at the first listing, with no stored position, starts. A file
+    /// that appears later is read from its first byte.
     #[serde(default)]
     pub start: StartSection,
-    /// Milliseconds between polls.
+    /// Milliseconds between reads of the files already found.
     #[serde(default = "default_poll_ms")]
     pub poll_ms: u64,
+    /// Milliseconds between listings of `paths` for new files.
+    #[serde(default = "default_scan_ms")]
+    pub scan_ms: u64,
     /// Longer lines are cut to this many bytes.
     #[serde(default = "default_max_line_bytes")]
     pub max_line_bytes: usize,
+    /// Read through symbolic links. Off, so a user who can write a log directory cannot
+    /// point the agent at a file only the service account can read.
+    #[serde(default)]
+    pub follow_symlinks: bool,
+    /// A file with no stored position, unmodified for this many seconds, is not read.
+    #[serde(default)]
+    pub ignore_older_secs: Option<u64>,
+    /// The stored position of a file missing for this many seconds is dropped.
+    #[serde(default = "default_clean_removed_secs")]
+    pub clean_removed_secs: u64,
+    /// How file contents are decoded.
+    #[serde(default)]
+    pub encoding: EncodingSection,
+    /// How a file is told apart from others across renames.
+    #[serde(default)]
+    pub identity: IdentitySection,
+}
+
+/// File text encodings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EncodingSection {
+    /// From the byte order mark, else UTF-8.
+    #[default]
+    Auto,
+    /// UTF-8.
+    #[serde(rename = "utf-8")]
+    Utf8,
+    /// UTF-16, little-endian.
+    #[serde(rename = "utf-16le")]
+    Utf16Le,
+    /// UTF-16, big-endian.
+    #[serde(rename = "utf-16be")]
+    Utf16Be,
+}
+
+/// File identity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentitySection {
+    /// `fingerprint` on Windows and network file systems, `native` elsewhere.
+    #[default]
+    Auto,
+    /// Device and inode, or volume and file index.
+    Native,
+    /// A hash of the first 1024 bytes.
+    Fingerprint,
 }
 
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way
@@ -443,6 +494,26 @@ impl AgentConfig {
 }
 
 impl FileSection {
+    /// A source reading `paths` with every other setting at its default.
+    #[must_use]
+    pub fn new(name: impl Into<String>, paths: Vec<String>) -> Self {
+        Self {
+            name: name.into(),
+            paths,
+            include: Vec::new(),
+            exclude: Vec::new(),
+            start: StartSection::default(),
+            poll_ms: default_poll_ms(),
+            scan_ms: default_scan_ms(),
+            max_line_bytes: default_max_line_bytes(),
+            follow_symlinks: false,
+            ignore_older_secs: None,
+            clean_removed_secs: default_clean_removed_secs(),
+            encoding: EncodingSection::default(),
+            identity: IdentitySection::default(),
+        }
+    }
+
     /// The source settings, stamped with this host and agent.
     ///
     /// # Panics
@@ -458,12 +529,31 @@ impl FileSection {
             include: self.include.iter().map(compile).collect(),
             exclude: self.exclude.iter().map(compile).collect(),
             poll: Duration::from_millis(self.poll_ms.max(10)),
+            scan: Duration::from_millis(self.scan_ms.max(self.poll_ms).max(10)),
             start: match self.start {
                 StartSection::Now => Start::Now,
                 StartSection::Oldest => Start::Oldest,
             },
-            max_line_bytes: self.max_line_bytes.max(1),
+            max_line_bytes: self.max_line_bytes.max(2),
             release_after_idle_polls: 30,
+            links: if self.follow_symlinks {
+                Links::Follow
+            } else {
+                Links::Skip
+            },
+            ignore_older: self.ignore_older_secs.map(Duration::from_secs),
+            clean_removed: Duration::from_secs(self.clean_removed_secs),
+            encoding: match self.encoding {
+                EncodingSection::Auto => Encoding::Auto,
+                EncodingSection::Utf8 => Encoding::Utf8,
+                EncodingSection::Utf16Le => Encoding::Utf16Le,
+                EncodingSection::Utf16Be => Encoding::Utf16Be,
+            },
+            identity: match self.identity {
+                IdentitySection::Auto => Identity::Auto,
+                IdentitySection::Native => Identity::Native,
+                IdentitySection::Fingerprint => Identity::Fingerprint,
+            },
             host: host.clone(),
             agent: agent.clone(),
         }
@@ -523,6 +613,14 @@ fn duration_ms(d: Duration) -> u64 {
 
 const fn default_poll_ms() -> u64 {
     1000
+}
+
+const fn default_scan_ms() -> u64 {
+    10_000
+}
+
+const fn default_clean_removed_secs() -> u64 {
+    72 * 3600
 }
 
 const fn default_max_line_bytes() -> usize {

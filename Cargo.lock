@@ -18,6 +18,7 @@ dependencies = [
  "flate2",
  "glob",
  "hostname",
+ "libc",
  "regex",
  "reqwest",
  "scalo",

@@ -480,7 +480,12 @@ impl<'p> Batcher<'p> {
         let failed: HashSet<StreamId> = tokio::task::spawn_blocking(move || {
             let mut failed = HashSet::new();
             for (stream, cursor) in &to_save {
-                if let Err(e) = store.save(stream, cursor) {
+                let stored = if cursor.is_forget() {
+                    store.remove(stream)
+                } else {
+                    store.save(stream, cursor)
+                };
+                if let Err(e) = stored {
                     tracing::error!(error = %e, "cursor not stored; the stream replays from its last stored cursor");
                     failed.insert(stream.clone());
                 }
@@ -492,7 +497,12 @@ impl<'p> Batcher<'p> {
 
         let mut acked = self.acked.lock().unwrap_or_else(PoisonError::into_inner);
         for (stream, cursor) in cursors {
-            if !failed.contains(&stream) {
+            if failed.contains(&stream) {
+                continue;
+            }
+            if cursor.is_forget() {
+                acked.remove(&stream);
+            } else {
                 acked.insert(stream, cursor);
             }
         }
