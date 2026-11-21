@@ -511,9 +511,11 @@ mod tests {
     #[test]
     fn the_first_link_at_or_above_a_folder_is_found() {
         let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real");
+        // macOS keeps temp folders under /var, itself a link.
+        let root = dir.path().canonicalize().unwrap();
+        let real = root.join("real");
         fs::create_dir_all(real.join("state")).unwrap();
-        let link = dir.path().join("link");
+        let link = root.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let is_link = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
 
