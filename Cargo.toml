@@ -54,6 +54,7 @@ tokio-rustls = { version = ">=0.26.6, <0.27", default-features = false, features
 tokio-util = { version = ">=0.7.20, <0.8" }
 tonic = { version = ">=0.14.9, <0.15" }
 tracing = { version = ">=0.1.44, <0.2" }
+windows-service = { version = ">=0.8.1, <0.9" }
 windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
@@ -96,6 +97,7 @@ scalo = { workspace = true, features = ["logger", "shutdown"] }
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

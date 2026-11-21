@@ -49,6 +49,9 @@ pub enum Command {
         /// The config file. Defaults to this OS's config path.
         #[arg(short, long)]
         config: Option<PathBuf>,
+        /// Run under the Windows service control manager, as the installed service does.
+        #[arg(long, hide = true)]
+        service: bool,
     },
     /// Check a config file and exit.
     Validate {
@@ -120,7 +123,14 @@ pub async fn dispatch(args: Args) -> Result<()> {
             );
             Ok(())
         }
-        Command::Run { config } => run(&platform, config).await,
+        Command::Run {
+            config,
+            service: false,
+        } => run(&platform, config, scalo::shutdown::install_signal_handler()).await,
+        Command::Run {
+            config,
+            service: true,
+        } => run_service(platform, config),
     }
 }
 
@@ -255,7 +265,32 @@ fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
         .collect()
 }
 
-async fn run(platform: &Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
+/// Hands the process to the service control manager, which stops the agent through `run`'s
+/// token.
+#[cfg(windows)]
+fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
+    agent_windows::service::run_as_service(Box::new(move |shutdown| {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        runtime
+            .block_on(run(&platform, path, shutdown))
+            .map_err(|e| format!("{e:#}"))
+    }))
+    .map_err(anyhow::Error::msg)
+}
+
+#[cfg(not(windows))]
+fn run_service(_platform: Arc<dyn Platform>, _path: Option<PathBuf>) -> Result<()> {
+    bail!("--service runs under the Windows service control manager, which this OS does not have")
+}
+
+async fn run(
+    platform: &Arc<dyn Platform>,
+    path: Option<PathBuf>,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> Result<()> {
     let setup = Setup::load(platform.as_ref(), path)?;
     let stats = Arc::new(PipelineStats::default());
     let mut sources = setup.sources(platform)?;
@@ -283,7 +318,6 @@ async fn run(platform: &Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> 
         stats,
     );
 
-    let shutdown = scalo::shutdown::install_signal_handler();
     tracing::info!(config = %setup.path.display(), version = agent_core::VERSION, "agent starting");
     pipeline.run(shutdown).await.context("pipeline stopped")?;
     tracing::info!("agent stopped");

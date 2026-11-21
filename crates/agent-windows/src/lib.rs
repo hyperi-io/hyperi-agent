@@ -19,6 +19,8 @@ pub mod eventlog;
 #[cfg(windows)]
 mod ffi;
 pub mod query;
+#[cfg(windows)]
+pub mod service;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
