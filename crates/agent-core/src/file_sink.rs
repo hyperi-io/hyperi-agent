@@ -9,7 +9,7 @@
 //! NDJSON file sink, also used for the reject file.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -99,16 +99,19 @@ impl Inner {
         Ok(())
     }
 
-    /// Opens the live file for appending, and syncs its folder so a new file survives a crash.
+    /// Opens the live file at its end, and syncs its folder so a new file survives a crash.
+    /// It is opened for writing, not appending, because Windows refuses `set_len` on an
+    /// append-only handle, and this sink is the file's only writer.
     fn open(&self) -> io::Result<File> {
         let parent = self.path.parent().filter(|p| !p.as_os_str().is_empty());
         if let Some(parent) = parent {
             create_private_dir(parent)?;
         }
-        let file = private_file_options()
+        let mut file = private_file_options()
             .create(true)
-            .append(true)
+            .write(true)
             .open(&self.path)?;
+        file.seek(SeekFrom::End(0))?;
         sync_dir(parent.unwrap_or_else(|| Path::new(".")))?;
         Ok(file)
     }
@@ -148,7 +151,8 @@ impl Appendable for File {
     }
 
     fn cut_to(&mut self, len: u64) -> io::Result<()> {
-        self.set_len(len)
+        self.set_len(len)?;
+        self.seek(SeekFrom::Start(len)).map(drop)
     }
 }
 
@@ -315,14 +319,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_opened_for_appending_can_be_cut_back() {
+    fn the_live_file_can_be_cut_back_and_written_after_the_cut() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.ndjson");
-        let mut file = private_file_options()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .unwrap();
+        let rotation = Rotation {
+            max_bytes: u64::MAX,
+            keep: 1,
+        };
+        let mut file = NdjsonFile::new(&path, rotation).inner.open().unwrap();
         file.write_all(b"kept\npartial").unwrap();
         file.cut_to(5).unwrap();
         file.write_all(b"next\n").unwrap();
