@@ -72,6 +72,8 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 $svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
 Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName))"
 Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
+$serviceEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" -Name Environment -ErrorAction SilentlyContinue).Environment
+Check (@($serviceEnv) -contains 'APP_ENV=production') 'the service runs with APP_ENV=production'
 # Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
 $product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
     Where-Object { $_.PSObject.Properties['ProductName'] -and $_.ProductName -eq 'HyperI Agent' }

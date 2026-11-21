@@ -63,6 +63,12 @@
         </ServiceInstall>
         <ServiceControl Id="StopAndRemove" Name="$(ServiceName)" Stop="both" Remove="uninstall"
                         Wait="yes" />
+        <!-- scalo reads the app environment from APP_ENV alone, and an installed agent is a
+             production deployment. -->
+        <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(ServiceName)"
+                       Name="Environment" Type="multiString">
+          <MultiStringValue Value="APP_ENV=production" />
+        </RegistryValue>
       </Component>
 
       <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT"
