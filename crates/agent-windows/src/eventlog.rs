@@ -195,7 +195,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
+    const fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
             config,
             prefix,

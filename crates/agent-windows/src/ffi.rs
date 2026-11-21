@@ -165,7 +165,7 @@ pub fn wait_any(signals: &[&Signal], timeout: Duration) -> Result<bool, Code> {
 }
 
 /// Where a subscription starts.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum StartAt<'a> {
     /// Just after the bookmarked event. Fails if that event is gone.
     After(&'a EvtHandle),
@@ -273,7 +273,7 @@ pub fn next(results: &EvtHandle, max: usize) -> Result<Vec<EvtHandle>, Code> {
 /// Returns the Win32 error for XML that is not a bookmark.
 pub fn bookmark(xml: Option<&str>) -> Result<EvtHandle, Code> {
     let xml = xml.map(wide);
-    let text = xml.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+    let text = xml.as_ref().map_or(ptr::null(), Vec::as_ptr);
     #[allow(unsafe_code)]
     // SAFETY: text is null or a NUL-terminated string that outlives the call.
     let handle = unsafe { EvtCreateBookmark(text) };
