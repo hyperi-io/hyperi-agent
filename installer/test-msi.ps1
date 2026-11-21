@@ -1,0 +1,101 @@
+# Project:   hyperi-agent
+# File:      installer/test-msi.ps1
+# Purpose:   Installs, upgrades and uninstalls the MSI, checking each step (A14)
+# Language:  PowerShell
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Run as an administrator on a disposable host: it installs a service and makes a local user.
+# Usage: test-msi.ps1 -First <msi> -Second <msi of a later version>
+
+param(
+    [Parameter(Mandatory)] [string] $First,
+    [Parameter(Mandatory)] [string] $Second
+)
+
+$ErrorActionPreference = 'Stop'
+$First = (Resolve-Path $First).Path
+$Second = (Resolve-Path $Second).Path
+$Service = 'HyperIAgent'
+$Account = "NT SERVICE\$Service"
+$ServiceSid = 'S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915'
+$EventLogReaders = 'S-1-5-32-573'
+$Data = Join-Path $env:ProgramData 'HyperI\Agent'
+$Out = Join-Path $Data 'state\out.ndjson'
+$Bin = Join-Path $env:ProgramFiles 'HyperI\Agent\hyperi-agent.exe'
+
+function Check([bool] $ok, [string] $what) {
+    if (-not $ok) { throw "FAILED: $what" }
+    Write-Host "ok: $what"
+}
+
+function Msiexec([string] $verb, [string] $msi, [string] $log) {
+    $p = Start-Process msiexec.exe -ArgumentList "/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+    if ($p.ExitCode -ne 0) {
+        Get-Content $log -Tail 60
+        throw "msiexec /$verb $msi exited $($p.ExitCode)"
+    }
+}
+
+function WaitFor([scriptblock] $done, [int] $seconds, [string] $what) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        if (& $done) { Write-Host "ok: $what"; return }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "FAILED: $what within $seconds s"
+}
+
+function RuleFor([string] $path, [string] $sid) {
+    (Get-Acl $path).Access | Where-Object {
+        $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid
+    }
+}
+
+# The site's config, placed before the install as a deployment tool would.
+New-Item -ItemType Directory -Force $Data | Out-Null
+@"
+sink:
+  type: file
+  path: '$Out'
+"@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
+
+Msiexec 'i' $First 'install.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the install'
+$svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
+Check ($svc.StartName -eq $Account) "it runs as $Account, not $($svc.StartName)"
+Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
+Check (& sc.exe qfailure $Service | Select-String 'RESTART') 'a crash restarts it'
+$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
+Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
+
+Check ((Get-Acl $Data).AreAccessRulesProtected) 'the data folder inherits nothing'
+$read = RuleFor $Data $ServiceSid
+Check ($read -and -not ($read.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) 'the account cannot write the config folder'
+$users = RuleFor $Data 'S-1-5-32-545'
+Check (-not $users) 'Users have no access to the config folder'
+$modify = RuleFor (Join-Path $Data 'state') $ServiceSid
+Check ($modify -and ($modify.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Modify) 'the account can modify the state folder'
+
+# A Security event the shipped selection takes: 4720, an account created.
+& auditpol.exe /set /subcategory:'{0CCE9235-69AE-11D9-BED3-505054503030}' /success:enable | Out-Null
+$user = 'hyperitest' + (Get-Random -Maximum 99999)
+& net.exe user $user ('Hy' + [guid]::NewGuid().ToString('N') + '!1') /add | Out-Null
+& net.exe user $user /delete | Out-Null
+WaitFor { (Test-Path $Out) -and (Select-String -Path $Out -Pattern $user -Quiet) } 60 'the service account read the Security channel'
+
+Msiexec 'i' $Second 'upgrade.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
+Check (Test-Path (Join-Path $Data 'state\cursors.json')) 'the upgrade kept the cursors'
+Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
+
+Msiexec 'x' $Second 'uninstall.log'
+Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
+Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
+Check (-not (Test-Path (Join-Path $Data 'queries.xml'))) 'the uninstall removed what it installed'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
+$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
+Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
+Write-Host 'MSI install, upgrade and uninstall all checked.'

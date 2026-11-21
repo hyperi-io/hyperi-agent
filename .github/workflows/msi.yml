@@ -1,0 +1,61 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/msi.yml
+# Purpose:   Builds the MSI and tests its install, upgrade and uninstall
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: MSI
+
+"on":
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msi:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the agent
+        run: cargo build --release --locked
+
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version 7.0.1
+          wix extension add --global WixToolset.Util.wixext/7.0.1
+
+      # The same binary twice, the second a patch version on, to test a major upgrade.
+      - name: Build the MSIs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $parts = $v.Split('.')
+          $next = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
+          foreach ($version in $v, $next) {
+            wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext `
+              -d Version=$version -d BinDir=target\release `
+              -o "hyperi-agent-$version.msi" installer\hyperi-agent.wxs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "FIRST=hyperi-agent-$v.msi" >> $env:GITHUB_ENV
+          "SECOND=hyperi-agent-$next.msi" >> $env:GITHUB_ENV
+
+      - name: Install, upgrade and uninstall
+        shell: powershell
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
+
+      - name: Keep the MSI and the installer logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi
+          path: |
+            *.msi
+            *.log
+          if-no-files-found: ignore

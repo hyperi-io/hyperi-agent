@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Project:   hyperi-agent
+  File:      installer/hyperi-agent.wxs
+  Purpose:   The Windows installer: binary, service, folders and their ACLs
+  Language:  WiX
+
+  License:   Apache-2.0
+  Copyright: (c) 2026 HYPERI PTY LIMITED
+
+  Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext
+         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -o hyperi-agent.msi
+         installer\hyperi-agent.wxs
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?define ServiceName = "HyperIAgent" ?>
+  <!-- NT SERVICE\HyperIAgent: S-1-5-80 then the SHA-1 of the upper-cased name as five words. -->
+  <?define ServiceSid = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915" ?>
+  <?define EventLogReaders = "S-1-5-32-573" ?>
+  <?define PowerShell = "&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command" ?>
+
+  <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
+           UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
+           InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer HyperI Agent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- The config is the site's, placed by its deployment tool. The MSI never installs or
+         removes it, and starts the service only when it is there. -->
+    <Property Id="CONFIGPRESENT">
+      <DirectorySearch Id="DataFolderSearch" Path="[CommonAppDataFolder]HyperI\Agent" Depth="0">
+        <FileSearch Name="agent.yaml" />
+      </DirectorySearch>
+    </Property>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="ProgramFilesHyperI" Name="HyperI">
+        <Directory Id="INSTALLFOLDER" Name="Agent" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DataHyperI" Name="HyperI">
+        <Directory Id="DATAFOLDER" Name="Agent">
+          <Directory Id="STATEFOLDER" Name="state" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Agent">
+      <Component Id="Binary" Directory="INSTALLFOLDER">
+        <File Id="AgentExe" Source="$(BinDir)\hyperi-agent.exe" KeyPath="yes" />
+        <ServiceInstall Name="$(ServiceName)" DisplayName="HyperI Agent"
+                        Description="Collects this host's logs and ships them."
+                        Type="ownProcess" Start="auto" ErrorControl="normal"
+                        Account="NT SERVICE\$(ServiceName)" Arguments="run --service" Vital="yes">
+          <ServiceConfigFailureActions ResetPeriod="86400">
+            <Failure Action="restartService" Delay="60000" />
+            <Failure Action="restartService" Delay="60000" />
+            <Failure Action="restartService" Delay="300000" />
+          </ServiceConfigFailureActions>
+        </ServiceInstall>
+        <ServiceControl Id="StopAndRemove" Name="$(ServiceName)" Stop="both" Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT">
+        <CreateFolder />
+        <ServiceControl Id="Start" Name="$(ServiceName)" Start="install" Wait="no" />
+      </Component>
+
+      <!-- Writable by SYSTEM and Administrators alone, so the service cannot change what it is
+           told to read. Inheritance is off. -->
+      <Component Id="DataFolder" Directory="DATAFOLDER">
+        <File Id="Queries" Source="crates\agent-windows\assets\queries.xml" KeyPath="yes" />
+        <CreateFolder>
+          <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$(ServiceSid))" />
+        </CreateFolder>
+      </Component>
+
+      <Component Id="StateFolder" Directory="STATEFOLDER">
+        <CreateFolder>
+          <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;$(ServiceSid))" />
+        </CreateFolder>
+      </Component>
+    </Feature>
+
+    <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
+         is not. -->
+    <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
+                 Value="$(PowerShell) &quot;Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue&quot;" />
+    <CustomAction Id="JoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
+    <SetProperty Id="LeaveEventLogReaders" Sequence="execute" Before="LeaveEventLogReaders"
+                 Value="$(PowerShell) &quot;Remove-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue&quot;" />
+    <CustomAction Id="LeaveEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
+    <InstallExecuteSequence>
+      <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>
