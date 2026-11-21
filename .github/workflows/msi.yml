@@ -37,10 +37,13 @@ jobs:
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
 
       # The release tag is on the commit hyperi-ci built, before its version bump, so the
-      # released version is stamped here as hyperi-ci's Build does.
+      # released version is stamped here as hyperi-ci's Build does. The stamp leaves Cargo.lock,
+      # so its workspace entries are moved to match and every dependency stays locked.
       - name: Stamp the released version
         if: inputs.release-version != ''
-        run: uvx --python 3.14 hyperi-ci stamp-version "${{ inputs.release-version }}" --no-stamp-cmd
+        run: |
+          uvx --python 3.14 hyperi-ci stamp-version "${{ inputs.release-version }}" --no-stamp-cmd
+          cargo update --workspace
 
       - name: Build the agent
         run: cargo build --release --locked
