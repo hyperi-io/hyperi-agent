@@ -93,6 +93,15 @@
       </Component>
     </Feature>
 
+    <!-- Off unless selected: ADDLOCAL=Agent,UpdateTask with UPDATEROOT set. -->
+    <Feature Id="UpdateTask" Level="1000" Title="Daily update from the release feed">
+      <Component Id="UpdateScript" Directory="INSTALLFOLDER">
+        <File Id="UpdateScript" Source="installer\Update-HyperIAgent.ps1" KeyPath="yes" />
+      </Component>
+    </Feature>
+    <Property Id="UPDATEFEED" Value="https://downloads.hyperi.io/hyperi-agent/latest" />
+    <Property Id="UPDATEROOT" Secure="yes" />
+
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
          is not. An upgrade finds the account a member already. -->
     <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
@@ -104,10 +113,24 @@
     <CustomAction Id="LeaveEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
+    <!-- The script registers and removes its own task. The old product's removal in an
+         upgrade keeps it, as the upgrade may be the task's own run. -->
+    <SetProperty Id="RegisterUpdateTask" Sequence="execute" Before="RegisterUpdateTask"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -TrustedRoot &quot;[UPDATEROOT]&quot;" />
+    <CustomAction Id="RegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
+    <SetProperty Id="UnregisterUpdateTask" Sequence="execute" Before="UnregisterUpdateTask"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Unregister" />
+    <CustomAction Id="UnregisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
     <InstallExecuteSequence>
       <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RegisterUpdateTask" After="InstallFiles" Condition="&amp;UpdateTask=3" />
+      <Custom Action="UnregisterUpdateTask" Before="RemoveFiles"
+              Condition="&amp;UpdateTask=2 AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
   </Package>
 </Wix>

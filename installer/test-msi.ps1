@@ -30,8 +30,8 @@ function Check([bool] $ok, [string] $what) {
     Write-Host "ok: $what"
 }
 
-function Msiexec([string] $verb, [string] $msi, [string] $log) {
-    $p = Start-Process msiexec.exe -ArgumentList "/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+function Msiexec([string] $verb, [string] $msi, [string] $log, [string[]] $properties = @()) {
+    $p = Start-Process msiexec.exe -ArgumentList (@("/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"") + $properties) -Wait -PassThru
     if ($p.ExitCode -ne 0) {
         Get-Content $log -Tail 60
         throw "msiexec /$verb $msi exited $($p.ExitCode)"
@@ -127,7 +127,79 @@ Check (-not (Test-Path (Join-Path $Data 'queries.xml'))) 'the uninstall removed 
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
-Write-Host 'MSI install, upgrade and uninstall all checked.'
+
+# A17: the update task refuses a wrong hash and an unsigned release, and installs a signed newer
+# one, with a throwaway signing certificate this machine trusts as a root.
+$SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
+$feedDir = Join-Path $env:SystemDrive 'hyperi-agent-feed'
+New-Item -ItemType Directory -Force $feedDir | Out-Null
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=HyperI Agent test signing' -CertStoreLocation Cert:\LocalMachine\My
+$rootStore = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+$rootStore.Open('ReadWrite')
+$rootStore.Add($cert)
+$rootStore.Close()
+$signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+Check ([bool]$signtool) 'signtool is on the runner'
+$signed = Join-Path $feedDir 'hyperi-agent-signed.msi'
+$unsigned = Join-Path $feedDir 'hyperi-agent-unsigned.msi'
+Copy-Item $Second $signed
+Copy-Item $Second $unsigned
+$ErrorActionPreference = 'Continue'
+& $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint /sm /s My $signed 2>&1 | ForEach-Object { Write-Host "signtool: $_" }
+$signedOk = $LASTEXITCODE -eq 0
+$ErrorActionPreference = 'Stop'
+Check $signedOk 'signtool signed the test release'
+
+function Write-Feed([string] $msi, [string] $sha256) {
+    @{ version = $SecondVersion; msi = $msi; sha256 = $sha256 } | ConvertTo-Json |
+        Set-Content -Encoding ascii (Join-Path $feedDir 'feed.json')
+}
+
+function Get-AgentVersion {
+    $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
+        Select-Object -First 1
+    if ($entry) { return $entry.DisplayVersion }
+    return ''
+}
+
+function Invoke-UpdateTask {
+    $before = (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastRunTime
+    Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+    WaitFor {
+        $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
+        $info.LastRunTime -ne $before -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
+    } 600 'the update task ran'
+    return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult
+}
+
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEROOT=$($cert.Thumbprint)")
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
+$task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
+Check ([bool]$task) 'the update task is registered'
+Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
+$firstVersion = Get-AgentVersion
+
+Write-Feed 'hyperi-agent-signed.msi' ('0' * 64)
+$result = Invoke-UpdateTask
+Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "a wrong hash is refused (task result $result)"
+
+Write-Feed 'hyperi-agent-unsigned.msi' (Get-FileHash -LiteralPath $unsigned -Algorithm SHA256).Hash
+$result = Invoke-UpdateTask
+Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "an unsigned release is refused (task result $result)"
+
+Write-Feed 'hyperi-agent-signed.msi' (Get-FileHash -LiteralPath $signed -Algorithm SHA256).Hash
+$result = Invoke-UpdateTask
+Check ($result -eq 0) "a signed newer release is accepted (task result $result)"
+Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
+Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
+Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the update kept its task'
+
+Msiexec 'x' $signed 'uninstall-task.log'
+Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
+Write-Host 'MSI install, upgrade, uninstall and the update task all checked.'
 
 # Every check above throws on failure, so reaching here passes, whatever the last native
 # command left in $LASTEXITCODE.
