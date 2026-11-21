@@ -12,10 +12,10 @@ hyperi-agent tails a host's log files and delivers every line at least once to a
 Each step is a box or arrow in Figure 1.
 
 1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log paths from it, and starts a File tail for each log. It looks again every `discover.rescan_secs`.
-2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream and the byte offset, so a resent line keeps its id.
-3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink.
-4. Sink answers delivered, retry or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds. A reject is split in halves until the one rejected record is left, which goes to the reject file.
-5. Once every record in a batch is delivered or rejected, Pipeline writes each stream's last position to the cursor store: temp file, sync, rename. A crash before that resends the batch.
+2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a rewritten file's lines get different ones.
+3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
+4. Sink answers delivered, retry, hold or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds. A hold (a redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong) waits the longest backoff and never rejects. A reject is split in halves until the one rejected record is left, which goes to the reject file.
+5. Once every record in a batch is delivered or rejected, Pipeline writes each stream's last position to the cursor store: temp file, sync, rename. A crash before that resends the batch. A graceful stop gives the batch in hand `stop_grace` to finish first.
 
 ## Components
 
@@ -42,8 +42,9 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 
 - No listening port. The agent connects out, and nothing connects in.
 - No TLS verification bypass. A self-signed receiver needs its certificate in `tls.extra_ca`.
-- Symbolic links are skipped unless `follow_symlinks` is set, checked by name and at the open, so a user who can write a log folder cannot point the agent at a file they cannot read themselves.
-- `password_file` and `token_file` are read once at load. On Unix the file and every folder above it must be owned by root or the agent's user and writable by nobody else, and the file readable by nobody else. Windows rejects them, having no ACL check.
+- Symbolic links are skipped unless `follow_symlinks` is set, so a user who can write a log folder cannot point the agent at a file they cannot read themselves. The listing never descends a linked folder, and on Linux the path the kernel reports for the opened file must match the listed one. Hard links are left to the kernel's `fs.protected_hardlinks`, which stops a user linking a file they do not own.
+- The config, its CA bundles and its client key are read through a trust check on Unix: each file and every folder above it must be owned by root or the agent's user and writable by nobody else. A key, `password_file` and `token_file` must also be readable by nobody else. Windows reads them as they are until its ACL check lands, and rejects `password_file` and `token_file`.
+- A plain `http://` endpoint is refused unless it names this machine.
 - Syslog has no acknowledgement. A syslog batch counts as delivered once written and flushed, so a receiver that fails after that loses it.
 
 ## Why it's built this way

@@ -13,13 +13,14 @@ Collects a host's logs and ships them over HTTPS
 ## What it does
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
-- Delivers at least once: a stream's position is saved only after the receiver has stored what came before it.
-- Posts JSON batches to an HTTPS intake, trusting the host's own certificate store plus any CAs you add.
+- Delivers at least once over HTTPS: a stream's position is saved only after the receiver has stored what came before it. Syslog has no acknowledgement, so there a batch counts as stored once it is written.
+- Posts JSON batches to an HTTPS intake, or sends syslog over TLS or TCP, trusting the host's own certificate store plus any CAs you add.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
 - On Linux, reads `auth.log` or `secure` when the config lists no sources, and says why.
+- On Windows, reads the Event Log by channel or by a WEF `QueryList`.
 - Opens no listening port. It never changes what the host logs.
 
-The Windows Event Log source, the Windows service and the MSI are in progress. Windows comes first, then Linux, then macOS.
+The Windows service and the MSI are in progress. Windows comes first, then Linux, then macOS.
 
 ## Quick start
 
@@ -35,7 +36,7 @@ With a config that tails `/var/log/*.log`, the last command prints each source a
 
 ```text
 logs (file): listed in the config
-agent.yaml: ok, 1 sources
+agent.yaml: ok, 1 sources, plus a heartbeat every 300s
 ```
 
 `hyperi-agent run --config agent.yaml` then runs it in the foreground.
@@ -57,8 +58,9 @@ sink:
 ```
 
 - `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`. Windows and macOS need it listed.
-- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`.
+- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless it names this machine.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
+- Every file the config names, and the config itself, must be writable by root or the agent's user alone, or the agent rejects it. A key or token file must be readable by them alone.
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its own counts. 0 turns it off.
 

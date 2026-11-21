@@ -124,14 +124,14 @@
 
 **Description:** The whole config file.
 
-| Property                   | Pattern | Type           | Deprecated | Definition                 | Title/Description                                                                  |
-| -------------------------- | ------- | -------------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------- |
-| - [agent](#agent )         | No      | object         | No         | In #/$defs/AgentSection    | How the agent names itself in records.                                             |
-| - [discover](#discover )   | No      | object         | No         | In #/$defs/DiscoverSection | Catalogue services to find and read, beside \`sources\`. Off unless named.         |
-| - [pipeline](#pipeline )   | No      | object         | No         | In #/$defs/PipelineSection | Batching and retry tuning.                                                         |
-| + [sink](#sink )           | No      | object         | No         | In #/$defs/SinkSection     | Where to send it.                                                                  |
-| - [sources](#sources )     | No      | array or null  | No         | -                          | What to read. Left out, the platform detects what this host has.                   |
-| - [state_dir](#state_dir ) | No      | string or null | No         | -                          | Cursors and the reject file live here. Defaults to the platform's state directory. |
+| Property                   | Pattern | Type           | Deprecated | Definition                 | Title/Description                                                                                    |
+| -------------------------- | ------- | -------------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| - [agent](#agent )         | No      | object         | No         | In #/$defs/AgentSection    | How the agent names itself in records.                                                               |
+| - [discover](#discover )   | No      | object         | No         | In #/$defs/DiscoverSection | Catalogue services to find and read, beside \`sources\`. Off unless named.                           |
+| - [pipeline](#pipeline )   | No      | object         | No         | In #/$defs/PipelineSection | Batching and retry tuning.                                                                           |
+| + [sink](#sink )           | No      | object         | No         | In #/$defs/SinkSection     | Where to send it.                                                                                    |
+| - [sources](#sources )     | No      | array or null  | No         | -                          | What to read. Left out, the platform detects what this host has.                                     |
+| - [state_dir](#state_dir ) | No      | string or null | No         | -                          | Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory. |
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
@@ -275,10 +275,10 @@
 
 **Description:** Fixed places for one service, used instead of what discovery reads.
 
-| Property                                                     | Pattern | Type            | Deprecated | Definition | Title/Description                                                      |
-| ------------------------------------------------------------ | ------- | --------------- | ---------- | ---------- | ---------------------------------------------------------------------- |
-| - [config](#discover_overrides_additionalProperties_config ) | No      | string or null  | No         | -          | The service's config file, in place of the one its registration names. |
-| - [paths](#discover_overrides_additionalProperties_paths )   | No      | array of string | No         | -          | Log globs, in place of the ones its config names.                      |
+| Property                                                     | Pattern | Type            | Deprecated | Definition | Title/Description                                                                        |
+| ------------------------------------------------------------ | ------- | --------------- | ---------- | ---------- | ---------------------------------------------------------------------------------------- |
+| - [config](#discover_overrides_additionalProperties_config ) | No      | string or null  | No         | -          | The service's config file, in place of the one its registration names. An absolute path. |
+| - [paths](#discover_overrides_additionalProperties_paths )   | No      | array of string | No         | -          | Log globs, in place of the ones its config names.                                        |
 
 ##### <a name="discover_overrides_additionalProperties_config"></a>2.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`
 
@@ -288,7 +288,7 @@
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** The service's config file, in place of the one its registration names.
+**Description:** The service's config file, in place of the one its registration names. An absolute path.
 
 ##### <a name="discover_overrides_additionalProperties_paths"></a>2.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > paths`
 
@@ -427,14 +427,14 @@ Specific value: `"all"`
 
 **Description:** Batching and retry tuning.
 
-| Property                                              | Pattern | Type    | Deprecated | Definition | Title/Description                                    |
-| ----------------------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------- |
-| - [attempt_timeout_ms](#pipeline_attempt_timeout_ms ) | No      | integer | No         | -          | Milliseconds one delivery attempt may take.          |
-| - [backoff_max_secs](#pipeline_backoff_max_secs )     | No      | integer | No         | -          | Longest wait between attempts, in seconds.           |
-| - [heartbeat_secs](#pipeline_heartbeat_secs )         | No      | integer | No         | -          | Seconds between heartbeat records. 0 turns them off. |
-| - [max_bytes](#pipeline_max_bytes )                   | No      | integer | No         | -          | Bytes per batch, at most (estimated).                |
-| - [max_events](#pipeline_max_events )                 | No      | integer | No         | -          | Records per batch, at most.                          |
-| - [max_wait_ms](#pipeline_max_wait_ms )               | No      | integer | No         | -          | Milliseconds a batch waits to fill.                  |
+| Property                                              | Pattern | Type    | Deprecated | Definition | Title/Description                                       |
+| ----------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------- |
+| - [attempt_timeout_ms](#pipeline_attempt_timeout_ms ) | No      | integer | No         | -          | Milliseconds one delivery attempt may take. At least 1. |
+| - [backoff_max_secs](#pipeline_backoff_max_secs )     | No      | integer | No         | -          | Longest wait between attempts, in seconds. At least 1.  |
+| - [heartbeat_secs](#pipeline_heartbeat_secs )         | No      | integer | No         | -          | Seconds between heartbeat records. 0 turns them off.    |
+| - [max_bytes](#pipeline_max_bytes )                   | No      | integer | No         | -          | Bytes per batch, at most (estimated). At least 1.       |
+| - [max_events](#pipeline_max_events )                 | No      | integer | No         | -          | Records per batch, at most. At least 1.                 |
+| - [max_wait_ms](#pipeline_max_wait_ms )               | No      | integer | No         | -          | Milliseconds a batch waits to fill.                     |
 
 ### <a name="pipeline_attempt_timeout_ms"></a>3.1. Property `AgentConfig > pipeline > attempt_timeout_ms`
 
@@ -445,11 +445,11 @@ Specific value: `"all"`
 | **Format**   | `uint64`  |
 | **Default**  | `30000`   |
 
-**Description:** Milliseconds one delivery attempt may take.
+**Description:** Milliseconds one delivery attempt may take. At least 1.
 
 | Restrictions |        |
 | ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| **Minimum**  | &ge; 1 |
 
 ### <a name="pipeline_backoff_max_secs"></a>3.2. Property `AgentConfig > pipeline > backoff_max_secs`
 
@@ -460,11 +460,11 @@ Specific value: `"all"`
 | **Format**   | `uint64`  |
 | **Default**  | `300`     |
 
-**Description:** Longest wait between attempts, in seconds.
+**Description:** Longest wait between attempts, in seconds. At least 1.
 
 | Restrictions |        |
 | ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| **Minimum**  | &ge; 1 |
 
 ### <a name="pipeline_heartbeat_secs"></a>3.3. Property `AgentConfig > pipeline > heartbeat_secs`
 
@@ -490,11 +490,11 @@ Specific value: `"all"`
 | **Format**   | `uint`    |
 | **Default**  | `1048576` |
 
-**Description:** Bytes per batch, at most (estimated).
+**Description:** Bytes per batch, at most (estimated). At least 1.
 
 | Restrictions |        |
 | ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| **Minimum**  | &ge; 1 |
 
 ### <a name="pipeline_max_events"></a>3.5. Property `AgentConfig > pipeline > max_events`
 
@@ -505,11 +505,11 @@ Specific value: `"all"`
 | **Format**   | `uint`    |
 | **Default**  | `500`     |
 
-**Description:** Records per batch, at most.
+**Description:** Records per batch, at most. At least 1.
 
 | Restrictions |        |
 | ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| **Minimum**  | &ge; 1 |
 
 ### <a name="pipeline_max_wait_ms"></a>3.6. Property `AgentConfig > pipeline > max_wait_ms`
 
@@ -553,16 +553,16 @@ Specific value: `"all"`
 
 **Description:** HTTPS intake.
 
-| Property                                               | Pattern | Type             | Deprecated | Definition             | Title/Description                     |
-| ------------------------------------------------------ | ------- | ---------------- | ---------- | ---------------------- | ------------------------------------- |
-| - [body](#sink_oneOf_i0_body )                         | No      | object           | No         | In #/$defs/BodySection | Body layout.                          |
-| - [delivered_status](#sink_oneOf_i0_delivered_status ) | No      | array of integer | No         | -                      | Statuses that mean stored.            |
-| + [endpoints](#sink_oneOf_i0_endpoints )               | No      | array            | No         | -                      | Tried in order.                       |
-| - [gzip](#sink_oneOf_i0_gzip )                         | No      | boolean          | No         | -                      | Compress request bodies.              |
-| - [headers](#sink_oneOf_i0_headers )                   | No      | object           | No         | -                      | Sent on every request.                |
-| - [proxy](#sink_oneOf_i0_proxy )                       | No      | string           | No         | -                      | \`none\`, \`system\`, or a proxy URL. |
-| - [tls](#sink_oneOf_i0_tls )                           | No      | object           | No         | In #/$defs/TlsSection  | Trust and identity.                   |
-| + [type](#sink_oneOf_i0_type )                         | No      | const            | No         | -                      | -                                     |
+| Property                                               | Pattern | Type             | Deprecated | Definition             | Title/Description                           |
+| ------------------------------------------------------ | ------- | ---------------- | ---------- | ---------------------- | ------------------------------------------- |
+| - [body](#sink_oneOf_i0_body )                         | No      | object           | No         | In #/$defs/BodySection | Body layout.                                |
+| - [delivered_status](#sink_oneOf_i0_delivered_status ) | No      | array of integer | No         | -                      | Statuses that mean stored, each 200 to 599. |
+| + [endpoints](#sink_oneOf_i0_endpoints )               | No      | array            | No         | -                      | Tried in order.                             |
+| - [gzip](#sink_oneOf_i0_gzip )                         | No      | boolean          | No         | -                      | Compress request bodies.                    |
+| - [headers](#sink_oneOf_i0_headers )                   | No      | object           | No         | -                      | Sent on every request.                      |
+| - [proxy](#sink_oneOf_i0_proxy )                       | No      | string           | No         | -                      | \`none\`, \`system\`, or a proxy URL.       |
+| - [tls](#sink_oneOf_i0_tls )                           | No      | object           | No         | In #/$defs/TlsSection  | Trust and identity.                         |
+| + [type](#sink_oneOf_i0_type )                         | No      | const            | No         | -                      | -                                           |
 
 #### <a name="sink_oneOf_i0_body"></a>4.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`
 
@@ -622,7 +622,7 @@ Specific value: `"ndjson"`
 | **Required** | No                 |
 | **Default**  | `[200, 201, 204]`  |
 
-**Description:** Statuses that mean stored.
+**Description:** Statuses that mean stored, each 200 to 599.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -681,10 +681,10 @@ Specific value: `"ndjson"`
 
 **Description:** One intake address.
 
-| Property                                       | Pattern | Type   | Deprecated | Definition             | Title/Description |
-| ---------------------------------------------- | ------- | ------ | ---------- | ---------------------- | ----------------- |
-| - [auth](#sink_oneOf_i0_endpoints_items_auth ) | No      | object | No         | In #/$defs/AuthSection | Credentials.      |
-| + [url](#sink_oneOf_i0_endpoints_items_url )   | No      | string | No         | -                      | Full URL.         |
+| Property                                       | Pattern | Type   | Deprecated | Definition             | Title/Description                                                    |
+| ---------------------------------------------- | ------- | ------ | ---------- | ---------------------- | -------------------------------------------------------------------- |
+| - [auth](#sink_oneOf_i0_endpoints_items_auth ) | No      | object | No         | In #/$defs/AuthSection | Credentials.                                                         |
+| + [url](#sink_oneOf_i0_endpoints_items_url )   | No      | string | No         | -                      | Full URL. Plain \`http://\` is accepted for a loopback address only. |
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth"></a>4.1.3.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth`
 
@@ -705,11 +705,11 @@ Specific value: `"ndjson"`
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i0"></a>4.1.3.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0`
 
-|                           |                  |
-| ------------------------- | ---------------- |
-| **Type**                  | `object`         |
-| **Required**              | No               |
-| **Additional properties** | Any type allowed |
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
 
 **Description:** None.
 
@@ -728,20 +728,20 @@ Specific value: `"none"`
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1"></a>4.1.3.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1`
 
-|                           |                  |
-| ------------------------- | ---------------- |
-| **Type**                  | `object`         |
-| **Required**              | No               |
-| **Additional properties** | Any type allowed |
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
 
 **Description:** HTTP basic.
 
-| Property                                                                       | Pattern | Type           | Deprecated | Definition | Title/Description                                                |
-| ------------------------------------------------------------------------------ | ------- | -------------- | ---------- | ---------- | ---------------------------------------------------------------- |
-| - [password](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password )           | No      | string or null | No         | -          | Password. Give this or \`password_file\`.                        |
-| - [password_file](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password_file ) | No      | string or null | No         | -          | A file holding the password, read at load under the trust check. |
-| + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type )                   | No      | const          | No         | -          | -                                                                |
-| + [user](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user )                   | No      | string         | No         | -          | User name.                                                       |
+| Property                                                                       | Pattern | Type           | Deprecated | Definition | Title/Description                                                                    |
+| ------------------------------------------------------------------------------ | ------- | -------------- | ---------- | ---------- | ------------------------------------------------------------------------------------ |
+| - [password](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password )           | No      | string or null | No         | -          | Password. Give this or \`password_file\`.                                            |
+| - [password_file](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password_file ) | No      | string or null | No         | -          | An absolute path to a file holding the password, read at load under the trust check. |
+| + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type )                   | No      | const          | No         | -          | -                                                                                    |
+| + [user](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user )                   | No      | string         | No         | -          | User name.                                                                           |
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password"></a>4.1.3.1.1.2.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password`
 
@@ -761,7 +761,7 @@ Specific value: `"none"`
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** A file holding the password, read at load under the trust check.
+**Description:** An absolute path to a file holding the password, read at load under the trust check.
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type"></a>4.1.3.1.1.2.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > type`
 
@@ -783,19 +783,19 @@ Specific value: `"basic"`
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2"></a>4.1.3.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2`
 
-|                           |                  |
-| ------------------------- | ---------------- |
-| **Type**                  | `object`         |
-| **Required**              | No               |
-| **Additional properties** | Any type allowed |
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
 
 **Description:** Bearer token.
 
-| Property                                                                 | Pattern | Type           | Deprecated | Definition | Title/Description                                             |
-| ------------------------------------------------------------------------ | ------- | -------------- | ---------- | ---------- | ------------------------------------------------------------- |
-| - [token](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token )           | No      | string or null | No         | -          | The token. Give this or \`token_file\`.                       |
-| - [token_file](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file ) | No      | string or null | No         | -          | A file holding the token, read at load under the trust check. |
-| + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type )             | No      | const          | No         | -          | -                                                             |
+| Property                                                                 | Pattern | Type           | Deprecated | Definition | Title/Description                                                                 |
+| ------------------------------------------------------------------------ | ------- | -------------- | ---------- | ---------- | --------------------------------------------------------------------------------- |
+| - [token](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token )           | No      | string or null | No         | -          | The token. Give this or \`token_file\`.                                           |
+| - [token_file](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file ) | No      | string or null | No         | -          | An absolute path to a file holding the token, read at load under the trust check. |
+| + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type )             | No      | const          | No         | -          | -                                                                                 |
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token"></a>4.1.3.1.1.3.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token`
 
@@ -815,7 +815,7 @@ Specific value: `"basic"`
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** A file holding the token, read at load under the trust check.
+**Description:** An absolute path to a file holding the token, read at load under the trust check.
 
 ###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type"></a>4.1.3.1.1.3.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > type`
 
@@ -833,7 +833,7 @@ Specific value: `"bearer"`
 | **Type**     | `string` |
 | **Required** | Yes      |
 
-**Description:** Full URL.
+**Description:** Full URL. Plain `http://` is accepted for a loopback address only.
 
 #### <a name="sink_oneOf_i0_gzip"></a>4.1.4. Property `AgentConfig > sink > oneOf > item 0 > gzip`
 
@@ -888,11 +888,11 @@ Specific value: `"bearer"`
 
 **Description:** Trust and identity.
 
-| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                 |
-| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------- |
-| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | PEM file with a client certificate chain and key. |
-| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`.                          |
-| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | PEM roots added to the OS's.                      |
+| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
 ##### <a name="sink_oneOf_i0_tls_client_identity"></a>4.1.7.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
 
@@ -901,7 +901,7 @@ Specific value: `"bearer"`
 | **Type**     | `string or null` |
 | **Required** | No               |
 
-**Description:** PEM file with a client certificate chain and key.
+**Description:** Absolute path of a PEM file with a client certificate chain and key.
 
 ##### <a name="sink_oneOf_i0_tls_exclusive"></a>4.1.7.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
 
@@ -911,7 +911,7 @@ Specific value: `"bearer"`
 | **Required** | No        |
 | **Default**  | `false`   |
 
-**Description:** Trust only `extra_ca`.
+**Description:** Trust only `extra_ca`, which then needs at least one file.
 
 ##### <a name="sink_oneOf_i0_tls_extra_ca"></a>4.1.7.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
 
@@ -921,7 +921,7 @@ Specific value: `"bearer"`
 | **Required** | No                |
 | **Default**  | `[]`              |
 
-**Description:** PEM roots added to the OS's.
+**Description:** Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -961,14 +961,14 @@ Specific value: `"http"`
 
 **Description:** Syslog over TLS or TCP.
 
-| Property                                                 | Pattern | Type    | Deprecated | Definition                         | Title/Description                                 |
-| -------------------------------------------------------- | ------- | ------- | ---------- | ---------------------------------- | ------------------------------------------------- |
-| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                                  | \`host:port\`.                                    |
-| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                                  | Syslog facility, 0 to 23. Defaults to 16, local0. |
-| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                                  | A longer message is rejected rather than cut.     |
-| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | Same as [tls](#sink_oneOf_i0_tls ) | Trust and identity, for \`tls\`.                  |
-| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport         | \`tls\` or \`tcp\`.                               |
-| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                                  | -                                                 |
+| Property                                                 | Pattern | Type    | Deprecated | Definition                         | Title/Description                                           |
+| -------------------------------------------------------- | ------- | ------- | ---------- | ---------------------------------- | ----------------------------------------------------------- |
+| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                                  | \`host:port\`.                                              |
+| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                                  | Syslog facility, 0 to 23. Defaults to 16, local0.           |
+| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                                  | A longer message is rejected rather than cut. At least 480. |
+| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | Same as [tls](#sink_oneOf_i0_tls ) | Trust and identity, for \`tls\`.                            |
+| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport         | \`tls\` or \`tcp\`.                                         |
+| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                                  | -                                                           |
 
 #### <a name="sink_oneOf_i1_address"></a>4.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
 
@@ -990,10 +990,10 @@ Specific value: `"http"`
 
 **Description:** Syslog facility, 0 to 23. Defaults to 16, local0.
 
-| Restrictions |          |
-| ------------ | -------- |
-| **Minimum**  | &ge; 0   |
-| **Maximum**  | &le; 255 |
+| Restrictions |         |
+| ------------ | ------- |
+| **Minimum**  | &ge; 0  |
+| **Maximum**  | &le; 23 |
 
 #### <a name="sink_oneOf_i1_max_message_bytes"></a>4.2.3. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
 
@@ -1004,11 +1004,11 @@ Specific value: `"http"`
 | **Format**   | `uint`    |
 | **Default**  | `65536`   |
 
-**Description:** A longer message is rejected rather than cut.
+**Description:** A longer message is rejected rather than cut. At least 480.
 
-| Restrictions |        |
-| ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 480 |
 
 #### <a name="sink_oneOf_i1_tls"></a>4.2.4. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
@@ -1078,12 +1078,12 @@ Specific value: `"syslog"`
 
 **Description:** NDJSON file.
 
-| Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description      |
-| ---------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------- |
-| - [keep](#sink_oneOf_i2_keep )           | No      | integer | No         | -          | Rotated files kept.    |
-| - [max_bytes](#sink_oneOf_i2_max_bytes ) | No      | integer | No         | -          | Rotate past this size. |
-| + [path](#sink_oneOf_i2_path )           | No      | string  | No         | -          | Live file.             |
-| + [type](#sink_oneOf_i2_type )           | No      | const   | No         | -          | -                      |
+| Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description            |
+| ---------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------- |
+| - [keep](#sink_oneOf_i2_keep )           | No      | integer | No         | -          | Rotated files kept.          |
+| - [max_bytes](#sink_oneOf_i2_max_bytes ) | No      | integer | No         | -          | Rotate past this size.       |
+| + [path](#sink_oneOf_i2_path )           | No      | string  | No         | -          | Live file, an absolute path. |
+| + [type](#sink_oneOf_i2_type )           | No      | const   | No         | -          | -                            |
 
 #### <a name="sink_oneOf_i2_keep"></a>4.3.1. Property `AgentConfig > sink > oneOf > item 2 > keep`
 
@@ -1122,7 +1122,7 @@ Specific value: `"syslog"`
 | **Type**     | `string` |
 | **Required** | Yes      |
 
-**Description:** Live file.
+**Description:** Live file, an absolute path.
 
 #### <a name="sink_oneOf_i2_type"></a>4.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
 
@@ -1189,11 +1189,11 @@ Specific value: `"file"`
 | - [identity](#sources_items_oneOf_i0_identity )                     | No      | object          | No         | In #/$defs/IdentitySection | How a file is told apart from others across renames.                                                                                               |
 | - [ignore_older_secs](#sources_items_oneOf_i0_ignore_older_secs )   | No      | integer or null | No         | -                          | A file with no stored position, unmodified for this many seconds, is not read.                                                                     |
 | - [include](#sources_items_oneOf_i0_include )                       | No      | array of string | No         | -                          | Keep only lines matching one of these, when any are given.                                                                                         |
-| - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes.                                                                                                           |
+| - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes. At least 2.                                                                                               |
 | + [name](#sources_items_oneOf_i0_name )                             | No      | string          | No         | -                          | Unique among sources.                                                                                                                              |
 | + [paths](#sources_items_oneOf_i0_paths )                           | No      | array of string | No         | -                          | Glob patterns.                                                                                                                                     |
-| - [poll_ms](#sources_items_oneOf_i0_poll_ms )                       | No      | integer         | No         | -                          | Milliseconds between reads of the files already found.                                                                                             |
-| - [scan_ms](#sources_items_oneOf_i0_scan_ms )                       | No      | integer         | No         | -                          | Milliseconds between listings of \`paths\` for new files.                                                                                          |
+| - [poll_ms](#sources_items_oneOf_i0_poll_ms )                       | No      | integer         | No         | -                          | Milliseconds between reads of the files already found. At least 10.                                                                                |
+| - [scan_ms](#sources_items_oneOf_i0_scan_ms )                       | No      | integer         | No         | -                          | Milliseconds between listings of \`paths\` for new files. At least 10 and \`poll_ms\`.                                                             |
 | - [start](#sources_items_oneOf_i0_start )                           | No      | object          | No         | In #/$defs/StartSection    | Where a file found at the first listing, with no stored position, starts. A file<br />that appears later is read from its first byte.              |
 | + [type](#sources_items_oneOf_i0_type )                             | No      | const           | No         | -                          | -                                                                                                                                                  |
 
@@ -1417,11 +1417,11 @@ Specific value: `"fingerprint"`
 | **Format**   | `uint`    |
 | **Default**  | `1048576` |
 
-**Description:** Longer lines are cut to this many bytes.
+**Description:** Longer lines are cut to this many bytes. At least 2.
 
 | Restrictions |        |
 | ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| **Minimum**  | &ge; 2 |
 
 ##### <a name="sources_items_oneOf_i0_name"></a>5.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`
 
@@ -1469,11 +1469,11 @@ Specific value: `"fingerprint"`
 | **Format**   | `uint64`  |
 | **Default**  | `1000`    |
 
-**Description:** Milliseconds between reads of the files already found.
+**Description:** Milliseconds between reads of the files already found. At least 10.
 
-| Restrictions |        |
-| ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| Restrictions |         |
+| ------------ | ------- |
+| **Minimum**  | &ge; 10 |
 
 ##### <a name="sources_items_oneOf_i0_scan_ms"></a>5.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`
 
@@ -1484,11 +1484,11 @@ Specific value: `"fingerprint"`
 | **Format**   | `uint64`  |
 | **Default**  | `10000`   |
 
-**Description:** Milliseconds between listings of `paths` for new files.
+**Description:** Milliseconds between listings of `paths` for new files. At least 10 and `poll_ms`.
 
-| Restrictions |        |
-| ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| Restrictions |         |
+| ------------ | ------- |
+| **Minimum**  | &ge; 10 |
 
 ##### <a name="sources_items_oneOf_i0_start"></a>5.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`
 
@@ -1548,15 +1548,15 @@ Specific value: `"file"`
 
 **Description:** Windows Event Log channels.
 
-| Property                                                          | Pattern | Type            | Deprecated | Definition                                      | Title/Description                                         |
-| ----------------------------------------------------------------- | ------- | --------------- | ---------- | ----------------------------------------------- | --------------------------------------------------------- |
-| - [channel](#sources_items_oneOf_i1_channel )                     | No      | string or null  | No         | -                                               | One channel, with \`query\` as its \`XPath\` filter.      |
-| + [name](#sources_items_oneOf_i1_name )                           | No      | string          | No         | -                                               | Unique among sources.                                     |
-| - [optional_channels](#sources_items_oneOf_i1_optional_channels ) | No      | array of string | No         | -                                               | Channels a host may lack without it being an error.       |
-| - [query](#sources_items_oneOf_i1_query )                         | No      | string or null  | No         | -                                               | \`XPath\` filter for \`channel\`.                         |
-| - [query_list](#sources_items_oneOf_i1_query_list )               | No      | string or null  | No         | -                                               | A WEF-format \`QueryList\` file, in place of \`channel\`. |
-| - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | Same as [start](#sources_items_oneOf_i0_start ) | Where a new channel starts.                               |
-| + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                                               | -                                                         |
+| Property                                                          | Pattern | Type            | Deprecated | Definition                                      | Title/Description                                                           |
+| ----------------------------------------------------------------- | ------- | --------------- | ---------- | ----------------------------------------------- | --------------------------------------------------------------------------- |
+| - [channel](#sources_items_oneOf_i1_channel )                     | No      | string or null  | No         | -                                               | One channel, with \`query\` as its \`XPath\` filter.                        |
+| + [name](#sources_items_oneOf_i1_name )                           | No      | string          | No         | -                                               | Unique among sources.                                                       |
+| - [optional_channels](#sources_items_oneOf_i1_optional_channels ) | No      | array of string | No         | -                                               | Channels a host may lack without it being an error.                         |
+| - [query](#sources_items_oneOf_i1_query )                         | No      | string or null  | No         | -                                               | \`XPath\` filter for \`channel\`.                                           |
+| - [query_list](#sources_items_oneOf_i1_query_list )               | No      | string or null  | No         | -                                               | A WEF-format \`QueryList\` file, in place of \`channel\`. An absolute path. |
+| - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | Same as [start](#sources_items_oneOf_i0_start ) | Where a new channel starts.                                                 |
+| + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                                               | -                                                                           |
 
 ##### <a name="sources_items_oneOf_i1_channel"></a>5.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`
 
@@ -1621,7 +1621,7 @@ Specific value: `"file"`
 | **Type**     | `string or null` |
 | **Required** | No               |
 
-**Description:** A WEF-format `QueryList` file, in place of `channel`.
+**Description:** A WEF-format `QueryList` file, in place of `channel`. An absolute path.
 
 ##### <a name="sources_items_oneOf_i1_start"></a>5.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`
 
@@ -1651,7 +1651,7 @@ Specific value: `"windows_event_log"`
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** Cursors and the reject file live here. Defaults to the platform's state directory.
+**Description:** Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory.
 
 ----------------------------------------------------------------------------------------------------------------------------
 Generated using [json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans)
