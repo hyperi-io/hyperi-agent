@@ -13,19 +13,6 @@ use agent_core::file_tail::{Identity, Links, Start};
 
 use crate::common::{Fixture, append, eventually, lines, read_records, regex};
 
-/// The messages of file records, from the whole lines the sink has written so far. Unlike
-/// `Fixture::delivered` it does not parse a line the sink is still writing.
-fn written(fixture: &Fixture) -> Vec<String> {
-    let text = fs::read_to_string(fixture.out()).unwrap_or_default();
-    let whole = text.rfind('\n').map_or("", |end| &text[..=end]);
-    whole
-        .lines()
-        .filter_map(|line| serde_json::from_str::<agent_core::record::Record>(line).ok())
-        .filter(|r| r.source.kind == "file")
-        .map(|r| r.event["message"].as_str().unwrap_or_default().to_owned())
-        .collect()
-}
-
 /// The ids of the records a file source wrote for lines, gap records left out.
 fn line_ids(fixture: &Fixture) -> Vec<String> {
     read_records(&fixture.out())
@@ -130,14 +117,14 @@ async fn a_replay_of_the_same_bytes_gets_the_same_ids() {
     let log = fixture.log("app.log");
     append(&log, &lines("line", 0..3));
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 3).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
     running.stop().await;
     let first = line_ids(&fixture);
 
     // With the cursors gone the file is read again from its start.
     fs::remove_dir_all(fixture.dir.path().join("state").join("cursors")).unwrap();
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 6).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 6).await);
     running.stop().await;
 
     let all = line_ids(&fixture);
@@ -353,13 +340,13 @@ async fn a_file_replaced_while_the_agent_was_stopped_is_read_from_its_start() {
     append(&log, &lines("old", 0..10));
     let tail = fixture.tail_config("*.log");
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 10).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 10).await);
     running.stop().await;
 
     // The same file, rewritten longer than the stored offset while nothing was watching.
     fs::write(&log, lines("new", 0..20).join("\n") + "\n").unwrap();
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 31).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 31).await);
     running.stop().await;
 
     let delivered = fixture.delivered();
@@ -388,7 +375,7 @@ async fn a_file_empty_when_found_takes_its_encoding_from_the_byte_order_mark_tha
         )
         .collect();
     fs::write(&log, utf16).unwrap();
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 2).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
     running.stop().await;
 
     assert_eq!(fixture.delivered(), vec!["h\u{e9}llo", "world"]);
@@ -403,10 +390,10 @@ async fn a_fingerprinted_file_truncated_and_refilled_is_read_once() {
     // Both fills are over 1024 bytes (10 bytes a line), the second smaller than the first.
     append(&log, &lines("old", 0..150));
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 150).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
 
     fs::write(&log, lines("new", 0..110).join("\n") + "\n").unwrap();
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 261).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 261).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
 
@@ -437,9 +424,9 @@ async fn a_writer_ahead_of_one_chunk_is_read_without_waiting_for_the_next_poll()
     let running = fixture.start(tail);
 
     assert!(
-        eventually(Duration::from_secs(20), || written(&fixture).len() >= 120).await,
+        eventually(Duration::from_secs(20), || fixture.delivered().len() >= 120).await,
         "only {} of 120 lines read",
-        written(&fixture).len()
+        fixture.delivered().len()
     );
     running.stop().await;
 }
@@ -450,11 +437,11 @@ async fn a_file_let_go_mid_line_sends_the_line_it_has() {
     let log = fixture.log("app.log");
     fs::write(&log, b"complete\npartial").unwrap();
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || !written(&fixture).is_empty()).await);
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
 
     // Renamed out of the pattern, it goes quiet and is released.
     fs::rename(&log, fixture.log("app.log.1")).unwrap();
-    assert!(eventually(Duration::from_secs(10), || written(&fixture).len() >= 2).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
     running.stop().await;
 
     assert_eq!(fixture.delivered(), vec!["complete", "partial"]);
@@ -477,7 +464,7 @@ async fn a_link_loop_under_a_recursive_pattern_does_not_stall_the_scan() {
         tail.links = links;
         let running = fixture.start(tail);
         assert!(
-            eventually(Duration::from_secs(10), || !written(&fixture).is_empty()).await,
+            eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await,
             "{links:?}: the scan never finished"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -498,7 +485,7 @@ async fn the_folder_of_a_pattern_swapped_for_a_link_after_the_start_is_not_read(
     append(&outside.join("secret.log"), &["secret".into()]);
 
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || !written(&fixture).is_empty()).await);
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
 
     let logs = fixture.dir.path().join("logs");
     fs::rename(&logs, fixture.dir.path().join("logs.moved")).unwrap();
