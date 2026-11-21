@@ -25,6 +25,7 @@ use serde::Deserialize;
 
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{Encoding, FileTailConfig, Identity, Links, Start};
+use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
     Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
 };
@@ -384,8 +385,38 @@ pub enum SinkSection {
     Http(HttpSection),
     /// Syslog over TLS or TCP.
     Syslog(SyslogSection),
+    /// gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.
+    Grpc(GrpcSection),
     /// NDJSON file.
     File(FileSinkSection),
+}
+
+/// A gRPC receiver that speaks Vector's protocol, such as dfe-receiver.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GrpcSection {
+    /// `http://` and a loopback host, such as `http://127.0.0.1:6000`. TLS is not supported
+    /// yet.
+    pub url: String,
+    /// How long a dial may take. At least 100.
+    #[serde(default = "default_grpc_connect_ms")]
+    #[schemars(range(min = 100))]
+    pub connect_timeout_ms: u64,
+}
+
+const fn default_grpc_connect_ms() -> u64 {
+    10_000
+}
+
+impl GrpcSection {
+    /// The sink settings.
+    #[must_use]
+    pub fn to_sink_config(&self) -> GrpcSinkConfig {
+        GrpcSinkConfig {
+            url: self.url.clone(),
+            connect_timeout: Duration::from_millis(self.connect_timeout_ms),
+        }
+    }
 }
 
 /// A syslog receiver: RFC 5424 messages, octet-counted (RFC 6587). Syslog has no
@@ -948,6 +979,7 @@ impl AgentConfig {
         match &self.sink {
             SinkSection::Http(h) => Self::validate_http(check, h),
             SinkSection::Syslog(s) => Self::validate_syslog(check, s),
+            SinkSection::Grpc(g) => Self::validate_grpc(check, g),
             SinkSection::File(f) => check.absolute("sink.path", &f.path),
         }
     }
@@ -1004,6 +1036,24 @@ impl AgentConfig {
             ));
         }
         check.tls("sink.tls", &h.tls)
+    }
+
+    fn validate_grpc(check: &Checker<'_>, g: &GrpcSection) -> Result<(), ConfigError> {
+        let shown = without_userinfo(&g.url);
+        match Url::parse(&g.url) {
+            Ok(url) if url.scheme() == "http" && is_loopback(&url) && url.port().is_some() => {}
+            Ok(url) if url.scheme() == "https" || url.scheme() == "http" => {
+                return Err(check.invalid(
+                    "sink.url",
+                    format!("`{shown}`: the gRPC sink has no TLS yet, so it takes only an http:// loopback address with a port"),
+                ));
+            }
+            _ => return Err(check.invalid("sink.url", format!("`{shown}` is not an http URL"))),
+        }
+        if g.connect_timeout_ms < 100 {
+            return Err(check.invalid("sink.connect_timeout_ms", "at least 100"));
+        }
+        Ok(())
     }
 
     fn validate_syslog(check: &Checker<'_>, s: &SyslogSection) -> Result<(), ConfigError> {
@@ -1281,6 +1331,33 @@ sink:
       auth: { type: bearer, token: abc }
     - url: https://backup.example/ingest
 ";
+
+    #[test]
+    fn a_grpc_sink_takes_only_a_loopback_http_url_with_a_port() {
+        let sources = GOOD.split("sink:").next().unwrap_or_default();
+        let grpc = |rest: &str| format!("{sources}sink:\n  type: grpc\n{rest}");
+        let config = load(&grpc("  url: http://127.0.0.1:6000\n")).unwrap();
+        let SinkSection::Grpc(section) = &config.sink else {
+            panic!("not grpc")
+        };
+        assert_eq!(
+            section.to_sink_config().connect_timeout,
+            Duration::from_secs(10)
+        );
+        for (rest, key) in [
+            ("  url: https://127.0.0.1:6000\n", "sink.url"),
+            ("  url: http://receiver.example:6000\n", "sink.url"),
+            ("  url: http://127.0.0.1\n", "sink.url"),
+            ("  url: not a url\n", "sink.url"),
+            (
+                "  url: http://[::1]:6000\n  connect_timeout_ms: 10\n",
+                "sink.connect_timeout_ms",
+            ),
+        ] {
+            let error = load(&grpc(rest)).unwrap_err().to_string();
+            assert!(error.contains(key), "{rest}: {error}");
+        }
+    }
 
     #[test]
     fn a_good_file_loads_with_its_defaults() {

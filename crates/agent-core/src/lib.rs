@@ -16,6 +16,7 @@ pub mod cursor;
 pub mod discover;
 pub mod file_sink;
 pub mod file_tail;
+pub mod grpc_sink;
 pub mod heartbeat;
 pub mod http_sink;
 pub mod pipeline;

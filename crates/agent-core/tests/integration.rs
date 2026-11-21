@@ -14,6 +14,8 @@ mod common;
 mod discover;
 #[path = "integration/file_tail.rs"]
 mod file_tail;
+#[path = "integration/grpc_sink.rs"]
+mod grpc_sink;
 #[path = "integration/http_sink.rs"]
 mod http_sink;
 #[path = "integration/pipeline.rs"]

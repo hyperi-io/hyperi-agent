@@ -484,6 +484,32 @@
           ]
         },
         {
+          "description": "gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.",
+          "type": "object",
+          "properties": {
+            "connect_timeout_ms": {
+              "description": "How long a dial may take. At least 100.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 10000,
+              "minimum": 100
+            },
+            "type": {
+              "type": "string",
+              "const": "grpc"
+            },
+            "url": {
+              "description": "`http://` and a loopback host, such as `http://127.0.0.1:6000`. TLS is not supported\nyet.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "url"
+          ]
+        },
+        {
           "description": "NDJSON file.",
           "type": "object",
           "properties": {

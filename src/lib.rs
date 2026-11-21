@@ -20,6 +20,7 @@ use agent_core::cursor::CursorStore;
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
+use agent_core::grpc_sink::GrpcSink;
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::pipeline::{Pipeline, PipelineStats};
@@ -296,6 +297,9 @@ fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
         }
         SinkSection::Syslog(syslog) => {
             Arc::new(SyslogSink::new(syslog.to_sink_config()).context("building the syslog sink")?)
+        }
+        SinkSection::Grpc(grpc) => {
+            Arc::new(GrpcSink::new(&grpc.to_sink_config()).context("building the gRPC sink")?)
         }
         SinkSection::File(file) => {
             let rotation = Rotation {

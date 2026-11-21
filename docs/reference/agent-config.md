@@ -70,10 +70,14 @@
       - [4.2.5.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
     - [4.2.6. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
   - [4.3. Property `AgentConfig > sink > oneOf > item 2`](#sink_oneOf_i2)
-    - [4.3.1. Property `AgentConfig > sink > oneOf > item 2 > keep`](#sink_oneOf_i2_keep)
-    - [4.3.2. Property `AgentConfig > sink > oneOf > item 2 > max_bytes`](#sink_oneOf_i2_max_bytes)
-    - [4.3.3. Property `AgentConfig > sink > oneOf > item 2 > path`](#sink_oneOf_i2_path)
-    - [4.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
+    - [4.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`](#sink_oneOf_i2_connect_timeout_ms)
+    - [4.3.2. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
+    - [4.3.3. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
+  - [4.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
+    - [4.4.1. Property `AgentConfig > sink > oneOf > item 3 > keep`](#sink_oneOf_i3_keep)
+    - [4.4.2. Property `AgentConfig > sink > oneOf > item 3 > max_bytes`](#sink_oneOf_i3_max_bytes)
+    - [4.4.3. Property `AgentConfig > sink > oneOf > item 3 > path`](#sink_oneOf_i3_path)
+    - [4.4.4. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
 - [5. Property `AgentConfig > sources`](#sources)
   - [5.1. AgentConfig > sources > SourceSection](#sources_items)
     - [5.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`](#sources_items_oneOf_i0)
@@ -542,6 +546,7 @@ Specific value: `"all"`
 | [item 0](#sink_oneOf_i0) |
 | [item 1](#sink_oneOf_i1) |
 | [item 2](#sink_oneOf_i2) |
+| [item 3](#sink_oneOf_i3) |
 
 ### <a name="sink_oneOf_i0"></a>4.1. Property `AgentConfig > sink > oneOf > item 0`
 
@@ -1076,16 +1081,66 @@ Specific value: `"syslog"`
 | **Required**              | No          |
 | **Additional properties** | Not allowed |
 
+**Description:** gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.
+
+| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                  |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | -------------------------------------------------------------------------------------------------- |
+| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -          | How long a dial may take. At least 100.                                                            |
+| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -          | -                                                                                                  |
+| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -          | \`http://\` and a loopback host, such as \`http://127.0.0.1:6000\`. TLS is not supported<br />yet. |
+
+#### <a name="sink_oneOf_i2_connect_timeout_ms"></a>4.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint64`  |
+| **Default**  | `10000`   |
+
+**Description:** How long a dial may take. At least 100.
+
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 100 |
+
+#### <a name="sink_oneOf_i2_type"></a>4.3.2. Property `AgentConfig > sink > oneOf > item 2 > type`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | Yes     |
+
+Specific value: `"grpc"`
+
+#### <a name="sink_oneOf_i2_url"></a>4.3.3. Property `AgentConfig > sink > oneOf > item 2 > url`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** `http://` and a loopback host, such as `http://127.0.0.1:6000`. TLS is not supported
+yet.
+
+### <a name="sink_oneOf_i3"></a>4.4. Property `AgentConfig > sink > oneOf > item 3`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
 **Description:** NDJSON file.
 
 | Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description            |
 | ---------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------- |
-| - [keep](#sink_oneOf_i2_keep )           | No      | integer | No         | -          | Rotated files kept.          |
-| - [max_bytes](#sink_oneOf_i2_max_bytes ) | No      | integer | No         | -          | Rotate past this size.       |
-| + [path](#sink_oneOf_i2_path )           | No      | string  | No         | -          | Live file, an absolute path. |
-| + [type](#sink_oneOf_i2_type )           | No      | const   | No         | -          | -                            |
+| - [keep](#sink_oneOf_i3_keep )           | No      | integer | No         | -          | Rotated files kept.          |
+| - [max_bytes](#sink_oneOf_i3_max_bytes ) | No      | integer | No         | -          | Rotate past this size.       |
+| + [path](#sink_oneOf_i3_path )           | No      | string  | No         | -          | Live file, an absolute path. |
+| + [type](#sink_oneOf_i3_type )           | No      | const   | No         | -          | -                            |
 
-#### <a name="sink_oneOf_i2_keep"></a>4.3.1. Property `AgentConfig > sink > oneOf > item 2 > keep`
+#### <a name="sink_oneOf_i3_keep"></a>4.4.1. Property `AgentConfig > sink > oneOf > item 3 > keep`
 
 |              |           |
 | ------------ | --------- |
@@ -1100,7 +1155,7 @@ Specific value: `"syslog"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-#### <a name="sink_oneOf_i2_max_bytes"></a>4.3.2. Property `AgentConfig > sink > oneOf > item 2 > max_bytes`
+#### <a name="sink_oneOf_i3_max_bytes"></a>4.4.2. Property `AgentConfig > sink > oneOf > item 3 > max_bytes`
 
 |              |             |
 | ------------ | ----------- |
@@ -1115,7 +1170,7 @@ Specific value: `"syslog"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-#### <a name="sink_oneOf_i2_path"></a>4.3.3. Property `AgentConfig > sink > oneOf > item 2 > path`
+#### <a name="sink_oneOf_i3_path"></a>4.4.3. Property `AgentConfig > sink > oneOf > item 3 > path`
 
 |              |          |
 | ------------ | -------- |
@@ -1124,7 +1179,7 @@ Specific value: `"syslog"`
 
 **Description:** Live file, an absolute path.
 
-#### <a name="sink_oneOf_i2_type"></a>4.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
+#### <a name="sink_oneOf_i3_type"></a>4.4.4. Property `AgentConfig > sink > oneOf > item 3 > type`
 
 |              |         |
 | ------------ | ------- |

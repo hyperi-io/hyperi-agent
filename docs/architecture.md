@@ -1,6 +1,6 @@
 # hyperi-agent architecture
 
-hyperi-agent tails a host's log files and delivers every line at least once to a receiver over HTTPS or syslog. It is the last resort below agentless and platform-native collection, for what neither reaches.
+hyperi-agent tails a host's log files and delivers every line at least once to a receiver over HTTPS, syslog or gRPC. It is the last resort below agentless and platform-native collection, for what neither reaches.
 
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
@@ -24,11 +24,11 @@ Each step is a box or arrow in Figure 1.
 | Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a File tail per log. Off by default. The catalogue lists seven Windows services, and no build finds any of them yet | this page |
 | File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
 | Pipeline | Batching, the start record probe, delivery retries, reject narrowing and cursor commits | this page |
-| Sink | Delivers a batch: HTTPS, syslog over TCP or TLS, or an NDJSON file | this page |
+| Sink | Delivers a batch: HTTPS, syslog over TCP or TLS, gRPC to a loopback receiver, or an NDJSON file | this page |
 
 ## External dependencies
 
-The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. The `file` sink writes NDJSON to a local path, for tests and air gaps.
+The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. A gRPC receiver gets each batch as one Vector `PushEvents` call. It must be on a loopback address, because the gRPC client has no TLS settings yet. The `file` sink writes NDJSON to a local path, for tests and air gaps.
 
 TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
 
