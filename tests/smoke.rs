@@ -37,9 +37,11 @@ fn write_config(dir: &Path, sources: &str) -> String {
     config.display().to_string()
 }
 
+/// `identity: native`, as Windows fingerprints by default and waits for 1024 bytes.
 fn file_source(dir: &Path) -> String {
     format!(
-        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    paths: ['{}']\n",
+        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    identity: native\n    \
+         paths: ['{}']\n",
         dir.join("*.log").display()
     )
 }

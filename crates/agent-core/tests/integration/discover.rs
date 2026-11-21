@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::config::{
-    DiscoverSection, FileSection, SelectionKeyword, ServiceOverride, ServiceSelection,
-    SourceSection, StartSection,
+    DiscoverSection, FileSection, IdentitySection, SelectionKeyword, ServiceOverride,
+    ServiceSelection, SourceSection, StartSection,
 };
 use agent_core::discover::{BuildSource, Installed, LogSource, Service, ServicesSource, discover};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
@@ -65,6 +65,8 @@ impl Service for DirService {
             .ok_or_else(|| "no log_dir line".to_owned())?;
         let mut file = FileSection::new("", vec![format!("{dir}/*.log")]);
         file.start = StartSection::Oldest;
+        // Fingerprinting, the Windows default, waits for 1024 bytes and these logs are shorter.
+        file.identity = IdentitySection::Native;
         file.poll_ms = 20;
         file.scan_ms = 20;
         Ok(vec![LogSource {
