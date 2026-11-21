@@ -84,10 +84,9 @@ pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
     }
     #[cfg(not(unix))]
     {
-        match FILE_CHECK.get() {
-            Some(check) => check(path, Readers::Anyone).map_err(SecretFileError),
-            None => Ok(()),
-        }
+        FILE_CHECK.get().map_or(Ok(()), |check| {
+            check(path, Readers::Anyone).map_err(SecretFileError)
+        })
     }
 }
 
