@@ -933,6 +933,29 @@ async fn cri_lines_are_unwrapped_with_the_pod_named_and_a_line_that_is_not_cri_g
         assert_eq!(events[n]["fields"]["pod"], "coredns-abc");
         assert!(events[n]["fields"].get("time").is_none());
     }
+    let times: Vec<Option<String>> = read_records(&fixture.out())
+        .into_iter()
+        .filter(|r| r.source.kind == "file")
+        .map(|r| {
+            r.time.map(|t| {
+                t.format(&time::format_description::well_known::Rfc3339)
+                    .unwrap()
+            })
+        })
+        .collect();
+    assert_eq!(
+        times,
+        [
+            Some("2024-01-01T00:00:01Z".to_owned()),
+            Some("2024-01-01T00:00:03Z".to_owned()),
+            Some("2024-01-01T00:00:02Z".to_owned()),
+            Some("2024-01-01T00:00:06Z".to_owned()),
+            None,
+            None,
+            Some("2024-01-01T00:00:08Z".to_owned()),
+        ],
+        "a record's time is its line's, and none for a line that did not parse"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

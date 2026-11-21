@@ -34,6 +34,7 @@ use glob::{MatchOptions, Pattern};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -1323,11 +1324,17 @@ impl Shaper<'_> {
                 Ok(fields) => event["fields"] = serde_json::Value::Object(fields),
                 Err(reason) => event["parse_error"] = serde_json::Value::String(reason),
             }
-        } else if format.is_container() {
+        }
+        let mut time = None;
+        if format.is_container() {
             let mut fields = serde_json::Map::new();
             match &line.origin {
-                Some(Origin::Parsed { time, stream }) => {
-                    fields.insert("time".into(), time.as_str().into());
+                Some(Origin::Parsed {
+                    time: written,
+                    stream,
+                }) => {
+                    time = OffsetDateTime::parse(written, &Rfc3339).ok();
+                    fields.insert("time".into(), written.as_str().into());
                     fields.insert("stream".into(), stream.name().into());
                 }
                 Some(Origin::Unparsed(reason)) => {
@@ -1350,7 +1357,7 @@ impl Shaper<'_> {
                 &start,
                 &line.bytes,
             ]),
-            time: None,
+            time,
             collected: OffsetDateTime::now_utc(),
             host: self.config.host.clone(),
             agent: self.config.agent.clone(),
