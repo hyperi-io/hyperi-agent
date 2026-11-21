@@ -99,10 +99,11 @@ async fn read_until(source: &Arc<dyn Source>, cursors: Cursors, wanted: &str) ->
     let mut seen = Vec::new();
     let until = Instant::now() + Duration::from_secs(30);
     while Instant::now() < until {
-        let Ok(Some(envelope)) =
-            tokio::time::timeout(Duration::from_secs(1), received.recv()).await
-        else {
-            continue;
+        let envelope = match tokio::time::timeout(Duration::from_secs(1), received.recv()).await {
+            Ok(Some(envelope)) => envelope,
+            // The source stopped: its task result below says why.
+            Ok(None) => break,
+            Err(_) => continue,
         };
         let hit = envelope
             .record

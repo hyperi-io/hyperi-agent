@@ -197,19 +197,26 @@ pub fn unparsed_record(
     }
 }
 
-/// A record saying events may be lost from `channel` before the oldest one still held.
+/// A record saying events may be lost from `channel` after the bookmark `lost`, before the
+/// oldest event still held. Its id comes from the lost position, so a replay keeps it.
 #[must_use]
 pub fn gap_record(
     channel: &str,
     reason: &str,
+    lost: &str,
     local: &Host,
     agent: &AgentInfo,
     source_name: &str,
 ) -> Record {
     let now = OffsetDateTime::now_utc();
-    let nanos = now.unix_timestamp_nanos().to_le_bytes();
     Record {
-        id: derive_id(&[local.name.as_bytes(), channel.as_bytes(), b"gap", &nanos]),
+        id: derive_id(&[
+            local.name.as_bytes(),
+            channel.as_bytes(),
+            b"gap",
+            lost.as_bytes(),
+            reason.as_bytes(),
+        ]),
         time: Some(now),
         collected: now,
         host: local.clone(),
@@ -221,6 +228,39 @@ pub fn gap_record(
             "gap": true,
             "reason": reason,
             "channel": channel,
+            "lost_bookmark": lost,
+        }),
+    }
+}
+
+/// A record for an event the Event Log would not render, named by its bookmark.
+#[must_use]
+pub fn unrendered_record(
+    bookmark: &str,
+    error: &str,
+    channel: &str,
+    local: &Host,
+    agent: &AgentInfo,
+    source_name: &str,
+) -> Record {
+    let now = OffsetDateTime::now_utc();
+    Record {
+        id: derive_id(&[
+            local.name.as_bytes(),
+            channel.as_bytes(),
+            bookmark.as_bytes(),
+        ]),
+        time: None,
+        collected: now,
+        host: local.clone(),
+        agent: agent.clone(),
+        source: source_info(source_name),
+        labels: Labels::default(),
+        event: json!({
+            "message": format!("an event in {channel} could not be rendered: {error}"),
+            "render_error": error,
+            "channel": channel,
+            "bookmark": bookmark,
         }),
     }
 }
@@ -305,7 +345,7 @@ mod tests {
     use agent_core::record::{AgentInfo, Host};
     use serde_json::json;
 
-    use super::{FORWARDED, gap_record, parse, to_record};
+    use super::{FORWARDED, gap_record, parse, to_record, unrendered_record};
 
     const LOGON: &str = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>\
         <System><Provider Name='Microsoft-Windows-Security-Auditing' \
@@ -422,13 +462,57 @@ mod tests {
     }
 
     #[test]
-    fn a_gap_record_names_the_channel_and_why() {
-        let gap = gap_record("Security", "log cleared", &host(), &agent(), "default");
+    fn a_gap_record_names_the_channel_the_lost_bookmark_and_why_and_keeps_its_id() {
+        let lost = "<BookmarkList><Bookmark Channel='Security' RecordId='7'/></BookmarkList>";
+        let gap = gap_record(
+            "Security",
+            "log cleared",
+            lost,
+            &host(),
+            &agent(),
+            "default",
+        );
         assert_eq!(gap.event["gap"], true);
         assert_eq!(gap.event["channel"], "Security");
+        assert_eq!(gap.event["lost_bookmark"], lost);
         assert_eq!(
             gap.event["message"],
             "possible gap in Security: log cleared"
         );
+        let again = gap_record(
+            "Security",
+            "log cleared",
+            lost,
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(again.id, gap.id, "a replayed gap keeps its id");
+        let other = gap_record("Security", "log cleared", "", &host(), &agent(), "default");
+        assert_ne!(other.id, gap.id);
+    }
+
+    #[test]
+    fn an_unrendered_event_is_a_record_named_by_its_bookmark() {
+        let bookmark = "<BookmarkList><Bookmark Channel='System' RecordId='9'/></BookmarkList>";
+        let record = unrendered_record(
+            bookmark,
+            "error 15027",
+            "System",
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(record.event["bookmark"], bookmark);
+        assert_eq!(record.event["render_error"], "error 15027");
+        let again = unrendered_record(
+            bookmark,
+            "error 15027",
+            "System",
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(again.id, record.id);
     }
 }

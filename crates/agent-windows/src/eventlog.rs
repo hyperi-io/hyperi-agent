@@ -182,7 +182,7 @@ struct Stream {
     bookmark: EvtHandle,
     signal: Signal,
     id: StreamId,
-    channel: String,
+    query: ChannelQuery,
 }
 
 struct Reader {
@@ -217,8 +217,19 @@ impl Reader {
             self.retry_pending()?;
             let signals: Vec<&Signal> = self.streams.iter().map(|s| &s.signal).collect();
             ffi::wait_any(&signals, WAIT).map_err(|c| self.failed(&format!("wait: {c}")))?;
-            for i in 0..self.streams.len() {
-                self.drain(i)?;
+            // One batch per stream per pass, so a busy channel cannot hold the others back.
+            loop {
+                let mut read_any = false;
+                for i in 0..self.streams.len() {
+                    read_any |= self.read_batch(i)?;
+                }
+                if !read_any {
+                    break;
+                }
+                if self.ctx.shutdown.is_cancelled() {
+                    return Err(Stop::Shutdown);
+                }
+                self.retry_pending()?;
             }
         }
     }
@@ -235,24 +246,30 @@ impl Reader {
             .map(|c| c.0.clone());
         let signal = Signal::new().map_err(|c| self.failed(&format!("signal: {c}")))?;
 
-        let mut gap: Option<String> = None;
+        let mut gap: Option<(String, String)> = None;
         let mut marker: Option<Bytes> = None;
         let opened = match stored {
             Some(cursor) if cursor.as_ref() != OLDEST => {
                 let xml = String::from_utf8_lossy(&cursor).into_owned();
-                match ffi::bookmark(Some(&xml)) {
-                    Ok(bookmark) => {
+                // The API takes some XML that is not a bookmark, then fails every read after it.
+                let bookmark = if xml.contains("<BookmarkList") {
+                    ffi::bookmark(Some(&xml)).ok()
+                } else {
+                    None
+                };
+                match bookmark {
+                    Some(bookmark) => {
                         match ffi::subscribe(&signal, &query.xml, StartAt::After(&bookmark)) {
                             Ok(subscription) => Ok((subscription, bookmark)),
                             Err(code) if code.is_gap() => {
-                                gap = Some(format!("the bookmarked event is gone ({code})"));
+                                gap = Some((format!("the bookmarked event is gone ({code})"), xml));
                                 oldest(&signal, &query)
                             }
                             Err(code) => Err(code),
                         }
                     }
-                    Err(code) => {
-                        gap = Some(format!("the stored bookmark is not one ({code})"));
+                    None => {
+                        gap = Some(("the stored cursor is not a bookmark".into(), xml));
                         oldest(&signal, &query)
                     }
                 }
@@ -274,9 +291,9 @@ impl Reader {
             Ok(pair) => pair,
             Err(code) => return self.refused(query, code, retried),
         };
-        if let Some(reason) = gap {
+        if let Some((reason, lost)) = gap {
             tracing::warn!(source = %self.config.name, channel = %query.channel, %reason, "gap");
-            let record = self.gap(&query.channel, &reason);
+            let record = self.gap(&query.channel, &reason, &lost);
             self.send(&id, Some(record), Bytes::from_static(OLDEST))?;
         }
         if let Some(cursor) = marker {
@@ -290,7 +307,7 @@ impl Reader {
             bookmark,
             signal,
             id,
-            channel: query.channel,
+            query,
         });
         Ok(())
     }
@@ -302,12 +319,10 @@ impl Reader {
         signal: &Signal,
         query: &ChannelQuery,
     ) -> Result<(EvtHandle, EvtHandle, Bytes), Code> {
-        let Some(newest) = ffi::newest(&query.channel)? else {
+        let Some(bookmark) = ffi::newest_bookmark(&query.channel)? else {
             let (subscription, bookmark) = oldest(signal, query)?;
             return Ok((subscription, bookmark, Bytes::from_static(OLDEST)));
         };
-        let bookmark = ffi::bookmark(None)?;
-        ffi::update_bookmark(&bookmark, &newest)?;
         let cursor = Bytes::from(ffi::render_bookmark(&bookmark, &mut self.buffer)?);
         match ffi::subscribe(signal, &query.xml, StartAt::After(&bookmark)) {
             Ok(subscription) => Ok((subscription, bookmark, cursor)),
@@ -370,30 +385,30 @@ impl Reader {
         Ok(())
     }
 
-    /// Reads everything queued on one stream.
-    fn drain(&mut self, i: usize) -> Result<(), Stop> {
-        loop {
-            let Some(stream) = self.streams.get(i) else {
-                return Ok(());
-            };
-            let events = match ffi::next(&stream.subscription, BATCH) {
-                Ok(events) => events,
-                Err(code) if code.is_gap() => return self.restart_at_oldest(i, code),
-                Err(code) => {
-                    return Err(self.failed(&format!("channel {}: read: {code}", stream.channel)));
-                }
-            };
-            if events.is_empty() {
-                stream.signal.reset();
-                return Ok(());
+    /// Reads one batch from one stream. Returns whether there was anything to read.
+    fn read_batch(&mut self, i: usize) -> Result<bool, Stop> {
+        let Some(stream) = self.streams.get(i) else {
+            return Ok(false);
+        };
+        let events = match ffi::next(&stream.subscription, BATCH) {
+            Ok(events) => events,
+            Err(code) if code.is_gap() => {
+                self.restart_at_oldest(i, code)?;
+                return Ok(true);
             }
-            for event in events {
-                self.send_event(i, &event)?;
+            Err(code) => {
+                let channel = &stream.query.channel;
+                return Err(self.failed(&format!("channel {channel}: read: {code}")));
             }
-            if self.ctx.shutdown.is_cancelled() {
-                return Err(Stop::Shutdown);
-            }
+        };
+        if events.is_empty() {
+            stream.signal.reset();
+            return Ok(false);
         }
+        for event in events {
+            self.send_event(i, &event)?;
+        }
+        Ok(true)
     }
 
     /// The log was cleared or wrapped under the reader: report it and start again at the
@@ -402,27 +417,20 @@ impl Reader {
         let Some(stream) = self.streams.get_mut(i) else {
             return Ok(());
         };
-        let query = self
-            .config
-            .channels
-            .iter()
-            .find(|q| q.channel == stream.channel)
-            .cloned();
-        let Some(query) = query else {
-            return Ok(());
-        };
-        let (subscription, bookmark) = oldest(&stream.signal, &query).map_err(|c| {
+        let lost = ffi::render_bookmark(&stream.bookmark, &mut self.buffer).unwrap_or_default();
+        let (subscription, bookmark) = oldest(&stream.signal, &stream.query).map_err(|c| {
             Stop::Failed(error(
                 &self.config.name,
-                &format!("channel {}: {c}", query.channel),
+                &format!("channel {}: {c}", stream.query.channel),
             ))
         })?;
         stream.subscription = subscription;
         stream.bookmark = bookmark;
         let id = stream.id.clone();
+        let channel = stream.query.channel.clone();
         let reason = format!("the log was cleared or wrapped while being read ({code})");
-        tracing::warn!(source = %self.config.name, channel = %query.channel, %reason, "gap");
-        let record = self.gap(&query.channel, &reason);
+        tracing::warn!(source = %self.config.name, %channel, %reason, "gap");
+        let record = self.gap(&channel, &reason, &lost);
         self.send(&id, Some(record), Bytes::from_static(OLDEST))
     }
 
@@ -430,7 +438,7 @@ impl Reader {
         let Some(stream) = self.streams.get(i) else {
             return Ok(());
         };
-        let channel = stream.channel.clone();
+        let channel = stream.query.channel.clone();
         let id = stream.id.clone();
         ffi::update_bookmark(&stream.bookmark, event)
             .map_err(|c| self.failed(&format!("channel {channel}: bookmark: {c}")))?;
@@ -451,19 +459,27 @@ impl Reader {
                     &config.name,
                 ),
             }),
-            // The cursor still moves, or the reader would stop on this event for good.
+            // Sent as a record naming the event, so the cursor never passes it unreported.
             Err(code) => {
                 tracing::warn!(source = %config.name, %channel, error = %code, "event not rendered");
-                None
+                Some(event::unrendered_record(
+                    &cursor,
+                    &code.to_string(),
+                    &channel,
+                    &config.host,
+                    &config.agent,
+                    &config.name,
+                ))
             }
         };
         self.send(&id, record, Bytes::from(cursor))
     }
 
-    fn gap(&self, channel: &str, reason: &str) -> Record {
+    fn gap(&self, channel: &str, reason: &str, lost: &str) -> Record {
         event::gap_record(
             channel,
             reason,
+            lost,
             &self.config.host,
             &self.config.agent,
             &self.config.name,

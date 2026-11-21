@@ -18,8 +18,8 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_EVT_CHANNEL_NOT_FOUND, ERROR_EVT_INVALID_CHANNEL_PATH,
     ERROR_EVT_INVALID_QUERY, ERROR_EVT_QUERY_RESULT_INVALID_POSITION, ERROR_EVT_QUERY_RESULT_STALE,
-    ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND, ERROR_TIMEOUT, GetLastError,
-    HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_OPERATION, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND,
+    ERROR_TIMEOUT, GetLastError, HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EvtClose, EvtCreateBookmark, EvtNext, EvtQuery, EvtQueryChannelPath,
@@ -45,6 +45,7 @@ impl Code {
     }
 
     /// The bookmarked event is gone, or the log was cleared or wrapped under the reader.
+    /// A read after a bookmark the API took but cannot place fails with an invalid operation.
     #[must_use]
     pub const fn is_gap(self) -> bool {
         matches!(
@@ -52,6 +53,7 @@ impl Code {
             ERROR_NOT_FOUND
                 | ERROR_EVT_QUERY_RESULT_STALE
                 | ERROR_EVT_QUERY_RESULT_INVALID_POSITION
+                | ERROR_INVALID_OPERATION
         )
     }
 
@@ -174,6 +176,8 @@ pub enum StartAt<'a> {
 }
 
 /// Subscribes to a structured `QueryList` in pull mode, setting `signal` as events arrive.
+/// The service sets `signal` for as long as the subscription is open, so the caller closes
+/// the subscription before the signal.
 ///
 /// # Errors
 ///
@@ -219,12 +223,13 @@ pub fn probe(query: &str) -> Result<(), Code> {
     owned(handle).map(drop)
 }
 
-/// The newest event on `channel`, whatever the query, so a new stream can start after it.
+/// A bookmark on the newest event of `channel`, whatever the query, so a new stream can start
+/// after it. `None` when the channel is empty. The bookmark is taken while the query is open.
 ///
 /// # Errors
 ///
-/// Returns the Win32 error from the query.
-pub fn newest(channel: &str) -> Result<Option<EvtHandle>, Code> {
+/// Returns the Win32 error from the query or the bookmark.
+pub fn newest_bookmark(channel: &str) -> Result<Option<EvtHandle>, Code> {
     let path = wide(channel);
     let all = wide("*");
     #[allow(unsafe_code)]
@@ -238,7 +243,12 @@ pub fn newest(channel: &str) -> Result<Option<EvtHandle>, Code> {
         )
     };
     let results = owned(handle)?;
-    Ok(next(&results, 1)?.into_iter().next())
+    let Some(event) = next(&results, 1)?.into_iter().next() else {
+        return Ok(None);
+    };
+    let marker = bookmark(None)?;
+    update_bookmark(&marker, &event)?;
+    Ok(Some(marker))
 }
 
 /// Up to `max` (at most [`MAX_WAIT`]) events from a subscription or query, without waiting.
