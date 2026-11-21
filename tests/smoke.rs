@@ -374,7 +374,7 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
     );
 }
 
-/// A folder under ProgramData, as the service runs as SYSTEM and refuses a config that the
+/// A folder under `ProgramData`, as the service runs as SYSTEM and refuses a config that the
 /// test's own account, owner of its temp folder, could change.
 #[cfg(windows)]
 fn service_dir() -> std::io::Result<tempfile::TempDir> {
