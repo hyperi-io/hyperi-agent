@@ -1,0 +1,834 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/tests/services.rs
+// Purpose:   The Windows catalogue services against a host held in memory
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The Windows catalogue services against a host held in memory: the registry, environment
+//! and files each service reads are set up per test, so the three discovery steps run on any
+//! OS.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use agent_core::config::{
+    DiscoverSection, EncodingSection, FormatSection, SelectionKeyword, ServiceSelection,
+    SourceSection,
+};
+use agent_core::discover::{CATALOGUE, Installed, LogSource, Service, discover};
+use agent_windows::services::iis::{self, Iis};
+use agent_windows::services::nps::{self, Nps};
+use agent_windows::services::{Machine, adcs::AdCs, adfs::AdFs, catalogue, dhcp::Dhcp};
+use agent_windows::services::{exchange::Exchange, mssql, mssql::SqlServer};
+
+const APPLICATION_HOST: &str = include_str!("fixtures/applicationHost.config");
+const IAS: &str = include_str!("fixtures/ias.xml");
+
+const INET_STP: &str = r"SOFTWARE\Microsoft\InetStp";
+const HTTP: &str = r"SYSTEM\CurrentControlSet\Services\HTTP\Parameters";
+const SQL: &str = r"SOFTWARE\Microsoft\Microsoft SQL Server";
+const DHCP_PARAMS: &str = r"SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters";
+const EXCHANGE_SETUP: &str = r"SOFTWARE\Microsoft\ExchangeServer\v15\Setup";
+
+#[derive(Debug, Clone)]
+enum Value {
+    Text(String),
+    Number(u32),
+}
+
+/// A host in memory. Keys, value names and paths match without regard to case, as on Windows.
+#[derive(Default)]
+struct Host {
+    keys: BTreeMap<String, BTreeMap<String, (String, Value)>>,
+    files: BTreeMap<String, String>,
+    folders: BTreeSet<String>,
+    vars: BTreeMap<String, String>,
+}
+
+impl Host {
+    fn new() -> Self {
+        let mut host = Self::default();
+        host.vars.insert("systemdrive".into(), "C:".into());
+        host.vars.insert("systemroot".into(), r"C:\Windows".into());
+        host.vars.insert("windir".into(), r"C:\Windows".into());
+        host
+    }
+
+    fn key(mut self, key: &str) -> Self {
+        self.keys.entry(key.to_lowercase()).or_default();
+        self
+    }
+
+    fn text(mut self, key: &str, name: &str, value: &str) -> Self {
+        self.keys.entry(key.to_lowercase()).or_default().insert(
+            name.to_lowercase(),
+            (name.into(), Value::Text(value.into())),
+        );
+        self
+    }
+
+    fn number(mut self, key: &str, name: &str, value: u32) -> Self {
+        self.keys
+            .entry(key.to_lowercase())
+            .or_default()
+            .insert(name.to_lowercase(), (name.into(), Value::Number(value)));
+        self
+    }
+
+    fn file(mut self, path: &str, text: &str) -> Self {
+        self.files.insert(path.to_lowercase(), text.into());
+        self
+    }
+
+    fn folder(mut self, path: &str) -> Self {
+        self.folders.insert(path.to_lowercase());
+        self
+    }
+
+    fn machine(self) -> Arc<dyn Machine> {
+        Arc::new(self)
+    }
+}
+
+impl Machine for Host {
+    fn key_exists(&self, key: &str) -> bool {
+        self.keys.contains_key(&key.to_lowercase())
+    }
+
+    fn string(&self, key: &str, name: &str) -> Option<String> {
+        match &self
+            .keys
+            .get(&key.to_lowercase())?
+            .get(&name.to_lowercase())?
+            .1
+        {
+            Value::Text(text) => Some(text.clone()),
+            Value::Number(_) => None,
+        }
+    }
+
+    fn dword(&self, key: &str, name: &str) -> Option<u32> {
+        match &self
+            .keys
+            .get(&key.to_lowercase())?
+            .get(&name.to_lowercase())?
+            .1
+        {
+            Value::Number(number) => Some(*number),
+            Value::Text(_) => None,
+        }
+    }
+
+    fn string_values(&self, key: &str) -> Option<Vec<(String, String)>> {
+        Some(
+            self.keys
+                .get(&key.to_lowercase())?
+                .values()
+                .filter_map(|(name, value)| match value {
+                    Value::Text(text) => Some((name.clone(), text.clone())),
+                    Value::Number(_) => None,
+                })
+                .collect(),
+        )
+    }
+
+    fn var(&self, name: &str) -> Option<String> {
+        self.vars.get(&name.to_lowercase()).cloned()
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        let path = path.to_string_lossy().to_lowercase();
+        self.files.contains_key(&path) || self.folders.contains(&path)
+    }
+
+    fn read_text(&self, path: &Path) -> Result<String, String> {
+        self.files
+            .get(&path.to_string_lossy().to_lowercase())
+            .cloned()
+            .ok_or_else(|| format!("{} cannot be read", path.display()))
+    }
+}
+
+/// Runs the three steps by hand, returning the first step's error.
+fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSource>)>, String> {
+    let mut found = Vec::new();
+    for copy in service.installed()? {
+        let config = service.config_of(&copy)?;
+        let logs = service.logs_from(&copy, &config)?;
+        found.push((copy, config, logs));
+    }
+    Ok(found)
+}
+
+fn files_of(log: &LogSource) -> &agent_core::config::FileSection {
+    match &log.section {
+        SourceSection::File(file) => file,
+        SourceSection::WindowsEventLog(_) => panic!("{} is an Event Log source", log.part),
+    }
+}
+
+fn parts(logs: &[LogSource]) -> Vec<&str> {
+    logs.iter().map(|log| log.part).collect()
+}
+
+fn env(name: &str) -> Option<String> {
+    (name.eq_ignore_ascii_case("SystemDrive")).then(|| "C:".to_owned())
+}
+
+fn iis_host() -> Host {
+    Host::new()
+        .text(INET_STP, "InstallPath", r"%windir%\system32\inetsrv")
+        .file(
+            r"C:\Windows\system32\inetsrv\config\applicationHost.config",
+            APPLICATION_HOST,
+        )
+}
+
+#[test]
+fn the_catalogue_has_every_windows_entry_in_order() {
+    let ids: Vec<&str> = catalogue(&Host::new().machine())
+        .iter()
+        .map(|s| s.id())
+        .collect();
+    let want: Vec<&str> = CATALOGUE
+        .iter()
+        .filter(|entry| entry.os == "windows")
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(ids, want);
+}
+
+#[test]
+fn iis_reads_each_sites_log_directory_from_application_host_config() {
+    let logs = iis::logs_from_application_host(APPLICATION_HOST, &env).unwrap();
+    let got: Vec<(&str, Vec<&str>)> = logs
+        .iter()
+        .map(|log| {
+            (
+                log.part,
+                files_of(log).paths.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "w3c",
+                vec![
+                    r"C:\inetpub\logs\LogFiles\W3SVC*\u_ex*.log",
+                    r"D:\weblogs [[]new]\W3SVC2\u_ex*.log",
+                ]
+            ),
+            ("ncsa", vec![r"C:\inetpub\logs\LogFiles\W3SVC*\u_nc*.log"]),
+        ]
+    );
+    assert_eq!(files_of(&logs[0]).format, FormatSection::W3c);
+    assert_eq!(files_of(&logs[1]).format, FormatSection::Plain);
+}
+
+#[test]
+fn iis_application_host_config_cases() {
+    let wrap = |body: &str| {
+        format!(
+            "<configuration><system.applicationHost>{body}</system.applicationHost></configuration>"
+        )
+    };
+    let cases: [(&str, String, Result<&str, &str>); 9] = [
+        (
+            "central w3c",
+            wrap(
+                r#"<log centralLogFileMode="CentralW3C"><centralW3CLogFile enabled="true" directory="%SystemDrive%\central" /></log>"#,
+            ),
+            Ok(r"C:\central\u_ex*.log"),
+        ),
+        (
+            "central binary",
+            wrap(r#"<log centralLogFileMode="CentralBinary" />"#),
+            Err("CentralBinary"),
+        ),
+        (
+            "central w3c off",
+            wrap(
+                r#"<log centralLogFileMode="CentralW3C"><centralW3CLogFile enabled="false" directory="D:\c" /></log>"#,
+            ),
+            Err("centralW3CLogFile is disabled"),
+        ),
+        (
+            "etw only",
+            wrap(
+                r#"<sites><siteDefaults><logFile directory="D:\l" logTargetW3C="ETW" /></siteDefaults></sites>"#,
+            ),
+            Err("writes W3C logs to ETW"),
+        ),
+        (
+            "file and etw",
+            wrap(
+                r#"<sites><siteDefaults><logFile directory="D:\l" logTargetW3C="File,ETW" /></siteDefaults></sites>"#,
+            ),
+            Ok(r"D:\l\W3SVC*\u_ex*.log"),
+        ),
+        (
+            "custom format",
+            wrap(
+                r#"<sites><siteDefaults><logFile logFormat="Custom" directory="D:\l" /></siteDefaults></sites>"#,
+            ),
+            Err("Custom format"),
+        ),
+        (
+            "no directory anywhere",
+            wrap(r#"<sites><siteDefaults><logFile logFormat="W3C" /></siteDefaults></sites>"#),
+            Err("has no log directory"),
+        ),
+        (
+            "relative directory",
+            wrap(r#"<sites><siteDefaults><logFile directory="logs" /></siteDefaults></sites>"#),
+            Err("`logs` is not an absolute path"),
+        ),
+        (
+            "unknown variable",
+            wrap(r#"<sites><siteDefaults><logFile directory="%Nope%\l" /></siteDefaults></sites>"#),
+            Err("%Nope% is not set"),
+        ),
+    ];
+    for (label, xml, want) in cases {
+        let got = iis::logs_from_application_host(&xml, &env);
+        match want {
+            Ok(pattern) => {
+                let logs = got.unwrap_or_else(|why| panic!("{label}: {why}"));
+                assert_eq!(files_of(&logs[0]).paths, [pattern], "{label}");
+            }
+            Err(needle) => {
+                let why = got.err().unwrap_or_else(|| panic!("{label}: found logs"));
+                assert!(why.contains(needle), "{label}: {why}");
+            }
+        }
+    }
+    let why = iis::logs_from_application_host("<configuration/>", &env).unwrap_err();
+    assert!(why.contains("system.applicationHost"), "{why}");
+    let why = iis::logs_from_application_host("<a>", &env).unwrap_err();
+    assert!(why.contains("not valid XML"), "{why}");
+}
+
+#[test]
+fn iis_is_found_from_its_install_key_and_adds_the_http_sys_error_log() {
+    let service = Iis::new(iis_host().machine());
+    let found = resolve(&service).unwrap();
+    let (copy, config, logs) = &found[0];
+    assert!(copy.detail.contains(INET_STP), "{}", copy.detail);
+    assert_eq!(
+        config.to_str(),
+        Some(r"C:\Windows\system32\inetsrv\config\applicationHost.config")
+    );
+    assert_eq!(parts(logs), ["w3c", "ncsa", "httperr"]);
+    assert_eq!(
+        files_of(&logs[2]).paths,
+        [r"C:\Windows\System32\LogFiles\HTTPERR\httperr*.log"]
+    );
+
+    let moved = Iis::new(
+        iis_host()
+            .text(HTTP, "ErrorLoggingDir", r"E:\http")
+            .machine(),
+    );
+    let logs = resolve(&moved).unwrap().remove(0).2;
+    assert_eq!(files_of(&logs[2]).paths, [r"E:\http\HTTPERR\httperr*.log"]);
+
+    let off = Iis::new(iis_host().number(HTTP, "EnableErrorLogging", 0).machine());
+    assert_eq!(parts(&resolve(&off).unwrap().remove(0).2), ["w3c", "ncsa"]);
+}
+
+#[test]
+fn iis_skip_reasons_name_the_step_that_failed() {
+    let none = Iis::new(Host::new().machine());
+    assert!(none.installed().unwrap_err().contains(INET_STP));
+
+    let no_path = Iis::new(Host::new().key(INET_STP).machine());
+    assert!(no_path.installed().unwrap_err().contains("InstallPath"));
+
+    let no_config = Iis::new(
+        Host::new()
+            .text(INET_STP, "InstallPath", r"D:\inetsrv")
+            .machine(),
+    );
+    let copy = no_config.installed().unwrap().remove(0);
+    let why = no_config.config_of(&copy).unwrap_err();
+    assert!(
+        why.contains(r"D:\inetsrv\config\applicationHost.config does not exist"),
+        "{why}"
+    );
+
+    let relative = Iis::new(
+        Host::new()
+            .text(INET_STP, "InstallPath", "inetsrv")
+            .machine(),
+    );
+    let copy = relative.installed().unwrap().remove(0);
+    assert!(
+        relative
+            .config_of(&copy)
+            .unwrap_err()
+            .contains("not an absolute path")
+    );
+}
+
+#[test]
+fn sql_server_every_instance_gets_its_errorlog_from_its_startup_parameters() {
+    let host = Host::new()
+        .text(&format!(r"{SQL}\Instance Names\SQL"), "", "MSSQL16.UNNAMED")
+        .text(
+            &format!(r"{SQL}\Instance Names\SQL"),
+            "MSSQLSERVER",
+            "MSSQL16.MSSQLSERVER",
+        )
+        .text(
+            &format!(r"{SQL}\Instance Names\SQL"),
+            "SQLEXPRESS",
+            "MSSQL16.SQLEXPRESS",
+        )
+        .text(
+            &format!(r"{SQL}\MSSQL16.MSSQLSERVER\MSSQLServer\Parameters"),
+            "SQLArg0",
+            r"-dC:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\DATA\master.mdb",
+        )
+        .text(
+            &format!(r"{SQL}\MSSQL16.MSSQLSERVER\MSSQLServer\Parameters"),
+            "SQLArg1",
+            r"-eC:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Log\ERRORLOG",
+        )
+        .text(
+            &format!(r"{SQL}\MSSQL16.SQLEXPRESS\MSSQLServer\Parameters"),
+            "SQLArg1",
+            r"-eE:\sqlexpress\ERRORLOG",
+        );
+    let found = resolve(&SqlServer::new(host.machine())).unwrap();
+    let got: Vec<(Option<&str>, &str, &str)> = found
+        .iter()
+        .map(|(copy, _, logs)| {
+            (
+                copy.instance.as_deref(),
+                logs[0].part,
+                files_of(&logs[0]).paths[0].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                Some("MSSQLSERVER"),
+                "errorlog",
+                r"C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Log\ERRORLOG"
+            ),
+            (Some("SQLEXPRESS"), "errorlog", r"E:\sqlexpress\ERRORLOG"),
+        ]
+    );
+    for (_, _, logs) in &found {
+        assert_eq!(files_of(&logs[0]).encoding, EncodingSection::Utf16Le);
+    }
+}
+
+#[test]
+fn sql_server_startup_argument_cases() {
+    let args = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(n, v)| ((*n).into(), (*v).into()))
+            .collect()
+    };
+    let cases = [
+        (
+            args(&[
+                ("SQLArg0", "-dC:\\m.mdf"),
+                ("SQLArg1", r"-eD:\log\ERRORLOG"),
+                ("SQLArg2", "-lC:\\m.ldf"),
+            ]),
+            Some(r"D:\log\ERRORLOG"),
+        ),
+        (
+            args(&[("SQLArg10", r"-eD:\ten"), ("SQLArg2", r"-eD:\two")]),
+            Some(r"D:\two"),
+        ),
+        (args(&[("sqlarg1", r"-eD:\lower")]), Some(r"D:\lower")),
+        (
+            args(&[("SQLArg0", "-dC:\\m.mdf"), ("SQLArg1", "-T1117")]),
+            None,
+        ),
+        (args(&[("SQLArg0", "-e")]), None),
+        (args(&[("Other", r"-eD:\x"), ("SQLArgX", r"-eD:\y")]), None),
+    ];
+    for (values, want) in cases {
+        assert_eq!(
+            mssql::errorlog_from_startup_args(&values).as_deref(),
+            want,
+            "{values:?}"
+        );
+    }
+}
+
+#[test]
+fn sql_server_skip_reasons_name_the_step_that_failed() {
+    let none = SqlServer::new(Host::new().machine());
+    assert!(none.installed().unwrap_err().contains("Instance Names"));
+
+    let names = format!(r"{SQL}\Instance Names\SQL");
+    let no_params = SqlServer::new(
+        Host::new()
+            .text(&names, "MSSQLSERVER", "MSSQL16.MSSQLSERVER")
+            .machine(),
+    );
+    let copy = no_params.installed().unwrap().remove(0);
+    assert!(
+        no_params
+            .config_of(&copy)
+            .unwrap_err()
+            .contains(r"MSSQL16.MSSQLSERVER\MSSQLServer\Parameters is absent")
+    );
+
+    let params = format!(r"{SQL}\MSSQL16.MSSQLSERVER\MSSQLServer\Parameters");
+    let missing_e = SqlServer::new(
+        Host::new()
+            .text(&names, "MSSQLSERVER", "MSSQL16.MSSQLSERVER")
+            .text(&params, "SQLArg0", "-dC:\\m.mdf")
+            .machine(),
+    );
+    let copy = missing_e.installed().unwrap().remove(0);
+    let config = missing_e.config_of(&copy).unwrap();
+    assert!(
+        missing_e
+            .logs_from(&copy, &config)
+            .unwrap_err()
+            .contains("no -e<path>")
+    );
+    let why = missing_e
+        .logs_from(&copy, Path::new(r"C:\sql.conf"))
+        .unwrap_err();
+    assert!(why.contains("discover.overrides.mssql.paths"), "{why}");
+}
+
+#[test]
+fn dhcp_audit_log_follows_the_registry_path_or_the_default() {
+    let base = || {
+        Host::new()
+            .key(r"SYSTEM\CurrentControlSet\Services\DHCPServer")
+            .key(DHCP_PARAMS)
+    };
+    let cases = [
+        (
+            "default",
+            base(),
+            Ok(vec![
+                r"C:\Windows\System32\dhcp\DhcpSrvLog-*.log",
+                r"C:\Windows\System32\dhcp\DhcpV6SrvLog-*.log",
+            ]),
+        ),
+        (
+            "moved",
+            base().text(DHCP_PARAMS, "DhcpLogFilePath", r"E:\dhcp audit\"),
+            Ok(vec![
+                r"E:\dhcp audit\DhcpSrvLog-*.log",
+                r"E:\dhcp audit\DhcpV6SrvLog-*.log",
+            ]),
+        ),
+        (
+            "moved with a variable",
+            base().text(DHCP_PARAMS, "DhcpLogFilePath", r"%SystemDrive%\dhcp"),
+            Ok(vec![
+                r"C:\dhcp\DhcpSrvLog-*.log",
+                r"C:\dhcp\DhcpV6SrvLog-*.log",
+            ]),
+        ),
+        (
+            "flag on",
+            base().number(DHCP_PARAMS, "ActivityLogFlag", 1),
+            Ok(vec![
+                r"C:\Windows\System32\dhcp\DhcpSrvLog-*.log",
+                r"C:\Windows\System32\dhcp\DhcpV6SrvLog-*.log",
+            ]),
+        ),
+        (
+            "audit off",
+            base().number(DHCP_PARAMS, "ActivityLogFlag", 0),
+            Err("ActivityLogFlag is 0"),
+        ),
+    ];
+    for (label, host, want) in cases {
+        let got = resolve(&Dhcp::new(host.machine()));
+        match want {
+            Ok(paths) => {
+                let (_, config, logs) =
+                    got.unwrap_or_else(|why| panic!("{label}: {why}")).remove(0);
+                assert_eq!(
+                    config.to_str(),
+                    Some(format!(r"HKLM\{DHCP_PARAMS}").as_str()),
+                    "{label}"
+                );
+                assert_eq!(files_of(&logs[0]).paths, paths, "{label}");
+                assert_eq!(files_of(&logs[0]).include, [r"^\d+,"], "{label}");
+            }
+            Err(needle) => {
+                let why = got.err().unwrap_or_else(|| panic!("{label}: found"));
+                assert!(why.contains(needle), "{label}: {why}");
+            }
+        }
+    }
+    assert!(
+        Dhcp::new(Host::new().machine())
+            .installed()
+            .unwrap_err()
+            .contains("DHCPServer")
+    );
+    let no_params = Dhcp::new(
+        Host::new()
+            .key(r"SYSTEM\CurrentControlSet\Services\DHCPServer")
+            .machine(),
+    );
+    assert!(
+        resolve(&no_params)
+            .unwrap_err()
+            .contains("Parameters is absent")
+    );
+}
+
+#[test]
+fn nps_reads_the_accounting_folder_from_ias_xml() {
+    assert_eq!(nps::log_directory(IAS).as_deref(), Some(r"D:\NPSLogs"));
+    let cases = [
+        (
+            r#"<Root><Log_File_Directory value="E:\a"/></Root>"#,
+            Some(r"E:\a"),
+        ),
+        (
+            r"<Root><Log_File_Directory>E:\b</Log_File_Directory></Root>",
+            Some(r"E:\b"),
+        ),
+        (
+            r#"<Root><Property name="Log File Directory"><Value>E:\c</Value></Property></Root>"#,
+            Some(r"E:\c"),
+        ),
+        (
+            r"<Root><Log_File_Directory> </Log_File_Directory></Root>",
+            None,
+        ),
+        ("<Root><Other>E:\\d</Other></Root>", None),
+        ("<Root>", None),
+    ];
+    for (xml, want) in cases {
+        assert_eq!(nps::log_directory(xml).as_deref(), want, "{xml}");
+    }
+}
+
+#[test]
+fn nps_finds_ias_xml_and_resolves_the_folder() {
+    let host = |xml: &str| {
+        Host::new()
+            .key(r"SYSTEM\CurrentControlSet\Services\IAS")
+            .file(r"C:\Windows\System32\ias\ias.xml", xml)
+    };
+    let logs = resolve(&Nps::new(host(IAS).machine())).unwrap().remove(0).2;
+    assert_eq!(parts(&logs), ["accounting"]);
+    assert_eq!(files_of(&logs[0]).paths, [r"D:\NPSLogs\IN*.log"]);
+
+    let relative = host(r"<Root><Log_File_Directory>NPSLogFile</Log_File_Directory></Root>");
+    let logs = resolve(&Nps::new(relative.machine())).unwrap().remove(0).2;
+    assert_eq!(
+        files_of(&logs[0]).paths,
+        [r"C:\Windows\System32\NPSLogFile\IN*.log"]
+    );
+
+    let why = resolve(&Nps::new(host("<Root/>").machine())).unwrap_err();
+    assert!(why.contains("discover.overrides.nps.paths"), "{why}");
+
+    let no_file = Nps::new(
+        Host::new()
+            .key(r"SYSTEM\CurrentControlSet\Services\IAS")
+            .machine(),
+    );
+    assert!(
+        resolve(&no_file)
+            .unwrap_err()
+            .contains(r"ias\ias.xml does not exist")
+    );
+    assert!(
+        Nps::new(Host::new().machine())
+            .installed()
+            .unwrap_err()
+            .contains("IAS")
+    );
+}
+
+#[test]
+fn exchange_reads_its_install_folder_and_keeps_the_log_folders_that_exist() {
+    let root = r"C:\Program Files\Microsoft\Exchange Server\V15";
+    let tracking = format!(r"{root}\TransportRoles\Logs\MessageTracking");
+    let receive = format!(r"{root}\TransportRoles\Logs\Hub\ProtocolLog\SmtpReceive");
+    let base = |recorded: &str| {
+        Host::new()
+            .text(EXCHANGE_SETUP, "MsiInstallPath", recorded)
+            .folder(root)
+            .folder(&tracking)
+            .folder(&receive)
+    };
+    for recorded in [root.to_owned(), format!(r"{root}\"), format!(r"{root}\bin")] {
+        let found = resolve(&Exchange::new(base(&recorded).machine())).unwrap();
+        let (_, config, logs) = &found[0];
+        assert_eq!(config.to_str(), Some(root), "{recorded}");
+        assert_eq!(
+            parts(logs),
+            ["messagetracking", "smtp-receive"],
+            "{recorded}"
+        );
+        assert_eq!(
+            files_of(&logs[0]).paths,
+            [format!(r"{tracking}\MSGTRK*.LOG")]
+        );
+        assert_eq!(files_of(&logs[0]).exclude, ["^#"]);
+        assert_eq!(files_of(&logs[1]).paths, [format!(r"{receive}\RECV*.LOG")]);
+    }
+
+    let by_environment = Host::new()
+        .text(
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            "ExchangeInstallPath",
+            &format!(r"{root}\"),
+        )
+        .folder(root)
+        .folder(&tracking);
+    let found = resolve(&Exchange::new(by_environment.machine())).unwrap();
+    assert!(
+        found[0].0.detail.contains("ExchangeInstallPath"),
+        "{}",
+        found[0].0.detail
+    );
+    assert_eq!(parts(&found[0].2), ["messagetracking"]);
+}
+
+#[test]
+fn exchange_skip_reasons_name_the_step_that_failed() {
+    let none = Exchange::new(Host::new().machine());
+    assert!(none.installed().unwrap_err().contains("MsiInstallPath"));
+
+    let gone = Exchange::new(
+        Host::new()
+            .text(EXCHANGE_SETUP, "MsiInstallPath", r"D:\Exchange")
+            .machine(),
+    );
+    assert!(
+        resolve(&gone)
+            .unwrap_err()
+            .contains(r"D:\Exchange does not exist")
+    );
+
+    let no_logs = Exchange::new(
+        Host::new()
+            .text(EXCHANGE_SETUP, "MsiInstallPath", r"D:\Exchange")
+            .folder(r"D:\Exchange")
+            .machine(),
+    );
+    let why = resolve(&no_logs).unwrap_err();
+    assert!(
+        why.contains(r"none of the V15 log folders") && why.contains(r"D:\Exchange"),
+        "{why}"
+    );
+}
+
+#[test]
+fn ad_cs_and_ad_fs_read_event_channels() {
+    let cs = Host::new()
+        .key(r"SYSTEM\CurrentControlSet\Services\CertSvc")
+        .key(r"SYSTEM\CurrentControlSet\Services\CertSvc\Configuration");
+    let logs = resolve(&AdCs::new(cs.machine())).unwrap().remove(0).2;
+    let got: Vec<(&str, &str, bool)> = logs
+        .iter()
+        .map(|log| {
+            let SourceSection::WindowsEventLog(section) = &log.section else {
+                panic!("{} is not an Event Log source", log.part)
+            };
+            (
+                log.part,
+                section.channel.as_deref().unwrap_or_default(),
+                section
+                    .query
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("EventID >= 4868"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("service", "Application", false),
+            ("audit", "Security", true)
+        ]
+    );
+
+    let unconfigured = Host::new().key(r"SYSTEM\CurrentControlSet\Services\CertSvc");
+    let why = resolve(&AdCs::new(unconfigured.machine())).unwrap_err();
+    assert!(why.contains("no CA is set up"), "{why}");
+    assert!(
+        AdCs::new(Host::new().machine())
+            .installed()
+            .unwrap_err()
+            .contains("CertSvc")
+    );
+
+    let fs = Host::new().key(r"SYSTEM\CurrentControlSet\Services\adfssrv");
+    let logs = resolve(&AdFs::new(fs.machine())).unwrap().remove(0).2;
+    let SourceSection::WindowsEventLog(admin) = &logs[0].section else {
+        panic!("not Event Log")
+    };
+    assert_eq!(admin.channel.as_deref(), Some("AD FS/Admin"));
+    assert_eq!(admin.optional_channels, ["AD FS/Admin"]);
+    let SourceSection::WindowsEventLog(audit) = &logs[1].section else {
+        panic!("not Event Log")
+    };
+    assert_eq!(audit.channel.as_deref(), Some("Security"));
+    assert!(
+        audit
+            .query
+            .as_deref()
+            .is_some_and(|q| q.contains("AD FS Auditing"))
+    );
+    assert!(
+        AdFs::new(Host::new().machine())
+            .installed()
+            .unwrap_err()
+            .contains("adfssrv")
+    );
+}
+
+#[test]
+fn discovery_names_each_found_log_and_each_skipped_service() {
+    let host = iis_host()
+        .key(r"SYSTEM\CurrentControlSet\Services\DHCPServer")
+        .key(DHCP_PARAMS)
+        .key(r"SYSTEM\CurrentControlSet\Services\IAS")
+        .text(
+            &format!(r"{SQL}\Instance Names\SQL"),
+            "SQLEXPRESS",
+            "MSSQL16.SQLEXPRESS",
+        );
+    let services = catalogue(&host.machine());
+    let section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    let report = discover(&services, &section);
+    let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["dhcp-audit", "iis-httperr", "iis-ncsa", "iis-w3c"]);
+    let skipped = report.skipped.join("\n");
+    for needle in [
+        "adcs: not installed: no service CertSvc",
+        "adfs: not installed: no service adfssrv",
+        r"exchange: not installed: neither MsiInstallPath",
+        r"mssql-SQLEXPRESS: installed, but its config was not found: HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQLServer\Parameters is absent",
+        r"nps: installed, but its config was not found: C:\Windows\System32\ias\ias.xml does not exist",
+    ] {
+        assert!(skipped.contains(needle), "{needle}\n{skipped}");
+    }
+}
