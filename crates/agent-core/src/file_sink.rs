@@ -8,7 +8,7 @@
 
 //! NDJSON file sink, also used for the reject file.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 use tokio::time::Instant;
 
+use crate::cursor::{create_private_dir, private_file_options, sync_dir};
 use crate::record::Record;
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
@@ -81,38 +82,35 @@ impl NdjsonFile {
 impl Inner {
     fn write(&self, body: &[u8]) -> io::Result<()> {
         let mut slot = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.is_none() {
-            if let Some(parent) = self.path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            *slot = Some(
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.path)?,
-            );
-        }
-        if let Some(file) = slot.as_ref()
-            && file.metadata()?.len() >= self.rotation.max_bytes
-        {
-            *slot = None;
-            self.rotate()?;
-            *slot = Some(
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.path)?,
-            );
-        }
-        let Some(file) = slot.as_mut() else {
-            return Err(io::Error::other("file not open after open"));
+        let mut file = match slot.take() {
+            Some(file) => file,
+            None => self.open()?,
         };
-        let result = file.write_all(body).and_then(|()| file.sync_data());
-        if result.is_err() {
-            // A failed write may leave the handle mid-line. Reopen at the next attempt.
-            *slot = None;
+        let mut len = file.metadata()?.len();
+        if len >= self.rotation.max_bytes {
+            drop(file);
+            self.rotate()?;
+            file = self.open()?;
+            len = 0;
         }
-        result
+        append_whole(&mut file, body, len)?;
+        *slot = Some(file);
+        drop(slot);
+        Ok(())
+    }
+
+    /// Opens the live file for appending, and syncs its folder so a new file survives a crash.
+    fn open(&self) -> io::Result<File> {
+        let parent = self.path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(parent) = parent {
+            create_private_dir(parent)?;
+        }
+        let file = private_file_options()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        sync_dir(parent.unwrap_or_else(|| Path::new(".")))?;
+        Ok(file)
     }
 
     fn rotate(&self) -> io::Result<()> {
@@ -136,6 +134,34 @@ impl Inner {
         }
         fs::rename(&self.path, numbered(1))
     }
+}
+
+/// A file a batch is appended to and synced, and cut back to its length before the batch.
+trait Appendable: Write {
+    fn sync(&mut self) -> io::Result<()>;
+    fn cut_to(&mut self, len: u64) -> io::Result<()>;
+}
+
+impl Appendable for File {
+    fn sync(&mut self) -> io::Result<()> {
+        self.sync_data()
+    }
+
+    fn cut_to(&mut self, len: u64) -> io::Result<()> {
+        self.set_len(len)
+    }
+}
+
+/// Writes `body` and syncs. On any error the file goes back to `len` bytes, so a retry never
+/// follows half a line.
+fn append_whole(target: &mut impl Appendable, body: &[u8], len: u64) -> io::Result<()> {
+    let written = target.write_all(body).and_then(|()| target.sync());
+    if let Err(e) = &written
+        && let Err(cut) = target.cut_to(len)
+    {
+        tracing::warn!(error = %e, %cut, "could not cut a partial write from the file");
+    }
+    written
 }
 
 /// A sink that writes records to an [`NdjsonFile`].
@@ -239,5 +265,88 @@ mod tests {
             .await;
         assert_eq!(answer, Delivery::Delivered);
         assert_eq!(lines(&blocker.join("events.ndjson")).len(), 1);
+    }
+
+    /// A file that takes `room` more bytes and then fails, as a full disk does mid-write.
+    struct Filling {
+        data: Vec<u8>,
+        room: usize,
+    }
+
+    impl Write for Filling {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.room == 0 {
+                return Err(io::Error::other("no space left on device"));
+            }
+            let taken = buf.len().min(self.room);
+            self.data.extend_from_slice(&buf[..taken]);
+            self.room -= taken;
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Appendable for Filling {
+        fn sync(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn cut_to(&mut self, len: u64) -> io::Result<()> {
+            self.data.truncate(usize::try_from(len).unwrap());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_partial_line_for_the_retry_to_follow() {
+        let mut file = Filling {
+            data: b"one\n".to_vec(),
+            room: 5,
+        };
+        assert!(append_whole(&mut file, b"two two two\n", 4).is_err());
+        assert_eq!(file.data, b"one\n", "the partial line stayed");
+
+        file.room = 100;
+        append_whole(&mut file, b"two two two\n", 4).unwrap();
+        assert_eq!(file.data, b"one\ntwo two two\n");
+    }
+
+    #[test]
+    fn a_file_opened_for_appending_can_be_cut_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let mut file = private_file_options()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"kept\npartial").unwrap();
+        file.cut_to(5).unwrap();
+        file.write_all(b"next\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept\nnext\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_folder_and_file_are_private_to_the_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out").join("events.ndjson");
+        let file = NdjsonFile::new(
+            &path,
+            Rotation {
+                max_bytes: 1 << 20,
+                keep: 1,
+            },
+        );
+        file.append(&["x"]).await.unwrap();
+
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(path.parent().unwrap()), 0o700, "folder");
+        assert_eq!(mode(&path), 0o600, "file");
     }
 }

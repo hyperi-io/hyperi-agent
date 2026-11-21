@@ -82,7 +82,7 @@ impl CursorStore {
     /// Returns [`CursorError`] when the directory cannot be created.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, CursorError> {
         let dir = dir.into();
-        fs::create_dir_all(&dir).map_err(|source| CursorError {
+        create_private_dir(&dir).map_err(|source| CursorError {
             path: dir.clone(),
             source,
         })?;
@@ -171,7 +171,7 @@ fn read_stored(path: &Path) -> Option<(StreamId, Cursor)> {
 }
 
 fn write_synced(path: &Path, body: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new()
+    let mut file = private_file_options()
         .write(true)
         .create(true)
         .truncate(true)
@@ -180,15 +180,42 @@ fn write_synced(path: &Path, body: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Creates `dir` and any missing parents, readable by its owner alone on Unix.
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// Options for a file that only its owner can read, on Unix.
 #[cfg(unix)]
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn private_file_options() -> OpenOptions {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = OpenOptions::new();
+    options.mode(0o600);
+    options
+}
+
+/// Windows files take their folder's ACL.
+#[cfg(not(unix))]
+pub(crate) fn private_file_options() -> OpenOptions {
+    OpenOptions::new()
+}
+
+#[cfg(unix)]
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
 /// Windows has no directory handle to sync. NTFS journals the rename itself.
 #[cfg(not(unix))]
 #[allow(clippy::unnecessary_wraps)]
-const fn sync_dir(_dir: &Path) -> io::Result<()> {
+pub(crate) const fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -279,6 +306,30 @@ mod tests {
 
         let loaded = CursorStore::open(dir.path()).unwrap().load().unwrap();
         assert_eq!(loaded.keys().collect::<Vec<_>>(), vec![&stream("file:b")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_store_and_its_files_are_private_to_the_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cursors = dir.path().join("state").join("cursors");
+        let store = CursorStore::open(&cursors).unwrap();
+        store
+            .save(&stream("file:a"), &Cursor(Bytes::from_static(b"1")))
+            .unwrap();
+
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.path().join("state")), 0o700, "state folder");
+        assert_eq!(mode(&cursors), 0o700, "cursor folder");
+        let file = fs::read_dir(&cursors)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(mode(&file), 0o600, "cursor file");
     }
 
     #[test]

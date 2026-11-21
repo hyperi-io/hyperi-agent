@@ -19,7 +19,7 @@ pub struct SecretFileError(String);
 ///
 /// On Unix the file and every folder above it must be owned by root or the agent's own
 /// user and writable by nobody else, and the file readable by nobody else. A link as the
-/// file is refused, so it cannot be swapped between the check and the read.
+/// file is refused, and the file opened must be the one the path named when the check began.
 ///
 /// # Errors
 ///
@@ -29,14 +29,15 @@ pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
     Ok(text.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-/// The path check holds every parent folder to not-writable by others, so nobody else can
-/// swap the file between it and the open.
+/// The check holds every parent folder to not-writable by others, which is what stops a swap
+/// between the check and the open. The device and inode compare closes the remaining gap.
 #[cfg(unix)]
 fn read_trusted(path: &Path) -> Result<String, SecretFileError> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     let failed = |e: &dyn std::fmt::Display| SecretFileError(format!("{}: {e}", path.display()));
+    let named = std::fs::symlink_metadata(path).map_err(|e| failed(&e))?;
     let mistrust = fs_mistrust::Mistrust::builder()
         .ignore_environment()
         .build()
@@ -51,6 +52,10 @@ fn read_trusted(path: &Path) -> Result<String, SecretFileError> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(|e| failed(&e))?;
+    let opened = file.metadata().map_err(|e| failed(&e))?;
+    if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+        return Err(failed(&"the file was replaced while it was checked"));
+    }
     let mut text = String::new();
     file.read_to_string(&mut text).map_err(|e| failed(&e))?;
     Ok(text)
