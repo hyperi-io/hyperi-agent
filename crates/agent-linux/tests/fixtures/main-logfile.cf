@@ -1,0 +1,2 @@
+data_directory = /var/lib/postfix
+maillog_file = $data_directory/mail.log

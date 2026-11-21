@@ -1,0 +1,4 @@
+smtpd_banner = $myhostname ESMTP $mail_name
+myhostname = mail.example.test
+data_directory = /var/lib/postfix
+maillog_file =

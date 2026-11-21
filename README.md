@@ -21,6 +21,7 @@ Collects a host's logs and ships them over HTTPS
 - Opens no listening port. It never changes what the host logs.
 
 - On Windows, finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange, and reads the logs their own config names.
+- On Linux, finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba, and reads the logs their own config names. A service that logs to syslog or stderr is read from the journal by its unit.
 - Runs as a Windows service under its own account, `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place.
 
 Windows comes first, then Linux, then macOS.

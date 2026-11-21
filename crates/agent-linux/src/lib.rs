@@ -11,12 +11,14 @@
 #![forbid(unsafe_code)]
 
 pub mod journald;
+pub mod services;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::{FileSection, JournaldSection, SourceSection, StartSection};
+use agent_core::discover::Service;
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
@@ -78,6 +80,11 @@ impl Platform for LinuxPlatform {
             }
             _ => Err(UnsupportedSource::new(section).into()),
         }
+    }
+
+    fn services(&self) -> Vec<Arc<dyn Service>> {
+        let host: Arc<dyn services::Host> = Arc::new(services::FsHost);
+        services::catalogue(&host)
     }
 }
 
