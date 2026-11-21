@@ -78,6 +78,19 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         "the count leaves out what runs: {stdout}"
     );
 
+    // An environment variable overrides the file, nested by `__`.
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["validate", "--config", &good])
+        .env("HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS", "7")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("plus a heartbeat every 7s"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
     let typo = dir.path().join("typo.yaml");
     fs::write(
         &typo,

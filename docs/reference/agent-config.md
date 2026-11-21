@@ -67,6 +67,10 @@
     - [4.2.2. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
     - [4.2.3. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
     - [4.2.4. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
+      - [4.2.4.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
+      - [4.2.4.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
+      - [4.2.4.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
+        - [4.2.4.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
     - [4.2.5. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
       - [4.2.5.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
       - [4.2.5.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
@@ -131,12 +135,16 @@
       - [5.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 1 > query`](#sources_items_oneOf_i1_query)
       - [5.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 1 > query_list`](#sources_items_oneOf_i1_query_list)
       - [5.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`](#sources_items_oneOf_i1_start)
+        - [5.1.2.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [5.1.2.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
       - [5.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`](#sources_items_oneOf_i1_type)
     - [5.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`](#sources_items_oneOf_i2)
       - [5.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`](#sources_items_oneOf_i2_matches)
         - [5.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items](#sources_items_oneOf_i2_matches_items)
       - [5.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`](#sources_items_oneOf_i2_name)
       - [5.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`](#sources_items_oneOf_i2_start)
+        - [5.1.3.3.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [5.1.3.3.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
       - [5.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`](#sources_items_oneOf_i2_type)
       - [5.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
         - [5.1.3.5.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
@@ -163,12 +171,13 @@
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
-|                           |                      |
-| ------------------------- | -------------------- |
-| **Type**                  | `object`             |
-| **Required**              | No                   |
-| **Additional properties** | Not allowed          |
-| **Defined in**            | #/$defs/AgentSection |
+|                           |                                          |
+| ------------------------- | ---------------------------------------- |
+| **Type**                  | `object`                                 |
+| **Required**              | No                                       |
+| **Additional properties** | Not allowed                              |
+| **Default**               | `{"fields": {}, "id": null, "tags": []}` |
+| **Defined in**            | #/$defs/AgentSection                     |
 
 **Description:** How the agent names itself in records.
 
@@ -233,12 +242,13 @@
 
 ## <a name="discover"></a>2. Property `AgentConfig > discover`
 
-|                           |                         |
-| ------------------------- | ----------------------- |
-| **Type**                  | `object`                |
-| **Required**              | No                      |
-| **Additional properties** | Not allowed             |
-| **Defined in**            | #/$defs/DiscoverSection |
+|                           |                                                                            |
+| ------------------------- | -------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                   |
+| **Required**              | No                                                                         |
+| **Additional properties** | Not allowed                                                                |
+| **Default**               | `{"exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}` |
+| **Defined in**            | #/$defs/DiscoverSection                                                    |
 
 **Description:** Catalogue services to find and read, beside `sources`. Off unless named.
 
@@ -285,6 +295,7 @@
 | **Type**                  | `object`                                                                                        |
 | **Required**              | No                                                                                              |
 | **Additional properties** | [Each additional property must conform to the schema](#discover_overrides_additionalProperties) |
+| **Default**               | `{}`                                                                                            |
 
 **Description:** Per service: a config file or log paths that replace what discovery reads.
 
@@ -369,6 +380,7 @@
 | **Type**                  | `combining`              |
 | **Required**              | No                       |
 | **Additional properties** | Any type allowed         |
+| **Default**               | `"none"`                 |
 | **Defined in**            | #/$defs/ServiceSelection |
 
 **Description:** `none`, `all`, or a list of catalogue ids.
@@ -446,12 +458,13 @@ Specific value: `"all"`
 
 ## <a name="pipeline"></a>3. Property `AgentConfig > pipeline`
 
-|                           |                         |
-| ------------------------- | ----------------------- |
-| **Type**                  | `object`                |
-| **Required**              | No                      |
-| **Additional properties** | Not allowed             |
-| **Defined in**            | #/$defs/PipelineSection |
+|                           |                                                                                                                                               |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                                                      |
+| **Required**              | No                                                                                                                                            |
+| **Additional properties** | Not allowed                                                                                                                                   |
+| **Default**               | `{"attempt_timeout_ms": 30000, "backoff_max_secs": 300, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000}` |
+| **Defined in**            | #/$defs/PipelineSection                                                                                                                       |
 
 **Description:** Batching and retry tuning.
 
@@ -600,6 +613,7 @@ Specific value: `"all"`
 | **Type**                  | `combining`         |
 | **Required**              | No                  |
 | **Additional properties** | Any type allowed    |
+| **Default**               | `"events"`          |
 | **Defined in**            | #/$defs/BodySection |
 
 **Description:** Body layout.
@@ -722,6 +736,7 @@ Specific value: `"ndjson"`
 | **Type**                  | `combining`         |
 | **Required**              | No                  |
 | **Additional properties** | Any type allowed    |
+| **Default**               | `{"type": "none"}`  |
 | **Defined in**            | #/$defs/AuthSection |
 
 **Description:** Credentials.
@@ -908,12 +923,13 @@ Specific value: `"bearer"`
 
 #### <a name="sink_oneOf_i0_tls"></a>4.1.7. Property `AgentConfig > sink > oneOf > item 0 > tls`
 
-|                           |                    |
-| ------------------------- | ------------------ |
-| **Type**                  | `object`           |
-| **Required**              | No                 |
-| **Additional properties** | Not allowed        |
-| **Defined in**            | #/$defs/TlsSection |
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| **Type**                  | `object`                                                        |
+| **Required**              | No                                                              |
+| **Additional properties** | Not allowed                                                     |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
+| **Defined in**            | #/$defs/TlsSection                                              |
 
 **Description:** Trust and identity.
 
@@ -990,14 +1006,14 @@ Specific value: `"http"`
 
 **Description:** Syslog over TLS or TCP.
 
-| Property                                                 | Pattern | Type    | Deprecated | Definition                         | Title/Description                                           |
-| -------------------------------------------------------- | ------- | ------- | ---------- | ---------------------------------- | ----------------------------------------------------------- |
-| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                                  | \`host:port\`.                                              |
-| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                                  | Syslog facility, 0 to 23. Defaults to 16, local0.           |
-| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                                  | A longer message is rejected rather than cut. At least 480. |
-| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | Same as [tls](#sink_oneOf_i0_tls ) | Trust and identity, for \`tls\`.                            |
-| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport         | \`tls\` or \`tcp\`.                                         |
-| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                                  | -                                                           |
+| Property                                                 | Pattern | Type    | Deprecated | Definition                 | Title/Description                                           |
+| -------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ----------------------------------------------------------- |
+| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                          | \`host:port\`.                                              |
+| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.           |
+| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480. |
+| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                            |
+| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                         |
+| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                          | -                                                           |
 
 #### <a name="sink_oneOf_i1_address"></a>4.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
 
@@ -1041,14 +1057,69 @@ Specific value: `"http"`
 
 #### <a name="sink_oneOf_i1_tls"></a>4.2.4. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
-|                           |                           |
-| ------------------------- | ------------------------- |
-| **Type**                  | `object`                  |
-| **Required**              | No                        |
-| **Additional properties** | Not allowed               |
-| **Same definition as**    | [tls](#sink_oneOf_i0_tls) |
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| **Type**                  | `object`                                                        |
+| **Required**              | No                                                              |
+| **Additional properties** | Not allowed                                                     |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
+| **Defined in**            | #/$defs/TlsSection                                              |
 
 **Description:** Trust and identity, for `tls`.
+
+| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+
+##### <a name="sink_oneOf_i0_tls_client_identity"></a>4.2.4.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** Absolute path of a PEM file with a client certificate chain and key.
+
+##### <a name="sink_oneOf_i0_tls_exclusive"></a>4.2.4.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Trust only `extra_ca`, which then needs at least one file.
+
+##### <a name="sink_oneOf_i0_tls_extra_ca"></a>4.2.4.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                     | Description |
+| --------------------------------------------------- | ----------- |
+| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+
+###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>4.2.4.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
 
 #### <a name="sink_oneOf_i1_transport"></a>4.2.5. Property `AgentConfig > sink > oneOf > item 1 > transport`
 
@@ -1057,6 +1128,7 @@ Specific value: `"http"`
 | **Type**                  | `combining`             |
 | **Required**              | No                      |
 | **Additional properties** | Any type allowed        |
+| **Default**               | `"tls"`                 |
 | **Defined in**            | #/$defs/SyslogTransport |
 
 **Description:** `tls` or `tcp`.
@@ -1217,6 +1289,7 @@ Specific value: `"file"`
 | ------------ | --------------- |
 | **Type**     | `array or null` |
 | **Required** | No              |
+| **Default**  | `null`          |
 
 **Description:** What to read. Left out, the platform detects what this host has.
 
@@ -1300,6 +1373,7 @@ Specific value: `"file"`
 | **Type**                  | `combining`             |
 | **Required**              | No                      |
 | **Additional properties** | Any type allowed        |
+| **Default**               | `"auto"`                |
 | **Defined in**            | #/$defs/EncodingSection |
 
 **Description:** How file contents are decoded.
@@ -1402,6 +1476,7 @@ point the agent at a file only the service account can read.
 | **Type**                  | `combining`           |
 | **Required**              | No                    |
 | **Additional properties** | Any type allowed      |
+| **Default**               | `"plain"`             |
 | **Defined in**            | #/$defs/FormatSection |
 
 **Description:** How a record is split into fields. `plain` (the default) leaves the line as the
@@ -1514,6 +1589,7 @@ allowed when it is `true`.
 | **Type**                  | `combining`             |
 | **Required**              | No                      |
 | **Additional properties** | Any type allowed        |
+| **Default**               | `"auto"`                |
 | **Defined in**            | #/$defs/IdentitySection |
 
 **Description:** How a file is told apart from others across renames.
@@ -1623,6 +1699,7 @@ Specific value: `"fingerprint"`
 | **Type**                  | `combining`      |
 | **Required**              | No               |
 | **Additional properties** | Any type allowed |
+| **Default**               | `null`           |
 
 **Description:** Joins lines into records, for stack traces and other entries that span lines. Left
 out, every line is a record.
@@ -1775,6 +1852,7 @@ next line begins another.
 | **Type**                  | `combining`          |
 | **Required**              | No                   |
 | **Additional properties** | Any type allowed     |
+| **Default**               | `"now"`              |
 | **Defined in**            | #/$defs/StartSection |
 
 **Description:** Where a file found at the first listing, with no stored position, starts. A file
@@ -1826,15 +1904,15 @@ Specific value: `"file"`
 
 **Description:** Windows Event Log channels.
 
-| Property                                                          | Pattern | Type            | Deprecated | Definition                                      | Title/Description                                                           |
-| ----------------------------------------------------------------- | ------- | --------------- | ---------- | ----------------------------------------------- | --------------------------------------------------------------------------- |
-| - [channel](#sources_items_oneOf_i1_channel )                     | No      | string or null  | No         | -                                               | One channel, with \`query\` as its \`XPath\` filter.                        |
-| + [name](#sources_items_oneOf_i1_name )                           | No      | string          | No         | -                                               | Unique among sources.                                                       |
-| - [optional_channels](#sources_items_oneOf_i1_optional_channels ) | No      | array of string | No         | -                                               | Channels a host may lack without it being an error.                         |
-| - [query](#sources_items_oneOf_i1_query )                         | No      | string or null  | No         | -                                               | \`XPath\` filter for \`channel\`.                                           |
-| - [query_list](#sources_items_oneOf_i1_query_list )               | No      | string or null  | No         | -                                               | A WEF-format \`QueryList\` file, in place of \`channel\`. An absolute path. |
-| - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | Same as [start](#sources_items_oneOf_i0_start ) | Where a new channel starts.                                                 |
-| + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                                               | -                                                                           |
+| Property                                                          | Pattern | Type            | Deprecated | Definition              | Title/Description                                                           |
+| ----------------------------------------------------------------- | ------- | --------------- | ---------- | ----------------------- | --------------------------------------------------------------------------- |
+| - [channel](#sources_items_oneOf_i1_channel )                     | No      | string or null  | No         | -                       | One channel, with \`query\` as its \`XPath\` filter.                        |
+| + [name](#sources_items_oneOf_i1_name )                           | No      | string          | No         | -                       | Unique among sources.                                                       |
+| - [optional_channels](#sources_items_oneOf_i1_optional_channels ) | No      | array of string | No         | -                       | Channels a host may lack without it being an error.                         |
+| - [query](#sources_items_oneOf_i1_query )                         | No      | string or null  | No         | -                       | \`XPath\` filter for \`channel\`.                                           |
+| - [query_list](#sources_items_oneOf_i1_query_list )               | No      | string or null  | No         | -                       | A WEF-format \`QueryList\` file, in place of \`channel\`. An absolute path. |
+| - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | In #/$defs/StartSection | Where a new channel starts.                                                 |
+| + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                       | -                                                                           |
 
 ##### <a name="sources_items_oneOf_i1_channel"></a>5.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`
 
@@ -1903,14 +1981,42 @@ Specific value: `"file"`
 
 ##### <a name="sources_items_oneOf_i1_start"></a>5.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`
 
-|                           |                                        |
-| ------------------------- | -------------------------------------- |
-| **Type**                  | `combining`                            |
-| **Required**              | No                                     |
-| **Additional properties** | Any type allowed                       |
-| **Same definition as**    | [start](#sources_items_oneOf_i0_start) |
+|                           |                      |
+| ------------------------- | -------------------- |
+| **Type**                  | `combining`          |
+| **Required**              | No                   |
+| **Additional properties** | Any type allowed     |
+| **Default**               | `"now"`              |
+| **Defined in**            | #/$defs/StartSection |
 
 **Description:** Where a new channel starts.
+
+| One of(Option)                                   |
+| ------------------------------------------------ |
+| [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
+| [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
+
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>5.1.2.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** At its current end.
+
+Specific value: `"now"`
+
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>5.1.2.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** At its first event.
+
+Specific value: `"oldest"`
 
 ##### <a name="sources_items_oneOf_i1_type"></a>5.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`
 
@@ -1931,13 +2037,13 @@ Specific value: `"windows_event_log"`
 
 **Description:** The systemd journal.
 
-| Property                                      | Pattern | Type            | Deprecated | Definition                                      | Title/Description                                                                                                                                                                                         |
-| --------------------------------------------- | ------- | --------------- | ---------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [matches](#sources_items_oneOf_i2_matches ) | No      | array of string | No         | -                                               | Journal field matches, each \`FIELD=value\` such as \`_SYSTEMD_UNIT=sshd.service\`. An<br />entry is read when it fits any of them. With no \`matches\` and no \`units\`, the whole<br />journal is read. |
-| + [name](#sources_items_oneOf_i2_name )       | No      | string          | No         | -                                               | Unique among sources.                                                                                                                                                                                     |
-| - [start](#sources_items_oneOf_i2_start )     | No      | object          | No         | Same as [start](#sources_items_oneOf_i0_start ) | Where the journal is read from when no position is stored.                                                                                                                                                |
-| + [type](#sources_items_oneOf_i2_type )       | No      | const           | No         | -                                               | -                                                                                                                                                                                                         |
-| - [units](#sources_items_oneOf_i2_units )     | No      | array of string | No         | -                                               | Unit names, a shorthand for \`_SYSTEMD_UNIT=<unit>\` matches. A name with no \`.\` is a<br />service: \`sshd\` is \`sshd.service\`.                                                                       |
+| Property                                      | Pattern | Type            | Deprecated | Definition              | Title/Description                                                                                                                                                                                         |
+| --------------------------------------------- | ------- | --------------- | ---------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [matches](#sources_items_oneOf_i2_matches ) | No      | array of string | No         | -                       | Journal field matches, each \`FIELD=value\` such as \`_SYSTEMD_UNIT=sshd.service\`. An<br />entry is read when it fits any of them. With no \`matches\` and no \`units\`, the whole<br />journal is read. |
+| + [name](#sources_items_oneOf_i2_name )       | No      | string          | No         | -                       | Unique among sources.                                                                                                                                                                                     |
+| - [start](#sources_items_oneOf_i2_start )     | No      | object          | No         | In #/$defs/StartSection | Where the journal is read from when no position is stored.                                                                                                                                                |
+| + [type](#sources_items_oneOf_i2_type )       | No      | const           | No         | -                       | -                                                                                                                                                                                                         |
+| - [units](#sources_items_oneOf_i2_units )     | No      | array of string | No         | -                       | Unit names, a shorthand for \`_SYSTEMD_UNIT=<unit>\` matches. A name with no \`.\` is a<br />service: \`sshd\` is \`sshd.service\`.                                                                       |
 
 ##### <a name="sources_items_oneOf_i2_matches"></a>5.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`
 
@@ -1981,14 +2087,42 @@ journal is read.
 
 ##### <a name="sources_items_oneOf_i2_start"></a>5.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`
 
-|                           |                                        |
-| ------------------------- | -------------------------------------- |
-| **Type**                  | `combining`                            |
-| **Required**              | No                                     |
-| **Additional properties** | Any type allowed                       |
-| **Same definition as**    | [start](#sources_items_oneOf_i0_start) |
+|                           |                      |
+| ------------------------- | -------------------- |
+| **Type**                  | `combining`          |
+| **Required**              | No                   |
+| **Additional properties** | Any type allowed     |
+| **Default**               | `"now"`              |
+| **Defined in**            | #/$defs/StartSection |
 
 **Description:** Where the journal is read from when no position is stored.
+
+| One of(Option)                                   |
+| ------------------------------------------------ |
+| [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
+| [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
+
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>5.1.3.3.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** At its current end.
+
+Specific value: `"now"`
+
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>5.1.3.3.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** At its first event.
+
+Specific value: `"oldest"`
 
 ##### <a name="sources_items_oneOf_i2_type"></a>5.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`
 

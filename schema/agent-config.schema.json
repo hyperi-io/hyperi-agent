@@ -6,15 +6,34 @@
   "properties": {
     "agent": {
       "description": "How the agent names itself in records.",
-      "$ref": "#/$defs/AgentSection"
+      "$ref": "#/$defs/AgentSection",
+      "default": {
+        "fields": {},
+        "id": null,
+        "tags": []
+      }
     },
     "discover": {
       "description": "Catalogue services to find and read, beside `sources`. Off unless named.",
-      "$ref": "#/$defs/DiscoverSection"
+      "$ref": "#/$defs/DiscoverSection",
+      "default": {
+        "exclude": [],
+        "overrides": {},
+        "rescan_secs": 300,
+        "services": "none"
+      }
     },
     "pipeline": {
       "description": "Batching and retry tuning.",
-      "$ref": "#/$defs/PipelineSection"
+      "$ref": "#/$defs/PipelineSection",
+      "default": {
+        "attempt_timeout_ms": 30000,
+        "backoff_max_secs": 300,
+        "heartbeat_secs": 300,
+        "max_bytes": 1048576,
+        "max_events": 500,
+        "max_wait_ms": 5000
+      }
     },
     "sink": {
       "description": "Where to send it.",
@@ -26,6 +45,7 @@
         "array",
         "null"
       ],
+      "default": null,
       "items": {
         "$ref": "#/$defs/SourceSection"
       }
@@ -213,7 +233,8 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/ServiceOverride"
-          }
+          },
+          "default": {}
         },
         "rescan_secs": {
           "description": "Seconds between looks for services installed since the last.",
@@ -224,7 +245,8 @@
         },
         "services": {
           "description": "`none`, `all`, or a list of catalogue ids.",
-          "$ref": "#/$defs/ServiceSelection"
+          "$ref": "#/$defs/ServiceSelection",
+          "default": "none"
         }
       },
       "additionalProperties": false
@@ -260,7 +282,10 @@
       "properties": {
         "auth": {
           "description": "Credentials.",
-          "$ref": "#/$defs/AuthSection"
+          "$ref": "#/$defs/AuthSection",
+          "default": {
+            "type": "none"
+          }
         },
         "url": {
           "description": "Full URL. Plain `http://` is accepted for a loopback address only.",
@@ -461,7 +486,8 @@
           "properties": {
             "body": {
               "description": "Body layout.",
-              "$ref": "#/$defs/BodySection"
+              "$ref": "#/$defs/BodySection",
+              "default": "events"
             },
             "delivered_status": {
               "description": "Statuses that mean stored, each 200 to 599.",
@@ -505,7 +531,12 @@
             },
             "tls": {
               "description": "Trust and identity.",
-              "$ref": "#/$defs/TlsSection"
+              "$ref": "#/$defs/TlsSection",
+              "default": {
+                "client_identity": null,
+                "exclusive": false,
+                "extra_ca": []
+              }
             },
             "type": {
               "type": "string",
@@ -543,11 +574,17 @@
             },
             "tls": {
               "description": "Trust and identity, for `tls`.",
-              "$ref": "#/$defs/TlsSection"
+              "$ref": "#/$defs/TlsSection",
+              "default": {
+                "client_identity": null,
+                "exclusive": false,
+                "extra_ca": []
+              }
             },
             "transport": {
               "description": "`tls` or `tcp`.",
-              "$ref": "#/$defs/SyslogTransport"
+              "$ref": "#/$defs/SyslogTransport",
+              "default": "tls"
             },
             "type": {
               "type": "string",
@@ -637,7 +674,8 @@
             },
             "encoding": {
               "description": "How file contents are decoded.",
-              "$ref": "#/$defs/EncodingSection"
+              "$ref": "#/$defs/EncodingSection",
+              "default": "auto"
             },
             "exclude": {
               "description": "Drop lines matching any of these.",
@@ -654,11 +692,13 @@
             },
             "format": {
               "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Both add `event.fields` and keep the line as `event.message`.",
-              "$ref": "#/$defs/FormatSection"
+              "$ref": "#/$defs/FormatSection",
+              "default": "plain"
             },
             "identity": {
               "description": "How a file is told apart from others across renames.",
-              "$ref": "#/$defs/IdentitySection"
+              "$ref": "#/$defs/IdentitySection",
+              "default": "auto"
             },
             "ignore_older_secs": {
               "description": "A file with no stored position, unmodified for this many seconds, is not read.",
@@ -694,7 +734,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "name": {
               "description": "Unique among sources.",
@@ -723,7 +764,8 @@
             },
             "start": {
               "description": "Where a file found at the first listing, with no stored position, starts. A file\nthat appears later is read from its first byte.",
-              "$ref": "#/$defs/StartSection"
+              "$ref": "#/$defs/StartSection",
+              "default": "now"
             },
             "type": {
               "type": "string",
@@ -776,7 +818,8 @@
             },
             "start": {
               "description": "Where a new channel starts.",
-              "$ref": "#/$defs/StartSection"
+              "$ref": "#/$defs/StartSection",
+              "default": "now"
             },
             "type": {
               "type": "string",
@@ -807,7 +850,8 @@
             },
             "start": {
               "description": "Where the journal is read from when no position is stored.",
-              "$ref": "#/$defs/StartSection"
+              "$ref": "#/$defs/StartSection",
+              "default": "now"
             },
             "type": {
               "type": "string",

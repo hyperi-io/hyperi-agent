@@ -21,7 +21,7 @@ use std::time::Duration;
 use regex::Regex;
 use reqwest::{Certificate, Url};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
@@ -62,7 +62,7 @@ const MIN_MESSAGE_BYTES: usize = 480;
 const MAX_FACILITY: u8 = 23;
 
 /// The whole config file.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     /// How the agent names itself in records.
@@ -85,7 +85,7 @@ pub struct AgentConfig {
 }
 
 /// How the agent names itself in records.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSection {
     /// Stamped on every record. Defaults to the host's machine id, else its name.
@@ -99,7 +99,7 @@ pub struct AgentSection {
 }
 
 /// Batching and retry tuning.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PipelineSection {
     /// Records per batch, at most. At least 1.
@@ -135,7 +135,7 @@ impl Default for PipelineSection {
 }
 
 /// One source.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SourceSection {
     /// Tail files.
@@ -188,7 +188,7 @@ impl SourceSection {
 }
 
 /// Catalogue services to find and read.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiscoverSection {
     /// `none`, `all`, or a list of catalogue ids.
@@ -242,7 +242,7 @@ impl DiscoverSection {
 }
 
 /// Which catalogue services discovery looks for.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(
     untagged,
     expecting = "`discover.services`: `none`, `all` or a list of service ids"
@@ -261,7 +261,7 @@ impl Default for ServiceSelection {
 }
 
 /// `none` or `all`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionKeyword {
     /// No services.
@@ -271,7 +271,7 @@ pub enum SelectionKeyword {
 }
 
 /// Fixed places for one service, used instead of what discovery reads.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOverride {
     /// The service's config file, in place of the one its registration names. An absolute path.
@@ -281,7 +281,7 @@ pub struct ServiceOverride {
 }
 
 /// Where a stream with no stored cursor starts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StartSection {
     /// At its current end.
@@ -292,7 +292,7 @@ pub enum StartSection {
 }
 
 /// A file source.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileSection {
     /// Unique among sources.
@@ -353,7 +353,7 @@ pub struct FileSection {
 ///
 /// A record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory
 /// keeps the stored position at its first line, so a restart sends it whole.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MultilineSection {
     /// A regular expression. A line that matches begins a record.
@@ -370,7 +370,7 @@ pub struct MultilineSection {
 }
 
 /// How a file's records are split into fields.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FormatSection {
     /// No fields: the line is the message.
@@ -384,7 +384,7 @@ pub enum FormatSection {
 }
 
 /// CSV settings.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CsvSection {
     /// The first line of each file holds the field names. With `false`, `columns` names them.
@@ -397,7 +397,7 @@ pub struct CsvSection {
 }
 
 /// File text encodings.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum EncodingSection {
     /// From the byte order mark, else UTF-8.
@@ -415,7 +415,7 @@ pub enum EncodingSection {
 }
 
 /// File identity.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentitySection {
     /// `fingerprint` on Windows and network file systems, `native` elsewhere.
@@ -429,7 +429,7 @@ pub enum IdentitySection {
 
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way
 /// everywhere, built only on Windows.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowsEventLogSection {
     /// Unique among sources.
@@ -450,7 +450,7 @@ pub struct WindowsEventLogSection {
 
 /// A systemd journal source, read through `journalctl`. Parsed on every OS so a config is
 /// checked the same way everywhere, built only on Linux.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JournaldSection {
     /// Unique among sources.
@@ -486,7 +486,7 @@ impl JournaldSection {
 }
 
 /// The sink.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SinkSection {
     /// HTTPS intake.
@@ -500,7 +500,7 @@ pub enum SinkSection {
 }
 
 /// A gRPC receiver that speaks Vector's protocol, such as dfe-receiver.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrpcSection {
     /// An `http://` URL to a loopback host and port. TLS is not supported yet.
@@ -528,7 +528,7 @@ impl GrpcSection {
 
 /// A syslog receiver: RFC 5424 messages, octet-counted (RFC 6587). Syslog has no
 /// acknowledgement, so a receiver that fails after a write loses that batch.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyslogSection {
     /// `host:port`.
@@ -550,7 +550,7 @@ pub struct SyslogSection {
 }
 
 /// How syslog travels.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SyslogTransport {
     /// TLS, the same trust rules as the HTTPS sink.
@@ -591,7 +591,7 @@ impl TlsSection {
 }
 
 /// An HTTPS intake.
-#[derive(Clone, Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// Tried in order.
@@ -640,7 +640,7 @@ impl fmt::Debug for HttpSection {
 }
 
 /// One intake address.
-#[derive(Clone, Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EndpointSection {
     /// Full URL. Plain `http://` is accepted for a loopback address only.
@@ -660,7 +660,7 @@ impl fmt::Debug for EndpointSection {
 }
 
 /// Credentials.
-#[derive(Clone, Default, Deserialize, JsonSchema)]
+#[derive(Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuthSection {
     /// None.
@@ -745,7 +745,7 @@ impl fmt::Debug for AuthSection {
 }
 
 /// Body layout.
-#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BodySection {
     /// `{"events":[...]}`
@@ -758,7 +758,7 @@ pub enum BodySection {
 }
 
 /// Trust and identity.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TlsSection {
     /// Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
@@ -772,7 +772,7 @@ pub struct TlsSection {
 }
 
 /// An NDJSON file sink.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileSinkSection {
     /// Live file, an absolute path.
@@ -915,8 +915,19 @@ fn is_loopback(url: &Url) -> bool {
     })
 }
 
+/// The prefix of environment variables that override the config file.
+pub const ENV_PREFIX: &str = "HYPERI_AGENT";
+
+/// Overrides arrive only in the nested `HYPERI_AGENT__SECTION__KEY` form scalo merges itself.
+impl scalo::config::flat_env::ApplyFlatEnv for AgentConfig {
+    fn apply_flat_env(&mut self, _prefix: &str) {}
+}
+
+impl scalo::config::flat_env::Normalize for AgentConfig {}
+
 impl AgentConfig {
-    /// Reads and checks the config file at `path`.
+    /// Reads and checks the config file at `path`, then applies `HYPERI_AGENT__<SECTION>__<KEY>`
+    /// environment overrides through scalo's config cascade.
     ///
     /// # Errors
     ///
@@ -929,6 +940,7 @@ impl AgentConfig {
             key: String::new(),
             message: "not UTF-8".into(),
         })?;
+        // The strict read refuses unknown keys, which the cascade only logs.
         let loaded =
             scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
         if !loaded.unknown_keys.is_empty() {
@@ -937,7 +949,14 @@ impl AgentConfig {
                 keys: loaded.unknown_keys,
             });
         }
-        let mut config = loaded.value;
+        let mut config =
+            scalo::config::load_typed::<Self>(Some(&file), ENV_PREFIX).map_err(|e| {
+                ConfigError::Invalid {
+                    file: file.clone(),
+                    key: String::new(),
+                    message: e.to_string(),
+                }
+            })?;
         config.validate(&file)?;
         config.resolve_secrets(&file)?;
         Ok(config)
