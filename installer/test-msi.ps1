@@ -72,9 +72,10 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 $svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
 Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName))"
 Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
-$entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-    Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' }
-Check ([bool]($entry -and $entry.DisplayIcon)) 'Add or Remove Programs shows its icon'
+# Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
+$product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
+    Where-Object { $_.PSObject.Properties['ProductName'] -and $_.ProductName -eq 'HyperI Agent' }
+Check ([bool]($product -and $product.PSObject.Properties['ProductIcon'])) 'Add or Remove Programs shows its icon'
 Check ([bool](& sc.exe qfailure $Service | Select-String 'RESTART')) 'a crash restarts it'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
