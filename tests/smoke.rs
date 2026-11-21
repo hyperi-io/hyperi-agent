@@ -458,7 +458,12 @@ impl ScService {
             text = self.sc("queryex");
             sc_word(&text, "STATE", 1) == Some(state)
         });
-        assert!(reached, "{} never reached {state}: {text}", self.0);
+        assert!(
+            reached,
+            "{} never reached {state}: {text}\nits last error: {}",
+            self.0,
+            last_service_error()
+        );
         text
     }
 }
@@ -469,6 +474,23 @@ impl Drop for ScService {
         self.sc("stop");
         self.sc("delete");
     }
+}
+
+/// The newest error the service wrote to the Application log.
+#[cfg(windows)]
+fn last_service_error() -> String {
+    let output = Command::new("wevtutil")
+        .args([
+            "qe",
+            "Application",
+            "/c:1",
+            "/rd:true",
+            "/f:text",
+            "/q:*[System[Provider[@Name='HyperIAgent']]]",
+        ])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// What `sc.exe` printed to stdout, where it reports failures too.

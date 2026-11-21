@@ -66,9 +66,9 @@ sink:
 Msiexec 'i' $First 'install.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the install'
 $svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
-Check ($svc.StartName -eq $Account) "it runs as $Account, not $($svc.StartName)"
+Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName))"
 Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
-Check (& sc.exe qfailure $Service | Select-String 'RESTART') 'a crash restarts it'
+Check ([bool](& sc.exe qfailure $Service | Select-String 'RESTART')) 'a crash restarts it'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
 

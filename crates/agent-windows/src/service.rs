@@ -58,6 +58,39 @@ pub fn run_as_service(run: Run) -> Result<(), String> {
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(e) = serve() {
         tracing::error!(error = %e, "the service stopped with an error");
+        report_to_event_log(&format!("the service stopped with an error: {e}"));
+    }
+}
+
+/// Writes `message` to the Application log, as a service's stderr goes nowhere.
+fn report_to_event_log(message: &str) {
+    use windows_sys::Win32::System::EventLog::{
+        DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
+    };
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    let source = wide(SERVICE_NAME);
+    let text = wide(message);
+    // SAFETY: source is NUL-terminated and a null server is the local host.
+    let log = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
+    if log.is_null() {
+        return;
+    }
+    let strings = [text.as_ptr()];
+    // SAFETY: log is an open event source, and strings holds one NUL-terminated string that
+    // outlives the call.
+    unsafe {
+        ReportEventW(
+            log,
+            EVENTLOG_ERROR_TYPE,
+            0,
+            1,
+            std::ptr::null_mut(),
+            1,
+            0,
+            strings.as_ptr(),
+            std::ptr::null(),
+        );
+        DeregisterEventSource(log);
     }
 }
 
