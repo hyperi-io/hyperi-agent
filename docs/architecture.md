@@ -45,6 +45,7 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 - Symbolic links are skipped unless `follow_symlinks` is set. Skipped, a user who can write a log folder cannot point the agent at a file they cannot read themselves: the listing never descends a linked folder, and on Linux the path the kernel reports for the opened file must match the listed one. Hard links rely on the host's `fs.protected_hardlinks`, which lets a user link only files they own or can read and write.
 - The config, its CA bundles and its client key are read through a trust check on Unix: each file and every folder above it must be owned by root or the agent's user and writable by nobody else. A key, `password_file` and `token_file` must also be readable by nobody else. Windows reads them as they are until its ACL check lands, and rejects `password_file` and `token_file`.
 - A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address.
+- Disk use is bounded. Cursors are one file, rewritten at most once per flush. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 - Syslog has no acknowledgement. A syslog batch counts as delivered once written and flushed, so a receiver that fails after that loses it.
 
 ## Why it's built this way
