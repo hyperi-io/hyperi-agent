@@ -387,19 +387,32 @@ fn service_dir() -> std::io::Result<tempfile::TempDir> {
 /// alone, as the MSI leaves the agent's own folder.
 #[cfg(windows)]
 fn lock_down(dir: &Path) {
-    for args in [
-        &["/setowner", "*S-1-5-32-544", "/T", "/C"][..],
-        &[
-            "/inheritance:r",
-            "/grant:r",
-            "*S-1-5-18:(OI)(CI)F",
-            "*S-1-5-32-544:(OI)(CI)F",
-            "/T",
-            "/C",
-        ][..],
-    ] {
-        let status = Command::new("icacls").arg(dir).args(args).status().unwrap();
-        assert!(status.success(), "icacls {args:?}: {status}");
+    // An (OI)(CI) grant does nothing on a file, so the files are reset to inherit instead.
+    let everything = dir.join("*");
+    let steps: [(&Path, &[&str]); 3] = [
+        (
+            dir,
+            &[
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+            ],
+        ),
+        (&everything, &["/reset", "/T"]),
+        (dir, &["/setowner", "*S-1-5-32-544", "/T"]),
+    ];
+    for (target, args) in steps {
+        let output = Command::new("icacls")
+            .arg(target)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "icacls {args:?}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
     }
 }
 
@@ -497,7 +510,7 @@ fn last_service_error() -> String {
             "Application",
             "/c:1",
             "/rd:true",
-            "/f:text",
+            "/f:xml",
             "/q:*[System[Provider[@Name='HyperIAgent']]]",
         ])
         .output()

@@ -93,7 +93,22 @@ Check ($modify -and ($modify.FileSystemRights -band [Security.AccessControl.File
 $user = 'hyperitest' + (Get-Random -Maximum 99999)
 & net.exe user $user ('Hy' + [guid]::NewGuid().ToString('N') + '!1') /add | Out-Null
 & net.exe user $user /delete | Out-Null
-WaitFor { (Test-Path $Out) -and (Select-String -Path $Out -Pattern $user -Quiet) } 60 'the service account read the Security channel'
+try {
+    WaitFor { (Test-Path $Out) -and (Select-String -Path $Out -Pattern $user -Quiet) } 60 'the service account read the Security channel'
+} catch {
+    Write-Host "service: $((Get-Service $Service).Status)"
+    if (Test-Path $Out) {
+        Write-Host "sink: $((Get-Item $Out).Length) bytes, last lines:"
+        Get-Content $Out -Tail 3 | ForEach-Object { Write-Host "  $($_.Substring(0, [Math]::Min(300, $_.Length)))" }
+    } else {
+        Write-Host "sink: $Out does not exist"
+    }
+    Write-Host 'the agent''s events:'
+    & wevtutil.exe qe Application /c:3 /rd:true /f:xml "/q:*[System[Provider[@Name='$Service']]]"
+    Write-Host 'event 4720 in Security:'
+    & wevtutil.exe qe Security /c:1 /rd:true /f:text '/q:*[System[(EventID=4720)]]'
+    throw
+}
 
 Msiexec 'i' $Second 'upgrade.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
