@@ -32,6 +32,16 @@ jobs:
       - name: Install protoc
         run: choco install protoc --version 36.2.0 -y --no-progress
 
+      - name: Install uv
+        if: inputs.release-version != ''
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+
+      # The release tag is on the commit hyperi-ci built, before its version bump, so the
+      # released version is stamped here as hyperi-ci's Build does.
+      - name: Stamp the released version
+        if: inputs.release-version != ''
+        run: uvx --python 3.14 hyperi-ci stamp-version "${{ inputs.release-version }}" --no-stamp-cmd
+
       - name: Build the agent
         run: cargo build --release --locked
 

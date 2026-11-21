@@ -96,7 +96,7 @@ jobs:
   # A run that released builds the MSI from its tag and publishes it with the update feed (A17).
   msi-release:
     needs: ci
-    if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
+    if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
     uses: ./.github/workflows/msi.yml
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
