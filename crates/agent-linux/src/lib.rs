@@ -84,17 +84,21 @@ mod tests {
 
     #[test]
     fn auth_is_the_first_existing_log_by_exact_name() {
-        let found = detect_auth(&["/no/such/auth.log", "/proc/version", "/proc/uptime"]);
+        let dir = std::env::temp_dir().join(format!("agent-linux-auth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (secure, other) = (dir.join("secure"), dir.join("other"));
+        std::fs::write(&secure, "").unwrap();
+        std::fs::write(&other, "").unwrap();
+        let (secure, other) = (secure.display().to_string(), other.display().to_string());
+
+        let found = detect_auth(&["/no/such/auth.log", &secure, &other]);
         assert_eq!(found.len(), 1);
         let SourceSection::File(file) = &found[0].section else {
             panic!("not a file source")
         };
-        assert_eq!(
-            file.paths,
-            vec!["/proc/version"],
-            "no glob, no rotated copies"
-        );
+        assert_eq!(file.paths, vec![secure], "no glob, no rotated copies");
 
         assert!(detect_auth(&["/no/such/auth.log", "/no/such/secure"]).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
