@@ -11,6 +11,8 @@
 //! Endpoints are tried in order within one attempt. They are one destination: a receiver
 //! that drops repeats by record id sees the same ids from every endpoint.
 
+use std::error::Error as _;
+use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -53,8 +55,8 @@ pub enum Auth {
     Bearer(String),
 }
 
-impl std::fmt::Debug for Auth {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::None => f.write_str("None"),
             Self::Basic { user, .. } => {
@@ -66,7 +68,7 @@ impl std::fmt::Debug for Auth {
 }
 
 /// One intake address.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Endpoint {
     /// Full URL the batch is posted to.
     pub url: String,
@@ -74,8 +76,17 @@ pub struct Endpoint {
     pub auth: Auth,
 }
 
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("url", &without_userinfo(&self.url))
+            .field("auth", &self.auth)
+            .finish()
+    }
+}
+
 /// Which proxy requests go through.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ProxySetting {
     /// Direct.
     None,
@@ -83,6 +94,27 @@ pub enum ProxySetting {
     System,
     /// This proxy URL.
     Url(String),
+}
+
+impl fmt::Debug for ProxySetting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::System => f.write_str("System"),
+            Self::Url(url) => f.debug_tuple("Url").field(&without_userinfo(url)).finish(),
+        }
+    }
+}
+
+/// `url` with any `user:password@` left out of its authority.
+fn without_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    format!("{scheme}://{host}{tail}")
 }
 
 /// TLS trust and identity.
@@ -97,7 +129,7 @@ pub struct TlsSettings {
 }
 
 /// HTTP sink settings.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpSinkConfig {
     /// Tried in order on every attempt.
     pub endpoints: Vec<Endpoint>,
@@ -113,6 +145,25 @@ pub struct HttpSinkConfig {
     pub tls: TlsSettings,
     /// Proxy.
     pub proxy: ProxySetting,
+}
+
+impl fmt::Debug for HttpSinkConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<String> = self
+            .headers
+            .iter()
+            .map(|(name, _)| format!("{name}: <redacted>"))
+            .collect();
+        f.debug_struct("HttpSinkConfig")
+            .field("endpoints", &self.endpoints)
+            .field("body", &self.body)
+            .field("gzip", &self.gzip)
+            .field("delivered_status", &self.delivered_status)
+            .field("headers", &headers)
+            .field("tls", &self.tls)
+            .field("proxy", &self.proxy)
+            .finish()
+    }
 }
 
 impl HttpSinkConfig {
@@ -149,11 +200,18 @@ pub enum HttpSinkError {
 }
 
 /// Posts batches to an HTTP intake.
-#[derive(Debug)]
 pub struct HttpSink {
     client: Client,
     config: HttpSinkConfig,
     delivered: Vec<StatusCode>,
+}
+
+impl fmt::Debug for HttpSink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpSink")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpSink {
@@ -183,6 +241,7 @@ impl HttpSink {
         let mut builder = Client::builder()
             .user_agent(concat!("hyperi-agent/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10));
 
         let mut roots = Vec::new();
@@ -266,10 +325,23 @@ impl HttpSink {
             ),
             Err(e) => Delivery::Retry {
                 after: None,
-                reason: format!("{}: {e}", endpoint.url),
+                reason: describe(e),
             },
         }
     }
+}
+
+/// An error and its causes, with the URL left out: the caller names the endpoint.
+fn describe(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(next) = cause {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        cause = next.source();
+    }
+    text
 }
 
 impl Sink for HttpSink {
@@ -284,19 +356,32 @@ impl Sink for HttpSink {
                 }
             };
             let mut longest_wait = None;
+            let mut retried = false;
             let mut reasons = Vec::new();
-            for endpoint in &self.config.endpoints {
-                match self.post(endpoint, body.clone(), deadline).await {
+            let total = self.config.endpoints.len();
+            for (index, endpoint) in self.config.endpoints.iter().enumerate() {
+                let left = u32::try_from(total - index).unwrap_or(u32::MAX);
+                let now = Instant::now();
+                let share = now + deadline.saturating_duration_since(now) / left;
+                let reason = match self.post(endpoint, body.clone(), share).await {
                     Delivery::Retry { after, reason } => {
+                        retried = true;
                         longest_wait = longest_wait.max(after);
-                        reasons.push(format!("{}: {reason}", endpoint.url));
+                        reason
                     }
+                    Delivery::Hold { reason } => reason,
                     answer => return answer,
-                }
+                };
+                reasons.push(format!("{}: {reason}", without_userinfo(&endpoint.url)));
             }
-            Delivery::Retry {
-                after: longest_wait,
-                reason: reasons.join("; "),
+            let reason = reasons.join("; ");
+            if retried || reasons.is_empty() {
+                Delivery::Retry {
+                    after: longest_wait,
+                    reason,
+                }
+            } else {
+                Delivery::Hold { reason }
             }
         })
     }
@@ -310,6 +395,8 @@ fn classify(status: StatusCode, delivered: &[StatusCode], after: Option<Duration
     let reason = format!("HTTP {status}");
     match status.as_u16() {
         400 | 413 | 422 => Delivery::Reject { reason },
+        408 | 429 | 500..=599 => Delivery::Retry { after, reason },
+        300..=499 => Delivery::Hold { reason },
         _ => Delivery::Retry { after, reason },
     }
 }
@@ -342,12 +429,17 @@ mod tests {
             (429, "retry"),
             (500, "retry"),
             (503, "retry"),
-            (401, "retry"),
-            (403, "retry"),
-            (404, "retry"),
-            (405, "retry"),
-            (407, "retry"),
-            (409, "retry"),
+            (301, "hold"),
+            (303, "hold"),
+            (307, "hold"),
+            (308, "hold"),
+            (401, "hold"),
+            (403, "hold"),
+            (404, "hold"),
+            (405, "hold"),
+            (407, "hold"),
+            (409, "hold"),
+            (418, "hold"),
             (400, "reject"),
             (413, "reject"),
             (422, "reject"),
@@ -360,6 +452,7 @@ mod tests {
                     assert_eq!(*after, wait, "HTTP {code} dropped Retry-After");
                     "retry"
                 }
+                Delivery::Hold { .. } => "hold",
                 Delivery::Reject { .. } => "reject",
             };
             assert_eq!(kind, *want, "HTTP {code}");
@@ -379,18 +472,46 @@ mod tests {
     }
 
     #[test]
-    fn credentials_never_reach_debug_output() {
-        let basic = format!(
-            "{:?}",
-            Auth::Basic {
-                user: "u".into(),
-                password: "hunter2".into()
-            }
-        );
-        let bearer = format!("{:?}", Auth::Bearer("tok123".into()));
+    fn secrets_never_reach_debug_output() {
+        let mut config = HttpSinkConfig::new(vec![
+            Endpoint {
+                url: "https://svc:hunter2@hub.example/ingest?x=1".into(),
+                auth: Auth::Basic {
+                    user: "u".into(),
+                    password: "pw-basic".into(),
+                },
+            },
+            Endpoint {
+                url: "https://hub.example/ingest".into(),
+                auth: Auth::Bearer("tok123".into()),
+            },
+        ]);
+        config.headers = vec![("X-Api-Key".into(), "key-456".into())];
+        config.proxy = ProxySetting::Url("http://pu:pp-proxy@proxy.example:3128".into());
+        let shown = format!("{config:?}");
+        for secret in ["hunter2", "pw-basic", "tok123", "key-456", "pp-proxy"] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+        for kept in ["hub.example/ingest?x=1", "X-Api-Key", "proxy.example:3128"] {
+            assert!(shown.contains(kept), "{kept} missing from {shown}");
+        }
+        let sink = format!("{:?}", HttpSink::new(config).unwrap());
         assert!(
-            !basic.contains("hunter2") && !bearer.contains("tok123"),
-            "{basic} {bearer}"
+            !sink.contains("hunter2") && !sink.contains("key-456"),
+            "{sink}"
         );
+    }
+
+    #[test]
+    fn userinfo_is_cut_from_the_authority_only() {
+        let cases = [
+            ("https://u:p@h.example/a@b", "https://h.example/a@b"),
+            ("https://u@h.example:8443", "https://h.example:8443"),
+            ("https://h.example/p?q=a@b", "https://h.example/p?q=a@b"),
+            ("not a url", "not a url"),
+        ];
+        for (url, want) in cases {
+            assert_eq!(without_userinfo(url), want, "{url}");
+        }
     }
 }

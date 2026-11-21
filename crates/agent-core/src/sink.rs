@@ -21,11 +21,17 @@ use crate::record::Record;
 pub enum Delivery {
     /// Stored. The batch's cursors may be acknowledged.
     Delivered,
-    /// Not stored this time: the sink, the network or the receiver is not ready, or the
-    /// sink's address or credentials are wrong. Cursors hold and the batch is sent again.
+    /// Not stored this time: the sink, the network or the receiver is not ready. Cursors
+    /// hold and the batch is sent again.
     Retry {
         /// How long the receiver asked to wait, if it said.
         after: Option<Duration>,
+        /// For the agent's log.
+        reason: String,
+    },
+    /// Not stored, and waiting will not fix it: the sink's address or credentials are wrong.
+    /// Cursors hold, the pipeline logs an error and sends the batch again at its longest wait.
+    Hold {
         /// For the agent's log.
         reason: String,
     },

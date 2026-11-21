@@ -13,6 +13,8 @@
 //! stored cursor.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::pin;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -44,7 +46,7 @@ pub struct PipelineConfig {
     pub attempt_timeout: Duration,
     /// Shortest wait between attempts.
     pub backoff_min: Duration,
-    /// Longest wait between attempts, and between restarts of a failing source.
+    /// Longest wait between attempts, while a sink refuses its address or credentials, and between restarts of a failing source.
     pub backoff_max: Duration,
     /// Rejected records in a row, with no delivery between, before the endpoint is probed again.
     pub probe_after_rejects: u32,
@@ -220,7 +222,9 @@ async fn supervise(
             shutdown: shutdown.clone(),
             start_no,
         };
+        let started = Instant::now();
         let outcome = source.spawn(ctx).await;
+        let ran = started.elapsed();
         if shutdown.is_cancelled() {
             return;
         }
@@ -237,7 +241,7 @@ async fn supervise(
         }
         tokio::select! {
             () = shutdown.cancelled() => return,
-            () = tokio::time::sleep(backoff.next(None)) => {}
+            () = tokio::time::sleep(backoff.after_run(ran)) => {}
         }
     }
 }
@@ -299,8 +303,9 @@ impl<'p> Batcher<'p> {
 
     async fn run(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
         // The start record goes first, so the receiver sees every start and the envelope is
-        // proven before anything can be rejected. Sources wait on the full channel meanwhile.
-        if self.probe().await.is_err() {
+        // proven before anything can be rejected. Meanwhile new streams' starting positions
+        // are stored and records are buffered up to one batch.
+        if self.probe(Some(&mut *rx)).await.is_err() {
             return;
         }
         loop {
@@ -315,7 +320,7 @@ impl<'p> Batcher<'p> {
                 }
                 received = rx.recv() => {
                     let Some(envelope) = received else { return };
-                    self.push(envelope);
+                    self.accept(envelope).await;
                     let full = self.pending_records >= self.config.max_events
                         || self.pending_bytes >= self.config.max_bytes;
                     if full && self.flush().await.is_err() {
@@ -324,6 +329,40 @@ impl<'p> Batcher<'p> {
                 }
             }
         }
+    }
+
+    /// Stores a new stream's starting position at once, and adds anything else to the batch.
+    async fn accept(&mut self, envelope: Envelope) {
+        if self.is_start_marker(&envelope) {
+            let stale = self
+                .latest_start
+                .get(&envelope.stream)
+                .is_some_and(|latest| envelope.start_no < *latest);
+            if stale {
+                return;
+            }
+            let marker = HashMap::from([(envelope.stream.clone(), envelope.cursor.clone())]);
+            if self.commit(marker).await {
+                return;
+            }
+        }
+        self.push(envelope);
+    }
+
+    /// A position with no record, for a stream that has no stored cursor and nothing waiting.
+    fn is_start_marker(&self, envelope: &Envelope) -> bool {
+        envelope.record.is_none()
+            && !envelope.cursor.is_forget()
+            && !self
+                .acked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(&envelope.stream)
+            && !self.pending.iter().any(|e| e.stream == envelope.stream)
+    }
+
+    const fn has_room(&self) -> bool {
+        self.pending_records < self.config.max_events && self.pending_bytes < self.config.max_bytes
     }
 
     /// Adds an envelope, dropping it or older ones when a stream's source has restarted.
@@ -385,9 +424,9 @@ impl<'p> Batcher<'p> {
         while let Some((start, end)) = ranges.pop() {
             loop {
                 if !self.confirmed {
-                    self.probe().await?;
+                    self.probe(None).await?;
                 }
-                match self.attempt(&records[start..end]).await {
+                match self.attempt(&records[start..end]).await? {
                     Delivery::Delivered => {
                         self.stats
                             .delivered
@@ -399,23 +438,30 @@ impl<'p> Batcher<'p> {
                     Delivery::Retry { after, reason } => {
                         self.stats.retries.fetch_add(1, Ordering::Relaxed);
                         tracing::warn!(%reason, records = end - start, "delivery failed; retrying");
-                        self.wait(after).await?;
+                        self.pause(after, None).await?;
+                    }
+                    Delivery::Hold { reason } => {
+                        self.stats.retries.fetch_add(1, Ordering::Relaxed);
+                        tracing::error!(%reason, records = end - start, "sink refuses the batch: check its URL, credentials and TLS settings; holding");
+                        self.pause(Some(self.config.backoff_max), None).await?;
                     }
                     Delivery::Reject { reason } => {
-                        self.rejects_in_a_row += 1;
-                        if self.rejects_in_a_row > self.config.probe_after_rejects {
-                            tracing::warn!("too many rejects in a row; probing the endpoint again");
-                            self.confirmed = false;
-                            self.rejects_in_a_row = 0;
-                        } else if end - start == 1 {
+                        if end - start == 1 {
                             self.reject(&records[start], &reason).await?;
-                            break;
+                            self.rejects_in_a_row += 1;
+                            if self.rejects_in_a_row >= self.config.probe_after_rejects {
+                                tracing::warn!(
+                                    "too many rejects in a row; probing the endpoint again"
+                                );
+                                self.confirmed = false;
+                                self.rejects_in_a_row = 0;
+                            }
                         } else {
                             let middle = start + (end - start) / 2;
                             ranges.push((middle, end));
                             ranges.push((start, middle));
-                            break;
                         }
+                        break;
                     }
                 }
             }
@@ -423,10 +469,16 @@ impl<'p> Batcher<'p> {
         Ok(())
     }
 
-    /// Sends the start record alone until the endpoint accepts it.
-    async fn probe(&mut self) -> Result<(), Stopped> {
+    /// Sends the start record alone until the endpoint accepts it. With `rx`, envelopes are
+    /// taken in meanwhile until a batch is buffered.
+    async fn probe(
+        &mut self,
+        mut rx: Option<&mut mpsc::Receiver<Envelope>>,
+    ) -> Result<(), Stopped> {
+        let (sink, limit, start) = (self.sink, self.config.attempt_timeout, self.start_record);
         loop {
-            match self.attempt(std::slice::from_ref(self.start_record)).await {
+            let attempt = deliver_once(sink, limit, std::slice::from_ref(start));
+            match self.receiving(attempt, rx.as_deref_mut()).await? {
                 Delivery::Delivered => {
                     self.confirmed = true;
                     self.backoff.reset();
@@ -434,24 +486,42 @@ impl<'p> Batcher<'p> {
                 }
                 Delivery::Retry { after, reason } => {
                     tracing::warn!(%reason, "start record not delivered; retrying");
-                    self.wait(after).await?;
+                    self.pause(after, rx.as_deref_mut()).await?;
                 }
-                Delivery::Reject { reason } => {
+                Delivery::Hold { reason } | Delivery::Reject { reason } => {
                     tracing::error!(%reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
-                    self.wait(Some(self.config.backoff_max)).await?;
+                    self.pause(Some(self.config.backoff_max), rx.as_deref_mut())
+                        .await?;
                 }
             }
         }
     }
 
-    async fn attempt(&self, batch: &[Record]) -> Delivery {
-        let deadline = Instant::now() + self.config.attempt_timeout;
-        tokio::time::timeout_at(deadline, self.sink.deliver(batch, deadline))
-            .await
-            .unwrap_or_else(|_| Delivery::Retry {
-                after: None,
-                reason: "delivery attempt timed out".into(),
-            })
+    async fn attempt(&mut self, batch: &[Record]) -> Result<Delivery, Stopped> {
+        let (sink, limit) = (self.sink, self.config.attempt_timeout);
+        self.receiving(deliver_once(sink, limit, batch), None).await
+    }
+
+    /// Awaits `work` until shutdown, taking envelopes from `rx` while the batch has room.
+    async fn receiving<T>(
+        &mut self,
+        work: impl Future<Output = T>,
+        mut rx: Option<&mut mpsc::Receiver<Envelope>>,
+    ) -> Result<T, Stopped> {
+        let shutdown = self.shutdown.clone();
+        let mut work = pin!(work);
+        loop {
+            let room = self.has_room();
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Err(Stopped),
+                done = &mut work => return Ok(done),
+                received = next_envelope(rx.as_deref_mut(), room) => match received {
+                    Some(envelope) => self.accept(envelope).await,
+                    None => rx = None,
+                },
+            }
+        }
     }
 
     async fn reject(&mut self, record: &Record, reason: &str) -> Result<(), Stopped> {
@@ -464,23 +534,25 @@ impl<'p> Batcher<'p> {
                 }
                 Err(e) => {
                     tracing::error!(path = %self.rejects.path().display(), error = %e, "cannot write the reject file; holding");
-                    self.wait(None).await?;
+                    self.pause(None, None).await?;
                 }
             }
         }
     }
 
-    async fn wait(&mut self, after: Option<Duration>) -> Result<(), Stopped> {
+    async fn pause(
+        &mut self,
+        after: Option<Duration>,
+        rx: Option<&mut mpsc::Receiver<Envelope>>,
+    ) -> Result<(), Stopped> {
         let pause = self.backoff.next(after);
-        tokio::select! {
-            () = self.shutdown.cancelled() => Err(Stopped),
-            () = tokio::time::sleep(pause) => Ok(()),
-        }
+        self.receiving(tokio::time::sleep(pause), rx).await
     }
 
-    async fn commit(&self, cursors: HashMap<StreamId, Cursor>) {
+    /// Stores `cursors` and records them as acknowledged. False when any was not stored.
+    async fn commit(&self, cursors: HashMap<StreamId, Cursor>) -> bool {
         if cursors.is_empty() {
-            return;
+            return true;
         }
         let store = self.store.clone();
         let to_save = cursors.clone();
@@ -500,20 +572,42 @@ impl<'p> Batcher<'p> {
             failed
         })
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|_| cursors.keys().cloned().collect());
 
-        let mut acked = self.acked.lock().unwrap_or_else(PoisonError::into_inner);
-        for (stream, cursor) in cursors {
-            if failed.contains(&stream) {
-                continue;
-            }
-            if cursor.is_forget() {
-                acked.remove(&stream);
-            } else {
-                acked.insert(stream, cursor);
+        {
+            let mut acked = self.acked.lock().unwrap_or_else(PoisonError::into_inner);
+            for (stream, cursor) in cursors {
+                if failed.contains(&stream) {
+                    continue;
+                }
+                if cursor.is_forget() {
+                    acked.remove(&stream);
+                } else {
+                    acked.insert(stream, cursor);
+                }
             }
         }
+        failed.is_empty()
     }
+}
+
+/// The next envelope, or nothing ever when there is no receiver or no room for it.
+async fn next_envelope(rx: Option<&mut mpsc::Receiver<Envelope>>, room: bool) -> Option<Envelope> {
+    match rx {
+        Some(rx) if room => rx.recv().await,
+        _ => std::future::pending().await,
+    }
+}
+
+/// One delivery attempt, cut off at `limit`.
+async fn deliver_once(sink: &dyn Sink, limit: Duration, batch: &[Record]) -> Delivery {
+    let deadline = Instant::now() + limit;
+    tokio::time::timeout_at(deadline, sink.deliver(batch, deadline))
+        .await
+        .unwrap_or_else(|_| Delivery::Retry {
+            after: None,
+            reason: "delivery attempt timed out".into(),
+        })
 }
 
 async fn sleep_until_opt(at: Option<Instant>) {
@@ -527,7 +621,7 @@ fn estimate_bytes(record: &Record) -> usize {
     256 + record.event.to_string().len()
 }
 
-/// Doubling waits between a floor and a ceiling, raised to what the receiver asked for.
+/// Doubling waits between a floor and a ceiling, or exactly what the receiver asked for.
 #[derive(Debug, Clone)]
 struct Backoff {
     min: Duration,
@@ -544,13 +638,21 @@ impl Backoff {
         }
     }
 
+    /// The next wait: `asked` when the receiver named a time, else the grown backoff. A zero
+    /// ask is no ask, so a receiver answering `Retry-After: 0` is not hammered.
     fn next(&mut self, asked: Option<Duration>) -> Duration {
-        let pause = self
-            .current
-            .max(asked.unwrap_or_default())
-            .min(self.max.max(asked.unwrap_or_default()));
+        let pause = asked.filter(|d| !d.is_zero()).unwrap_or(self.current);
         self.current = (self.current * 2).min(self.max);
         pause
+    }
+
+    /// The wait before restarting a source that ran for `ran`. A run longer than the ceiling
+    /// was healthy, so the doubling starts again from the floor.
+    fn after_run(&mut self, ran: Duration) -> Duration {
+        if ran > self.max {
+            self.reset();
+        }
+        self.next(None)
     }
 
     const fn reset(&mut self) {
@@ -574,5 +676,35 @@ mod tests {
         );
         b.reset();
         assert_eq!(b.next(None).as_secs(), 1);
+        assert_eq!(b.next(None).as_secs(), 2);
+        assert_eq!(
+            b.next(Some(Duration::from_secs(1))).as_secs(),
+            1,
+            "a Retry-After shorter than the grown backoff is waited as asked"
+        );
+        assert_eq!(
+            b.next(Some(Duration::ZERO)).as_secs(),
+            5,
+            "Retry-After: 0 falls back to the grown backoff"
+        );
+    }
+
+    #[test]
+    fn a_source_that_ran_past_the_ceiling_restarts_from_the_floor() {
+        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(5));
+        let quick: Vec<u64> = (0..4)
+            .map(|_| b.after_run(Duration::from_secs(1)).as_secs())
+            .collect();
+        assert_eq!(quick, vec![1, 2, 4, 5], "failures in a row still double");
+        assert_eq!(
+            b.after_run(Duration::from_secs(6)).as_secs(),
+            1,
+            "a run longer than the ceiling resets the doubling"
+        );
+        assert_eq!(
+            b.after_run(Duration::from_secs(5)).as_secs(),
+            2,
+            "a run of exactly the ceiling does not"
+        );
     }
 }

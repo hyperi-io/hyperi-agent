@@ -7,16 +7,21 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use agent_core::file_tail::Start;
 use agent_core::http_sink::{Auth, Body, Endpoint, HttpSink, HttpSinkConfig};
 use agent_core::pipeline::PipelineConfig;
 use agent_core::record::{Labels, Record};
 use agent_core::sink::{Delivery, Sink};
+use axum::Router;
+use axum::http::StatusCode;
+use axum::response::Redirect;
+use axum::routing::{any, post};
 use tokio::time::Instant;
 
-use crate::common::{Fixture, append, eventually, lines, messages, pipeline_config};
+use crate::common::{Fixture, append, eventually, lines, messages, pipeline_config, whole_lines};
 use crate::receiver::{Answer, Receiver};
 
 fn sink(endpoints: Vec<Endpoint>) -> HttpSink {
@@ -116,6 +121,32 @@ async fn a_down_endpoint_fails_over_to_the_next() {
 }
 
 #[tokio::test]
+async fn a_refused_credential_is_held_unless_another_endpoint_takes_the_batch() {
+    let refuses = Receiver::start().await;
+    refuses.answer(|_| Answer::Status(401));
+    let accepts = Receiver::start().await;
+
+    let answer = sink(vec![endpoint(&refuses.url)])
+        .deliver(&records(1), Instant::now() + Duration::from_secs(5))
+        .await;
+    assert!(matches!(answer, Delivery::Hold { .. }), "got {answer:?}");
+
+    let answer = sink(vec![endpoint(&refuses.url), endpoint(&accepts.url)])
+        .deliver(&records(2), Instant::now() + Duration::from_secs(5))
+        .await;
+    assert_eq!(answer, Delivery::Delivered);
+    assert_eq!(accepts.stored().len(), 2);
+
+    let answer = sink(vec![endpoint(&refuses.url), endpoint(&closed_url().await)])
+        .deliver(&records(1), Instant::now() + Duration::from_secs(5))
+        .await;
+    assert!(
+        matches!(answer, Delivery::Retry { .. }),
+        "a down endpoint beside a refusing one is still worth retrying soon: {answer:?}"
+    );
+}
+
+#[tokio::test]
 async fn retry_after_comes_back_from_a_429_and_a_reject_stops_the_failover() {
     let busy = Receiver::start().await;
     busy.answer(|_| Answer::StatusRetryAfter(429, 9));
@@ -154,6 +185,81 @@ async fn a_hung_receiver_is_a_retry_at_the_deadline() {
         "took {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn a_hung_endpoint_leaves_the_next_one_time_to_answer() {
+    let hung = Receiver::start().await;
+    hung.answer(|_| Answer::Hang);
+    let working = Receiver::start().await;
+    let answer = sink(vec![endpoint(&hung.url), endpoint(&working.url)])
+        .deliver(&records(2), Instant::now() + Duration::from_secs(2))
+        .await;
+    assert_eq!(answer, Delivery::Delivered);
+    assert_eq!(working.stored().len(), 2);
+}
+
+/// A receiver whose three redirecting routes all point at `/landed`, and how many requests
+/// `/landed` has seen.
+async fn redirecting_receiver() -> (String, Arc<AtomicUsize>) {
+    let landed = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&landed);
+    let app = Router::new()
+        .route("/see-other", post(|| async { Redirect::to("/landed") }))
+        .route(
+            "/temporary",
+            post(|| async { Redirect::temporary("/landed") }),
+        )
+        .route(
+            "/permanent",
+            post(|| async { Redirect::permanent("/landed") }),
+        )
+        .route(
+            "/landed",
+            any(move || {
+                let hits = Arc::clone(&hits);
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::OK
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, landed)
+}
+
+#[tokio::test]
+async fn a_redirect_is_never_followed_and_never_counts_as_stored() {
+    let (base, landed) = redirecting_receiver().await;
+    for route in ["see-other", "temporary", "permanent"] {
+        let answer = sink(vec![endpoint(&format!("{base}/{route}"))])
+            .deliver(&records(1), Instant::now() + Duration::from_secs(5))
+            .await;
+        assert!(
+            matches!(answer, Delivery::Hold { .. }),
+            "/{route}: {answer:?}"
+        );
+    }
+    assert_eq!(
+        landed.load(Ordering::SeqCst),
+        0,
+        "a redirect target was requested"
+    );
+}
+
+#[tokio::test]
+async fn a_retry_reason_names_the_url_once_and_never_its_credentials() {
+    let url = closed_url().await.replace("http://", "http://svc:hunter2@");
+    let answer = sink(vec![endpoint(&url)])
+        .deliver(&records(1), Instant::now() + Duration::from_secs(5))
+        .await;
+    let Delivery::Retry { reason, .. } = answer else {
+        panic!("not a retry: {answer:?}")
+    };
+    assert!(!reason.contains("hunter2"), "{reason}");
+    assert_eq!(reason.matches("127.0.0.1").count(), 1, "{reason}");
 }
 
 fn http_pipeline_config() -> PipelineConfig {
@@ -218,9 +324,8 @@ async fn a_bad_record_is_narrowed_out_and_everything_else_is_stored() {
 }
 
 fn rejected(fixture: &Fixture) -> Vec<String> {
-    std::fs::read_to_string(fixture.rejects())
-        .unwrap_or_default()
-        .lines()
+    whole_lines(&fixture.rejects())
+        .iter()
         .map(|l| {
             serde_json::from_str::<serde_json::Value>(l).unwrap()["record"]["event"]["message"]
                 .as_str()
@@ -316,7 +421,10 @@ async fn a_hung_receiver_does_not_hold_up_shutdown() {
     let running = fixture.start_with(
         fixture.tail_config("*.log"),
         Arc::new(sink(vec![endpoint(&receiver.url)])),
-        http_pipeline_config(),
+        PipelineConfig {
+            attempt_timeout: Duration::from_secs(30),
+            ..http_pipeline_config()
+        },
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let started = Instant::now();
@@ -326,4 +434,145 @@ async fn a_hung_receiver_does_not_hold_up_shutdown() {
         "shutdown took {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_streams_start_survives_a_kill_while_the_sink_is_down() {
+    let fixture = Fixture::new();
+    let receiver = Receiver::start().await;
+    let up = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&up);
+    receiver.answer(move |_| {
+        Answer::Status(if gate.load(Ordering::SeqCst) {
+            200
+        } else {
+            503
+        })
+    });
+    let log = fixture.log("app.log");
+    append(&log, &lines("old", 0..5));
+    let mut tail = fixture.tail_config("*.log");
+    tail.start = Start::Now;
+
+    let running = fixture.start_with(
+        tail.clone(),
+        Arc::new(sink(vec![endpoint(&receiver.url)])),
+        http_pipeline_config(),
+    );
+    assert!(
+        eventually(Duration::from_secs(5), || !fixture
+            .stored_streams()
+            .is_empty())
+        .await,
+        "the stream's starting position was not stored while the sink was down"
+    );
+    // More lines than one batch holds, so the buffer fills while the start record retries.
+    append(&log, &lines("between", 0..30));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.kill().await;
+
+    up.store(true, Ordering::SeqCst);
+    let running = fixture.start_with(
+        tail,
+        Arc::new(sink(vec![endpoint(&receiver.url)])),
+        http_pipeline_config(),
+    );
+    assert!(
+        eventually(Duration::from_secs(10), || messages(&receiver.stored())
+            .len()
+            >= 30)
+        .await
+    );
+    running.stop().await;
+    assert_eq!(messages(&receiver.stored()), lines("between", 0..30));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_credential_waits_the_longest_backoff_and_loses_nothing() {
+    let fixture = Fixture::new();
+    let receiver = Receiver::start().await;
+    let refused = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&refused);
+    receiver.answer(move |_| {
+        Answer::Status(if gate.load(Ordering::SeqCst) {
+            401
+        } else {
+            200
+        })
+    });
+    let running = fixture.start_with(
+        fixture.tail_config("*.log"),
+        Arc::new(sink(vec![endpoint(&receiver.url)])),
+        PipelineConfig {
+            backoff_min: Duration::from_millis(10),
+            backoff_max: Duration::from_millis(200),
+            ..http_pipeline_config()
+        },
+    );
+    assert!(eventually(Duration::from_secs(5), || !receiver.requests().is_empty()).await);
+
+    refused.store(true, Ordering::SeqCst);
+    append(&fixture.log("app.log"), &lines("c", 0..20));
+    let before = receiver.requests().len();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let attempts = receiver.requests().len() - before;
+    assert!(
+        attempts <= 4,
+        "{attempts} attempts in 500 ms against a 200 ms longest backoff"
+    );
+    assert_eq!(rejected(&fixture), Vec::<String>::new());
+
+    refused.store(false, Ordering::SeqCst);
+    assert!(
+        eventually(Duration::from_secs(10), || messages(&receiver.stored())
+            .len()
+            >= 20)
+        .await
+    );
+    running.stop().await;
+    assert_eq!(messages(&receiver.stored()), lines("c", 0..20));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_endpoint_is_probed_after_the_configured_number_of_rejected_records() {
+    let fixture = Fixture::new();
+    let receiver = Receiver::start().await;
+    let refusing = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&refusing);
+    receiver.answer(move |_| {
+        Answer::Status(if gate.load(Ordering::SeqCst) {
+            400
+        } else {
+            200
+        })
+    });
+    let running = fixture.start_with(
+        fixture.tail_config("*.log"),
+        Arc::new(sink(vec![endpoint(&receiver.url)])),
+        PipelineConfig {
+            probe_after_rejects: 3,
+            ..http_pipeline_config()
+        },
+    );
+    assert!(eventually(Duration::from_secs(5), || !receiver.requests().is_empty()).await);
+
+    refusing.store(true, Ordering::SeqCst);
+    append(&fixture.log("app.log"), &lines("r", 0..20));
+    assert!(eventually(Duration::from_secs(5), || rejected(&fixture).len() >= 3).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        rejected(&fixture),
+        lines("r", 0..3),
+        "the probe is refused after three rejected records, so no more are written"
+    );
+
+    refusing.store(false, Ordering::SeqCst);
+    assert!(
+        eventually(Duration::from_secs(10), || messages(&receiver.stored())
+            .len()
+            >= 17)
+        .await
+    );
+    running.stop().await;
+    assert_eq!(messages(&receiver.stored()), lines("r", 3..20));
 }

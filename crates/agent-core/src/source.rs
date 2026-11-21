@@ -40,7 +40,8 @@ pub struct SourceCtx {
     pub out: mpsc::Sender<Envelope>,
     /// Cancelled at shutdown.
     pub shutdown: CancellationToken,
-    /// Incremented by the supervisor at every restart.
+    /// Rises with every start of every source: all supervisors draw it from one counter, so a
+    /// restarted source always gets a higher number than its earlier start.
     pub start_no: u32,
 }
 
