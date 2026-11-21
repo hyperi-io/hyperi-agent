@@ -8,16 +8,15 @@
 
 //! Stream positions and their crash-safe store.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
-
-use crate::record::derive_id;
 
 /// One thing with its own position: an Event Log channel, a tailed file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -68,10 +67,23 @@ struct StoredCursor {
     cursor_hex: String,
 }
 
-/// One file per stream under a directory, each replaced atomically.
+/// The one file that holds every stream's cursor.
+const FILE: &str = "cursors.json";
+
+/// Every stream's cursor in one file, replaced atomically at most once a commit, so the disk
+/// work per flush is one write and two syncs however many streams moved.
 #[derive(Debug, Clone)]
 pub struct CursorStore {
     dir: PathBuf,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    cursors: BTreeMap<StreamId, Cursor>,
+    loaded: bool,
+    /// One-file-per-stream cursors an older layout left, deleted once the file holds them.
+    legacy: Vec<PathBuf>,
 }
 
 impl CursorStore {
@@ -86,7 +98,10 @@ impl CursorStore {
             path: dir.clone(),
             source,
         })?;
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            state: Arc::default(),
+        })
     }
 
     /// Reads every stored cursor. A file that does not parse is skipped with a warning.
@@ -95,38 +110,119 @@ impl CursorStore {
     ///
     /// Returns [`CursorError`] when the directory cannot be listed.
     pub fn load(&self) -> Result<Cursors, CursorError> {
+        let mut state = self.lock();
+        self.read_into(&mut state)?;
+        Ok(state
+            .cursors
+            .iter()
+            .map(|(s, c)| (s.clone(), c.clone()))
+            .collect())
+    }
+
+    /// Applies `changes`, a forget cursor removing its stream, and writes the file once: temp
+    /// file, sync, rename, sync the directory. Nothing is written when nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CursorError`] when any step fails. Every previous cursor is then still in
+    /// place.
+    pub fn commit(&self, changes: &HashMap<StreamId, Cursor>) -> Result<(), CursorError> {
+        let mut state = self.lock();
+        if !state.loaded {
+            self.read_into(&mut state)?;
+        }
+        let mut next = state.cursors.clone();
+        for (stream, cursor) in changes {
+            if cursor.is_forget() {
+                next.remove(stream);
+            } else {
+                next.insert(stream.clone(), cursor.clone());
+            }
+        }
+        if next == state.cursors && state.legacy.is_empty() {
+            return Ok(());
+        }
+        self.write(&next)?;
+        state.cursors = next;
+        let legacy = std::mem::take(&mut state.legacy);
+        drop(state);
+        for path in legacy {
+            if let Err(e) = fs::remove_file(&path) {
+                tracing::warn!(path = %path.display(), error = %e, "old cursor file not removed");
+            }
+        }
+        Ok(())
+    }
+
+    /// Stores one stream's cursor.
+    ///
+    /// # Errors
+    ///
+    /// As [`CursorStore::commit`].
+    pub fn save(&self, stream: &StreamId, cursor: &Cursor) -> Result<(), CursorError> {
+        self.commit(&HashMap::from([(stream.clone(), cursor.clone())]))
+    }
+
+    /// Drops one stream's cursor. A stream with none is not an error.
+    ///
+    /// # Errors
+    ///
+    /// As [`CursorStore::commit`].
+    pub fn remove(&self, stream: &StreamId) -> Result<(), CursorError> {
+        self.commit(&HashMap::from([(stream.clone(), Cursor::forget())]))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The file's cursors win over an older layout's, which fill only the streams it lacks.
+    fn read_into(&self, state: &mut State) -> Result<(), CursorError> {
         let io_err = |source| CursorError {
             path: self.dir.clone(),
             source,
         };
-        let mut cursors = Cursors::new();
+        state.cursors.clear();
+        state.legacy.clear();
+        let mut older = Vec::new();
         for entry in fs::read_dir(&self.dir).map_err(io_err)? {
             let path = entry.map_err(io_err)?.path();
             if path.extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            if let Some((stream, cursor)) = read_stored(&path) {
-                cursors.insert(stream, cursor);
+            if path.file_name().is_some_and(|name| name == FILE) {
+                match read_file(&path) {
+                    Some(all) => state.cursors.extend(all),
+                    None => {
+                        tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
+                    }
+                }
             } else {
-                tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
+                older.push(path);
             }
         }
-        Ok(cursors)
+        for path in older {
+            let Some((stream, cursor)) = read_stored(&path) else {
+                tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
+                continue;
+            };
+            state.cursors.entry(stream).or_insert(cursor);
+            state.legacy.push(path);
+        }
+        state.loaded = true;
+        Ok(())
     }
 
-    /// Stores a stream's cursor: temp file, sync, rename, sync the directory.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CursorError`] when any step fails. The previous cursor is then still in place.
-    pub fn save(&self, stream: &StreamId, cursor: &Cursor) -> Result<(), CursorError> {
-        let name = derive_id(&[stream.0.as_bytes()]);
-        let path = self.dir.join(format!("{name}.json"));
-        let temp = self.dir.join(format!("{name}.tmp"));
-        let stored = StoredCursor {
-            stream: stream.clone(),
-            cursor_hex: to_hex(&cursor.0),
-        };
+    fn write(&self, all: &BTreeMap<StreamId, Cursor>) -> Result<(), CursorError> {
+        let path = self.dir.join(FILE);
+        let temp = self.dir.join("cursors.tmp");
+        let stored: Vec<StoredCursor> = all
+            .iter()
+            .map(|(stream, cursor)| StoredCursor {
+                stream: stream.clone(),
+                cursor_hex: to_hex(&cursor.0),
+            })
+            .collect();
         let body = serde_json::to_vec(&stored).map_err(|e| CursorError {
             path: path.clone(),
             source: io::Error::other(e),
@@ -144,24 +240,14 @@ impl CursorStore {
             source,
         })
     }
+}
 
-    /// Deletes a stream's cursor. A stream with none is not an error.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CursorError`] when the file exists and cannot be deleted.
-    pub fn remove(&self, stream: &StreamId) -> Result<(), CursorError> {
-        let name = derive_id(&[stream.0.as_bytes()]);
-        let path = self.dir.join(format!("{name}.json"));
-        match fs::remove_file(&path) {
-            Ok(()) => sync_dir(&self.dir).map_err(|source| CursorError {
-                path: self.dir.clone(),
-                source,
-            }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(CursorError { path, source }),
-        }
-    }
+fn read_file(path: &Path) -> Option<Vec<(StreamId, Cursor)>> {
+    let stored: Vec<StoredCursor> = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    stored
+        .into_iter()
+        .map(|s| Some((s.stream, Cursor(Bytes::from(from_hex(&s.cursor_hex)?)))))
+        .collect()
 }
 
 fn read_stored(path: &Path) -> Option<(StreamId, Cursor)> {
@@ -244,6 +330,61 @@ mod tests {
 
     fn stream(name: &str) -> StreamId {
         StreamId(name.into())
+    }
+
+    #[test]
+    fn many_streams_are_one_file_written_once_and_an_older_layout_is_folded_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let older = StoredCursor {
+            stream: stream("old"),
+            cursor_hex: "01".into(),
+        };
+        fs::write(
+            dir.path().join("abc.json"),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        let store = CursorStore::open(dir.path()).unwrap();
+        assert_eq!(
+            store.load().unwrap()[&stream("old")].0,
+            Bytes::from_static(b"\x01")
+        );
+
+        let changes: HashMap<StreamId, Cursor> = (0..500)
+            .map(|i| {
+                (
+                    stream(&format!("file:{i}")),
+                    Cursor(Bytes::from_static(b"\x02")),
+                )
+            })
+            .collect();
+        store.commit(&changes).unwrap();
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            names,
+            vec![std::ffi::OsString::from(FILE)],
+            "one file for every stream"
+        );
+
+        let written = fs::metadata(dir.path().join(FILE))
+            .unwrap()
+            .modified()
+            .unwrap();
+        store.commit(&changes).unwrap();
+        let again = fs::metadata(dir.path().join(FILE))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(
+            again, written,
+            "a commit that changes nothing writes nothing"
+        );
+
+        let loaded = CursorStore::open(dir.path()).unwrap().load().unwrap();
+        assert_eq!(loaded.len(), 501);
     }
 
     #[test]
