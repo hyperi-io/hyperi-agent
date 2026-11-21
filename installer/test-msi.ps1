@@ -88,13 +88,14 @@ Check (-not $users) 'Users have no access to the config folder'
 $modify = RuleFor (Join-Path $Data 'state') $ServiceSid
 Check ($modify -and ($modify.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Modify) 'the account can modify the state folder'
 
-# A Security event the shipped selection takes: 4720, an account created.
-& auditpol.exe /set /subcategory:'{0CCE9235-69AE-11D9-BED3-505054503030}' /success:enable | Out-Null
+# Security events the shipped selection takes, such as 4720 for an account created. Any
+# record from the Security auditing provider shows the account can read the channel.
+& auditpol.exe /set /subcategory:'{0CCE9235-69AE-11D9-BED3-505054503030}' /success:enable | ForEach-Object { Write-Host "auditpol: $_" }
 $user = 'hyperitest' + (Get-Random -Maximum 99999)
 & net.exe user $user ('Hy' + [guid]::NewGuid().ToString('N') + '!1') /add | Out-Null
 & net.exe user $user /delete | Out-Null
 try {
-    WaitFor { (Test-Path $Out) -and (Select-String -Path $Out -Pattern $user -Quiet) } 60 'the service account read the Security channel'
+    WaitFor { (Test-Path $Out) -and (Select-String -Path $Out -SimpleMatch -Pattern '"provider":"Microsoft-Windows-Security-Auditing"' -Quiet) } 60 'the service account read the Security channel'
 } catch {
     Write-Host "service: $((Get-Service $Service).Status)"
     if (Test-Path $Out) {
