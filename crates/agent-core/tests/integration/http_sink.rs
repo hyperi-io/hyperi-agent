@@ -478,14 +478,28 @@ async fn a_new_streams_start_survives_a_kill_while_the_sink_is_down() {
         Arc::new(sink(vec![endpoint(&receiver.url)])),
         http_pipeline_config(),
     );
+    // At least once: a batch resent after a slow answer arrives twice, so lines are counted
+    // once each.
+    let distinct = |stored: Vec<String>| {
+        let mut seen = std::collections::HashSet::new();
+        stored
+            .into_iter()
+            .filter(|m| seen.insert(m.clone()))
+            .collect::<Vec<_>>()
+    };
     assert!(
-        eventually(Duration::from_secs(10), || messages(&receiver.stored())
-            .len()
+        eventually(Duration::from_secs(10), || distinct(messages(
+            &receiver.stored()
+        ))
+        .len()
             >= 30)
         .await
     );
     running.stop().await;
-    assert_eq!(messages(&receiver.stored()), lines("between", 0..30));
+    assert_eq!(
+        distinct(messages(&receiver.stored())),
+        lines("between", 0..30)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
