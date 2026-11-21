@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      .github/workflows/msi.yml
-# Purpose:   Builds the MSI and tests its install, upgrade and uninstall
+# Purpose:   Builds the MSI, tests its install, upgrade and uninstall, and publishes a release
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -9,6 +9,11 @@ name: MSI
 
 "on":
   workflow_call:
+    inputs:
+      release-version:
+        type: string
+        default: ""
+        description: "A version hyperi-ci just released: build its tag, test it, publish it to R2. Empty builds and tests the checkout."
   workflow_dispatch:
 
 permissions:
@@ -20,6 +25,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
 
       # scalo's gRPC build needs protoc, as hyperi-ci's Windows test leg installs it.
       - name: Install protoc
@@ -33,7 +40,8 @@ jobs:
           dotnet tool install --global wix --version 7.0.1
           wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
 
-      # The same binary twice, the second a patch version on, to test a major upgrade.
+      # The same binary twice, the second a patch version on, to test a major upgrade. The feed
+      # the update task defaults to follows the release channel, as hyperi-ci's R2 paths do.
       - name: Build the MSIs
         shell: powershell
         run: |
@@ -41,12 +49,17 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $parts = $v.Split('.')
           $next = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
+          $channel = (Select-String -Path .hyperi-ci.yaml -Pattern '^\s+channel:\s*(\S+)').Matches[0].Groups[1].Value
+          $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
           foreach ($version in $v, $next) {
             wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext `
               -d Version=$version -d BinDir=target\release `
+              -d FeedUrl="https://downloads.hyperi.io/$prefix/latest" `
               -o "hyperi-agent-$version.msi" installer\hyperi-agent.wxs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          "VERSION=$v" >> $env:GITHUB_ENV
+          "PREFIX=$prefix" >> $env:GITHUB_ENV
           "FIRST=hyperi-agent-$v.msi" >> $env:GITHUB_ENV
           "SECOND=hyperi-agent-$next.msi" >> $env:GITHUB_ENV
 
@@ -58,8 +71,33 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: msi
+          name: msi${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
           path: |
             *.msi
             *.log
           if-no-files-found: ignore
+
+      # Beside hyperi-ci's files, not among them: it prunes <project>/<channel>/latest/ to its own.
+      - name: Publish the MSI and its feed to R2
+        if: inputs.release-version != ''
+        shell: powershell
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:VERSION -ne '${{ inputs.release-version }}') {
+            throw "The tag builds $env:VERSION, not the released ${{ inputs.release-version }}."
+          }
+          $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
+          @{ version = $env:VERSION; msi = $env:FIRST; sha256 = $sha256 } | ConvertTo-Json |
+            Set-Content -Encoding ascii feed.json
+          foreach ($dir in "v$env:VERSION", 'latest') {
+            foreach ($file in $env:FIRST, 'feed.json') {
+              aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          Write-Host "Published https://downloads.hyperi.io/$env:PREFIX/latest/feed.json for $env:VERSION"

@@ -9,7 +9,7 @@
   Copyright: (c) 2026 HYPERI PTY LIMITED
 
   Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext
-         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -o hyperi-agent.msi
+         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -d FeedUrl=<feed URL> -o hyperi-agent.msi
          installer\hyperi-agent.wxs
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
@@ -99,7 +99,7 @@
         <File Id="UpdateScript" Source="installer\Update-HyperIAgent.ps1" KeyPath="yes" />
       </Component>
     </Feature>
-    <Property Id="UPDATEFEED" Value="https://downloads.hyperi.io/hyperi-agent/latest" />
+    <Property Id="UPDATEFEED" Value="$(FeedUrl)" />
     <Property Id="UPDATEROOT" Secure="yes" />
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
