@@ -330,6 +330,9 @@ struct Tracked {
     /// Inside an over-long line whose head has been sent.
     skipping: bool,
     idle_polls: u32,
+    /// The file's own index when it was tracked, which tells apart files that share a
+    /// fingerprint.
+    index: Option<String>,
 }
 
 /// What a scan found at the head of a tracked file.
@@ -580,8 +583,22 @@ impl Tail {
             tracing::trace!(path = %path.display(), "file shorter than its fingerprint; waiting for it to grow");
             return None;
         }
-        let stream = StreamId(format!("{}fp-{}", self.prefix, derive_id(&[&head])));
-        Some((stream, Some(file)))
+        let hash = derive_id(&[&head]);
+        let shared = StreamId(format!("{}fp-{hash}", self.prefix));
+        let Some(index) = native_id(&file, path) else {
+            return Some((shared, Some(file)));
+        };
+        // A second file with the same head is keyed by its own index too, so both are read.
+        let own = StreamId(format!("{}fp-{hash}-{index}", self.prefix));
+        if self.tracked.contains_key(&own) || self.ctx.cursors.contains_key(&own) {
+            return Some((own, Some(file)));
+        }
+        let taken = self
+            .tracked
+            .get(&shared)
+            .and_then(|t| t.index.as_deref())
+            .is_some_and(|other| other != index);
+        Some((if taken { own } else { shared }, Some(file)))
     }
 
     fn is_fingerprinted(&self, stream: &StreamId) -> bool {
@@ -646,9 +663,11 @@ impl Tail {
             self.send(stream.clone(), None, offset, head)?;
         }
         self.missing.remove(&stream);
+        let index = native_id(&file, &path);
         self.tracked.insert(
             stream,
             Tracked {
+                index,
                 path,
                 file,
                 text,
@@ -1655,6 +1674,7 @@ mod tests {
             partial: partial.to_vec(),
             skipping: false,
             idle_polls: 0,
+            index: None,
         };
         (temp, tracked)
     }

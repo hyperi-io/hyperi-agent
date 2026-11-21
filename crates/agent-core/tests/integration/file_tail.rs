@@ -250,6 +250,54 @@ async fn a_file_rewritten_in_place_past_the_read_position_is_read_again_from_its
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_fingerprinted_files_sharing_their_head_are_both_read_and_each_resumes() {
+    let fixture = Fixture::new();
+    let (a, b) = (fixture.log("a.log"), fixture.log("b.log"));
+    // 120 lines of 13 bytes: the first 1024 bytes of both files are the same.
+    let banner = lines("banner", 0..120);
+    for (log, label) in [(&a, "only-a"), (&b, "only-b")] {
+        append(log, &banner);
+        append(log, &lines(label, 0..3));
+    }
+    let mut tail = fixture.tail_config("*.log");
+    tail.identity = Identity::Fingerprint;
+    let count = |prefix: &str| {
+        fixture
+            .delivered()
+            .iter()
+            .filter(|l| l.starts_with(prefix))
+            .count()
+    };
+
+    let running = fixture.start(tail.clone());
+    assert!(
+        eventually(Duration::from_secs(10), || count("only-a") == 3
+            && count("only-b") == 3)
+        .await,
+        "both files read: {:?}",
+        fixture.delivered()
+    );
+    running.stop().await;
+
+    append(&a, &lines("later-a", 0..2));
+    append(&b, &lines("later-b", 0..2));
+    let running = fixture.start(tail);
+    assert!(
+        eventually(Duration::from_secs(10), || count("later-a") == 2
+            && count("later-b") == 2)
+        .await
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    assert_eq!(
+        count("banner"),
+        240,
+        "a restart reread a file from another's cursor"
+    );
+    assert_eq!((count("only-a"), count("only-b")), (3, 3));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fingerprinted_file_waits_for_1024_bytes_and_keeps_its_position_across_a_rename() {
     let fixture = Fixture::new();
     let log = fixture.log("app.log");
