@@ -659,11 +659,12 @@ fn check_rule(rule: &Rule, known: &[&str]) -> Result<(), (String, String)> {
         rule.file.is_some(),
         rule.journal,
         matches!(rule.skip, Some(Skip::Reason(_) | Skip::Quiet(true))),
+        rule.quiet_skip.is_some(),
     ];
     if outcomes.iter().filter(|o| **o).count() != 1 {
         return Err((
             String::new(),
-            "give exactly one of `file`, `journal` and `skip`".into(),
+            "give exactly one of `file`, `journal`, `skip` and `quiet_skip`".into(),
         ));
     }
     for pattern in rule.pattern.iter().flat_map(OneOrMany::all) {

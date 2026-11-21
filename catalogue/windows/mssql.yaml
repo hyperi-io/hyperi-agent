@@ -24,5 +24,5 @@ logs:
       expand_env: true
     rules:
       - { match: ['?:*', '\\*'], file: '{value}' }
-      - { skip: 'is not -e<path>, the ERRORLOG argument' }
+      - { quiet_skip: 'is not -e<path>, the ERRORLOG argument' }
     encoding: utf-16le

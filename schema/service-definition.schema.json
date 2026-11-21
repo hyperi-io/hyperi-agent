@@ -968,6 +968,13 @@
             }
           ]
         },
+        "quiet_skip": {
+          "description": "Read nothing, and say why only when the log finds nothing else, for values that are never\nlogs, such as a service's other startup arguments.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "relative_to": {
           "description": "With `file`: where a relative `{value}` is read from, as in a lookup.",
           "anyOf": [

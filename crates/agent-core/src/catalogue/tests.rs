@@ -1097,6 +1097,37 @@ fn run_windows(body: &str, host: &Mem) -> Result<Vec<String>, String> {
 
 #[cfg(unix)]
 #[test]
+fn a_quiet_skip_is_named_only_when_its_log_finds_nothing() {
+    let body = "os: linux\ninstalled: [file: /c/n.conf]\nconfig: [file: /c/n.conf]\nformat: nginx
+logs:
+  - part: p
+    each: { directive: arg }
+    rules:
+      - { match: '/*', file: '{value}' }
+      - { quiet_skip: 'is not a path' }";
+    let cases: [(&str, Result<usize, &str>); 3] = [
+        ("arg /v/a.log; arg -T;", Ok(1)),
+        ("arg -T;", Err("arg `-T` is not a path")),
+        ("arg /v/a.log;", Ok(1)),
+    ];
+    for (conf, want) in cases {
+        let host = Mem::default().file("/c/n.conf", conf);
+        let service = service(body, &host, &Handlers::new()).unwrap();
+        let copy = service.installed().unwrap().remove(0);
+        let config = service.config_of(&copy).unwrap();
+        match (service.logs_from(&copy, &config), want) {
+            (Ok(logs), Ok(found)) => {
+                assert_eq!(logs.sources.len(), found, "{conf}");
+                assert!(logs.refused.is_empty(), "{conf}: {:?}", logs.refused);
+            }
+            (Err(why), Err(needle)) => assert!(why.contains(needle), "{conf}: {why}"),
+            (got, want) => panic!("{conf}: got {got:?}, want {want:?}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn registry_values_are_read_by_name_glob_in_number_order_and_unnamed_copies_are_skipped() {
     let args = |values: &[(&str, &str)]| {
         let mut host = Mem::default()

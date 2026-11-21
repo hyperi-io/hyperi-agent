@@ -856,6 +856,8 @@ impl Scope<'_> {
             found.journal(units, &format!("{shown} goes to the journal"));
         } else if let Some(Skip::Reason(why)) = &rule.skip {
             found.pass(format!("{shown} {why}"));
+        } else if let Some(why) = &rule.quiet_skip {
+            found.off(format!("{shown} {why}"));
         }
     }
 

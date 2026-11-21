@@ -403,6 +403,9 @@ pub struct Rule {
     pub journal: bool,
     /// Read nothing: `true` says nothing, text says why.
     pub skip: Option<Skip>,
+    /// Read nothing, and say why only when the log finds nothing else, for values that are never
+    /// logs, such as a service's other startup arguments.
+    pub quiet_skip: Option<String>,
     /// Variables in the value become `*` in `file`.
     pub variables: Option<Variables>,
 }

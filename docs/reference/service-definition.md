@@ -167,17 +167,18 @@
         - [7.1.11.1.3. Property `Definition > logs > logs items > rules > rules items > match`](#logs_items_rules_items_match)
           - [7.1.11.1.3.1. Property `Definition > logs > logs items > rules > rules items > match > anyOf > OneOrMany`](#logs_items_rules_items_match_anyOf_i0)
           - [7.1.11.1.3.2. Property `Definition > logs > logs items > rules > rules items > match > anyOf > item 1`](#logs_items_rules_items_match_anyOf_i1)
-        - [7.1.11.1.4. Property `Definition > logs > logs items > rules > rules items > relative_to`](#logs_items_rules_items_relative_to)
-          - [7.1.11.1.4.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`](#logs_items_rules_items_relative_to_anyOf_i0)
-          - [7.1.11.1.4.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`](#logs_items_rules_items_relative_to_anyOf_i1)
-        - [7.1.11.1.5. Property `Definition > logs > logs items > rules > rules items > skip`](#logs_items_rules_items_skip)
-          - [7.1.11.1.5.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`](#logs_items_rules_items_skip_anyOf_i0)
-            - [7.1.11.1.5.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i0)
-            - [7.1.11.1.5.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i1)
-          - [7.1.11.1.5.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i1)
-        - [7.1.11.1.6. Property `Definition > logs > logs items > rules > rules items > variables`](#logs_items_rules_items_variables)
-          - [7.1.11.1.6.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`](#logs_items_rules_items_variables_anyOf_i0)
-          - [7.1.11.1.6.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`](#logs_items_rules_items_variables_anyOf_i1)
+        - [7.1.11.1.4. Property `Definition > logs > logs items > rules > rules items > quiet_skip`](#logs_items_rules_items_quiet_skip)
+        - [7.1.11.1.5. Property `Definition > logs > logs items > rules > rules items > relative_to`](#logs_items_rules_items_relative_to)
+          - [7.1.11.1.5.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`](#logs_items_rules_items_relative_to_anyOf_i0)
+          - [7.1.11.1.5.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`](#logs_items_rules_items_relative_to_anyOf_i1)
+        - [7.1.11.1.6. Property `Definition > logs > logs items > rules > rules items > skip`](#logs_items_rules_items_skip)
+          - [7.1.11.1.6.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`](#logs_items_rules_items_skip_anyOf_i0)
+            - [7.1.11.1.6.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i0)
+            - [7.1.11.1.6.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i1)
+          - [7.1.11.1.6.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i1)
+        - [7.1.11.1.7. Property `Definition > logs > logs items > rules > rules items > variables`](#logs_items_rules_items_variables)
+          - [7.1.11.1.7.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`](#logs_items_rules_items_variables_anyOf_i0)
+          - [7.1.11.1.7.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`](#logs_items_rules_items_variables_anyOf_i1)
     - [7.1.12. Property `Definition > logs > logs items > when`](#logs_items_when)
       - [7.1.12.1. Definition > logs > logs items > when > Lookup](#logs_items_when_items)
     - [7.1.13. Property `Definition > logs > logs items > when_any`](#logs_items_when_any)
@@ -2210,14 +2211,15 @@ next line begins another.
 
 **Description:** Maps a value to an outcome. Exactly one of `file`, `journal` and `skip`.
 
-| Property                                              | Pattern | Type           | Deprecated | Definition | Title/Description                                                                          |
-| ----------------------------------------------------- | ------- | -------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------ |
-| - [file](#logs_items_rules_items_file )               | No      | string or null | No         | -          | Read the files this template names.                                                        |
-| - [journal](#logs_items_rules_items_journal )         | No      | boolean        | No         | -          | Read the service's journal, as the \`journal\` log.                                        |
-| - [match](#logs_items_rules_items_match )             | No      | Combination    | No         | -          | A glob the whole value must fit, or several of which one must. Left out, every value fits. |
-| - [relative_to](#logs_items_rules_items_relative_to ) | No      | Combination    | No         | -          | With \`file\`: where a relative \`{value}\` is read from, as in a lookup.                  |
-| - [skip](#logs_items_rules_items_skip )               | No      | Combination    | No         | -          | Read nothing: \`true\` says nothing, text says why.                                        |
-| - [variables](#logs_items_rules_items_variables )     | No      | Combination    | No         | -          | Variables in the value become \`*\` in \`file\`.                                           |
+| Property                                              | Pattern | Type           | Deprecated | Definition | Title/Description                                                                                                                                 |
+| ----------------------------------------------------- | ------- | -------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [file](#logs_items_rules_items_file )               | No      | string or null | No         | -          | Read the files this template names.                                                                                                               |
+| - [journal](#logs_items_rules_items_journal )         | No      | boolean        | No         | -          | Read the service's journal, as the \`journal\` log.                                                                                               |
+| - [match](#logs_items_rules_items_match )             | No      | Combination    | No         | -          | A glob the whole value must fit, or several of which one must. Left out, every value fits.                                                        |
+| - [quiet_skip](#logs_items_rules_items_quiet_skip )   | No      | string or null | No         | -          | Read nothing, and say why only when the log finds nothing else, for values that are never<br />logs, such as a service's other startup arguments. |
+| - [relative_to](#logs_items_rules_items_relative_to ) | No      | Combination    | No         | -          | With \`file\`: where a relative \`{value}\` is read from, as in a lookup.                                                                         |
+| - [skip](#logs_items_rules_items_skip )               | No      | Combination    | No         | -          | Read nothing: \`true\` says nothing, text says why.                                                                                               |
+| - [variables](#logs_items_rules_items_variables )     | No      | Combination    | No         | -          | Variables in the value become \`*\` in \`file\`.                                                                                                  |
 
 ###### <a name="logs_items_rules_items_file"></a>7.1.11.1.1. Property `Definition > logs > logs items > rules > rules items > file`
 
@@ -2271,7 +2273,17 @@ next line begins another.
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_rules_items_relative_to"></a>7.1.11.1.4. Property `Definition > logs > logs items > rules > rules items > relative_to`
+###### <a name="logs_items_rules_items_quiet_skip"></a>7.1.11.1.4. Property `Definition > logs > logs items > rules > rules items > quiet_skip`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** Read nothing, and say why only when the log finds nothing else, for values that are never
+logs, such as a service's other startup arguments.
+
+###### <a name="logs_items_rules_items_relative_to"></a>7.1.11.1.5. Property `Definition > logs > logs items > rules > rules items > relative_to`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2286,7 +2298,7 @@ next line begins another.
 | [OneOrMany](#logs_items_rules_items_relative_to_anyOf_i0) |
 | [item 1](#logs_items_rules_items_relative_to_anyOf_i1)    |
 
-###### <a name="logs_items_rules_items_relative_to_anyOf_i0"></a>7.1.11.1.4.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`
+###### <a name="logs_items_rules_items_relative_to_anyOf_i0"></a>7.1.11.1.5.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`
 
 |                           |                                              |
 | ------------------------- | -------------------------------------------- |
@@ -2297,14 +2309,14 @@ next line begins another.
 
 **Description:** One string or several.
 
-###### <a name="logs_items_rules_items_relative_to_anyOf_i1"></a>7.1.11.1.4.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`
+###### <a name="logs_items_rules_items_relative_to_anyOf_i1"></a>7.1.11.1.5.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_rules_items_skip"></a>7.1.11.1.5. Property `Definition > logs > logs items > rules > rules items > skip`
+###### <a name="logs_items_rules_items_skip"></a>7.1.11.1.6. Property `Definition > logs > logs items > rules > rules items > skip`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2319,7 +2331,7 @@ next line begins another.
 | [Skip](#logs_items_rules_items_skip_anyOf_i0)   |
 | [item 1](#logs_items_rules_items_skip_anyOf_i1) |
 
-###### <a name="logs_items_rules_items_skip_anyOf_i0"></a>7.1.11.1.5.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`
+###### <a name="logs_items_rules_items_skip_anyOf_i0"></a>7.1.11.1.6.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2335,7 +2347,7 @@ next line begins another.
 | [item 0](#logs_items_rules_items_skip_anyOf_i0_anyOf_i0) |
 | [item 1](#logs_items_rules_items_skip_anyOf_i0_anyOf_i1) |
 
-###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i0"></a>7.1.11.1.5.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`
+###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i0"></a>7.1.11.1.6.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`
 
 |              |           |
 | ------------ | --------- |
@@ -2344,7 +2356,7 @@ next line begins another.
 
 **Description:** Say nothing.
 
-###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i1"></a>7.1.11.1.5.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`
+###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i1"></a>7.1.11.1.6.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`
 
 |              |          |
 | ------------ | -------- |
@@ -2353,14 +2365,14 @@ next line begins another.
 
 **Description:** Say why, after the value.
 
-###### <a name="logs_items_rules_items_skip_anyOf_i1"></a>7.1.11.1.5.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`
+###### <a name="logs_items_rules_items_skip_anyOf_i1"></a>7.1.11.1.6.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_rules_items_variables"></a>7.1.11.1.6. Property `Definition > logs > logs items > rules > rules items > variables`
+###### <a name="logs_items_rules_items_variables"></a>7.1.11.1.7. Property `Definition > logs > logs items > rules > rules items > variables`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2375,7 +2387,7 @@ next line begins another.
 | [Variables](#logs_items_rules_items_variables_anyOf_i0) |
 | [item 1](#logs_items_rules_items_variables_anyOf_i1)    |
 
-###### <a name="logs_items_rules_items_variables_anyOf_i0"></a>7.1.11.1.6.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`
+###### <a name="logs_items_rules_items_variables_anyOf_i0"></a>7.1.11.1.7.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`
 
 |                           |                                                                                             |
 | ------------------------- | ------------------------------------------------------------------------------------------- |
@@ -2387,7 +2399,7 @@ next line begins another.
 **Description:** Variables a service fills in when it writes a log, as in nginx's `$host` or PostgreSQL's
 `%Y`.
 
-###### <a name="logs_items_rules_items_variables_anyOf_i1"></a>7.1.11.1.6.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`
+###### <a name="logs_items_rules_items_variables_anyOf_i1"></a>7.1.11.1.7.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
