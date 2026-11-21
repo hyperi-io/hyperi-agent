@@ -10,14 +10,17 @@
 //! (RFC 6587).
 //!
 //! Syslog has no acknowledgement. A batch counts as delivered once it is written and
-//! flushed, so a receiver that fails after that loses it.
+//! flushed, so a receiver that fails after that loses it. A connection the peer has already
+//! closed is replaced before the write, so the loss is limited to a receiver that closes
+//! between that check and the write.
 
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use time::format_description::well_known::Rfc3339;
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
@@ -50,7 +53,12 @@ pub struct SyslogSinkConfig {
 #[error("syslog sink: {0}")]
 pub struct SyslogSinkError(String);
 
-type Stream = Box<dyn AsyncWrite + Send + Unpin>;
+/// A connection that can be written to and checked for a close by the peer.
+trait Connection: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Connection for T {}
+
+type Stream = Box<dyn Connection>;
 
 /// Writes records to one syslog receiver, reconnecting after a failed write.
 pub struct SyslogSink {
@@ -120,6 +128,11 @@ impl SyslogSink {
     }
 
     async fn send(&self, conn: &mut Option<Stream>, frames: &[u8]) -> io::Result<()> {
+        if let Some(stream) = conn.as_mut()
+            && peer_closed(stream).await
+        {
+            *conn = None;
+        }
         if conn.is_none() {
             *conn = Some(self.connect().await?);
         }
@@ -138,6 +151,16 @@ impl SyslogSink {
             Some((connector, name)) => Box::new(connector.connect(name.clone(), tcp).await?),
         })
     }
+}
+
+/// Whether the peer has closed `stream`. A receiver never sends, so a read that returns at
+/// once means a close or a reset, and one that would wait means the connection is open.
+async fn peer_closed(stream: &mut Stream) -> bool {
+    let mut byte = [0u8; 1];
+    matches!(
+        tokio::time::timeout(Duration::ZERO, stream.read(&mut byte)).await,
+        Ok(Ok(0) | Err(_))
+    )
 }
 
 impl Sink for SyslogSink {

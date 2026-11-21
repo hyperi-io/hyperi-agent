@@ -6,6 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,10 +25,11 @@ use crate::common::eventually;
 
 type Received = Arc<Mutex<Vec<String>>>;
 
-/// Reads octet-counted frames (RFC 6587) until the peer closes.
-async fn read_frames(mut reader: impl AsyncRead + Unpin, out: Received) {
+/// Reads octet-counted frames (RFC 6587) until the peer closes or `limit` messages are in.
+async fn read_frames(mut reader: impl AsyncRead + Unpin, out: Received, limit: usize) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
+    let mut read = 0;
     while let Ok(n) = reader.read(&mut chunk).await {
         if n == 0 {
             return;
@@ -41,6 +43,10 @@ async fn read_frames(mut reader: impl AsyncRead + Unpin, out: Received) {
             let message = String::from_utf8(buf[space + 1..space + 1 + len].to_vec()).unwrap();
             out.lock().unwrap().push(message);
             buf.drain(..space + 1 + len);
+            read += 1;
+            if read >= limit {
+                return;
+            }
         }
     }
 }
@@ -53,10 +59,30 @@ async fn tcp_receiver() -> (String, Received) {
     let out = Arc::clone(&received);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(read_frames(stream, Arc::clone(&out)));
+            tokio::spawn(read_frames(stream, Arc::clone(&out), usize::MAX));
         }
     });
     (address, received)
+}
+
+/// A receiver that closes each connection once it has read one message, and the number of
+/// connections it has closed.
+async fn closing_receiver() -> (String, Received, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let received = Received::default();
+    let closed = Arc::new(AtomicUsize::new(0));
+    let (out, done) = (Arc::clone(&received), Arc::clone(&closed));
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (out, done) = (Arc::clone(&out), Arc::clone(&done));
+            tokio::spawn(async move {
+                read_frames(stream, out, 1).await;
+                done.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+    });
+    (address, received, closed)
 }
 
 /// A TLS syslog receiver for `localhost`, and its certificate as PEM.
@@ -80,7 +106,7 @@ async fn tls_receiver() -> (String, Received, String) {
             let (acceptor, out) = (acceptor.clone(), Arc::clone(&out));
             tokio::spawn(async move {
                 if let Ok(tls) = acceptor.accept(stream).await {
-                    read_frames(tls, out).await;
+                    read_frames(tls, out, usize::MAX).await;
                 }
             });
         }
@@ -174,7 +200,7 @@ async fn a_closed_port_is_a_retry_and_the_next_batch_reconnects() {
     let out = Arc::clone(&received);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(read_frames(stream, Arc::clone(&out)));
+            tokio::spawn(read_frames(stream, Arc::clone(&out), usize::MAX));
         }
     });
     assert_eq!(
@@ -186,6 +212,34 @@ async fn a_closed_port_is_a_retry_and_the_next_batch_reconnects() {
             == 1)
         .await
     );
+}
+
+#[tokio::test]
+async fn a_connection_the_peer_closed_is_replaced_before_the_next_batch_is_written() {
+    let (address, received, closed) = closing_receiver().await;
+    let syslog = sink(&address, None, 64 * 1024);
+    assert_eq!(
+        syslog.deliver(&[record("first")], soon()).await,
+        Delivery::Delivered
+    );
+    assert!(
+        eventually(Duration::from_secs(5), || closed.load(Ordering::SeqCst)
+            == 1)
+        .await,
+        "the receiver did not close"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let second = syslog.deliver(&[record("second")], soon()).await;
+    assert_eq!(second, Delivery::Delivered);
+    assert!(
+        eventually(Duration::from_secs(5), || received.lock().unwrap().len()
+            == 2)
+        .await,
+        "the second batch was written to a closed connection: {:?}",
+        received.lock().unwrap()
+    );
+    assert!(received.lock().unwrap()[1].contains("second"));
 }
 
 #[tokio::test]
