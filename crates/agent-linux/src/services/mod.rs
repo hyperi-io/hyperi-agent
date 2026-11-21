@@ -11,7 +11,7 @@
 //! Each service answers the three discovery steps from the host: is it installed (its config or
 //! its systemd unit is present), where is its config (the path its unit names, else the file
 //! the distro puts it in), and which logs does that config name. What the host holds is read
-//! through [`Host`], so the parsing runs on any OS against fixtures and only [`FsHost`] touches
+//! through [`Host`], so the parsing runs on any Unix against fixtures and only [`FsHost`] touches
 //! the real file system.
 //!
 //! Every config file, include, unit file and `envvars` file is read only when nobody besides
@@ -504,7 +504,8 @@ pub(crate) fn absolute(raw: &str, base: Option<&Path>, what: &str) -> Result<Pat
     })
 }
 
-#[cfg(test)]
+/// Linux paths built on Windows take `\`, so these run on Unix.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

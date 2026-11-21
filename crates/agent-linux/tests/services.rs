@@ -7,9 +7,11 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 //! The Linux catalogue services against a host held in memory: the files and units each service
-//! reads are set up per test, so the three discovery steps run on any OS. The configs are
-//! condensed from what the Debian and RHEL packages install and have not been run against a
-//! real install of each service.
+//! reads are set up per test, so the three discovery steps run on any Unix. Windows joins paths
+//! with `\`, which a Linux path never holds. The configs are condensed from what the Debian and
+//! RHEL packages install and have not been run against a real install of each service.
+
+#![cfg(unix)]
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
