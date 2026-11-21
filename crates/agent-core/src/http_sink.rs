@@ -107,7 +107,7 @@ impl fmt::Debug for ProxySetting {
 }
 
 /// `url` with any `user:password@` left out of its authority.
-fn without_userinfo(url: &str) -> String {
+pub(crate) fn without_userinfo(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
     };

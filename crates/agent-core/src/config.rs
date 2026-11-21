@@ -25,7 +25,9 @@ use serde::Deserialize;
 
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{Encoding, FileTailConfig, Identity, Links, Start};
-use crate::http_sink::{Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings};
+use crate::http_sink::{
+    Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
+};
 use crate::pipeline::PipelineConfig;
 use crate::record::{AgentInfo, Host, Labels};
 use crate::secret::read_secret_file;
@@ -485,7 +487,7 @@ impl fmt::Debug for HttpSection {
             .collect();
         let proxy = match self.proxy.as_str() {
             "none" | "system" => self.proxy.clone(),
-            url => redact_url(url),
+            url => without_userinfo(url),
         };
         f.debug_struct("HttpSection")
             .field("endpoints", &self.endpoints)
@@ -513,7 +515,7 @@ pub struct EndpointSection {
 impl fmt::Debug for EndpointSection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EndpointSection")
-            .field("url", &redact_url(&self.url))
+            .field("url", &without_userinfo(&self.url))
             .field("auth", &self.auth)
             .finish()
     }
@@ -772,19 +774,6 @@ fn is_loopback(url: &Url) -> bool {
     })
 }
 
-/// The URL without its user name and password, for anything that prints it.
-fn redact_url(raw: &str) -> String {
-    let Ok(mut url) = Url::parse(raw) else {
-        return raw
-            .rsplit_once('@')
-            .map_or(raw, |(_, rest)| rest)
-            .to_owned();
-    };
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url.to_string()
-}
-
 impl AgentConfig {
     /// Reads and checks the config file at `path`.
     ///
@@ -959,7 +948,7 @@ impl AgentConfig {
         }
         for (i, e) in h.endpoints.iter().enumerate() {
             let key = format!("sink.endpoints[{i}].url");
-            let shown = redact_url(&e.url);
+            let shown = without_userinfo(&e.url);
             match Url::parse(&e.url) {
                 Ok(url) if url.scheme() == "https" => {}
                 Ok(url) if url.scheme() == "http" && is_loopback(&url) => {}
