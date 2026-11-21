@@ -20,7 +20,10 @@ Collects a host's logs and ships them over HTTPS
 - On Windows, reads the Event Log by channel or by a WEF `QueryList`.
 - Opens no listening port. It never changes what the host logs.
 
-The Windows service and the MSI are in progress. Windows comes first, then Linux, then macOS.
+- On Windows, finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange, and reads the logs their own config names.
+- Runs as a Windows service under its own account, `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place.
+
+Windows comes first, then Linux, then macOS.
 
 ## Quick start
 
@@ -40,6 +43,14 @@ agent.yaml: ok, 1 sources, plus a heartbeat every 300s
 ```
 
 `hyperi-agent run --config agent.yaml` then runs it in the foreground.
+
+On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI the CI's `msi` job builds:
+
+```powershell
+msiexec /i hyperi-agent-0.1.0.msi /qn
+```
+
+The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEROOT=<root thumbprint>` adds a daily task that installs a newer release when its hash and signer check out.
 
 ## Configuration
 
