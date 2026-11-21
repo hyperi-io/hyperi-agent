@@ -266,7 +266,9 @@ fn write_synced(path: &Path, body: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Creates `dir` and any missing parents, readable by its owner alone on Unix.
+/// Creates `dir` and any missing parents, readable by its owner alone on Unix. On Windows a
+/// junction or other reparse point at `dir` or above it is refused, so a folder planted before
+/// the install cannot send the agent's writes elsewhere.
 pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -275,7 +277,39 @@ pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(dir)
+    // Before, so nothing is made through a link, and after, for one made in between.
+    refuse_links(dir)?;
+    builder.create(dir)?;
+    refuse_links(dir)
+}
+
+fn refuse_links(dir: &Path) -> io::Result<()> {
+    first_link(dir, is_reparse_point).map_or(Ok(()), |link| {
+        Err(io::Error::other(format!(
+            "{} is a junction, link or other reparse point, so nothing is written below it",
+            link.display()
+        )))
+    })
+}
+
+/// The first of `dir` and the folders above it that `is_link` names.
+fn first_link(dir: &Path, is_link: impl Fn(&Path) -> bool) -> Option<&Path> {
+    dir.ancestors()
+        .find(|a| !a.as_os_str().is_empty() && is_link(a))
+}
+
+#[cfg(windows)]
+fn is_reparse_point(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    fs::symlink_metadata(path)
+        .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+/// Unix folders above the state folder are root's, and some, such as macOS's `/var`, are links.
+#[cfg(not(windows))]
+const fn is_reparse_point(_path: &Path) -> bool {
+    false
 }
 
 /// Options for a file that only its owner can read, on Unix.
@@ -471,6 +505,51 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(mode(&file), 0o600, "cursor file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_link_at_or_above_a_folder_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("state")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let is_link = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+
+        assert_eq!(
+            first_link(&link.join("state"), is_link),
+            Some(link.as_path())
+        );
+        assert_eq!(first_link(&link, is_link), Some(link.as_path()));
+        assert_eq!(first_link(&real.join("state"), is_link), None);
+    }
+
+    /// A23: a junction planted where the state folder goes, as a non-admin can.
+    #[cfg(windows)]
+    #[test]
+    fn a_state_folder_under_a_junction_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        fs::create_dir_all(&target).unwrap();
+        let junction = dir.path().join("Agent");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mklink /J: {made}");
+
+        let error = CursorStore::open(junction.join("state"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("reparse point"), "{error}");
+        assert!(
+            fs::read_dir(&target).unwrap().next().is_none(),
+            "a folder was made through the junction"
+        );
+        CursorStore::open(dir.path().join("plain").join("state")).unwrap();
     }
 
     #[test]

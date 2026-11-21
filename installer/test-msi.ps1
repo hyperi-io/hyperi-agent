@@ -71,6 +71,10 @@ $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.
 Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
 
 Check ((Get-Acl $Data).AreAccessRulesProtected) 'the data folder inherits nothing'
+foreach ($folder in (Split-Path $Data), $Data, (Join-Path $Data 'state')) {
+    $owner = (Get-Acl $folder).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    Check ($owner -eq 'S-1-5-18') "SYSTEM owns $folder, which an administrator made first"
+}
 $read = RuleFor $Data $ServiceSid
 Check ($read -and -not ($read.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) 'the account cannot write the config folder'
 $users = RuleFor $Data 'S-1-5-32-545'

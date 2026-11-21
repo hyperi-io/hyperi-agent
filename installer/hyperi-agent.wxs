@@ -68,18 +68,24 @@
         <ServiceControl Id="Start" Name="$(ServiceName)" Start="install" Wait="no" />
       </Component>
 
-      <!-- Writable by SYSTEM and Administrators alone, so the service cannot change what it is
-           told to read. Inheritance is off. -->
+      <!-- Owned by SYSTEM and writable by SYSTEM and Administrators alone, inheritance off, so
+           neither the service nor a user who made the folder first can change what is read. -->
+      <Component Id="VendorFolder" Directory="DataHyperI">
+        <CreateFolder>
+          <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;$(ServiceSid))" />
+        </CreateFolder>
+      </Component>
+
       <Component Id="DataFolder" Directory="DATAFOLDER">
         <File Id="Queries" Source="crates\agent-windows\assets\queries.xml" KeyPath="yes" />
         <CreateFolder>
-          <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$(ServiceSid))" />
+          <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$(ServiceSid))" />
         </CreateFolder>
       </Component>
 
       <Component Id="StateFolder" Directory="STATEFOLDER">
         <CreateFolder>
-          <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;$(ServiceSid))" />
+          <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;$(ServiceSid))" />
         </CreateFolder>
       </Component>
     </Feature>
