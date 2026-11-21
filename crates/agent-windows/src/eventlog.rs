@@ -350,14 +350,23 @@ impl Reader {
         } else {
             return Err(self.failed(&format!("channel {}: {code}", query.channel)));
         };
-        if retried != Some(why) {
-            tracing::warn!(
+        // A host lacking an optional channel is normal, while a refusal needs an administrator.
+        match (retried == Some(why), why) {
+            (true, _) => {}
+            (false, Waiting::Missing) => tracing::info!(
                 source = %self.config.name,
                 channel = %query.channel,
                 error = %code,
-                "channel not read; trying again every {}s",
+                "optional channel not on this host; looking again every {}s",
                 RETRY.as_secs()
-            );
+            ),
+            (false, Waiting::Denied) => tracing::warn!(
+                source = %self.config.name,
+                channel = %query.channel,
+                error = %code,
+                "channel refuses the agent; trying again every {}s",
+                RETRY.as_secs()
+            ),
         }
         self.pending.push(Pending {
             query,
