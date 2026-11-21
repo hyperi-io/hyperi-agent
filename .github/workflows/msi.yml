@@ -21,6 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # scalo's gRPC build needs protoc, as hyperi-ci's Windows test leg installs it.
+      - name: Install protoc
+        run: choco install protoc --version 36.2.0 -y --no-progress
+
       - name: Build the agent
         run: cargo build --release --locked
 

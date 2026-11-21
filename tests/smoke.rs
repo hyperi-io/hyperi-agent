@@ -336,7 +336,7 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
             let mut held = Vec::new();
             for stream in listener.incoming().flatten() {
                 held.push(stream);
-                accepted.store(true, std::sync::atomic::Ordering::SeqCst);
+                accepted.store(!held.is_empty(), std::sync::atomic::Ordering::SeqCst);
             }
         });
     }
