@@ -145,7 +145,7 @@ fn build_source(
         SourceSection::File(file) => Ok(Arc::new(FileTailSource::new(
             file.to_tail_config(host, agent),
         ))),
-        other @ SourceSection::WindowsEventLog(_) => platform
+        other @ (SourceSection::WindowsEventLog(_) | SourceSection::Journald(_)) => platform
             .build_source(other, host, agent)
             .map_err(|e| e.to_string()),
     }

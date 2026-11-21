@@ -131,6 +131,31 @@ fn a_windows_only_source_is_refused_by_name_on_another_os() {
 }
 
 #[test]
+fn a_journald_source_is_built_on_linux_and_refused_by_name_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "  - type: journald\n    name: journal\n    units: [sshd]\n",
+    );
+    let output = agent(&["validate", "--config", &config]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !cfg!(target_os = "linux") {
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("`journal`") && stderr.contains("needs linux"),
+            "{stderr}"
+        );
+    } else if Command::new("journalctl").arg("--version").output().is_ok() {
+        assert!(output.status.success(), "{stderr}");
+    } else {
+        assert!(
+            !output.status.success() && stderr.contains("journalctl"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn run_ships_a_tailed_line_to_the_sink() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.log"), "hello from the smoke test\n").unwrap();

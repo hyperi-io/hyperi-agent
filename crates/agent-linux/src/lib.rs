@@ -6,9 +6,11 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Linux host facts, default paths and detected sources.
+//! Linux host facts, default paths, detected sources and the journal source.
 
 #![forbid(unsafe_code)]
+
+pub mod journald;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ use agent_core::platform::{
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
+
+use crate::journald::{JournaldConfig, JournaldSource};
 
 /// Authentication logs, by distribution family.
 const AUTH_LOGS: &[&str] = &["/var/log/auth.log", "/var/log/secure"];
@@ -57,10 +61,16 @@ impl Platform for LinuxPlatform {
     fn build_source(
         &self,
         section: &SourceSection,
-        _host: &Host,
-        _agent: &AgentInfo,
+        host: &Host,
+        agent: &AgentInfo,
     ) -> Result<Arc<dyn Source>, BuildError> {
-        Err(UnsupportedSource::new(section).into())
+        match section {
+            SourceSection::Journald(journal) => {
+                let config = JournaldConfig::from_section(journal, host, agent);
+                Ok(Arc::new(JournaldSource::try_new(config)?))
+            }
+            _ => Err(UnsupportedSource::new(section).into()),
+        }
     }
 }
 

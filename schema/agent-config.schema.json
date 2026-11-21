@@ -788,6 +788,45 @@
             "type",
             "name"
           ]
+        },
+        {
+          "description": "The systemd journal.",
+          "type": "object",
+          "properties": {
+            "matches": {
+              "description": "Journal field matches, each `FIELD=value` such as `_SYSTEMD_UNIT=sshd.service`. An\nentry is read when it fits any of them. With no `matches` and no `units`, the whole\njournal is read.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "name": {
+              "description": "Unique among sources.",
+              "type": "string"
+            },
+            "start": {
+              "description": "Where the journal is read from when no position is stored.",
+              "$ref": "#/$defs/StartSection"
+            },
+            "type": {
+              "type": "string",
+              "const": "journald"
+            },
+            "units": {
+              "description": "Unit names, a shorthand for `_SYSTEMD_UNIT=<unit>` matches. A name with no `.` is a\nservice: `sshd` is `sshd.service`.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ]
         }
       ]
     },

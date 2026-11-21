@@ -45,6 +45,12 @@ name = "agent-linux"
 version = "0.1.0"
 dependencies = [
  "agent-core",
+ "bytes",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

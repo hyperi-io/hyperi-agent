@@ -142,6 +142,8 @@ pub enum SourceSection {
     File(FileSection),
     /// Windows Event Log channels.
     WindowsEventLog(WindowsEventLogSection),
+    /// The systemd journal.
+    Journald(JournaldSection),
 }
 
 impl SourceSection {
@@ -151,6 +153,7 @@ impl SourceSection {
         match self {
             Self::File(s) => &s.name,
             Self::WindowsEventLog(s) => &s.name,
+            Self::Journald(s) => &s.name,
         }
     }
 
@@ -159,6 +162,7 @@ impl SourceSection {
         match self {
             Self::File(s) => s.name = name,
             Self::WindowsEventLog(s) => s.name = name,
+            Self::Journald(s) => s.name = name,
         }
     }
 
@@ -168,6 +172,7 @@ impl SourceSection {
         match self {
             Self::File(_) => "file",
             Self::WindowsEventLog(_) => "windows_event_log",
+            Self::Journald(_) => "journald",
         }
     }
 
@@ -177,6 +182,7 @@ impl SourceSection {
         match self {
             Self::File(_) => None,
             Self::WindowsEventLog(_) => Some("windows"),
+            Self::Journald(_) => Some("linux"),
         }
     }
 }
@@ -440,6 +446,43 @@ pub struct WindowsEventLogSection {
     /// Where a new channel starts.
     #[serde(default)]
     pub start: StartSection,
+}
+
+/// A systemd journal source, read through `journalctl`. Parsed on every OS so a config is
+/// checked the same way everywhere, built only on Linux.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JournaldSection {
+    /// Unique among sources.
+    pub name: String,
+    /// Journal field matches, each `FIELD=value` such as `_SYSTEMD_UNIT=sshd.service`. An
+    /// entry is read when it fits any of them. With no `matches` and no `units`, the whole
+    /// journal is read.
+    #[serde(default)]
+    pub matches: Vec<String>,
+    /// Unit names, a shorthand for `_SYSTEMD_UNIT=<unit>` matches. A name with no `.` is a
+    /// service: `sshd` is `sshd.service`.
+    #[serde(default)]
+    pub units: Vec<String>,
+    /// Where the journal is read from when no position is stored.
+    #[serde(default)]
+    pub start: StartSection,
+}
+
+impl JournaldSection {
+    /// Every `FIELD=value` match: `matches` as written, then `units` expanded.
+    #[must_use]
+    pub fn all_matches(&self) -> Vec<String> {
+        let units = self.units.iter().map(|unit| {
+            let suffixed = if unit.contains('.') {
+                unit.clone()
+            } else {
+                format!("{unit}.service")
+            };
+            format!("_SYSTEMD_UNIT={suffixed}")
+        });
+        self.matches.iter().cloned().chain(units).collect()
+    }
 }
 
 /// The sink.
@@ -965,6 +1008,47 @@ impl AgentConfig {
                         check.absolute(&format!("{key}.query_list"), list)?;
                     }
                 }
+                SourceSection::Journald(j) => Self::validate_journald_source(check, &key, j)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_journald_source(
+        check: &Checker<'_>,
+        key: &str,
+        j: &JournaldSection,
+    ) -> Result<(), ConfigError> {
+        for (i, entry) in j.matches.iter().enumerate() {
+            let field_ok = |field: &str| {
+                !field.starts_with(|c: char| c.is_ascii_digit())
+                    && !field.is_empty()
+                    && field
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            };
+            if !entry
+                .split_once('=')
+                .is_some_and(|(field, _)| field_ok(field))
+            {
+                return Err(check.invalid(
+                    format!("{key}.matches[{i}]"),
+                    format!(
+                        "`{entry}` is not `FIELD=value`, with the field in capitals, digits and `_`"
+                    ),
+                ));
+            }
+        }
+        for (i, unit) in j.units.iter().enumerate() {
+            let unit_ok = !unit.is_empty()
+                && unit
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ":-_.\\@".contains(c));
+            if !unit_ok {
+                return Err(check.invalid(
+                    format!("{key}.units[{i}]"),
+                    format!("`{unit}` is not a unit name: letters, digits and `:-_.\\@` only"),
+                ));
             }
         }
         Ok(())
@@ -1587,6 +1671,56 @@ sink:
     }
 
     #[test]
+    fn a_journald_source_expands_units_into_matches_and_names_a_bad_entry() {
+        let sources = GOOD.split("sink:").next().unwrap_or_default();
+        let sink = GOOD.split("sink:").nth(1).unwrap_or_default();
+        let with = |journald: &str| {
+            format!("{sources}  - type: journald\n    name: j\n{journald}sink:{sink}")
+        };
+
+        let config = with(
+            "    matches: ['_SYSTEMD_UNIT=sshd.service', 'SYSLOG_IDENTIFIER=sudo']\n    units: [cron, 'user@1000.service']\n    start: oldest\n",
+        );
+        let loaded = load(&config).unwrap();
+        let Some(SourceSection::Journald(j)) = loaded.sources.as_ref().and_then(|s| s.last())
+        else {
+            panic!("no journald source")
+        };
+        assert_eq!(j.start, StartSection::Oldest);
+        assert_eq!(
+            j.all_matches(),
+            [
+                "_SYSTEMD_UNIT=sshd.service",
+                "SYSLOG_IDENTIFIER=sudo",
+                "_SYSTEMD_UNIT=cron.service",
+                "_SYSTEMD_UNIT=user@1000.service",
+            ]
+        );
+        assert!(
+            load(&with("")).is_ok(),
+            "no matches reads the whole journal"
+        );
+
+        for (rest, key) in [
+            ("    matches: ['sshd.service']\n", "sources[2].matches[0]"),
+            (
+                "    matches: ['_SYSTEMD_UNIT=a', 'priority=3']\n",
+                "sources[2].matches[1]",
+            ),
+            ("    matches: ['=x']\n", "sources[2].matches[0]"),
+            ("    matches: ['1ST=x']\n", "sources[2].matches[0]"),
+            ("    matches: ['A=b', '+']\n", "sources[2].matches[1]"),
+            ("    units: ['sshd', 'a b']\n", "sources[2].units[1]"),
+            ("    units: ['']\n", "sources[2].units[0]"),
+            ("    units: ['x=y']\n", "sources[2].units[0]"),
+            ("    paths: ['/var/log/x']\n", "paths"),
+        ] {
+            let error = load(&with(rest)).unwrap_err().to_string();
+            assert!(error.contains(key), "{rest}: {error}");
+        }
+    }
+
+    #[test]
     fn each_bad_config_names_what_is_wrong() {
         let cases: &[(&str, &str)] = &[
             (&GOOD.replace("exclude:", "exlude:"), "exlude"),
@@ -1594,7 +1728,7 @@ sink:
                 &GOOD.replace("state_dir:", "statedir: /x\nstate_dir:"),
                 "statedir",
             ),
-            (&GOOD.replace("type: file", "type: journald"), "journald"),
+            (&GOOD.replace("type: file", "type: syslog_ng"), "syslog_ng"),
             (
                 &GOOD.replace("'^debug'", "'(unclosed'"),
                 "sources[0].exclude[0]",
