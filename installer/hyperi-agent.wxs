@@ -53,7 +53,7 @@
                         Description="Collects this host's logs and ships them."
                         Type="ownProcess" Start="auto" ErrorControl="normal"
                         Account="NT SERVICE\$(ServiceName)" Arguments="run --service" Vital="yes">
-          <ServiceConfigFailureActions ResetPeriod="86400">
+          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
             <Failure Action="restartService" Delay="60000" />
             <Failure Action="restartService" Delay="60000" />
             <Failure Action="restartService" Delay="300000" />
@@ -63,14 +63,15 @@
                         Wait="yes" />
       </Component>
 
-      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT">
+      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT"
+                 Guid="6EF29FB7-2E81-4C49-9500-6B12FD4D7EF6">
         <CreateFolder />
         <ServiceControl Id="Start" Name="$(ServiceName)" Start="install" Wait="no" />
       </Component>
 
       <!-- Owned by SYSTEM and writable by SYSTEM and Administrators alone, inheritance off, so
            neither the service nor a user who made the folder first can change what is read. -->
-      <Component Id="VendorFolder" Directory="DataHyperI">
+      <Component Id="VendorFolder" Directory="DataHyperI" Guid="F30591BF-6681-41A4-846D-11F3B5DDA73C">
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;$(ServiceSid))" />
         </CreateFolder>
@@ -83,7 +84,7 @@
         </CreateFolder>
       </Component>
 
-      <Component Id="StateFolder" Directory="STATEFOLDER">
+      <Component Id="StateFolder" Directory="STATEFOLDER" Guid="EF49F168-C1BF-42AA-A3E4-BDF1F8D3E345">
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;$(ServiceSid))" />
         </CreateFolder>

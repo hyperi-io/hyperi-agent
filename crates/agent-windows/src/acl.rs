@@ -6,7 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Refuses a file the config names when anyone but SYSTEM, Administrators, TrustedInstaller
+//! Refuses a file the config names when anyone but SYSTEM, Administrators, `TrustedInstaller`
 //! and the agent's own account can change it, or a folder above it.
 //!
 //! The Windows half of the D8 trust check. A file nobody else can change, in folders nobody
@@ -221,7 +221,10 @@ fn sid_string(sid: PSID) -> Result<String, String> {
     #[allow(unsafe_code)]
     // SAFETY: text is NUL-terminated and freed once, here, as the call's documentation says.
     let string = unsafe {
-        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let mut len = 0;
+        while *text.add(len) != 0 {
+            len += 1;
+        }
         let string = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
         LocalFree(text.cast());
         string
