@@ -11,6 +11,7 @@
 
 #![cfg(windows)]
 
+use std::fs;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -85,9 +86,40 @@ fn token(label: &str) -> String {
     format!("{label}-{nanos}")
 }
 
+/// Runs a Windows PowerShell command, asserting it succeeded unless `may_fail`.
+fn powershell(script: &str, may_fail: bool) {
+    let status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .status()
+        .unwrap();
+    assert!(may_fail || status.success(), "{script}: {status}");
+}
+
+/// Makes the classic event log `log`, with a source of the same name.
+fn new_log(log: &str) {
+    powershell(&format!("Remove-EventLog -LogName {log}"), true);
+    powershell(&format!("New-EventLog -LogName {log} -Source {log}"), false);
+}
+
+fn write_to_log(log: &str, text: &str) {
+    powershell(
+        &format!("Write-EventLog -LogName {log} -Source {log} -EventId 7 -Message '{text}'"),
+        false,
+    );
+}
+
 /// Runs `source` from `cursors` until an envelope's record holds `wanted`, returning every
 /// envelope up to it.
 async fn read_until(source: &Arc<dyn Source>, cursors: Cursors, wanted: &str) -> Vec<Envelope> {
+    read_within(source, cursors, wanted, Duration::from_secs(30)).await
+}
+
+async fn read_within(
+    source: &Arc<dyn Source>,
+    cursors: Cursors,
+    wanted: &str,
+    within: Duration,
+) -> Vec<Envelope> {
     let (out, mut received) = mpsc::channel(1024);
     let shutdown = CancellationToken::new();
     let task = source.spawn(SourceCtx {
@@ -97,7 +129,7 @@ async fn read_until(source: &Arc<dyn Source>, cursors: Cursors, wanted: &str) ->
         start_no: 1,
     });
     let mut seen = Vec::new();
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + within;
     while Instant::now() < until {
         let envelope = match tokio::time::timeout(Duration::from_secs(1), received.recv()).await {
             Ok(Some(envelope)) => envelope,
@@ -269,4 +301,84 @@ async fn a_restart_after_the_log_was_cleared_sends_a_gap_then_reads_what_is_new(
     );
     assert!(texts(&resumed).last().unwrap().contains(&after));
     assert!(texts(&resumed).iter().all(|t| !t.contains(&before)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_optional_channel_installed_after_start_is_read_at_the_next_retry() {
+    let later = "HyperLaterTest";
+    powershell(&format!("Remove-EventLog -LogName {later}"), true);
+    let source = build(&section(later, None, &[later])).unwrap();
+    let marker = token("installed-later");
+    let reading = {
+        let marker = marker.clone();
+        tokio::spawn(async move {
+            read_within(&source, Cursors::new(), &marker, Duration::from_secs(100)).await
+        })
+    };
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    new_log(later);
+    write_to_log(later, &marker);
+    let seen = reading.await.unwrap();
+    powershell(&format!("Remove-EventLog -LogName {later}"), true);
+    assert!(
+        texts(&seen).last().is_some_and(|t| t.contains(&marker)),
+        "{:?}",
+        texts(&seen)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
+    let denied = "HyperDeniedTest";
+    new_log(denied);
+    // Everyone, administrators included, is denied every right on the channel.
+    let acl = Command::new("wevtutil")
+        .args(["sl", denied, "/ca:O:BAG:SYD:(D;;0xffffffff;;;WD)"])
+        .status()
+        .unwrap();
+    assert!(acl.success(), "wevtutil sl: {acl}");
+    let read_back = Command::new("wevtutil")
+        .args(["qe", denied, "/c:1"])
+        .output()
+        .unwrap();
+    assert!(
+        !read_back.status.success(),
+        "the ACL did not deny a read: {}",
+        String::from_utf8_lossy(&read_back.stdout)
+    );
+
+    let list = std::env::temp_dir().join(format!("{}.xml", token("denied")));
+    fs::write(
+        &list,
+        format!(
+            "<QueryList><Query Id=\"0\"><Select Path=\"{denied}\">*</Select>\
+             <Select Path=\"Application\">*[System[Provider[@Name='{PROVIDER}']]]</Select>\
+             </Query></QueryList>"
+        ),
+    )
+    .unwrap();
+    let source = build(&SourceSection::WindowsEventLog(WindowsEventLogSection {
+        name: "test".into(),
+        channel: None,
+        query: None,
+        query_list: Some(list.clone()),
+        optional_channels: Vec::new(),
+        start: StartSection::Oldest,
+    }));
+    let marker = token("beside-denied");
+    write_event(&marker);
+    let seen = match &source {
+        Ok(source) => read_until(source, Cursors::new(), &marker).await,
+        Err(_) => Vec::new(),
+    };
+    powershell(&format!("Remove-EventLog -LogName {denied}"), true);
+    let _ = fs::remove_file(&list);
+    if let Err(e) = &source {
+        panic!("a denied channel failed the build: {e}");
+    }
+    assert!(
+        texts(&seen).last().is_some_and(|t| t.contains(&marker)),
+        "{:?}",
+        texts(&seen)
+    );
 }
