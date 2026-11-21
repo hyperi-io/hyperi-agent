@@ -148,11 +148,22 @@ try {
     }
     Assert-Signed $msi $roots
     $log = Join-Path $env:ProgramData 'HyperI\Agent\state\update.log'
-    $process = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru
+    # 1618: another installation is running. It is waited out for up to 10 minutes.
+    $until = (Get-Date).AddMinutes(10)
+    do {
+        $process = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru
+        if ($process.ExitCode -ne 1618) { break }
+        Start-Sleep -Seconds 15
+    } while ((Get-Date) -lt $until)
     if ($process.ExitCode -notin 0, 3010) {
         throw "Windows Installer exited $($process.ExitCode) installing $wanted. Its log: $log"
     }
     Write-Output "Installed $wanted over $installed."
+} catch {
+    # A scheduled task's output goes nowhere, so a refusal or failure is written where an
+    # admin looks. The source registers on first use, which SYSTEM may do.
+    [Diagnostics.EventLog]::WriteEntry('HyperIAgent', "The update task stopped: $($_.Exception.Message)", 'Error')
+    throw
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue

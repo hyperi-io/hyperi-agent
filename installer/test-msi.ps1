@@ -193,6 +193,12 @@ Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "an unsigned rel
 
 Write-Feed 'hyperi-agent-signed.msi' (Get-FileHash -LiteralPath $signed -Algorithm SHA256).Hash
 $result = Invoke-UpdateTask
+if ($result -ne 0) {
+    Write-Host 'the update task said:'
+    & wevtutil.exe qe Application /c:3 /rd:true /f:text "/q:*[System[Provider[@Name='HyperIAgent']]]" | Select-String 'update task' | ForEach-Object { Write-Host "  $_" }
+    $updateLog = Join-Path $Data 'state\update.log'
+    if (Test-Path $updateLog) { Get-Content $updateLog -Tail 40 | ForEach-Object { Write-Host "  $_" } }
+}
 Check ($result -eq 0) "a signed newer release is accepted (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
