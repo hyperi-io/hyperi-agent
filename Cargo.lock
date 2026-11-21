@@ -23,6 +23,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
+ "roxmltree",
  "rustls-platform-verifier",
  "scalo",
  "schemars",

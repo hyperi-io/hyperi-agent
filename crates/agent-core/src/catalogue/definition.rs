@@ -12,14 +12,14 @@
 //! for step 2, and for step 3 a shared parser, selectors that read values out of the config,
 //! and rules and templates that turn those values into sources. A template is text in which
 //! `{name}` is a named value, `{value}` the value a log's `each` read, `{copy}` the copy being
-//! read and `{config_dir}` the folder of its config.
+//! read, `{config}` its config and `{config_dir}` the folder of that.
 
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatSection, MultilineSection};
+use crate::config::{EncodingSection, FormatSection, MultilineSection};
 
 /// One service.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -120,8 +120,11 @@ pub enum Copies {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConfigLookup {
-    /// A file, when it exists.
+    /// A file, when it exists. On Windows `%VAR%` is filled in.
     File(String),
+    /// A file the service may not have: when it is absent it is still the config, holding
+    /// nothing, so each value takes its default. On Windows `%VAR%` is filled in.
+    OptionalFile(String),
     /// The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
     /// one, joined with `file` when given.
     UnitArg {
@@ -143,12 +146,16 @@ pub enum ConfigLookup {
         #[serde(default)]
         file: Option<String>,
     },
-    /// A path held in a registry string value, `%VAR%` expanded.
+    /// A path held in a registry string value, `%VAR%` expanded, trailing `\` and `/` dropped.
     Registry {
         /// The key, under `HKLM`.
         key: String,
         /// The value's name.
         name: String,
+        /// Endings the path may have, without regard to case, such as `\bin`: the first that
+        /// does is removed.
+        #[serde(default)]
+        strip_suffix: Vec<String>,
     },
     /// A registry key, read by `registry` selectors.
     RegistryKey(String),
@@ -176,12 +183,16 @@ pub enum ConfigFormat {
     /// `Define` and `${NAME}`, and the `export` lines of an `envvars` file beside the config.
     /// `<Section>` lines are skipped and what is inside them is read. Read by `setting`.
     Apache,
+    /// XML: each element is a setting named by its `name` attribute or else its tag, valued by
+    /// its `value` attribute, its own text or its `Value` child's text. An element with no value
+    /// is not a setting. Read by `setting`.
+    Xml,
 }
 
 /// A selector, what is done with what it reads, and in a `when`, the test.
 ///
-/// Exactly one selector is given: `directive`, `setting`, `registry`, `registry_dword`, `env`,
-/// `const`, or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,
+/// Exactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,
+/// `registry_dword`, `env`, `const`, `path` or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,
 /// and a `section` name without regard to case.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -191,12 +202,15 @@ pub struct Lookup {
     /// With `directive`: the blocks it must sit in, outermost first.
     #[serde(default)]
     pub parents: Vec<String>,
-    /// A `keyvalue`, `ini` or `apache` setting.
+    /// A `keyvalue`, `ini`, `apache` or `xml` setting.
     pub setting: Option<String>,
     /// With `setting`: the `ini` section it must sit in, or the sections it may.
     pub section: Option<OneOrMany>,
     /// A string value of the registry key step 2 found.
     pub registry: Option<String>,
+    /// Every string value of the registry key step 2 found whose name fits this glob, without
+    /// regard to case, in name order with a trailing number counted as a number.
+    pub registry_matching: Option<String>,
     /// A `DWORD` value of the registry key step 2 found, in decimal.
     pub registry_dword: Option<String>,
     /// An environment variable of the agent's process.
@@ -204,6 +218,8 @@ pub struct Lookup {
     /// Fixed text.
     #[serde(rename = "const")]
     pub constant: Option<Scalar>,
+    /// A template, as the text it renders to.
+    pub path: Option<String>,
     /// A named value.
     pub value: Option<String>,
     /// Used when the selector reads nothing. It may be a template.
@@ -230,7 +246,8 @@ pub struct Lookup {
     pub expand_settings: bool,
     /// Variables the service fills in at run time, which become `*` where the value is used.
     pub variables: Option<Variables>,
-    /// In a `when`: the value is `on` (on, yes, true or 1), `off`, `enabled`, `set` or `unset`.
+    /// In a `when`: the value is `on` (on, yes, true or 1), `off`, `enabled`, `set`, `unset` or
+    /// `existing` (a file or folder this host has).
     pub is: Option<Is>,
     /// In a `when`: the value is this, without regard to case.
     pub equals: Option<Scalar>,
@@ -250,6 +267,8 @@ pub enum Is {
     Off,
     /// On, or set with no value, as a flag option is.
     Enabled,
+    /// A path that exists on this host.
+    Existing,
     /// Read and not empty.
     Set,
     /// Not read, or empty.
@@ -329,6 +348,8 @@ pub struct Log {
     pub multiline: Option<MultilineSection>,
     /// With a file: how a record is split into fields.
     pub fields: Option<FormatSection>,
+    /// With a file: its character encoding, where it is not UTF-8.
+    pub encoding: Option<EncodingSection>,
 }
 
 /// One string or several.
@@ -405,12 +426,16 @@ pub enum Selector<'a> {
     Setting(&'a str, &'a [String]),
     /// A registry string value.
     Registry(&'a str),
+    /// The registry string values whose names fit a glob.
+    RegistryMatching(&'a str),
     /// A registry `DWORD`.
     RegistryDword(&'a str),
     /// An environment variable.
     Env(&'a str),
     /// Fixed text.
     Const(&'a Scalar),
+    /// A template.
+    Path(&'a str),
     /// A named value.
     Value(&'a str),
 }
@@ -423,8 +448,10 @@ impl Selector<'_> {
             Self::Directive(name, _)
             | Self::Setting(name, _)
             | Self::Registry(name)
+            | Self::RegistryMatching(name)
             | Self::RegistryDword(name)
             | Self::Env(name)
+            | Self::Path(name)
             | Self::Value(name) => (*name).to_owned(),
             Self::Const(text) => text.text(),
         }
@@ -447,15 +474,19 @@ impl Lookup {
                 Selector::Setting(s, sections)
             }),
             self.registry.as_deref().map(Selector::Registry),
+            self.registry_matching
+                .as_deref()
+                .map(Selector::RegistryMatching),
             self.registry_dword.as_deref().map(Selector::RegistryDword),
             self.env.as_deref().map(Selector::Env),
             self.constant.as_ref().map(Selector::Const),
+            self.path.as_deref().map(Selector::Path),
             self.value.as_deref().map(Selector::Value),
         ];
         let mut given = given.into_iter().flatten();
         match (given.next(), given.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_dword, env, const, value".into()),
+            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_matching, registry_dword, env, const, path, value".into()),
             (Some(_), Some(_)) => Err("names more than one selector".into()),
         }
     }

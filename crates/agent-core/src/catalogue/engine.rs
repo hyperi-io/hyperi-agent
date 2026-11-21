@@ -15,7 +15,7 @@ use std::sync::Arc;
 use super::Handler;
 use super::conf::{
     Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, name_value,
-    resolve, substitute, walk_blocks, words,
+    natural_key, resolve, substitute, walk_blocks, wildcard, words, xml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, Definition, EventLog, InstallCheck, Is, Log, Lookup,
@@ -107,6 +107,7 @@ impl DefinedService {
                 .string_values(key)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|(name, data)| !name.is_empty() && !data.is_empty())
                 .map(|(name, data)| {
                     let how = format!("HKLM\\{key} lists {name}");
                     (name, data, how)
@@ -133,6 +134,10 @@ impl DefinedService {
     fn lookup(&self, lookup: &ConfigLookup, copy: Option<&str>) -> Step {
         let fill = |text: &str| text.replace("{copy}", copy.unwrap_or_default());
         let probe = self.probe.as_ref();
+        let filled = |text: &str| match self.definition.os {
+            Os::Windows => expand_percent(&fill(text), &|v| probe.var(v)),
+            Os::Linux => Ok(fill(text)),
+        };
         let named = |path: PathBuf, by: String| {
             if probe.exists(&path) {
                 Step::Found(path)
@@ -144,9 +149,12 @@ impl DefinedService {
             }
         };
         match lookup {
-            ConfigLookup::File(path) => {
-                let path = PathBuf::from(fill(path));
-                if probe.exists(&path) {
+            ConfigLookup::File(path) | ConfigLookup::OptionalFile(path) => {
+                let path = match filled(path) {
+                    Ok(path) => PathBuf::from(path),
+                    Err(why) => return Step::Stop(format!("{path}: {why}")),
+                };
+                if probe.exists(&path) || matches!(lookup, ConfigLookup::OptionalFile(_)) {
                     Step::Found(path)
                 } else {
                     Step::Missed(format!("{} does not exist", path.display()))
@@ -187,13 +195,20 @@ impl DefinedService {
                     .map_or_else(|| PathBuf::from(&dir), |f| Path::new(&dir).join(f));
                 named(path, format!("{var} in unit {unit}"))
             }
-            ConfigLookup::Registry { key, name } => {
+            ConfigLookup::Registry {
+                key,
+                name,
+                strip_suffix,
+            } => {
                 let key = fill(key);
                 let Some(raw) = probe.string(&key, name) else {
                     return Step::Missed(format!("HKLM\\{key} has no {name}"));
                 };
                 match expand_percent(&raw, &|v| probe.var(v)) {
-                    Ok(path) => named(PathBuf::from(path), format!("HKLM\\{key} {name}")),
+                    Ok(path) => named(
+                        PathBuf::from(trim_path(&path, strip_suffix)),
+                        format!("HKLM\\{key} {name}"),
+                    ),
                     Err(why) => Step::Stop(format!("HKLM\\{key} {name}: {why}")),
                 }
             }
@@ -310,6 +325,7 @@ impl Service for DefinedService {
             config,
             copy: self.copy_of(installed),
             entries: Vec::new(),
+            broken: None,
             values: BTreeMap::new(),
         };
         let passed = scope.parse();
@@ -338,6 +354,28 @@ impl Service for DefinedService {
         }
         found.done(self.probe.as_ref(), passed)
     }
+}
+
+/// `path` without its trailing separators, and without the first of `suffixes` it ends with,
+/// compared without regard to case. A drive root keeps its separator.
+fn trim_path(path: &str, suffixes: &[String]) -> String {
+    let trim = |text: &str| -> String {
+        let trimmed = text.trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() || trimmed.ends_with(':') {
+            text.to_owned()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    let path = trim(path);
+    let lower = path.to_ascii_lowercase();
+    suffixes
+        .iter()
+        .find(|suffix| lower.ends_with(&suffix.to_ascii_lowercase()))
+        .map_or_else(
+            || path.clone(),
+            |suffix| trim(&path[..path.len() - suffix.len()]),
+        )
 }
 
 /// How a step 1 probe is named when none holds.
@@ -390,6 +428,8 @@ struct Scope<'a> {
     config: &'a Path,
     copy: Option<String>,
     entries: Vec<Entry>,
+    /// Why the config file is there and cannot be read: its settings are not defaulted.
+    broken: Option<String>,
     /// Named values, `None` while one is being read so a loop stops.
     values: BTreeMap<String, Option<Result<Option<Read>, String>>>,
 }
@@ -422,6 +462,28 @@ impl Scope<'_> {
                 let mut apache = Apache::new(probe, self.config);
                 reader.settings(self.config, "#", &mut |_file, line| apache.classify(line))
             }
+            ConfigFormat::Xml => {
+                if !probe.exists(self.config) {
+                    return Passed::default();
+                }
+                let Some(text) = reader.read_once(self.config) else {
+                    self.broken = reader
+                        .passed
+                        .refused
+                        .iter()
+                        .chain(&reader.passed.notes)
+                        .next()
+                        .cloned();
+                    return reader.passed;
+                };
+                match xml_settings(&text) {
+                    Ok(found) => found,
+                    Err(why) => {
+                        self.broken = Some(format!("{} {why}", self.config.display()));
+                        Vec::new()
+                    }
+                }
+            }
             ConfigFormat::Keyvalue => {
                 let mut depth = 0;
                 reader.settings(self.config, "#", &mut |file, line| {
@@ -440,6 +502,11 @@ impl Scope<'_> {
     /// lookup's own steps. A selector of one value sits after every config entry.
     fn read(&mut self, lookup: &Lookup) -> Result<Vec<(usize, Read)>, String> {
         let selector = lookup.selector()?;
+        if let (Selector::Directive(..) | Selector::Setting(..), Some(why)) =
+            (selector, &self.broken)
+        {
+            return Err(why.clone());
+        }
         let mut raw: Vec<(usize, String)> = match selector {
             Selector::Directive(name, parents) => {
                 self.matching(name, false, |c| c.starts_with(parents))
@@ -453,10 +520,28 @@ impl Scope<'_> {
                 let key = self.registry_key()?;
                 one(self.service.probe.string(&key, name))
             }
+            Selector::RegistryMatching(pattern) => {
+                let key = self.registry_key()?;
+                let mut found: Vec<(String, String)> = self
+                    .service
+                    .probe
+                    .string_values(&key)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(name, _)| wildcard(&pattern.to_lowercase(), &name.to_lowercase()))
+                    .collect();
+                found.sort_by_key(|(name, _)| natural_key(name));
+                found
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, (_, data))| (at, data))
+                    .collect()
+            }
             Selector::RegistryDword(name) => {
                 let key = self.registry_key()?;
                 one(self.service.probe.dword(&key, name).map(|n| n.to_string()))
             }
+            Selector::Path(template) => one(Some(self.render(template, Insert::Raw, None)?)),
             Selector::Env(name) => one(self.service.probe.var(name)),
             Selector::Const(text) => one(Some(text.text())),
             Selector::Value(name) => {
@@ -616,6 +701,12 @@ impl Scope<'_> {
 
     /// The named value `name`: the last its lookup reads, or `None` when it reads nothing.
     fn value(&mut self, name: &str) -> Result<Option<Read>, String> {
+        match name {
+            "copy" => return Ok(self.copy.clone().map(plain)),
+            "config" => return Ok(Some(plain(self.config.display().to_string()))),
+            "config_dir" => return Ok(Some(plain(dir_of(self.config).display().to_string()))),
+            _ => {}
+        }
         match self.values.get(name) {
             Some(Some(done)) => return done.clone(),
             Some(None) => return Err(format!("{name} is read in terms of itself")),
@@ -678,6 +769,9 @@ impl Scope<'_> {
             (Some(Is::On), ..) => on,
             (Some(Is::Off), ..) => ["off", "no", "false", "0"].contains(&lower(text).as_str()),
             (Some(Is::Enabled), ..) => value.is_some() && (text.is_empty() || on),
+            (Some(Is::Existing), ..) => {
+                !text.is_empty() && self.service.probe.exists(Path::new(text))
+            }
             (Some(Is::Set), ..) => !text.is_empty(),
             (Some(Is::Unset), ..) => text.is_empty(),
             (None, Some(want), ..) => value.as_ref().is_some_and(|v| same(v, &want.text())),
@@ -690,12 +784,14 @@ impl Scope<'_> {
         if holds {
             return None;
         }
-        let shown = match value {
-            None => "unset".to_owned(),
-            Some(v) if v.is_empty() => "empty".to_owned(),
-            Some(v) => v,
-        };
-        Some(format!("{label} is {shown}"))
+        Some(match value {
+            Some(v) if cond.is == Some(Is::Existing) && !v.is_empty() => {
+                format!("{v} does not exist")
+            }
+            None => format!("{label} is unset"),
+            Some(v) if v.is_empty() => format!("{label} is empty"),
+            Some(v) => format!("{label} is {v}"),
+        })
     }
 
     /// Turns one log, or one value its `each` read, into sources.
@@ -782,6 +878,9 @@ impl Scope<'_> {
             if let Some(fields) = &log.fields {
                 file.format = fields.clone();
             }
+            if let Some(encoding) = log.encoding {
+                file.encoding = encoding;
+            }
         });
     }
 
@@ -803,8 +902,6 @@ impl Scope<'_> {
             let name = &rest[open + 1..close];
             let read = match name {
                 "value" => value.cloned(),
-                "copy" => self.copy.clone().map(plain),
-                "config_dir" => Some(plain(dir_of(self.config).display().to_string())),
                 _ => self.value(name)?,
             };
             let read = read.ok_or_else(|| format!("{name} is not set"))?;

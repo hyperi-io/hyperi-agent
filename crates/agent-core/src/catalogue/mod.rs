@@ -32,7 +32,7 @@ pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread};
 
 use crate::config::ConfigError;
-use crate::discover::{CATALOGUE, Installed, Logs, Service, escape_glob};
+use crate::discover::{Installed, Logs, Service, escape_glob};
 use crate::secret::{Readers, read_trusted_file};
 use definition::{
     ConfigFormat, ConfigLookup, Log, Lookup, OneOrMany, Rule, Scalar, Selector, Skip,
@@ -168,6 +168,18 @@ const BUILT_IN: &[(&str, &str)] = &[
         "catalogue/windows/adfs.yaml",
         include_str!("../../../../catalogue/windows/adfs.yaml"),
     ),
+    (
+        "catalogue/windows/mssql.yaml",
+        include_str!("../../../../catalogue/windows/mssql.yaml"),
+    ),
+    (
+        "catalogue/windows/nps.yaml",
+        include_str!("../../../../catalogue/windows/nps.yaml"),
+    ),
+    (
+        "catalogue/windows/exchange.yaml",
+        include_str!("../../../../catalogue/windows/exchange.yaml"),
+    ),
 ];
 
 /// Code a definition names, for a service whose logs data cannot describe.
@@ -259,16 +271,6 @@ impl Catalogue {
         for (path, text) in BUILT_IN {
             let definition = parse(text, path)?;
             catalogue.add(definition, Origin::BuiltIn(path))?;
-        }
-        for coded in CATALOGUE {
-            catalogue.entries.push(Entry {
-                id: coded.id.to_owned(),
-                os: coded.os.to_owned(),
-                name: coded.name.to_owned(),
-                origin: Origin::Coded,
-                replaces: None,
-                definition: None,
-            });
         }
         Ok(catalogue)
     }
@@ -486,7 +488,9 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
     let copy: &[&str] = if def.copies.is_some() { &["copy"] } else { &[] };
     for (i, lookup) in def.config.iter().enumerate() {
         let text = match lookup {
-            ConfigLookup::File(t) | ConfigLookup::RegistryKey(t) => t,
+            ConfigLookup::File(t)
+            | ConfigLookup::OptionalFile(t)
+            | ConfigLookup::RegistryKey(t) => t,
             ConfigLookup::UnitEnv { unit, .. } => unit,
             ConfigLookup::Registry { key, .. } => key,
             ConfigLookup::UnitArg { unit, flag, file } => {
@@ -504,7 +508,7 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
     let mut known: Vec<&str> = def.values.keys().map(String::as_str).collect();
     known.extend(copy);
     if !def.config.is_empty() {
-        known.push("config_dir");
+        known.extend(["config", "config_dir"]);
     }
     for (name, lookup) in &def.values {
         check_lookup(def.format, lookup, &known, Use::Value)
@@ -535,14 +539,16 @@ fn check_lookup(
         (Selector::Directive(..), ConfigFormat::Nginx, _)
         | (
             Selector::Setting(..),
-            ConfigFormat::Keyvalue | ConfigFormat::Ini | ConfigFormat::Apache,
+            ConfigFormat::Keyvalue | ConfigFormat::Ini | ConfigFormat::Apache | ConfigFormat::Xml,
             _,
         )
         | (
             Selector::Registry(_)
+            | Selector::RegistryMatching(_)
             | Selector::RegistryDword(_)
             | Selector::Env(_)
-            | Selector::Const(_),
+            | Selector::Const(_)
+            | Selector::Path(_),
             ..,
         )
         | (Selector::Value(_), _, Use::When | Use::Each) => {}
@@ -551,13 +557,16 @@ fn check_lookup(
         }
         (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
         (Selector::Setting(..), ..) => {
-            return Err("`setting` reads `format: keyvalue`, `ini` or `apache`".into());
+            return Err("`setting` reads `format: keyvalue`, `ini`, `apache` or `xml`".into());
         }
     }
     if let Selector::Value(name) = selector
         && !known.contains(&name)
     {
         return Err(format!("no value is named {name}"));
+    }
+    if let Selector::Path(template) = selector {
+        names_only(template, known)?;
     }
     if lookup.tests() != (used == Use::When) {
         return Err(if used == Use::When {

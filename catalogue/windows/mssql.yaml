@@ -1,0 +1,28 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/mssql.yaml
+# Purpose:   SQL Server: each instance's ERRORLOG, from its startup parameters
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Instance Names\SQL maps each instance name to an instance id, and that id's
+# MSSQLServer\Parameters key holds the startup arguments SQLArg0, SQLArg1 and so on, one of
+# which is -e<path>. The ERRORLOG is UTF-16.
+
+id: mssql
+name: SQL Server
+os: windows
+copies:
+  registry_values: 'SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL'
+config:
+  - registry_key: 'SOFTWARE\Microsoft\Microsoft SQL Server\{copy}\MSSQLServer\Parameters'
+logs:
+  - part: errorlog
+    each:
+      registry_matching: 'SQLArg[0-9]*'
+      strip_prefix: ['-e']
+      expand_env: true
+    rules:
+      - { match: ['?:*', '\\*'], file: '{value}' }
+      - { skip: 'is not -e<path>, the ERRORLOG argument' }
+    encoding: utf-16le

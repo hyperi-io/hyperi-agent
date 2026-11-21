@@ -1089,6 +1089,200 @@ fn a_handler_may_list_the_copies_and_find_their_configs_with_no_probe_of_the_def
     assert_eq!(file.paths, ["/one.log"]);
 }
 
+/// A Windows definition of `body`, run against `host`: each source as `<copy>/<part> <paths>`.
+#[cfg(unix)]
+fn run_windows(body: &str, host: &Mem) -> Result<Vec<String>, String> {
+    run(&format!("os: windows\n{body}"), host)
+}
+
+#[cfg(unix)]
+#[test]
+fn registry_values_are_read_by_name_glob_in_number_order_and_unnamed_copies_are_skipped() {
+    let args = |values: &[(&str, &str)]| {
+        let mut host = Mem::default()
+            .reg("N", "one", text("I1"))
+            .reg("N", "two", text(""))
+            .reg("N", "other", Reg::Number(3));
+        host.keys
+            .entry("N".into())
+            .or_default()
+            .insert(String::new(), text("UNNAMED"));
+        for (name, value) in values {
+            host = host.reg(r"P\I1", name, text(value));
+        }
+        host.key(r"P\I1")
+    };
+    let body = r"copies: { registry_values: N }
+config: [{ registry_key: 'P\{copy}' }]
+logs:
+  - part: e
+    each: { registry_matching: 'A[0-9]*', strip_prefix: ['-e'] }
+    rules:
+      - { match: '?:*', file: '{value}' }
+      - { skip: 'is not -e' }";
+    let cases: [(&[(&str, &str)], Want<'_>); 5] = [
+        (
+            &[
+                ("A10", r"-eC:\ten"),
+                ("A2", r"-eC:\two"),
+                ("a1", r"-dC:\data"),
+            ],
+            Ok(&[r"one/e C:\two,C:\ten"]),
+        ),
+        (&[("A0", "-e"), ("A1", "-T1117")], Err(&["is not -e"])),
+        (
+            &[("AX", r"-eC:\x"), ("B1", r"-eC:\y")],
+            Err(&["names no log"]),
+        ),
+        (&[("a3", r"-eC:\lower")], Ok(&[r"one/e C:\lower"])),
+        (&[], Err(&["names no log"])),
+    ];
+    for (values, want) in cases {
+        check(
+            &format!("{values:?}"),
+            run_windows(body, &args(values)),
+            want,
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_xml_config_is_read_by_element_name_and_an_absent_optional_file_leaves_the_defaults() {
+    let body = r"installed: [{ service: S }]
+config: [{ optional_file: '%ROOT%\c.xml' }]
+format: xml
+values: { dir: { setting: Log_File_Directory, default: 'C:\def', expand_env: true } }
+logs: [{ part: p, file: '{dir}\IN*.log' }]";
+    let host = |xml: Option<&str>| {
+        let host = Mem::default()
+            .key(r"SYSTEM\CurrentControlSet\Services\S")
+            .var("ROOT", "C:");
+        match xml {
+            Some(xml) => host.file(r"C:\c.xml", xml),
+            None => host,
+        }
+    };
+    let cases: [(Option<&str>, Want<'_>); 10] = [
+        (
+            Some(r#"<R><Log_File_Directory value="E:\a"/></R>"#),
+            Ok(&[r"-/p E:\a\IN*.log"]),
+        ),
+        (
+            Some(r"<R><Log_File_Directory>E:\b</Log_File_Directory></R>"),
+            Ok(&[r"-/p E:\b\IN*.log"]),
+        ),
+        (
+            Some(r#"<R><P name="Log File Directory"><Value>E:\c</Value></P></R>"#),
+            Ok(&[r"-/p E:\c\IN*.log"]),
+        ),
+        (
+            Some("\u{feff}<R><LOG_FILE_DIRECTORY Value=\"%ROOT%\\d\"/></R>"),
+            Ok(&[r"-/p C:\d\IN*.log"]),
+        ),
+        (
+            Some(r"<R><Log_File_Directory> </Log_File_Directory></R>"),
+            Ok(&[r"-/p C:\def\IN*.log"]),
+        ),
+        (
+            Some("<R><Other>E:\\e</Other></R>"),
+            Ok(&[r"-/p C:\def\IN*.log"]),
+        ),
+        (None, Ok(&[r"-/p C:\def\IN*.log"])),
+        (Some("<R>"), Err(&["is not valid XML"])),
+        (
+            Some(r#"<R><Log_File_Directory value="%NOPE%\x"/></R>"#),
+            Err(&["%NOPE% is not set"]),
+        ),
+        (Some(""), Err(&["is not valid XML"])),
+    ];
+    for (xml, want) in cases {
+        check(&format!("{xml:?}"), run_windows(body, &host(xml)), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_registry_path_loses_its_trailing_separators_and_suffix() {
+    let cases = [
+        (r"C:\Ex", &[][..], r"C:\Ex"),
+        (r"C:\Ex\", &[][..], r"C:\Ex"),
+        (r"C:\Ex\bin", &[r"\bin"][..], r"C:\Ex"),
+        (r"C:\Ex\BIN\", &[r"\bin"][..], r"C:\Ex"),
+        (r"C:\Ex\binary", &[r"\bin"][..], r"C:\Ex\binary"),
+        (r"C:\", &[][..], r"C:\"),
+        (r"C:\Ex\bin", &[r"\sbin", r"\bin"][..], r"C:\Ex"),
+    ];
+    for (raw, suffixes, want) in cases {
+        let listed: Vec<String> = suffixes.iter().map(|s| format!("'{s}'")).collect();
+        let body = format!(
+            "os: windows\ninstalled: [{{ registry_value: {{ key: K, name: P }} }}]\n\
+             config: [{{ registry: {{ key: K, name: P, strip_suffix: [{}] }} }}]\n{LOG}",
+            listed.join(", ")
+        );
+        let host = Mem::default().reg("K", "P", text(raw)).file(want, "");
+        let got = service(&body, &host, &Handlers::new()).and_then(|s| {
+            let copy = s.installed()?.remove(0);
+            s.config_of(&copy).map(|p| p.display().to_string())
+        });
+        assert_eq!(got, Ok(want.to_owned()), "{raw} {suffixes:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_log_is_read_only_where_its_template_names_a_folder_this_host_has() {
+    let body = r"installed: [{ registry_key: K }]
+config: [{ registry: { key: K, name: P } }]
+values:
+  a: { path: '{config}\A' }
+  b: { path: '{config}\B' }
+logs:
+  - { part: a, when: [{ value: a, is: existing }], file: '{a}\a*.log', encoding: utf-16le }
+  - { part: b, when: [{ value: b, is: existing }], file: '{b}\b*.log' }";
+    let host = |folders: &[&str]| {
+        folders.iter().fold(
+            Mem::default()
+                .key("K")
+                .reg("K", "P", text(r"C:\Ex"))
+                .file(r"C:\Ex", ""),
+            |host, folder| host.file(folder, ""),
+        )
+    };
+    let cases: [(&[&str], Want<'_>); 4] = [
+        (&[r"C:\Ex\A"], Ok(&[r"-/a C:\Ex\A\a*.log"])),
+        (
+            &[r"C:\Ex\B", r"C:\Ex\A"],
+            Ok(&[r"-/a C:\Ex\A\a*.log", r"-/b C:\Ex\B\b*.log"]),
+        ),
+        (&[r"C:\Ex\B"], Ok(&[r"-/b C:\Ex\B\b*.log"])),
+        (
+            &[],
+            Err(&[r"C:\Ex\A does not exist", r"C:\Ex\B does not exist"]),
+        ),
+    ];
+    for (folders, want) in cases {
+        check(
+            &format!("{folders:?}"),
+            run_windows(body, &host(folders)),
+            want,
+        );
+    }
+    let service = service(
+        &format!("os: windows\n{body}"),
+        &host(&[r"C:\Ex\A"]),
+        &Handlers::new(),
+    )
+    .unwrap();
+    let copy = service.installed().unwrap().remove(0);
+    let config = service.config_of(&copy).unwrap();
+    let logs = service.logs_from(&copy, &config).unwrap().sources;
+    let SourceSection::File(file) = &logs[0].section else {
+        panic!("a file log")
+    };
+    assert_eq!(file.encoding, crate::config::EncodingSection::Utf16Le);
+}
+
 #[test]
 fn every_built_in_parses_names_its_file_and_is_compiled_in() {
     let catalogue = Catalogue::built_in().unwrap();

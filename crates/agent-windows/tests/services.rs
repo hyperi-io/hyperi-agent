@@ -20,9 +20,7 @@ use agent_core::config::{
     SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Service, discover};
-use agent_windows::services::nps::{self, Nps};
 use agent_windows::services::{Machine, catalogue, iis};
-use agent_windows::services::{exchange::Exchange, mssql, mssql::SqlServer};
 
 const APPLICATION_HOST: &str = include_str!("fixtures/applicationHost.config");
 const IAS: &str = include_str!("fixtures/ias.xml");
@@ -436,7 +434,7 @@ fn sql_server_every_instance_gets_its_errorlog_from_its_startup_parameters() {
             "SQLArg1",
             r"-eE:\sqlexpress\ERRORLOG",
         );
-    let found = resolve(&SqlServer::new(host.machine())).unwrap();
+    let found = resolve(defined("mssql", &host.machine()).as_ref()).unwrap();
     let got: Vec<(Option<&str>, &str, &str)> = found
         .iter()
         .map(|(copy, _, logs)| {
@@ -465,50 +463,56 @@ fn sql_server_every_instance_gets_its_errorlog_from_its_startup_parameters() {
 
 #[test]
 fn sql_server_startup_argument_cases() {
-    let args = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(n, v)| ((*n).into(), (*v).into()))
-            .collect()
-    };
-    let cases = [
+    type Args<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(Args<'_>, &[&str]); 7] = [
         (
-            args(&[
+            &[
                 ("SQLArg0", "-dC:\\m.mdf"),
                 ("SQLArg1", r"-eD:\log\ERRORLOG"),
                 ("SQLArg2", "-lC:\\m.ldf"),
-            ]),
-            Some(r"D:\log\ERRORLOG"),
+            ],
+            &[r"D:\log\ERRORLOG"],
         ),
         (
-            args(&[("SQLArg10", r"-eD:\ten"), ("SQLArg2", r"-eD:\two")]),
-            Some(r"D:\two"),
+            &[("SQLArg10", r"-eD:\ten"), ("SQLArg2", r"-eD:\two")],
+            &[r"D:\two", r"D:\ten"],
         ),
-        (args(&[("sqlarg1", r"-eD:\lower")]), Some(r"D:\lower")),
+        (&[("sqlarg1", r"-eD:\lower")], &[r"D:\lower"]),
         (
-            args(&[("SQLArg0", "-dC:\\m.mdf"), ("SQLArg1", "-T1117")]),
-            None,
+            &[("SQLArg1", r"-e\\server\share\ERRORLOG")],
+            &[r"\\server\share\ERRORLOG"],
         ),
-        (args(&[("SQLArg0", "-e")]), None),
-        (args(&[("Other", r"-eD:\x"), ("SQLArgX", r"-eD:\y")]), None),
+        (&[("SQLArg0", "-dC:\\m.mdf"), ("SQLArg1", "-T1117")], &[]),
+        (&[("SQLArg0", "-e")], &[]),
+        (&[("Other", r"-eD:\x"), ("SQLArgX", r"-eD:\y")], &[]),
     ];
+    let names = format!(r"{SQL}\Instance Names\SQL");
+    let params = format!(r"{SQL}\MSSQL16.MSSQLSERVER\MSSQLServer\Parameters");
     for (values, want) in cases {
-        assert_eq!(
-            mssql::errorlog_from_startup_args(&values).as_deref(),
-            want,
-            "{values:?}"
+        let host = values.iter().fold(
+            Host::new()
+                .text(&names, "MSSQLSERVER", "MSSQL16.MSSQLSERVER")
+                .key(&params),
+            |host, (name, value)| host.text(&params, name, value),
         );
+        let got = resolve(defined("mssql", &host.machine()).as_ref())
+            .ok()
+            .map(|mut found| found.remove(0).2)
+            .map(|logs| files_of(&logs[0]).paths.clone());
+        let want = (!want.is_empty()).then(|| want.iter().map(|p| (*p).to_owned()).collect());
+        assert_eq!(got, want, "{values:?}");
     }
 }
 
 #[test]
 fn sql_server_skip_reasons_name_the_step_that_failed() {
-    let none = SqlServer::new(Host::new().machine());
+    let none = defined("mssql", &Host::new().machine());
     assert!(none.installed().unwrap_err().contains("Instance Names"));
 
     let names = format!(r"{SQL}\Instance Names\SQL");
-    let no_params = SqlServer::new(
-        Host::new()
+    let no_params = defined(
+        "mssql",
+        &Host::new()
             .text(&names, "MSSQLSERVER", "MSSQL16.MSSQLSERVER")
             .machine(),
     );
@@ -521,8 +525,9 @@ fn sql_server_skip_reasons_name_the_step_that_failed() {
     );
 
     let params = format!(r"{SQL}\MSSQL16.MSSQLSERVER\MSSQLServer\Parameters");
-    let missing_e = SqlServer::new(
-        Host::new()
+    let missing_e = defined(
+        "mssql",
+        &Host::new()
             .text(&names, "MSSQLSERVER", "MSSQL16.MSSQLSERVER")
             .text(&params, "SQLArg0", "-dC:\\m.mdf")
             .machine(),
@@ -533,7 +538,7 @@ fn sql_server_skip_reasons_name_the_step_that_failed() {
         missing_e
             .logs_from(&copy, &config)
             .unwrap_err()
-            .contains("no -e<path>")
+            .contains("is not -e<path>")
     );
     let why = missing_e
         .logs_from(&copy, Path::new(r"C:\sql.conf"))
@@ -626,66 +631,55 @@ fn dhcp_audit_log_follows_the_registry_path_or_the_default() {
 }
 
 #[test]
-fn nps_reads_the_accounting_folder_from_ias_xml() {
-    assert_eq!(nps::log_directory(IAS).as_deref(), Some(r"D:\NPSLogs"));
-    let cases = [
-        (
-            r#"<Root><Log_File_Directory value="E:\a"/></Root>"#,
-            Some(r"E:\a"),
-        ),
-        (
-            r"<Root><Log_File_Directory>E:\b</Log_File_Directory></Root>",
-            Some(r"E:\b"),
-        ),
-        (
-            r#"<Root><Property name="Log File Directory"><Value>E:\c</Value></Property></Root>"#,
-            Some(r"E:\c"),
-        ),
-        (
-            r"<Root><Log_File_Directory> </Log_File_Directory></Root>",
-            None,
-        ),
-        ("<Root><Other>E:\\d</Other></Root>", None),
-        ("<Root>", None),
-    ];
-    for (xml, want) in cases {
-        assert_eq!(nps::log_directory(xml).as_deref(), want, "{xml}");
-    }
-}
-
-#[test]
-fn nps_finds_ias_xml_and_resolves_the_folder() {
+fn nps_reads_the_accounting_folder_from_ias_xml_or_its_default() {
     let host = |xml: &str| {
         Host::new()
             .key(r"SYSTEM\CurrentControlSet\Services\IAS")
             .file(r"C:\Windows\System32\ias\ias.xml", xml)
     };
-    let logs = resolve(&Nps::new(host(IAS).machine())).unwrap().remove(0).2;
-    assert_eq!(parts(&logs), ["accounting"]);
-    assert_eq!(files_of(&logs[0]).paths, [r"D:\NPSLogs\IN*.log"]);
-
-    let relative = host(r"<Root><Log_File_Directory>NPSLogFile</Log_File_Directory></Root>");
-    let logs = resolve(&Nps::new(relative.machine())).unwrap().remove(0).2;
-    assert_eq!(
-        files_of(&logs[0]).paths,
-        [r"C:\Windows\System32\NPSLogFile\IN*.log"]
-    );
-
-    let why = resolve(&Nps::new(host("<Root/>").machine())).unwrap_err();
-    assert!(why.contains("discover.overrides.nps.paths"), "{why}");
-
-    assert!(
-        Nps::new(Host::new().machine())
-            .installed()
-            .unwrap_err()
-            .contains("IAS")
-    );
+    let cases = [
+        (IAS, r"D:\NPSLogs\IN*.log"),
+        (
+            r#"<Root><Log_File_Directory value="E:\a"/></Root>"#,
+            r"E:\a\IN*.log",
+        ),
+        (
+            r"<Root><Log_File_Directory>E:\b</Log_File_Directory></Root>",
+            r"E:\b\IN*.log",
+        ),
+        (
+            r#"<Root><Property name="Log File Directory"><Value>E:\c</Value></Property></Root>"#,
+            r"E:\c\IN*.log",
+        ),
+        (
+            r"<Root><Log_File_Directory>NPSLogFile</Log_File_Directory></Root>",
+            r"C:\Windows\System32\NPSLogFile\IN*.log",
+        ),
+        (
+            r"<Root><Log_File_Directory> </Log_File_Directory></Root>",
+            r"C:\Windows\System32\LogFiles\IN*.log",
+        ),
+        ("<Root/>", r"C:\Windows\System32\LogFiles\IN*.log"),
+    ];
+    for (xml, want) in cases {
+        let service = defined("nps", &host(xml).machine());
+        let logs = resolve(service.as_ref()).unwrap().remove(0).2;
+        assert_eq!(parts(&logs), ["accounting"], "{xml}");
+        assert_eq!(files_of(&logs[0]).paths, [want], "{xml}");
+    }
+    let broken = defined("nps", &host("<Root>").machine());
+    let why = resolve(broken.as_ref()).unwrap_err();
+    assert!(why.contains("is not valid XML"), "{why}");
+    let absent = defined("nps", &Host::new().machine());
+    assert!(absent.installed().unwrap_err().contains("IAS"));
 }
 
 #[test]
 fn nps_without_ias_xml_logs_to_its_default_folder() {
     let fresh = Host::new().key(r"SYSTEM\CurrentControlSet\Services\IAS");
-    let (_, config, logs) = resolve(&Nps::new(fresh.machine())).unwrap().remove(0);
+    let (_, config, logs) = resolve(defined("nps", &fresh.machine()).as_ref())
+        .unwrap()
+        .remove(0);
     assert_eq!(config.to_str(), Some(r"C:\Windows\System32\ias\ias.xml"));
     assert_eq!(parts(&logs), ["accounting"]);
     assert_eq!(
@@ -707,7 +701,7 @@ fn exchange_reads_its_install_folder_and_keeps_the_log_folders_that_exist() {
             .folder(&receive)
     };
     for recorded in [root.to_owned(), format!(r"{root}\"), format!(r"{root}\bin")] {
-        let found = resolve(&Exchange::new(base(&recorded).machine())).unwrap();
+        let found = resolve(defined("exchange", &base(&recorded).machine()).as_ref()).unwrap();
         let (_, config, logs) = &found[0];
         assert_eq!(config.to_str(), Some(root), "{recorded}");
         assert_eq!(
@@ -731,7 +725,7 @@ fn exchange_reads_its_install_folder_and_keeps_the_log_folders_that_exist() {
         )
         .folder(root)
         .folder(&tracking);
-    let found = resolve(&Exchange::new(by_environment.machine())).unwrap();
+    let found = resolve(defined("exchange", &by_environment.machine()).as_ref()).unwrap();
     assert!(
         found[0].0.detail.contains("ExchangeInstallPath"),
         "{}",
@@ -742,29 +736,31 @@ fn exchange_reads_its_install_folder_and_keeps_the_log_folders_that_exist() {
 
 #[test]
 fn exchange_skip_reasons_name_the_step_that_failed() {
-    let none = Exchange::new(Host::new().machine());
+    let none = defined("exchange", &Host::new().machine());
     assert!(none.installed().unwrap_err().contains("MsiInstallPath"));
 
-    let gone = Exchange::new(
-        Host::new()
+    let gone = defined(
+        "exchange",
+        &Host::new()
             .text(EXCHANGE_SETUP, "MsiInstallPath", r"D:\Exchange")
             .machine(),
     );
     assert!(
-        resolve(&gone)
+        resolve(gone.as_ref())
             .unwrap_err()
-            .contains(r"D:\Exchange does not exist")
+            .contains(r"D:\Exchange, which does not exist")
     );
 
-    let no_logs = Exchange::new(
-        Host::new()
+    let no_logs = defined(
+        "exchange",
+        &Host::new()
             .text(EXCHANGE_SETUP, "MsiInstallPath", r"D:\Exchange")
             .folder(r"D:\Exchange")
             .machine(),
     );
-    let why = resolve(&no_logs).unwrap_err();
+    let why = resolve(no_logs.as_ref()).unwrap_err();
     assert!(
-        why.contains(r"none of the V15 log folders") && why.contains(r"D:\Exchange"),
+        why.contains(r"D:\Exchange\TransportRoles\Logs\MessageTracking does not exist"),
         "{why}"
     );
 }
@@ -850,7 +846,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     for needle in [
         "adcs: not installed: none of service CertSvc is present",
         "adfs: not installed: none of service adfssrv is present",
-        r"exchange: not installed: neither MsiInstallPath",
+        r"exchange: not installed: none of HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup value MsiInstallPath",
         r"mssql-SQLEXPRESS: installed, but its config was not found: HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQLServer\Parameters is absent",
     ] {
         assert!(skipped.contains(needle), "{needle}\n{skipped}");

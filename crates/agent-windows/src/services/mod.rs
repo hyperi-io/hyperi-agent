@@ -13,19 +13,15 @@
 //! [`Machine`], so the parsing and the choices between logs run on any OS against fixtures,
 //! and only the registry reader touches Windows. A service with a definition in
 //! `catalogue/windows/` is found by the core's engine, with the handler its definition names
-//! where data cannot read the logs, and the rest here in Rust.
+//! where data cannot read the logs.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::catalogue::{Catalogue, Handler, Handlers};
 use agent_core::config::{ConfigError, FileSection, SourceSection};
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{LogSource, Service};
 
-pub mod exchange;
 pub mod iis;
-pub mod mssql;
-pub mod nps;
 #[cfg(windows)]
 mod registry;
 
@@ -37,7 +33,7 @@ pub use agent_core::catalogue::Probe as Machine;
 /// `%NAME%` replaced by `env`.
 pub use agent_core::catalogue::expand_percent as expand;
 
-/// Every Windows service `catalogue` holds, coded or defined, in its order.
+/// Every Windows service `catalogue` holds, in its order.
 ///
 /// # Errors
 ///
@@ -46,13 +42,8 @@ pub fn catalogue(
     catalogue: &Catalogue,
     machine: &Arc<dyn Machine>,
 ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
-    let coded: Vec<Arc<dyn Service>> = vec![
-        Arc::new(mssql::SqlServer::new(Arc::clone(machine))),
-        Arc::new(nps::Nps::new(Arc::clone(machine))),
-        Arc::new(exchange::Exchange::new(Arc::clone(machine))),
-    ];
     let handlers: Handlers = [("iis", Arc::new(iis::IisLogs) as Arc<dyn Handler>)].into();
-    catalogue.services("windows", coded, machine, &handlers)
+    catalogue.services("windows", Vec::new(), machine, &handlers)
 }
 
 /// A drive path or a UNC path.
@@ -70,48 +61,6 @@ pub fn is_absolute(path: &str) -> bool {
 #[must_use]
 pub fn join(dir: &str, tail: &str) -> String {
     format!("{}\\{tail}", dir.trim_end_matches(['\\', '/']))
-}
-
-/// The registry key of a service, under `HKLM`.
-#[must_use]
-pub fn service_key(name: &str) -> String {
-    format!(r"SYSTEM\CurrentControlSet\Services\{name}")
-}
-
-/// The one copy of a service the host registers under `name`.
-pub(crate) fn registered_service(
-    machine: &dyn Machine,
-    name: &str,
-) -> Result<Vec<Installed>, String> {
-    let key = service_key(name);
-    if machine.key_exists(&key) {
-        Ok(vec![Installed {
-            instance: None,
-            detail: format!("service {name} is registered in HKLM\\{key}"),
-        }])
-    } else {
-        Err(format!("no service {name}: HKLM\\{key} is absent"))
-    }
-}
-
-/// A config that is a registry key, shown as `HKLM\<key>`.
-pub(crate) fn registry_config(key: &str) -> PathBuf {
-    PathBuf::from(format!("HKLM\\{key}"))
-}
-
-/// The registry key a [`registry_config`] names.
-pub(crate) fn key_of(config: &Path, id: &str) -> Result<String, String> {
-    config
-        .to_str()
-        .and_then(|text| text.strip_prefix("HKLM\\"))
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            format!(
-                "{} is a file, and this service's config is a registry key: set \
-                 discover.overrides.{id}.paths to name its logs",
-                config.display()
-            )
-        })
 }
 
 /// A directory from the registry or a config, expanded, and refused unless absolute.
@@ -217,12 +166,5 @@ mod tests {
         assert_eq!(decode_text(&utf16), "hi");
         assert_eq!(decode_text(b"\xEF\xBB\xBFhi"), "hi");
         assert_eq!(decode_text(b"hi"), "hi");
-    }
-
-    #[test]
-    fn a_file_config_is_refused_for_a_registry_service() {
-        assert_eq!(key_of(&registry_config(r"A\B"), "x").as_deref(), Ok(r"A\B"));
-        let why = key_of(Path::new(r"C:\x.conf"), "dhcp").unwrap_err();
-        assert!(why.contains("discover.overrides.dhcp.paths"), "{why}");
     }
 }

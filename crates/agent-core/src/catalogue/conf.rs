@@ -468,6 +468,59 @@ pub fn fold(name: &str) -> String {
         .collect()
 }
 
+/// The settings of an XML config, one per element.
+///
+/// An element is named by its `name` attribute or else its tag, and valued by its `value`
+/// attribute, its own text or its `Value` child's text. One with no value is left out.
+///
+/// # Errors
+///
+/// The text is not XML.
+pub fn xml_settings(text: &str) -> Result<Vec<Setting>, String> {
+    let doc = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("is not valid XML: {e}"))?;
+    let own_text = |node: roxmltree::Node<'_, '_>| {
+        node.text()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    Ok(doc
+        .descendants()
+        .filter(roxmltree::Node::is_element)
+        .filter_map(|node| {
+            let name = node
+                .attribute("name")
+                .or_else(|| node.attribute("Name"))
+                .unwrap_or_else(|| node.tag_name().name());
+            let value = node
+                .attribute("value")
+                .or_else(|| node.attribute("Value"))
+                .map(|v| v.trim().to_owned())
+                .or_else(|| own_text(node))
+                .or_else(|| {
+                    node.children()
+                        .find(|c| c.has_tag_name("Value"))
+                        .and_then(own_text)
+                })
+                .filter(|v| !v.is_empty())?;
+            Some(Setting {
+                section: String::new(),
+                name: name.to_owned(),
+                value,
+            })
+        })
+        .collect())
+}
+
+/// `name` split into the text before its trailing number and the number, so `SQLArg2` sorts
+/// before `SQLArg10`.
+#[must_use]
+pub fn natural_key(name: &str) -> (String, Option<u64>) {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (stem.to_lowercase(), name[stem.len()..].parse().ok())
+}
+
 /// The value a config documents as the default of `tag`: the line after `Default:` in the
 /// `TAG: <tag>` block, without its leading name.
 #[must_use]

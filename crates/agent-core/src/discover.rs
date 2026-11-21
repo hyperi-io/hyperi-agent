@@ -24,37 +24,6 @@ use crate::cursor::StreamId;
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
 
-/// A service the catalogue knows, and the OS that runs it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CatalogueEntry {
-    /// Used in config and in source names.
-    pub id: &'static str,
-    /// `windows` or `linux`.
-    pub os: &'static str,
-    /// For people.
-    pub name: &'static str,
-}
-
-/// The services an OS crate finds in Rust code, on any OS. The rest are definitions, and
-/// [`Catalogue`] holds both.
-pub const CATALOGUE: &[CatalogueEntry] = &[
-    CatalogueEntry {
-        id: "mssql",
-        os: "windows",
-        name: "SQL Server",
-    },
-    CatalogueEntry {
-        id: "nps",
-        os: "windows",
-        name: "Network Policy Server",
-    },
-    CatalogueEntry {
-        id: "exchange",
-        os: "windows",
-        name: "Exchange Server",
-    },
-];
-
 /// One installed copy of a service: the host's only one, or a named instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
