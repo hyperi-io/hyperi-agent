@@ -1,16 +1,24 @@
 // Project:   hyperi-agent
 // File:      crates/agent-windows/src/lib.rs
-// Purpose:   Windows host facts, default paths and detected sources
+// Purpose:   Windows host facts, default paths and the Event Log source
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Windows host facts, default paths and detected sources.
+//! Windows host facts, default paths and the Event Log source.
 //!
-//! The Event Log source, service hosting and the machine id arrive with the Windows stage.
+//! The parsing modules build on every OS so their tests run anywhere. The handles and the
+//! reader are Windows-only, and `ffi` holds every `unsafe` call.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+pub mod event;
+#[cfg(windows)]
+pub mod eventlog;
+#[cfg(windows)]
+mod ffi;
+pub mod query;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -18,7 +26,7 @@ use std::sync::Arc;
 
 use agent_core::config::SourceSection;
 use agent_core::platform::{
-    DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
+    BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
@@ -55,9 +63,15 @@ impl Platform for WindowsPlatform {
     fn build_source(
         &self,
         section: &SourceSection,
-        _host: &Host,
-        _agent: &AgentInfo,
-    ) -> Result<Arc<dyn Source>, UnsupportedSource> {
-        Err(UnsupportedSource::new(section))
+        host: &Host,
+        agent: &AgentInfo,
+    ) -> Result<Arc<dyn Source>, BuildError> {
+        #[cfg(windows)]
+        if let SourceSection::WindowsEventLog(eventlog) = section {
+            return eventlog::build(eventlog, host, agent);
+        }
+        #[cfg(not(windows))]
+        let _ = (host, agent);
+        Err(UnsupportedSource::new(section).into())
     }
 }

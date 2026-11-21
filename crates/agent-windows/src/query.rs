@@ -1,0 +1,274 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/src/query.rs
+// Purpose:   Splits a config's queries into one structured query per channel
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Splits a config's queries into one structured query per channel.
+//!
+//! Each channel gets its own subscription, so one channel a host lacks never stops the rest.
+
+use std::fmt::Write as _;
+
+/// The structured query for one channel, built from every `Select` and `Suppress` that names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelQuery {
+    /// The channel path, such as `Security`.
+    pub channel: String,
+    /// The `Query` ids in the source `QueryList` that contributed, for error messages.
+    pub query_ids: Vec<String>,
+    /// A `QueryList` holding only this channel's selects and suppresses.
+    pub xml: String,
+}
+
+/// A `QueryList` the agent cannot use.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct QueryError(String);
+
+#[derive(Debug)]
+enum Kind {
+    Select,
+    Suppress,
+}
+
+#[derive(Debug)]
+struct Part {
+    kind: Kind,
+    xpath: String,
+}
+
+/// One `Query` element's parts for one channel. Keyed by position, as ids can repeat.
+#[derive(Debug)]
+struct Group {
+    position: usize,
+    query_id: String,
+    parts: Vec<Part>,
+}
+
+/// The query for `channel` with `xpath` as its filter, `*` when there is none.
+#[must_use]
+pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
+    let group = Group {
+        position: 0,
+        query_id: "0".into(),
+        parts: vec![Part {
+            kind: Kind::Select,
+            xpath: xpath.unwrap_or("*").to_owned(),
+        }],
+    };
+    ChannelQuery {
+        channel: channel.to_owned(),
+        query_ids: vec!["0".into()],
+        xml: render(channel, &[group]),
+    }
+}
+
+/// One query per channel from a WEF-format `QueryList`, in the order channels first appear.
+///
+/// # Errors
+///
+/// Returns [`QueryError`] for XML that does not parse, a root that is not `QueryList`, a
+/// select with no channel or no `XPath` (naming its query id), or a list that selects nothing.
+pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
+    let doc = roxmltree::Document::parse(text).map_err(|e| QueryError(e.to_string()))?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "QueryList" {
+        return Err(QueryError(format!(
+            "the root element is {}, not QueryList",
+            root.tag_name().name()
+        )));
+    }
+    let mut channels: Vec<(String, Vec<Group>)> = Vec::new();
+    let queries = root
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Query");
+    for (n, query) in queries.enumerate() {
+        let query_id = query
+            .attribute("Id")
+            .map_or_else(|| n.to_string(), str::to_owned);
+        for part in query.children().filter(roxmltree::Node::is_element) {
+            let kind = match part.tag_name().name() {
+                "Select" => Kind::Select,
+                "Suppress" => Kind::Suppress,
+                _ => continue,
+            };
+            let Some(channel) = part.attribute("Path").or_else(|| query.attribute("Path")) else {
+                return Err(QueryError(format!(
+                    "query {query_id}: a select names no channel"
+                )));
+            };
+            let xpath = part.text().map(str::trim).unwrap_or_default();
+            if xpath.is_empty() {
+                return Err(QueryError(format!(
+                    "query {query_id}: the select for {channel} has no XPath"
+                )));
+            }
+            let index = channels
+                .iter()
+                .position(|(c, _)| c.eq_ignore_ascii_case(channel))
+                .unwrap_or_else(|| {
+                    channels.push((channel.to_owned(), Vec::new()));
+                    channels.len() - 1
+                });
+            let groups = &mut channels[index].1;
+            let part = Part {
+                kind,
+                xpath: xpath.to_owned(),
+            };
+            match groups.iter_mut().find(|g| g.position == n) {
+                Some(group) => group.parts.push(part),
+                None => groups.push(Group {
+                    position: n,
+                    query_id: query_id.clone(),
+                    parts: vec![part],
+                }),
+            }
+        }
+    }
+    let split: Vec<ChannelQuery> = channels
+        .into_iter()
+        .filter_map(|(channel, groups)| {
+            // A suppress only removes events its own query selects.
+            let groups: Vec<Group> = groups
+                .into_iter()
+                .filter(|g| g.parts.iter().any(|p| matches!(p.kind, Kind::Select)))
+                .collect();
+            (!groups.is_empty()).then(|| ChannelQuery {
+                query_ids: groups.iter().map(|g| g.query_id.clone()).collect(),
+                xml: render(&channel, &groups),
+                channel,
+            })
+        })
+        .collect();
+    if split.is_empty() {
+        return Err(QueryError("the QueryList selects nothing".into()));
+    }
+    Ok(split)
+}
+
+/// Query ids are numbered again, because a WEF `QueryList` can repeat one.
+fn render(channel: &str, groups: &[Group]) -> String {
+    let path = escape(channel);
+    let mut xml = String::from("<QueryList>");
+    for (n, group) in groups.iter().enumerate() {
+        let _ = write!(xml, "<Query Id=\"{n}\" Path=\"{path}\">");
+        for part in &group.parts {
+            let tag = match part.kind {
+                Kind::Select => "Select",
+                Kind::Suppress => "Suppress",
+            };
+            let _ = write!(
+                xml,
+                "<{tag} Path=\"{path}\">{}</{tag}>",
+                escape(&part.xpath)
+            );
+        }
+        xml.push_str("</Query>");
+    }
+    xml.push_str("</QueryList>");
+    xml
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{from_query_list, from_xpath};
+
+    const WEF: &str = r#"<QueryList>
+  <Query Id="0" Path="Security">
+    <Select Path="Security">*[System[(EventID=4624)]]</Select>
+    <Select Path="System">*[System[Provider[@Name='Service Control Manager']]]</Select>
+    <Suppress Path="Security">*[EventData[Data[@Name='LogonType']=5]]</Suppress>
+  </Query>
+  <Query Id="0" Path="Microsoft-Windows-Sysmon/Operational">
+    <Select>*[System[TimeCreated[timediff(@SystemTime) &lt;= 86400000]]]</Select>
+    <Suppress Path="Security">*</Suppress>
+  </Query>
+</QueryList>"#;
+
+    #[test]
+    fn a_query_list_becomes_one_query_per_channel_keeping_each_suppress_with_its_select() {
+        let queries = from_query_list(WEF).unwrap();
+        let channels: Vec<&str> = queries.iter().map(|q| q.channel.as_str()).collect();
+        assert_eq!(
+            channels,
+            ["Security", "System", "Microsoft-Windows-Sysmon/Operational"]
+        );
+        assert_eq!(
+            queries[0].xml,
+            "<QueryList><Query Id=\"0\" Path=\"Security\">\
+             <Select Path=\"Security\">*[System[(EventID=4624)]]</Select>\
+             <Suppress Path=\"Security\">*[EventData[Data[@Name=&apos;LogonType&apos;]=5]]</Suppress>\
+             </Query></QueryList>"
+        );
+        assert_eq!(queries[0].query_ids, ["0"]);
+        // The second query's suppress on Security has no select of its own there, so it is dropped.
+        assert!(
+            !queries[0]
+                .xml
+                .contains("<Suppress Path=\"Security\">*</Suppress>")
+        );
+        assert!(
+            queries[2].xml.contains("&lt;= 86400000"),
+            "{}",
+            queries[2].xml
+        );
+        assert!(
+            queries[2]
+                .xml
+                .contains("<Select Path=\"Microsoft-Windows-Sysmon/Operational\">")
+        );
+    }
+
+    #[test]
+    fn a_bad_query_list_is_refused_with_the_query_id() {
+        assert!(from_query_list("<QueryList><Query").is_err());
+        for (text, wanted) in [
+            ("<Queries/>", "not QueryList"),
+            (
+                "<QueryList><Query Id=\"7\"><Select>*</Select></Query></QueryList>",
+                "query 7: a select names no channel",
+            ),
+            (
+                "<QueryList><Query Id=\"3\" Path=\"System\"><Select> </Select></Query></QueryList>",
+                "query 3: the select for System has no XPath",
+            ),
+            (
+                "<QueryList><Query Id=\"1\" Path=\"System\"><Suppress>*</Suppress></Query></QueryList>",
+                "selects nothing",
+            ),
+        ] {
+            let error = from_query_list(text).unwrap_err().to_string();
+            assert!(error.contains(wanted), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_channel_and_xpath_become_one_select_defaulting_to_every_event() {
+        let all = from_xpath("Application", None);
+        assert_eq!(
+            all.xml,
+            "<QueryList><Query Id=\"0\" Path=\"Application\">\
+             <Select Path=\"Application\">*</Select></Query></QueryList>"
+        );
+        let some = from_xpath("System", Some("*[System[Level<=3]]"));
+        assert!(some.xml.contains("*[System[Level&lt;=3]]"));
+    }
+}

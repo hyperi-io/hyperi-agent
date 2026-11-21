@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use agent_core::config::{FileSection, SourceSection};
 use agent_core::platform::{
-    DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
+    BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
@@ -67,7 +67,7 @@ impl Platform for LinuxPlatform {
         section: &SourceSection,
         _host: &Host,
         _agent: &AgentInfo,
-    ) -> Result<Arc<dyn Source>, UnsupportedSource> {
-        Err(UnsupportedSource::new(section))
+    ) -> Result<Arc<dyn Source>, BuildError> {
+        Err(UnsupportedSource::new(section).into())
     }
 }

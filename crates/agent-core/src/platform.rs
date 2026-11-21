@@ -77,6 +77,22 @@ pub struct UnsupportedSource {
     pub os: String,
 }
 
+/// Why this OS could not build a source.
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    /// The type is not on this OS.
+    #[error(transparent)]
+    Unsupported(#[from] UnsupportedSource),
+    /// The section does not fit this host, such as a channel it lacks.
+    #[error("source `{name}`: {message}")]
+    Invalid {
+        /// The configured name.
+        name: String,
+        /// What is wrong, naming the key or the channel.
+        message: String,
+    },
+}
+
 /// Everything OS-shaped the core needs.
 pub trait Platform: Send + Sync {
     /// Facts about this host.
@@ -92,13 +108,14 @@ pub trait Platform: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`UnsupportedSource`] for a type this OS does not have.
+    /// Returns [`BuildError::Unsupported`] for a type this OS does not have, and
+    /// [`BuildError::Invalid`] for a section that does not fit this host.
     fn build_source(
         &self,
         section: &SourceSection,
         host: &Host,
         agent: &AgentInfo,
-    ) -> Result<Arc<dyn Source>, UnsupportedSource>;
+    ) -> Result<Arc<dyn Source>, BuildError>;
 
     /// The catalogue services this OS can find.
     fn services(&self) -> Vec<Arc<dyn Service>> {

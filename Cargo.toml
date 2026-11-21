@@ -39,6 +39,7 @@ fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
 rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 syslog_rfc5424 = { version = ">=0.11.0, <0.12" }
 regex = { version = ">=1.12, <2" }
+roxmltree = { version = ">=0.21.2, <0.22" }
 rustls-platform-verifier = { version = ">=0.7.1, <0.8" }
 schemars = { version = ">=1.2.3, <2", default-features = false, features = ["derive", "std"] }
 serde = { version = ">=1.0.229, <2", features = ["derive"] }
@@ -52,6 +53,7 @@ tokio = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "sy
 tokio-rustls = { version = ">=0.26.6, <0.27", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 tokio-util = { version = ">=0.7.20, <0.8" }
 tracing = { version = ">=0.1.44, <0.2" }
+windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
