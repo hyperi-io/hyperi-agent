@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_core::catalogue::Catalogue;
 use agent_core::config::{
     DiscoverSection, FileSection, IdentitySection, SelectionKeyword, ServiceOverride,
     ServiceSelection, SourceSection, StartSection,
@@ -74,7 +75,7 @@ impl Service for DirService {
         file.scan_ms = 20;
         Ok(Logs {
             sources: vec![LogSource {
-                part: "main",
+                part: "main".into(),
                 section: SourceSection::File(file),
             }],
             refused: text
@@ -84,6 +85,10 @@ impl Service for DirService {
                 .collect(),
         })
     }
+}
+
+fn catalogue() -> Catalogue {
+    Catalogue::built_in().unwrap()
 }
 
 fn section(services: ServiceSelection) -> DiscoverSection {
@@ -118,7 +123,7 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
     let root = dir.path();
     let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
 
-    let report = discover(&services, &listed());
+    let report = discover(&catalogue(), &services, &listed());
     assert!(report.found.is_empty());
     assert_eq!(
         report.skipped,
@@ -135,7 +140,7 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
     )
     .unwrap();
     fs::write(root.join("c.conf"), "port = 1\n").unwrap();
-    let report = discover(&services, &listed());
+    let report = discover(&catalogue(), &services, &listed());
     assert_eq!(names(&report), vec!["testsvc-a-main"]);
     assert_eq!(
         paths(&report.found[0]),
@@ -172,7 +177,7 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
             paths: Vec::new(),
         },
     )]);
-    let report = discover(&services, &config_only);
+    let report = discover(&catalogue(), &services, &config_only);
     assert_eq!(names(&report), vec!["testsvc-main"]);
     assert_eq!(paths(&report.found[0]), vec!["/srv/custom/*.log"]);
 
@@ -184,12 +189,12 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
             paths: vec!["/var/fixed/*.txt".into()],
         },
     )]);
-    let report = discover(&services, &fixed);
+    let report = discover(&catalogue(), &services, &fixed);
     assert_eq!(names(&report), vec!["testsvc-files"]);
     assert_eq!(paths(&report.found[0]), vec!["/var/fixed/*.txt"]);
 
     fs::write(root.join("installed"), "a\nb\n").unwrap();
-    let report = discover(&services, &fixed);
+    let report = discover(&catalogue(), &services, &fixed);
     assert_eq!(
         names(&report),
         vec!["testsvc-files"],
@@ -211,16 +216,22 @@ fn selection_none_all_exclude_and_a_service_for_another_os() {
     all_but.exclude = vec!["testsvc".into()];
     let cases = [(none, 0), (all, 1), (all_but, 0)];
     for (selection, expected) in cases {
-        let report = discover(&services, &selection);
+        let report = discover(&catalogue(), &services, &selection);
         assert_eq!(report.found.len(), expected, "{:?}", selection.services);
     }
 
-    let elsewhere = section(ServiceSelection::List(vec!["iis".into()]));
-    let report = discover(&services, &elsewhere);
+    let elsewhere = section(ServiceSelection::List(vec!["dhcp".into(), "iis".into()]));
+    let report = discover(&catalogue(), &services, &elsewhere);
     assert!(report.found.is_empty());
+    let mut skipped = report.skipped;
+    skipped.sort();
     assert_eq!(
-        report.skipped,
-        vec!["iis: IIS runs on windows, not on this host"]
+        skipped,
+        vec![
+            "dhcp: DHCP Server runs on windows, not on this host",
+            "iis: IIS runs on windows, not on this host",
+        ],
+        "a defined service and a coded one alike"
     );
 }
 
@@ -290,4 +301,151 @@ async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
     assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["installed later"]);
+}
+
+/// The real file system, as a site definition's probes read it.
+#[cfg(unix)]
+struct Disk;
+
+#[cfg(unix)]
+impl agent_core::catalogue::Probe for Disk {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn read_text(&self, path: &Path) -> Result<String, agent_core::catalogue::Unread> {
+        fs::read_to_string(path).map_err(|e| agent_core::catalogue::Unread::Failed(e.to_string()))
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+        let names = fs::read_dir(path).map_err(|e| e.to_string())?;
+        Ok(names
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect())
+    }
+
+    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn var(&self, _name: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A site definition of `id`, installed while `<root>/marker` exists, reading `<root>/logs`.
+#[cfg(unix)]
+fn site(root: &Path, id: &str) -> String {
+    format!(
+        "id: {id}\nname: Site {id}\nos: linux\ninstalled:\n  - file: '{}'\nlogs:\n  - part: app\n    file: '{}/*.log'\n",
+        root.join("marker").display(),
+        root.join("logs").display()
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in() {
+    use agent_core::catalogue::{Handlers, Origin, Probe};
+    use agent_core::config::AgentConfig;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("services.d")).unwrap();
+    fs::create_dir_all(root.join("extra")).unwrap();
+    fs::write(root.join("services.d/nginx.yaml"), site(root, "nginx")).unwrap();
+    fs::write(root.join("services.d/notes.txt"), "not a definition").unwrap();
+    fs::write(root.join("extra/acme.yaml"), site(root, "acme-billing")).unwrap();
+    fs::write(root.join("marker"), "").unwrap();
+    let config = format!(
+        "sink: {{ type: file, path: '{}' }}\nsources: [{{ type: file, name: a, paths: ['/x/*.log'] }}]\n\
+         discover: {{ services: [acme-billing, nginx], definitions: ['{}/*.yaml'] }}\n",
+        root.join("out.ndjson").display(),
+        root.join("extra").display()
+    );
+    fs::write(root.join("agent.yaml"), config).unwrap();
+    let loaded = AgentConfig::load(&root.join("agent.yaml")).unwrap();
+    let catalogue = &loaded.catalogue;
+    let nginx = catalogue.entry("nginx").unwrap();
+    let file = root.join("services.d/nginx.yaml");
+    assert_eq!(nginx.origin, Origin::Site(file.clone()));
+    assert_eq!(
+        nginx.replaces,
+        Some(Origin::BuiltIn("catalogue/linux/nginx.yaml"))
+    );
+
+    let probe: Arc<dyn Probe> = Arc::new(Disk);
+    let services = catalogue
+        .services("linux", Vec::new(), &probe, &Handlers::new())
+        .unwrap();
+    let report = discover(catalogue, &services, &loaded.discover);
+    let mut found = names(&report);
+    found.sort();
+    assert_eq!(found, ["acme-billing-app", "nginx-app"]);
+    assert_eq!(
+        report.defined,
+        [
+            format!(
+                "nginx: defined by {}, in place of the one built in from catalogue/linux/nginx.yaml",
+                file.display()
+            ),
+            format!(
+                "acme-billing: defined by {}",
+                root.join("extra/acme.yaml").display()
+            ),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_key() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = root.join("agent.yaml");
+    let defs = root.join("services.d");
+    fs::create_dir_all(&defs).unwrap();
+    let listed = |pattern: &str| vec![pattern.to_owned()];
+    let cases: [(&str, &str, Vec<String>, &str); 5] = [
+        ("a.yaml", "id: a\n", Vec::new(), "a.yaml"),
+        (
+            "b.yaml",
+            "",
+            listed("relative/*.yaml"),
+            "discover.definitions[0]: `relative/*.yaml` is relative",
+        ),
+        (
+            "b.yaml",
+            "",
+            listed("/no/such/def.yaml"),
+            "/no/such/def.yaml does not exist",
+        ),
+        (
+            "c.yaml",
+            &site(root, "nginx"),
+            listed(&format!("{}/*.yaml", root.join("more").display())),
+            "`nginx` is defined in",
+        ),
+        ("open.yaml", &site(root, "open"), Vec::new(), "open.yaml"),
+    ];
+    fs::create_dir_all(root.join("more")).unwrap();
+    fs::write(root.join("more/nginx.yaml"), site(root, "nginx")).unwrap();
+    for (name, text, definitions, needle) in cases {
+        for stale in fs::read_dir(&defs).unwrap() {
+            fs::remove_file(stale.unwrap().path()).unwrap();
+        }
+        if !text.is_empty() {
+            fs::write(defs.join(name), text).unwrap();
+        }
+        if name == "open.yaml" {
+            fs::set_permissions(defs.join(name), fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        let why = Catalogue::load(&config, &definitions)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(needle), "{name}: `{needle}` not in: {why}");
+    }
 }

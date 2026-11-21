@@ -1,0 +1,24 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/dhcp.yaml
+# Purpose:   DHCP Server: the audit log, from the folder its registry parameters name
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The audit files are DhcpSrvLog-<Day>.log and DhcpV6SrvLog-<Day>.log, each opening with text
+# lines before the CSV records, which start with their numeric event id.
+
+id: dhcp
+name: DHCP Server
+os: windows
+installed:
+  - service: DHCPServer
+config:
+  - registry_key: 'SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters'
+values:
+  dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true }
+logs:
+  - part: audit
+    when: [{ registry_dword: ActivityLogFlag, not: 0 }]
+    file: ['{dir}\DhcpSrvLog-*.log', '{dir}\DhcpV6SrvLog-*.log']
+    include: ['^\d+,']

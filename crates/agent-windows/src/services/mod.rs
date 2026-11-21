@@ -11,17 +11,20 @@
 //! Each service answers the three discovery steps from the host: is it registered, where is its
 //! config, and which logs does that config name. What the host holds is read through
 //! [`Machine`], so the parsing and the choices between logs run on any OS against fixtures,
-//! and only the registry reader touches Windows.
+//! and only the registry reader touches Windows. A service with a definition in
+//! `catalogue/windows/` is found by the core's engine, and the rest here in Rust.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::config::{FileSection, SourceSection, StartSection, WindowsEventLogSection};
+use agent_core::catalogue::{Catalogue, Handlers};
+use agent_core::config::{
+    ConfigError, FileSection, SourceSection, StartSection, WindowsEventLogSection,
+};
 use agent_core::discover::{Installed, LogSource, Service};
 
 pub mod adcs;
 pub mod adfs;
-pub mod dhcp;
 pub mod exchange;
 pub mod iis;
 pub mod mssql;
@@ -32,74 +35,29 @@ mod registry;
 #[cfg(windows)]
 pub use registry::RegistryMachine;
 
-/// What a service's discovery reads from the host. Registry keys are under `HKEY_LOCAL_MACHINE`
-/// and written with backslashes, and names and keys match without regard to case.
-pub trait Machine: Send + Sync {
-    /// Whether the registry key exists.
-    fn key_exists(&self, key: &str) -> bool;
+/// What a service's discovery reads from the host.
+pub use agent_core::catalogue::Probe as Machine;
+/// `%NAME%` replaced by `env`.
+pub use agent_core::catalogue::expand_percent as expand;
 
-    /// A string value, not expanded. `None` for a missing key or value, or another type.
-    fn string(&self, key: &str, name: &str) -> Option<String>;
-
-    /// A `DWORD` value. `None` for a missing key or value, or another type.
-    fn dword(&self, key: &str, name: &str) -> Option<u32>;
-
-    /// Every string value of a key. `None` when the key is missing.
-    fn string_values(&self, key: &str) -> Option<Vec<(String, String)>>;
-
-    /// An environment variable of the agent's process.
-    fn var(&self, name: &str) -> Option<String>;
-
-    /// Whether a file or folder exists.
-    fn exists(&self, path: &Path) -> bool;
-
-    /// A text file, decoded by its byte order mark.
-    ///
-    /// # Errors
-    ///
-    /// Why the file could not be read.
-    fn read_text(&self, path: &Path) -> Result<String, String>;
-}
-
-/// Every Windows catalogue service, in catalogue order.
-#[must_use]
-pub fn catalogue(machine: &Arc<dyn Machine>) -> Vec<Arc<dyn Service>> {
-    vec![
+/// Every Windows service `catalogue` holds, coded or defined, in its order.
+///
+/// # Errors
+///
+/// A definition names a handler this build does not have.
+pub fn catalogue(
+    catalogue: &Catalogue,
+    machine: &Arc<dyn Machine>,
+) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+    let coded: Vec<Arc<dyn Service>> = vec![
         Arc::new(iis::Iis::new(Arc::clone(machine))),
         Arc::new(mssql::SqlServer::new(Arc::clone(machine))),
         Arc::new(adcs::AdCs::new(Arc::clone(machine))),
         Arc::new(adfs::AdFs::new(Arc::clone(machine))),
-        Arc::new(dhcp::Dhcp::new(Arc::clone(machine))),
         Arc::new(nps::Nps::new(Arc::clone(machine))),
         Arc::new(exchange::Exchange::new(Arc::clone(machine))),
-    ]
-}
-
-/// `%NAME%` replaced by `env`.
-///
-/// # Errors
-///
-/// Names the first variable `env` does not know.
-pub fn expand(raw: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(start) = rest.find('%') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('%') else {
-            out.push_str(&rest[start..]);
-            return Ok(out);
-        };
-        let name = &after[..end];
-        if name.is_empty() {
-            out.push('%');
-        } else {
-            out.push_str(&env(name).ok_or_else(|| format!("%{name}% is not set"))?);
-        }
-        rest = &after[end + 1..];
-    }
-    out.push_str(rest);
-    Ok(out)
+    ];
+    catalogue.services("windows", coded, machine, &Handlers::new())
 }
 
 /// A drive path or a UNC path.
@@ -175,22 +133,22 @@ pub(crate) fn absolute_dir(
 }
 
 /// A source reading `patterns`, which discovery names.
-pub(crate) fn file_log(part: &'static str, patterns: Vec<String>) -> LogSource {
+pub(crate) fn file_log(part: &str, patterns: Vec<String>) -> LogSource {
     LogSource {
-        part,
+        part: part.to_owned(),
         section: SourceSection::File(FileSection::new("", patterns)),
     }
 }
 
 /// A source reading one Event Log channel, narrowed by `xpath`.
 pub(crate) fn channel_log(
-    part: &'static str,
+    part: &str,
     channel: &str,
     xpath: Option<&str>,
     optional: bool,
 ) -> LogSource {
     LogSource {
-        part,
+        part: part.to_owned(),
         section: SourceSection::WindowsEventLog(WindowsEventLogSection {
             name: String::new(),
             channel: Some(channel.to_owned()),

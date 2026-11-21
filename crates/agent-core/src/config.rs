@@ -23,6 +23,7 @@ use reqwest::{Certificate, Url};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::catalogue::Catalogue;
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
     Encoding, FileTailConfig, Format, Identity, Links, MAX_NAMES_BYTES, Multiline, Start,
@@ -82,6 +83,9 @@ pub struct AgentConfig {
     pub discover: DiscoverSection,
     /// Where to send it.
     pub sink: SinkSection,
+    /// The service definitions, built in and the site's own, read when the file is loaded.
+    #[serde(skip)]
+    pub catalogue: Catalogue,
 }
 
 /// How the agent names itself in records.
@@ -199,6 +203,9 @@ pub struct DiscoverSection {
     pub rescan_secs: u64,
     /// Per service: a config file or log paths that replace what discovery reads.
     pub overrides: BTreeMap<String, ServiceOverride>,
+    /// Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
+    /// the config's folder. Each is held to the config's trust check.
+    pub definitions: Vec<String>,
 }
 
 impl Default for DiscoverSection {
@@ -208,6 +215,7 @@ impl Default for DiscoverSection {
             exclude: Vec::new(),
             rescan_secs: 300,
             overrides: BTreeMap::new(),
+            definitions: Vec::new(),
         }
     }
 }
@@ -889,7 +897,7 @@ impl Checker<'_> {
 
 /// Absolute on any OS, so a config checks the same wherever it is read: a leading `/`, a UNC
 /// `\\`, or a drive letter.
-fn is_absolute(path: &Path) -> bool {
+pub(crate) fn is_absolute(path: &Path) -> bool {
     if path.is_absolute() {
         return true;
     }
@@ -961,6 +969,7 @@ impl AgentConfig {
                     message: e.to_string(),
                 }
             })?;
+        config.catalogue = Catalogue::load(path, &config.discover.definitions)?;
         config.validate(&file)?;
         config.resolve_secrets(&file)?;
         Ok(config)
@@ -1171,7 +1180,7 @@ impl AgentConfig {
 
     fn validate_discover(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
         let d = &self.discover;
-        let known = |id: &str| crate::discover::catalogue_entry(id).is_some();
+        let known = |id: &str| self.catalogue.entry(id).is_some();
         let listed = match &d.services {
             ServiceSelection::List(ids) => ids.as_slice(),
             ServiceSelection::Keyword(_) => &[],

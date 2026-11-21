@@ -14,14 +14,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agent_core::catalogue::{Catalogue, Unread};
 use agent_core::config::{
     DiscoverSection, EncodingSection, FormatSection, SelectionKeyword, ServiceSelection,
     SourceSection,
 };
-use agent_core::discover::{CATALOGUE, Installed, LogSource, Service, discover};
+use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_windows::services::iis::{self, Iis};
 use agent_windows::services::nps::{self, Nps};
-use agent_windows::services::{Machine, adcs::AdCs, adfs::AdFs, catalogue, dhcp::Dhcp};
+use agent_windows::services::{Machine, adcs::AdCs, adfs::AdFs, catalogue};
 use agent_windows::services::{exchange::Exchange, mssql, mssql::SqlServer};
 
 const APPLICATION_HOST: &str = include_str!("fixtures/applicationHost.config");
@@ -144,12 +145,34 @@ impl Machine for Host {
         self.files.contains_key(&path) || self.folders.contains(&path)
     }
 
-    fn read_text(&self, path: &Path) -> Result<String, String> {
+    fn read_text(&self, path: &Path) -> Result<String, Unread> {
         self.files
             .get(&path.to_string_lossy().to_lowercase())
             .cloned()
-            .ok_or_else(|| format!("{} cannot be read", path.display()))
+            .ok_or_else(|| Unread::Failed(format!("{} cannot be read", path.display())))
     }
+
+    fn list_dir(&self, _path: &Path) -> Result<Vec<String>, String> {
+        Err("no folder is listed".into())
+    }
+
+    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn built_in() -> Catalogue {
+    Catalogue::built_in().unwrap()
+}
+
+/// Every built-in Windows service, coded or defined, as `machine` has it.
+fn all(machine: &Arc<dyn Machine>) -> Vec<Arc<dyn Service>> {
+    catalogue(&built_in(), machine).unwrap()
+}
+
+/// DHCP Server, which a definition describes.
+fn dhcp(machine: &Arc<dyn Machine>) -> Arc<dyn Service> {
+    all(machine).into_iter().find(|s| s.id() == "dhcp").unwrap()
 }
 
 /// Runs the three steps by hand, returning the first step's error.
@@ -173,7 +196,7 @@ fn files_of(log: &LogSource) -> &agent_core::config::FileSection {
 }
 
 fn parts(logs: &[LogSource]) -> Vec<&str> {
-    logs.iter().map(|log| log.part).collect()
+    logs.iter().map(|log| log.part.as_str()).collect()
 }
 
 fn env(name: &str) -> Option<String> {
@@ -191,16 +214,17 @@ fn iis_host() -> Host {
 
 #[test]
 fn the_catalogue_has_every_windows_entry_in_order() {
-    let ids: Vec<&str> = catalogue(&Host::new().machine())
-        .iter()
-        .map(|s| s.id())
-        .collect();
-    let want: Vec<&str> = CATALOGUE
+    let services = all(&Host::new().machine());
+    let ids: Vec<&str> = services.iter().map(|s| s.id()).collect();
+    let catalogue = built_in();
+    let want: Vec<&str> = catalogue
+        .entries()
         .iter()
         .filter(|entry| entry.os == "windows")
-        .map(|entry| entry.id)
+        .map(|entry| entry.id.as_str())
         .collect();
     assert_eq!(ids, want);
+    assert_eq!(ids.len(), 7);
 }
 
 #[test]
@@ -210,7 +234,7 @@ fn iis_reads_each_sites_log_directory_from_application_host_config() {
         .iter()
         .map(|log| {
             (
-                log.part,
+                log.part.as_str(),
                 files_of(log).paths.iter().map(String::as_str).collect(),
             )
         })
@@ -412,7 +436,7 @@ fn sql_server_every_instance_gets_its_errorlog_from_its_startup_parameters() {
         .map(|(copy, _, logs)| {
             (
                 copy.instance.as_deref(),
-                logs[0].part,
+                logs[0].part.as_str(),
                 files_of(&logs[0]).paths[0].as_str(),
             )
         })
@@ -558,7 +582,7 @@ fn dhcp_audit_log_follows_the_registry_path_or_the_default() {
         ),
     ];
     for (label, host, want) in cases {
-        let got = resolve(&Dhcp::new(host.machine()));
+        let got = resolve(dhcp(&host.machine()).as_ref());
         match want {
             Ok(paths) => {
                 let (_, config, logs) =
@@ -578,18 +602,18 @@ fn dhcp_audit_log_follows_the_registry_path_or_the_default() {
         }
     }
     assert!(
-        Dhcp::new(Host::new().machine())
+        dhcp(&Host::new().machine())
             .installed()
             .unwrap_err()
             .contains("DHCPServer")
     );
-    let no_params = Dhcp::new(
-        Host::new()
+    let no_params = dhcp(
+        &Host::new()
             .key(r"SYSTEM\CurrentControlSet\Services\DHCPServer")
             .machine(),
     );
     assert!(
-        resolve(&no_params)
+        resolve(no_params.as_ref())
             .unwrap_err()
             .contains("Parameters is absent")
     );
@@ -750,7 +774,7 @@ fn ad_cs_and_ad_fs_read_event_channels() {
                 panic!("{} is not an Event Log source", log.part)
             };
             (
-                log.part,
+                log.part.as_str(),
                 section.channel.as_deref().unwrap_or_default(),
                 section
                     .query
@@ -800,12 +824,12 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
             "SQLEXPRESS",
             "MSSQL16.SQLEXPRESS",
         );
-    let services = catalogue(&host.machine());
+    let services = all(&host.machine());
     let section = DiscoverSection {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&services, &section);
+    let report = discover(&built_in(), &services, &section);
     let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
     names.sort_unstable();
     assert_eq!(names, ["dhcp-audit", "iis-httperr", "iis-ncsa", "iis-w3c"]);

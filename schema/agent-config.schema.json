@@ -17,6 +17,7 @@
       "description": "Catalogue services to find and read, beside `sources`. Off unless named.",
       "$ref": "#/$defs/DiscoverSection",
       "default": {
+        "definitions": [],
         "exclude": [],
         "overrides": {},
         "rescan_secs": 300,
@@ -220,6 +221,14 @@
       "description": "Catalogue services to find and read.",
       "type": "object",
       "properties": {
+        "definitions": {
+          "description": "Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in\nthe config's folder. Each is held to the config's trust check.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
         "exclude": {
           "description": "With `all`: the ids to leave out.",
           "type": "array",

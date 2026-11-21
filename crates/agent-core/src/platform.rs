@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::config::SourceSection;
+use crate::catalogue::Catalogue;
+use crate::config::{ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::source::Source;
@@ -141,9 +142,13 @@ pub trait Platform: Send + Sync {
         agent: &AgentInfo,
     ) -> Result<Arc<dyn Source>, BuildError>;
 
-    /// The catalogue services this OS can find.
-    fn services(&self) -> Vec<Arc<dyn Service>> {
-        Vec::new()
+    /// The services of `catalogue` this OS can find.
+    ///
+    /// # Errors
+    ///
+    /// A definition names a handler this build does not have.
+    fn services(&self, _catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        Ok(Vec::new())
     }
 }
 

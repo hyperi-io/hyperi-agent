@@ -1,0 +1,528 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/catalogue/mod.rs
+// Purpose:   The service catalogue: built-in and site definitions, and the services they make
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The service catalogue: built-in and site definitions, and the services they make.
+//!
+//! Built-in definitions are compiled in from `catalogue/<os>/<id>.yaml`. A site's own are read
+//! from `services.d/*.yaml` beside the config and from `discover.definitions`, each held to
+//! the config's trust check, since a definition decides which files the agent reads as root
+//! or SYSTEM. A site definition with a built-in's id replaces it.
+
+pub mod conf;
+pub mod definition;
+mod engine;
+pub mod found;
+pub mod probe;
+#[cfg(test)]
+mod tests;
+pub mod unit;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub use definition::Definition;
+pub use engine::{DefinedService, expand_percent};
+pub use probe::{Probe, Unread};
+
+use crate::config::ConfigError;
+use crate::discover::{CATALOGUE, Installed, Logs, Service, escape_glob};
+use crate::secret::{Readers, read_trusted_file};
+use definition::{ConfigFormat, ConfigLookup, Log, Lookup, Paths, Rule, Selector, Skip};
+
+/// The definitions compiled in, by the path each is read from in the repository.
+const BUILT_IN: &[(&str, &str)] = &[
+    (
+        "catalogue/linux/nginx.yaml",
+        include_str!("../../../../catalogue/linux/nginx.yaml"),
+    ),
+    (
+        "catalogue/windows/dhcp.yaml",
+        include_str!("../../../../catalogue/windows/dhcp.yaml"),
+    ),
+];
+
+/// Code a definition names, for a service whose logs data cannot describe.
+pub trait Handler: Send + Sync {
+    /// Step 3: the logs this copy writes, read out of its config.
+    ///
+    /// # Errors
+    ///
+    /// Why the config names none the agent can read.
+    fn logs_from(
+        &self,
+        probe: &dyn Probe,
+        installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String>;
+}
+
+/// The handlers one OS build holds, by the name a definition gives.
+pub type Handlers = BTreeMap<&'static str, Arc<dyn Handler>>;
+
+/// Where a catalogue entry comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    /// Rust code in an OS crate.
+    Coded,
+    /// A definition compiled in, by its path in the repository.
+    BuiltIn(&'static str),
+    /// A site's definition file.
+    Site(PathBuf),
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Coded => f.write_str("built in"),
+            Self::BuiltIn(path) => write!(f, "built in from {path}"),
+            Self::Site(path) => path.display().fmt(f),
+        }
+    }
+}
+
+/// One service the catalogue knows.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    /// Used in config and in source names.
+    pub id: String,
+    /// `windows` or `linux`.
+    pub os: String,
+    /// For people.
+    pub name: String,
+    /// Where it comes from.
+    pub origin: Origin,
+    /// The built-in a site definition replaced.
+    pub replaces: Option<Origin>,
+    /// The definition, unless the service is coded.
+    pub definition: Option<Arc<Definition>>,
+}
+
+/// Every service the agent can find, on any OS. Empty until loaded.
+#[derive(Debug, Clone, Default)]
+pub struct Catalogue {
+    entries: Vec<Entry>,
+}
+
+impl Catalogue {
+    /// The built-in definitions and coded services.
+    ///
+    /// # Errors
+    ///
+    /// A built-in definition does not parse or fails its checks.
+    pub fn built_in() -> Result<Self, ConfigError> {
+        let mut catalogue = Self::default();
+        for (path, text) in BUILT_IN {
+            let definition = parse(text, path)?;
+            catalogue.add(definition, Origin::BuiltIn(path))?;
+        }
+        for coded in CATALOGUE {
+            catalogue.entries.push(Entry {
+                id: coded.id.to_owned(),
+                os: coded.os.to_owned(),
+                name: coded.name.to_owned(),
+                origin: Origin::Coded,
+                replaces: None,
+                definition: None,
+            });
+        }
+        Ok(catalogue)
+    }
+
+    /// The built-ins, then the site's own: `services.d/*.yaml` beside `config`, then each path
+    /// or glob in `definitions`.
+    ///
+    /// # Errors
+    ///
+    /// A definition file that fails the trust check, does not parse, fails its checks or
+    /// defines an id another site file does, each naming the file and the key.
+    pub fn load(config: &Path, definitions: &[String]) -> Result<Self, ConfigError> {
+        let mut catalogue = Self::built_in()?;
+        let file = config.display().to_string();
+        let mut patterns: Vec<(String, String)> = Vec::new();
+        let beside = std::path::absolute(config)
+            .ok()
+            .and_then(|path| Some(path.parent()?.join("services.d")));
+        if let Some(dir) = beside
+            && dir.is_dir()
+        {
+            let dir = escape_glob(&dir.display().to_string());
+            patterns.push(("services.d".into(), format!("{dir}/*.yaml")));
+        }
+        for (i, pattern) in definitions.iter().enumerate() {
+            patterns.push((format!("discover.definitions[{i}]"), pattern.clone()));
+        }
+        let mut read: Vec<PathBuf> = Vec::new();
+        for (key, pattern) in patterns {
+            let invalid = |message: String| ConfigError::Invalid {
+                file: file.clone(),
+                key: key.clone(),
+                message,
+            };
+            if !crate::config::is_absolute(Path::new(&pattern)) {
+                return Err(invalid(format!(
+                    "`{pattern}` is relative: nothing resolves a path against the working directory"
+                )));
+            }
+            let paths = glob::glob(&pattern).map_err(|e| invalid(e.to_string()))?;
+            let mut matched = 0;
+            for path in paths {
+                let path = path.map_err(|e| invalid(e.to_string()))?;
+                matched += 1;
+                if !read.contains(&path) {
+                    read.push(path);
+                }
+            }
+            if matched == 0 && !pattern.contains(['*', '?', '[']) {
+                return Err(invalid(format!("{pattern} does not exist")));
+            }
+        }
+        for path in read {
+            let shown = path.display().to_string();
+            let bytes = read_trusted_file(&path, Readers::Anyone)?;
+            let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
+                file: shown.clone(),
+                key: String::new(),
+                message: "not UTF-8".into(),
+            })?;
+            let definition = parse(&text, &shown)?;
+            catalogue.add(definition, Origin::Site(path))?;
+        }
+        Ok(catalogue)
+    }
+
+    /// Adds a definition, replacing a built-in of the same id.
+    fn add(&mut self, definition: Definition, origin: Origin) -> Result<(), ConfigError> {
+        let entry = Entry {
+            id: definition.id.clone(),
+            os: definition.os.as_str().to_owned(),
+            name: definition.name.clone(),
+            origin,
+            replaces: None,
+            definition: Some(Arc::new(definition)),
+        };
+        let Some(at) = self.entries.iter().position(|e| e.id == entry.id) else {
+            self.entries.push(entry);
+            return Ok(());
+        };
+        if let Origin::Site(earlier) = &self.entries[at].origin {
+            return Err(ConfigError::Invalid {
+                file: entry.origin.to_string(),
+                key: "id".into(),
+                message: format!("`{}` is defined in {} too", entry.id, earlier.display()),
+            });
+        }
+        let replaced = std::mem::replace(&mut self.entries[at], entry);
+        self.entries[at].replaces = Some(replaced.origin);
+        Ok(())
+    }
+
+    /// Every entry, built-ins in catalogue order, then a site's new ids in the order read.
+    #[must_use]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The entry for `id`.
+    #[must_use]
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// The services of `os` in catalogue order: a definition through `probe` and `handlers`,
+    /// otherwise the `coded` service of that id. A coded service a site definition replaced is
+    /// left out.
+    ///
+    /// # Errors
+    ///
+    /// A definition names a handler `handlers` does not hold.
+    pub fn services(
+        &self,
+        os: &str,
+        coded: Vec<Arc<dyn Service>>,
+        probe: &Arc<dyn Probe>,
+        handlers: &Handlers,
+    ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        let mut coded: BTreeMap<String, Arc<dyn Service>> = coded
+            .into_iter()
+            .map(|service| (service.id().to_owned(), service))
+            .collect();
+        let mut out: Vec<Arc<dyn Service>> = Vec::new();
+        for entry in self.entries.iter().filter(|entry| entry.os == os) {
+            let Some(definition) = &entry.definition else {
+                out.extend(coded.remove(&entry.id));
+                continue;
+            };
+            let handler = match &definition.handler {
+                None => None,
+                Some(name) => Some(handlers.get(name.as_str()).cloned().ok_or_else(|| {
+                    let held: Vec<&str> = handlers.keys().copied().collect();
+                    ConfigError::Invalid {
+                        file: entry.origin.to_string(),
+                        key: "handler".into(),
+                        message: format!(
+                            "`{name}` is not a handler this build has. It has: {}",
+                            if held.is_empty() {
+                                "none".to_owned()
+                            } else {
+                                held.join(", ")
+                            }
+                        ),
+                    }
+                })?),
+            };
+            out.push(Arc::new(DefinedService::new(
+                Arc::clone(definition),
+                Arc::clone(probe),
+                handler,
+            )));
+        }
+        Ok(out)
+    }
+}
+
+/// A definition from `text`, checked. `origin` names it in errors.
+///
+/// # Errors
+///
+/// The text does not parse, has a key the schema does not, or fails a check, naming the key.
+pub fn parse(text: &str, origin: &str) -> Result<Definition, ConfigError> {
+    let loaded =
+        scalo::yaml::from_str_reporting::<Definition>(text, origin, scalo::yaml::Profile::Config)?;
+    if !loaded.unknown_keys.is_empty() {
+        return Err(ConfigError::UnknownKeys {
+            file: origin.to_owned(),
+            keys: loaded.unknown_keys,
+        });
+    }
+    check(&loaded.value).map_err(|(key, message)| ConfigError::Invalid {
+        file: origin.to_owned(),
+        key,
+        message,
+    })?;
+    Ok(loaded.value)
+}
+
+/// What a definition's types cannot say, as the failing key and why.
+fn check(def: &Definition) -> Result<(), (String, String)> {
+    let named_ok = !def.id.is_empty()
+        && !def.id.starts_with('-')
+        && def
+            .id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !named_ok {
+        return Err((
+            "id".into(),
+            format!("`{}` is not lower case letters, digits and `-`", def.id),
+        ));
+    }
+    if def.installed.is_empty() && def.copies.is_none() {
+        return Err((
+            "installed".into(),
+            "give at least one probe, or `copies`".into(),
+        ));
+    }
+    match (&def.handler, def.logs.is_empty()) {
+        (Some(_), false) => {
+            return Err((
+                "logs".into(),
+                "the handler reads the logs: leave `logs` out".into(),
+            ));
+        }
+        (None, true) => return Err(("logs".into(), "names no log".into())),
+        _ => {}
+    }
+    if def.config.is_empty() && def.format != ConfigFormat::None {
+        return Err((
+            "format".into(),
+            "there is no config to parse: give `config`".into(),
+        ));
+    }
+    let copy: &[&str] = if def.copies.is_some() { &["copy"] } else { &[] };
+    for (i, lookup) in def.config.iter().enumerate() {
+        let text = match lookup {
+            ConfigLookup::File(t) | ConfigLookup::RegistryKey(t) => t,
+            ConfigLookup::UnitArg { unit, .. } | ConfigLookup::UnitEnv { unit, .. } => unit,
+            ConfigLookup::Registry { key, .. } => key,
+        };
+        names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+    }
+    let mut known: Vec<&str> = def.values.keys().map(String::as_str).collect();
+    known.extend(copy);
+    if !def.config.is_empty() {
+        known.push("config_dir");
+    }
+    for (name, lookup) in &def.values {
+        check_lookup(def.format, lookup, &known, Use::Value)
+            .map_err(|m| (format!("values.{name}"), m))?;
+    }
+    for (i, log) in def.logs.iter().enumerate() {
+        check_log(def.format, log, &known).map_err(|(key, m)| (format!("logs[{i}]{key}"), m))?;
+    }
+    Ok(())
+}
+
+/// Where a [`Lookup`] is used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Value,
+    Each,
+    When,
+}
+
+fn check_lookup(
+    format: ConfigFormat,
+    lookup: &Lookup,
+    known: &[&str],
+    used: Use,
+) -> Result<(), String> {
+    let selector = lookup.selector()?;
+    match (selector, format, used) {
+        (Selector::Directive(..), ConfigFormat::Nginx, _)
+        | (Selector::Setting(..), ConfigFormat::Keyvalue | ConfigFormat::Ini, _)
+        | (
+            Selector::Registry(_)
+            | Selector::RegistryDword(_)
+            | Selector::Env(_)
+            | Selector::Const(_),
+            ..,
+        )
+        | (Selector::Value(_), _, Use::When) => {}
+        (Selector::Value(_), ..) => return Err("`value` names a value only in a `when`".into()),
+        (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
+        (Selector::Setting(..), ..) => {
+            return Err("`setting` reads `format: keyvalue` or `ini`".into());
+        }
+    }
+    if let Selector::Value(name) = selector
+        && !known.contains(&name)
+    {
+        return Err(format!("no value is named {name}"));
+    }
+    if lookup.tests() != (used == Use::When) {
+        return Err(if used == Use::When {
+            "give one test: is, equals, contains or not".into()
+        } else {
+            "is, equals, contains and not belong in a `when`".into()
+        });
+    }
+    let tests = [
+        lookup.is.is_some(),
+        lookup.equals.is_some(),
+        lookup.contains.is_some(),
+        lookup.not.is_some(),
+    ];
+    if tests.iter().filter(|t| **t).count() > 1 {
+        return Err("give one test, not several".into());
+    }
+    if let Some(base) = &lookup.relative_to {
+        names_only(base, known)?;
+    }
+    Ok(())
+}
+
+fn check_log(format: ConfigFormat, log: &Log, known: &[&str]) -> Result<(), (String, String)> {
+    let at = |key: &str, m: String| (key.to_owned(), m);
+    let part_ok = !log.part.is_empty()
+        && log
+            .part
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !part_ok {
+        return Err(at(
+            ".part",
+            format!(
+                "`{}` is not lower case letters, digits, `-` and `_`",
+                log.part
+            ),
+        ));
+    }
+    let outcomes = [log.file.is_some(), log.journal, log.eventlog.is_some()];
+    let fixed = outcomes.iter().filter(|o| **o).count();
+    let mut with_value: Vec<&str> = known.to_vec();
+    if let Some(each) = &log.each {
+        check_lookup(format, each, known, Use::Each).map_err(|m| at(".each", m))?;
+        if log.journal || log.eventlog.is_some() {
+            return Err(at(
+                ".each",
+                "a log built from `each` reads `file` or `rules`".into(),
+            ));
+        }
+        with_value.push("value");
+    } else if fixed != 1 || !log.rules.is_empty() {
+        return Err(at(
+            "",
+            "give `each`, or exactly one of `file`, `journal` and `eventlog`".into(),
+        ));
+    }
+    for (j, test) in log.when.iter().enumerate() {
+        check_lookup(format, test, known, Use::When).map_err(|m| at(&format!(".when[{j}]"), m))?;
+    }
+    for template in log.file.iter().flat_map(Paths::all) {
+        names_only(template, &with_value).map_err(|m| at(".file", m))?;
+    }
+    for (k, rule) in log.rules.iter().enumerate() {
+        check_rule(rule, &with_value).map_err(|(key, m)| at(&format!(".rules[{k}]{key}"), m))?;
+    }
+    for (key, patterns) in [(".include", &log.include), (".exclude", &log.exclude)] {
+        for (j, pattern) in patterns.iter().enumerate() {
+            regex::Regex::new(pattern).map_err(|e| at(&format!("{key}[{j}]"), e.to_string()))?;
+        }
+    }
+    if let Some(multiline) = &log.multiline {
+        regex::Regex::new(&multiline.start).map_err(|e| at(".multiline.start", e.to_string()))?;
+    }
+    Ok(())
+}
+
+fn check_rule(rule: &Rule, known: &[&str]) -> Result<(), (String, String)> {
+    let outcomes = [
+        rule.file.is_some(),
+        rule.journal,
+        matches!(rule.skip, Some(Skip::Reason(_) | Skip::Quiet(true))),
+    ];
+    if outcomes.iter().filter(|o| **o).count() != 1 {
+        return Err((
+            String::new(),
+            "give exactly one of `file`, `journal` and `skip`".into(),
+        ));
+    }
+    if let Some(pattern) = &rule.pattern {
+        glob::Pattern::new(pattern).map_err(|e| (".match".into(), e.to_string()))?;
+    }
+    if let Some(template) = &rule.file {
+        names_only(template, known).map_err(|m| (".file".into(), m))?;
+    }
+    Ok(())
+}
+
+/// Fails when `template` uses a `{name}` that is not in `known`.
+fn names_only(template: &str, known: &[&str]) -> Result<(), String> {
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}').map(|n| open + n) else {
+            break;
+        };
+        let name = &rest[open + 1..close];
+        if !known.contains(&name) {
+            let allowed: Vec<String> = known.iter().map(|k| format!("{{{k}}}")).collect();
+            return Err(format!(
+                "`{{{name}}}` is not a value here, which may use: {}",
+                if allowed.is_empty() {
+                    "none".to_owned()
+                } else {
+                    allowed.join(", ")
+                }
+            ));
+        }
+        rest = &rest[close + 1..];
+    }
+    Ok(())
+}

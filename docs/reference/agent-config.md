@@ -8,20 +8,22 @@
   - [1.3. Property `AgentConfig > agent > tags`](#agent_tags)
     - [1.3.1. AgentConfig > agent > tags > tags items](#agent_tags_items)
 - [2. Property `AgentConfig > discover`](#discover)
-  - [2.1. Property `AgentConfig > discover > exclude`](#discover_exclude)
-    - [2.1.1. AgentConfig > discover > exclude > exclude items](#discover_exclude_items)
-  - [2.2. Property `AgentConfig > discover > overrides`](#discover_overrides)
-    - [2.2.1. Property `AgentConfig > discover > overrides > ServiceOverride`](#discover_overrides_additionalProperties)
-      - [2.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`](#discover_overrides_additionalProperties_config)
-      - [2.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
-        - [2.2.1.2.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
-  - [2.3. Property `AgentConfig > discover > rescan_secs`](#discover_rescan_secs)
-  - [2.4. Property `AgentConfig > discover > services`](#discover_services)
-    - [2.4.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`](#discover_services_anyOf_i0)
-      - [2.4.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`](#discover_services_anyOf_i0_oneOf_i0)
-      - [2.4.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`](#discover_services_anyOf_i0_oneOf_i1)
-    - [2.4.2. Property `AgentConfig > discover > services > anyOf > item 1`](#discover_services_anyOf_i1)
-      - [2.4.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items](#discover_services_anyOf_i1_items)
+  - [2.1. Property `AgentConfig > discover > definitions`](#discover_definitions)
+    - [2.1.1. AgentConfig > discover > definitions > definitions items](#discover_definitions_items)
+  - [2.2. Property `AgentConfig > discover > exclude`](#discover_exclude)
+    - [2.2.1. AgentConfig > discover > exclude > exclude items](#discover_exclude_items)
+  - [2.3. Property `AgentConfig > discover > overrides`](#discover_overrides)
+    - [2.3.1. Property `AgentConfig > discover > overrides > ServiceOverride`](#discover_overrides_additionalProperties)
+      - [2.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`](#discover_overrides_additionalProperties_config)
+      - [2.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
+        - [2.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
+  - [2.4. Property `AgentConfig > discover > rescan_secs`](#discover_rescan_secs)
+  - [2.5. Property `AgentConfig > discover > services`](#discover_services)
+    - [2.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`](#discover_services_anyOf_i0)
+      - [2.5.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`](#discover_services_anyOf_i0_oneOf_i0)
+      - [2.5.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`](#discover_services_anyOf_i0_oneOf_i1)
+    - [2.5.2. Property `AgentConfig > discover > services > anyOf > item 1`](#discover_services_anyOf_i1)
+      - [2.5.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items](#discover_services_anyOf_i1_items)
 - [3. Property `AgentConfig > pipeline`](#pipeline)
   - [3.1. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
   - [3.2. Property `AgentConfig > pipeline > backoff_max_secs`](#pipeline_backoff_max_secs)
@@ -247,24 +249,55 @@
 
 ## <a name="discover"></a>2. Property `AgentConfig > discover`
 
-|                           |                                                                            |
-| ------------------------- | -------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                   |
-| **Required**              | No                                                                         |
-| **Additional properties** | Not allowed                                                                |
-| **Default**               | `{"exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}` |
-| **Defined in**            | #/$defs/DiscoverSection                                                    |
+|                           |                                                                                               |
+| ------------------------- | --------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                      |
+| **Required**              | No                                                                                            |
+| **Additional properties** | Not allowed                                                                                   |
+| **Default**               | `{"definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}` |
+| **Defined in**            | #/$defs/DiscoverSection                                                                       |
 
 **Description:** Catalogue services to find and read, beside `sources`. Off unless named.
 
-| Property                                | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                          |
-| --------------------------------------- | ------- | --------------- | ---------- | --------------------------- | -------------------------------------------------------------------------- |
-| - [exclude](#discover_exclude )         | No      | array of string | No         | -                           | With \`all\`: the ids to leave out.                                        |
-| - [overrides](#discover_overrides )     | No      | object          | No         | -                           | Per service: a config file or log paths that replace what discovery reads. |
-| - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed since the last.               |
-| - [services](#discover_services )       | No      | object          | No         | In #/$defs/ServiceSelection | \`none\`, \`all\`, or a list of catalogue ids.                             |
+| Property                                | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                                                                                                           |
+| --------------------------------------- | ------- | --------------- | ---------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [definitions](#discover_definitions ) | No      | array of string | No         | -                           | Service definition files, absolute paths or globs, read beside \`services.d/*.yaml\` in<br />the config's folder. Each is held to the config's trust check. |
+| - [exclude](#discover_exclude )         | No      | array of string | No         | -                           | With \`all\`: the ids to leave out.                                                                                                                         |
+| - [overrides](#discover_overrides )     | No      | object          | No         | -                           | Per service: a config file or log paths that replace what discovery reads.                                                                                  |
+| - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed since the last.                                                                                                |
+| - [services](#discover_services )       | No      | object          | No         | In #/$defs/ServiceSelection | \`none\`, \`all\`, or a list of catalogue ids.                                                                                                              |
 
-### <a name="discover_exclude"></a>2.1. Property `AgentConfig > discover > exclude`
+### <a name="discover_definitions"></a>2.1. Property `AgentConfig > discover > definitions`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
+the config's folder. Each is held to the config's trust check.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                  | Description |
+| ------------------------------------------------ | ----------- |
+| [definitions items](#discover_definitions_items) | -           |
+
+#### <a name="discover_definitions_items"></a>2.1.1. AgentConfig > discover > definitions > definitions items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+### <a name="discover_exclude"></a>2.2. Property `AgentConfig > discover > exclude`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -286,14 +319,14 @@
 | ---------------------------------------- | ----------- |
 | [exclude items](#discover_exclude_items) | -           |
 
-#### <a name="discover_exclude_items"></a>2.1.1. AgentConfig > discover > exclude > exclude items
+#### <a name="discover_exclude_items"></a>2.2.1. AgentConfig > discover > exclude > exclude items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="discover_overrides"></a>2.2. Property `AgentConfig > discover > overrides`
+### <a name="discover_overrides"></a>2.3. Property `AgentConfig > discover > overrides`
 
 |                           |                                                                                                 |
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -308,7 +341,7 @@
 | ----------------------------------------------- | ------- | ------ | ---------- | -------------------------- | ------------------------------------------------------------------- |
 | - [](#discover_overrides_additionalProperties ) | No      | object | No         | In #/$defs/ServiceOverride | Fixed places for one service, used instead of what discovery reads. |
 
-#### <a name="discover_overrides_additionalProperties"></a>2.2.1. Property `AgentConfig > discover > overrides > ServiceOverride`
+#### <a name="discover_overrides_additionalProperties"></a>2.3.1. Property `AgentConfig > discover > overrides > ServiceOverride`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -324,7 +357,7 @@
 | - [config](#discover_overrides_additionalProperties_config ) | No      | string or null  | No         | -          | The service's config file, in place of the one its registration names. An absolute path. |
 | - [paths](#discover_overrides_additionalProperties_paths )   | No      | array of string | No         | -          | Log globs, in place of the ones its config names.                                        |
 
-##### <a name="discover_overrides_additionalProperties_config"></a>2.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`
+##### <a name="discover_overrides_additionalProperties_config"></a>2.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -334,7 +367,7 @@
 
 **Description:** The service's config file, in place of the one its registration names. An absolute path.
 
-##### <a name="discover_overrides_additionalProperties_paths"></a>2.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > paths`
+##### <a name="discover_overrides_additionalProperties_paths"></a>2.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > paths`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -356,14 +389,14 @@
 | ------------------------------------------------------------------- | ----------- |
 | [paths items](#discover_overrides_additionalProperties_paths_items) | -           |
 
-###### <a name="discover_overrides_additionalProperties_paths_items"></a>2.2.1.2.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items
+###### <a name="discover_overrides_additionalProperties_paths_items"></a>2.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="discover_rescan_secs"></a>2.3. Property `AgentConfig > discover > rescan_secs`
+### <a name="discover_rescan_secs"></a>2.4. Property `AgentConfig > discover > rescan_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -378,7 +411,7 @@
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="discover_services"></a>2.4. Property `AgentConfig > discover > services`
+### <a name="discover_services"></a>2.5. Property `AgentConfig > discover > services`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -395,7 +428,7 @@
 | [SelectionKeyword](#discover_services_anyOf_i0) |
 | [item 1](#discover_services_anyOf_i1)           |
 
-#### <a name="discover_services_anyOf_i0"></a>2.4.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`
+#### <a name="discover_services_anyOf_i0"></a>2.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -411,7 +444,7 @@
 | [item 0](#discover_services_anyOf_i0_oneOf_i0) |
 | [item 1](#discover_services_anyOf_i0_oneOf_i1) |
 
-##### <a name="discover_services_anyOf_i0_oneOf_i0"></a>2.4.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`
+##### <a name="discover_services_anyOf_i0_oneOf_i0"></a>2.5.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -422,7 +455,7 @@
 
 Specific value: `"none"`
 
-##### <a name="discover_services_anyOf_i0_oneOf_i1"></a>2.4.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`
+##### <a name="discover_services_anyOf_i0_oneOf_i1"></a>2.5.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -433,7 +466,7 @@ Specific value: `"none"`
 
 Specific value: `"all"`
 
-#### <a name="discover_services_anyOf_i1"></a>2.4.2. Property `AgentConfig > discover > services > anyOf > item 1`
+#### <a name="discover_services_anyOf_i1"></a>2.5.2. Property `AgentConfig > discover > services > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -454,7 +487,7 @@ Specific value: `"all"`
 | ------------------------------------------------- | ----------- |
 | [item 1 items](#discover_services_anyOf_i1_items) | -           |
 
-##### <a name="discover_services_anyOf_i1_items"></a>2.4.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items
+##### <a name="discover_services_anyOf_i1_items"></a>2.5.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |

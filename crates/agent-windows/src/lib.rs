@@ -30,7 +30,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::config::{SourceSection, StartSection, WindowsEventLogSection};
+use agent_core::catalogue::Catalogue;
+use agent_core::config::{ConfigError, SourceSection, StartSection, WindowsEventLogSection};
 use agent_core::discover::Service;
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
@@ -87,14 +88,17 @@ impl Platform for WindowsPlatform {
         not(windows),
         allow(clippy::unused_self, reason = "only Windows has services to find")
     )]
-    fn services(&self) -> Vec<Arc<dyn Service>> {
+    fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
         #[cfg(windows)]
         {
             let machine: Arc<dyn services::Machine> = Arc::new(services::RegistryMachine);
-            services::catalogue(&machine)
+            services::catalogue(catalogue, &machine)
         }
         #[cfg(not(windows))]
-        Vec::new()
+        {
+            let _ = catalogue;
+            Ok(Vec::new())
+        }
     }
 }
 

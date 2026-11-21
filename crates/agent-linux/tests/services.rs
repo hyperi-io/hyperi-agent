@@ -17,15 +17,16 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agent_core::catalogue::Catalogue;
 use agent_core::config::{
     DiscoverSection, SelectionKeyword, ServiceOverride, ServiceSelection, SourceSection,
 };
-use agent_core::discover::{CATALOGUE, Installed, LogSource, Service, discover};
+use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::platform::Platform;
 use agent_linux::LinuxPlatform;
 use agent_linux::services::{
-    Bind, Dovecot, FsHost, HaProxy, Host, Httpd, MySql, Nginx, Postfix, PostgreSql, Samba, Slapd,
-    Squid, Unread, catalogue,
+    Bind, Dovecot, FsHost, HaProxy, Host, Httpd, MySql, Postfix, PostgreSql, Samba, Slapd, Squid,
+    Unread, catalogue,
 };
 
 const NGINX: &str = include_str!("fixtures/nginx.conf");
@@ -110,10 +111,28 @@ impl Host for Fs {
         }
     }
 
+    fn var(&self, _name: &str) -> Option<String> {
+        None
+    }
+
     fn unit_file(&self, name: &str) -> Option<PathBuf> {
         let path = format!("{UNIT_DIR}/{name}");
         self.files.contains_key(&path).then(|| PathBuf::from(path))
     }
+}
+
+fn built_in() -> Catalogue {
+    Catalogue::built_in().unwrap()
+}
+
+/// Every built-in Linux service, coded or defined, as `host` has it.
+fn all(host: &Arc<dyn Host>) -> Vec<Arc<dyn Service>> {
+    catalogue(&built_in(), host).unwrap()
+}
+
+/// nginx, which a definition describes.
+fn nginx(host: &Arc<dyn Host>) -> Arc<dyn Service> {
+    all(host).into_iter().find(|s| s.id() == "nginx").unwrap()
 }
 
 /// Runs the three steps by hand, returning the first step's error.
@@ -128,7 +147,7 @@ fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSour
 }
 
 /// What each log reads: a file's patterns, or a journal's units.
-fn shape(logs: &[LogSource]) -> Vec<(&'static str, Vec<String>)> {
+fn shape(logs: &[LogSource]) -> Vec<(&str, Vec<String>)> {
     logs.iter()
         .map(|log| {
             let reads = match &log.section {
@@ -138,7 +157,7 @@ fn shape(logs: &[LogSource]) -> Vec<(&'static str, Vec<String>)> {
                     panic!("{} is a {} source", log.part, other.kind())
                 }
             };
-            (log.part, reads)
+            (log.part.as_str(), reads)
         })
         .collect()
 }
@@ -155,14 +174,14 @@ fn logs_of(service: &dyn Service) -> Vec<LogSource> {
 
 #[test]
 fn the_catalogue_has_every_linux_entry_in_order() {
-    let ids: Vec<&str> = catalogue(&Fs::default().host())
-        .iter()
-        .map(|s| s.id())
-        .collect();
-    let want: Vec<&str> = CATALOGUE
+    let services = all(&Fs::default().host());
+    let ids: Vec<&str> = services.iter().map(|s| s.id()).collect();
+    let catalogue = built_in();
+    let want: Vec<&str> = catalogue
+        .entries()
         .iter()
         .filter(|entry| entry.os == "linux")
-        .map(|entry| entry.id)
+        .map(|entry| entry.id.as_str())
         .collect();
     assert_eq!(ids, want);
     assert_eq!(ids.len(), 11);
@@ -171,7 +190,7 @@ fn the_catalogue_has_every_linux_entry_in_order() {
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let empty = Fs::default().host();
-    let services: Vec<Arc<dyn Service>> = catalogue(&empty);
+    let services: Vec<Arc<dyn Service>> = all(&empty);
     for (service, needle) in services.iter().zip([
         "nginx.service",
         "apache2.service",
@@ -208,8 +227,7 @@ fn nginx_follows_includes_and_routes_each_target() {
         .file("/etc/nginx/nginx.conf", NGINX)
         .file("/etc/nginx/sites-enabled/default", NGINX_SITE)
         .host();
-    let nginx = Nginx::new(host);
-    let found = resolve(&nginx).unwrap();
+    let found = resolve(nginx(&host).as_ref()).unwrap();
     assert_eq!(found[0].1, Path::new("/etc/nginx/nginx.conf"));
     assert!(
         found[0].0.detail.contains("nginx.service"),
@@ -237,14 +255,14 @@ fn nginx_takes_the_config_its_unit_names_and_says_when_it_is_missing() {
         .file("/etc/nginx/nginx.conf", NGINX)
         .file("/srv/n/nginx.conf", "error_log /srv/n/e.log;\n")
         .host();
-    let logs = logs_of(&Nginx::new(host));
+    let logs = logs_of(nginx(&host).as_ref());
     assert_eq!(shape(&logs), [("error", strings(&["/srv/n/e.log"]))]);
 
     let host = Fs::default()
         .unit("nginx.service", unit)
         .file("/etc/nginx/nginx.conf", NGINX)
         .host();
-    let why = resolve(&Nginx::new(host)).unwrap_err();
+    let why = resolve(nginx(&host).as_ref()).unwrap_err();
     assert!(
         why.contains("names /srv/n/nginx.conf, which does not exist"),
         "{why}"
@@ -255,22 +273,25 @@ fn nginx_takes_the_config_its_unit_names_and_says_when_it_is_missing() {
 fn nginx_with_nothing_readable_names_why_for_each_target() {
     let conf = "error_log stderr;\naccess_log logs/a.log;\naccess_log syslog:server=10.0.0.1;\naccess_log off;\n";
     let host = Fs::default().file("/etc/nginx/nginx.conf", conf).host();
-    let why = resolve(&Nginx::new(host)).unwrap_err();
+    let why = resolve(nginx(&host).as_ref()).unwrap_err();
     for needle in [
-        "error_log is stderr, but no systemd unit",
-        "relative to nginx's prefix",
-        "syslog `server=10.0.0.1`",
+        "error_log `stderr` goes to the journal, but no systemd unit",
+        "access_log `logs/a.log` is relative to nginx's prefix",
+        "access_log `syslog:server=10.0.0.1` goes to a syslog server",
     ] {
         assert!(why.contains(needle), "{needle}: {why}");
     }
     let host = Fs::default()
         .file("/etc/nginx/nginx.conf", "worker_processes 1;\n")
         .host();
-    assert_eq!(resolve(&Nginx::new(host)).unwrap_err(), "it names no log");
+    assert_eq!(
+        resolve(nginx(&host).as_ref()).unwrap_err(),
+        "it names no log"
+    );
     let host = Fs::default()
         .file("/etc/nginx/nginx.conf", "http {\n")
         .host();
-    let why = resolve(&Nginx::new(host)).unwrap_err();
+    let why = resolve(nginx(&host).as_ref()).unwrap_err();
     assert!(why.contains("no matching `}`"), "{why}");
 }
 
@@ -687,12 +708,12 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         .file("/etc/dovecot/dovecot.conf", DOVECOT)
         .file("/etc/postfix/main.cf", POSTFIX_FILE)
         .host();
-    let services = catalogue(&host);
+    let services = all(&host);
     let section = DiscoverSection {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&services, &section);
+    let report = discover(&built_in(), &services, &section);
     let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
     names.sort_unstable();
     assert_eq!(
@@ -732,7 +753,7 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
             paths: vec!["/srv/pg/*.log".into()],
         },
     );
-    let report = discover(&catalogue(&host), &section);
+    let report = discover(&built_in(), &all(&host), &section);
     let pg: Vec<_> = report
         .found
         .iter()
@@ -775,19 +796,27 @@ fn the_real_host_reads_text_lists_sorted_and_finds_no_unit_that_is_not_there() {
 
 #[test]
 fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
-    let services = LinuxPlatform.services();
+    let catalogue = built_in();
+    let services = LinuxPlatform.services(&catalogue).unwrap();
     let section = DiscoverSection {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&services, &section);
-    for entry in CATALOGUE.iter().filter(|entry| entry.os == "linux") {
+    let report = discover(&catalogue, &services, &section);
+    for entry in catalogue
+        .entries()
+        .iter()
+        .filter(|entry| entry.os == "linux")
+    {
         let prefix = format!("{}-", entry.id);
         let found = report
             .found
             .iter()
             .any(|d| d.section.name().starts_with(&prefix));
-        let skipped = report.skipped.iter().any(|line| line.starts_with(entry.id));
+        let skipped = report
+            .skipped
+            .iter()
+            .any(|line| line.starts_with(&entry.id));
         assert!(
             found || skipped,
             "{} is neither found nor skipped",
@@ -896,7 +925,7 @@ fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
     };
     let host: Arc<dyn Host> = Arc::new(FsHost);
     let services: [(Arc<dyn Service>, Files); 2] = [
-        (Arc::new(Nginx::new(Arc::clone(&host))), nginx_files),
+        (nginx(&host), nginx_files),
         (Arc::new(Dovecot::new(Arc::clone(&host))), dovecot_files),
     ];
     for (n, ((service, files), (modes, read, refused))) in services

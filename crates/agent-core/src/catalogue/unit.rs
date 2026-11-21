@@ -1,5 +1,5 @@
 // Project:   hyperi-agent
-// File:      crates/agent-linux/src/services/unit.rs
+// File:      crates/agent-core/src/catalogue/unit.rs
 // Purpose:   What a systemd unit says about the service it runs: its environment and arguments
 // Language:  Rust
 //
@@ -15,8 +15,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::Host;
 use super::conf::{Unset, has_extension, logical_lines, substitute, words};
+use super::probe::Probe;
 
 /// The folder of administrator drop-ins for a unit.
 const DROP_IN_ROOT: &str = "/etc/systemd/system";
@@ -33,7 +33,7 @@ pub struct Unit {
 impl Unit {
     /// The unit `name`, or `None` when the host has no such unit file.
     #[must_use]
-    pub fn read(host: &dyn Host, name: &str) -> Option<Self> {
+    pub fn read(host: &dyn Probe, name: &str) -> Option<Self> {
         let main = host.unit_file(name)?;
         let mut unit = Self::default();
         if let Ok(text) = host.read_text(&main) {

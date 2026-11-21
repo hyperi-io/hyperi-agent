@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use agent_core::catalogue::Unread;
 use windows_registry::LOCAL_MACHINE;
 
 use super::{Machine, decode_text};
@@ -19,6 +20,35 @@ use super::{Machine, decode_text};
 pub struct RegistryMachine;
 
 impl Machine for RegistryMachine {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        std::fs::read(path)
+            .map(|bytes| decode_text(&bytes))
+            .map_err(|e| Unread::Failed(e.to_string()))
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+        let mut names: Vec<String> = std::fs::read_dir(path)
+            .map_err(|e| format!("cannot be listed: {e}"))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// Log folders are left to the file tail's own checks on Windows.
+    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn var(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
     fn key_exists(&self, key: &str) -> bool {
         LOCAL_MACHINE.open(key).is_ok()
     }
@@ -39,19 +69,5 @@ impl Machine for RegistryMachine {
                 .filter_map(|(name, value)| Some((name, String::try_from(value).ok()?)))
                 .collect(),
         )
-    }
-
-    fn var(&self, name: &str) -> Option<String> {
-        std::env::var(name).ok()
-    }
-
-    fn exists(&self, path: &Path) -> bool {
-        path.exists()
-    }
-
-    fn read_text(&self, path: &Path) -> Result<String, String> {
-        std::fs::read(path)
-            .map(|bytes| decode_text(&bytes))
-            .map_err(|e| e.to_string())
     }
 }

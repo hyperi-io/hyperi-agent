@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod catalogue;
 pub mod config;
 pub mod cursor;
 pub mod discover;

@@ -1,12 +1,12 @@
 // Project:   hyperi-agent
-// File:      crates/agent-linux/src/services/conf.rs
-// Purpose:   The config readers every Linux service shares: words, lines, brace blocks, includes
+// File:      crates/agent-core/src/catalogue/conf.rs
+// Purpose:   The config readers every service definition shares: words, lines, brace blocks, includes
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! The config readers every Linux service shares.
+//! The config readers every service definition shares.
 //!
 //! A config is read as settings (a name, a value and the section it sits in), with each
 //! `include` followed in place so a later file can override an earlier one. Brace formats
@@ -15,7 +15,7 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use super::{Host, Unread};
+use super::probe::{Probe, Unread};
 
 /// Most files one config may pull in through includes.
 const MAX_FILES: usize = 300;
@@ -68,7 +68,7 @@ pub struct Passed {
 
 /// Reads a config and the files it includes.
 pub struct Reader<'a> {
-    host: &'a dyn Host,
+    host: &'a dyn Probe,
     seen: HashSet<PathBuf>,
     bytes: usize,
     /// What was passed over.
@@ -78,7 +78,7 @@ pub struct Reader<'a> {
 impl<'a> Reader<'a> {
     /// A reader over `host`.
     #[must_use]
-    pub fn new(host: &'a dyn Host) -> Self {
+    pub fn new(host: &'a dyn Probe) -> Self {
         Self {
             host,
             seen: HashSet::new(),
@@ -351,7 +351,7 @@ fn has_wildcard(segment: &str) -> bool {
 /// The files and folders `pattern` names, sorted. Only an absolute pattern matches, and a
 /// wildcard may sit in any segment.
 #[must_use]
-pub fn expand(host: &dyn Host, pattern: &Path) -> Vec<PathBuf> {
+pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
     if !pattern.is_absolute() {
         return Vec::new();
     }
@@ -642,13 +642,13 @@ fn push_node(nodes: &mut Vec<Node>, words: &mut Vec<String>, children: Vec<Node>
     }
 }
 
-/// Walks the statements of a brace format and everything it includes, each `include` followed
-/// in place. `visit` gets a statement and the names of the blocks around it. A relative
-/// include is read against `root`'s folder.
+/// Walks the statements of a brace format and everything it includes, and returns what was
+/// passed over.
 ///
-/// Returns what was passed over.
+/// Each `include` is followed in place, a relative one read against `root`'s folder. `visit`
+/// gets a statement and the names of the blocks around it.
 pub fn walk_blocks(
-    host: &dyn Host,
+    host: &dyn Probe,
     root: &Path,
     c_comments: bool,
     visit: &mut dyn FnMut(&Node, &[String]),

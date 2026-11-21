@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
+use crate::catalogue::{Catalogue, Origin};
 use crate::config::{DiscoverSection, FileSection, ServiceOverride, SourceSection};
 use crate::cursor::StreamId;
 use crate::platform::Detected;
@@ -34,7 +35,8 @@ pub struct CatalogueEntry {
     pub name: &'static str,
 }
 
-/// Every service the agent can find, on any OS. A config naming another id is an error.
+/// The services an OS crate finds in Rust code, on any OS. The rest are definitions, and
+/// [`Catalogue`] holds both.
 pub const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         id: "iis",
@@ -57,11 +59,6 @@ pub const CATALOGUE: &[CatalogueEntry] = &[
         name: "AD FS",
     },
     CatalogueEntry {
-        id: "dhcp",
-        os: "windows",
-        name: "DHCP Server",
-    },
-    CatalogueEntry {
         id: "nps",
         os: "windows",
         name: "Network Policy Server",
@@ -70,11 +67,6 @@ pub const CATALOGUE: &[CatalogueEntry] = &[
         id: "exchange",
         os: "windows",
         name: "Exchange Server",
-    },
-    CatalogueEntry {
-        id: "nginx",
-        os: "linux",
-        name: "nginx",
     },
     CatalogueEntry {
         id: "httpd",
@@ -128,12 +120,6 @@ pub const CATALOGUE: &[CatalogueEntry] = &[
     },
 ];
 
-/// The catalogue entry for `id`.
-#[must_use]
-pub fn catalogue_entry(id: &str) -> Option<&'static CatalogueEntry> {
-    CATALOGUE.iter().find(|entry| entry.id == id)
-}
-
 /// One installed copy of a service: the host's only one, or a named instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
@@ -147,7 +133,7 @@ pub struct Installed {
 #[derive(Debug, Clone)]
 pub struct LogSource {
     /// Short label, such as `w3c` or `errorlog`.
-    pub part: &'static str,
+    pub part: String,
     /// What reads it. Discovery sets its name.
     pub section: SourceSection,
 }
@@ -189,7 +175,7 @@ pub fn escape_glob(text: &str) -> String {
 /// A service in the catalogue, as one OS finds it.
 pub trait Service: Send + Sync {
     /// The catalogue id.
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
 
     /// Step 1: each installed copy.
     ///
@@ -220,21 +206,47 @@ pub struct Report {
     pub found: Vec<Detected>,
     /// One line per service or copy skipped, naming the step that failed.
     pub skipped: Vec<String>,
+    /// One line per selected service a site definition defines, naming its file.
+    pub defined: Vec<String>,
 }
 
-/// Runs the three steps for every selected service this OS can find.
+/// Runs the three steps for every selected service this OS can find, and names the selected
+/// services of `catalogue` it cannot.
 #[must_use]
-pub fn discover(services: &[Arc<dyn Service>], section: &DiscoverSection) -> Report {
-    let mut report = Report::default();
+pub fn discover(
+    catalogue: &Catalogue,
+    services: &[Arc<dyn Service>],
+    section: &DiscoverSection,
+) -> Report {
+    let mut report = find_all(services, section);
     let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
-    for entry in CATALOGUE {
-        if section.lists(entry.id) && !here.contains(entry.id) {
+    for entry in catalogue.entries() {
+        if section.lists(&entry.id) && !here.contains(entry.id.as_str()) {
             report.skipped.push(format!(
                 "{}: {} runs on {}, not on this host",
                 entry.id, entry.name, entry.os
             ));
         }
+        if let Origin::Site(path) = &entry.origin
+            && section.selects(&entry.id)
+        {
+            let replaces = entry
+                .replaces
+                .as_ref()
+                .map_or_else(String::new, |was| format!(", in place of the one {was}"));
+            report.defined.push(format!(
+                "{}: defined by {}{replaces}",
+                entry.id,
+                path.display()
+            ));
+        }
     }
+    report
+}
+
+/// The three steps for every selected service in `services`.
+fn find_all(services: &[Arc<dyn Service>], section: &DiscoverSection) -> Report {
+    let mut report = Report::default();
     for service in services.iter().filter(|s| section.selects(s.id())) {
         find(
             service.as_ref(),
@@ -394,7 +406,7 @@ impl Source for ServicesSource {
                     running
                 });
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
-                let report = tokio::task::spawn_blocking(move || discover(&services, &section))
+                let report = tokio::task::spawn_blocking(move || find_all(&services, &section))
                     .await
                     .unwrap_or_default();
                 for found in report.found {

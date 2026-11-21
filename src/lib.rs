@@ -91,15 +91,19 @@ pub async fn dispatch(args: Args) -> Result<()> {
             build_sink(&setup.config)?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
-                let catalogue = platform.services();
-                let report = discover::discover(&catalogue, &setup.config.discover);
+                let services = platform.services(&setup.config.catalogue)?;
+                let report =
+                    discover::discover(&setup.config.catalogue, &services, &setup.config.discover);
                 found = unclaimed(report.found, &setup.taken());
                 if explain {
-                    if catalogue.is_empty() {
+                    if services.is_empty() {
                         println!(
                             "discover: this build has no service catalogue for {}",
                             setup.facts.os
                         );
+                    }
+                    for defined in &report.defined {
+                        println!("discover: {defined}");
                     }
                     for Detected { section, reason } in &found {
                         println!("{} ({}): {reason}", section.name(), section.kind());
@@ -214,7 +218,8 @@ impl Setup {
     }
 
     fn sources(&self, platform: &Arc<dyn Platform>) -> Result<Vec<Arc<dyn Source>>> {
-        let discovers = self.config.discover.is_on() && !platform.services().is_empty();
+        let discovers =
+            self.config.discover.is_on() && !platform.services(&self.config.catalogue)?.is_empty();
         if self.chosen.is_empty() && !discovers {
             bail!(
                 "no sources: the config lists none and nothing was detected on this {} host",
@@ -240,22 +245,25 @@ impl Setup {
     }
 
     /// The source that finds and reads catalogue services, when the config turns it on.
-    fn services_source(&self, platform: &Arc<dyn Platform>) -> Option<Arc<dyn Source>> {
-        let catalogue = platform.services();
-        if !self.config.discover.is_on() || catalogue.is_empty() {
-            return None;
+    fn services_source(&self, platform: &Arc<dyn Platform>) -> Result<Option<Arc<dyn Source>>> {
+        if !self.config.discover.is_on() {
+            return Ok(None);
+        }
+        let services = platform.services(&self.config.catalogue)?;
+        if services.is_empty() {
+            return Ok(None);
         }
         let (platform, host, agent) = (Arc::clone(platform), self.host.clone(), self.agent.clone());
         let build: BuildSource = Arc::new(move |section: &SourceSection| {
             build_source(platform.as_ref(), section, &host, &agent)
         });
-        Some(Arc::new(ServicesSource::new(
-            catalogue,
+        Ok(Some(Arc::new(ServicesSource::new(
+            services,
             self.config.discover.clone(),
             Duration::from_secs(self.config.discover.rescan_secs),
             build,
             self.taken(),
-        )))
+        ))))
     }
 }
 
@@ -300,7 +308,7 @@ async fn run(
     let setup = Setup::load(platform.as_ref(), path)?;
     let stats = Arc::new(PipelineStats::default());
     let mut sources = setup.sources(platform)?;
-    sources.extend(setup.services_source(platform));
+    sources.extend(setup.services_source(platform)?);
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let beat = HeartbeatSource::new(
