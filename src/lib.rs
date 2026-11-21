@@ -83,11 +83,11 @@ pub async fn dispatch(args: Args) -> Result<()> {
             let setup = Setup::load(platform.as_ref(), config)?;
             let sources = setup.sources(&platform)?;
             build_sink(&setup.config)?;
-            let mut found = 0;
+            let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let catalogue = platform.services();
                 let report = discover::discover(&catalogue, &setup.config.discover);
-                found = report.found.len();
+                found = unclaimed(report.found, &setup.taken());
                 if explain {
                     if catalogue.is_empty() {
                         println!(
@@ -95,7 +95,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
                             setup.facts.os
                         );
                     }
-                    for Detected { section, reason } in &report.found {
+                    for Detected { section, reason } in &found {
                         println!("{} ({}): {reason}", section.name(), section.kind());
                     }
                     for skipped in &report.skipped {
@@ -108,10 +108,14 @@ pub async fn dispatch(args: Args) -> Result<()> {
                     println!("{} ({}): {reason}", section.name(), section.kind());
                 }
             }
+            let heartbeat = match setup.config.pipeline.heartbeat_secs {
+                0 => String::new(),
+                secs => format!(", plus a heartbeat every {secs}s"),
+            };
             println!(
-                "{}: ok, {} sources",
+                "{}: ok, {} sources{heartbeat}",
                 setup.path.display(),
-                sources.len() + found
+                sources.len() + found.len()
             );
             Ok(())
         }
@@ -214,6 +218,14 @@ impl Setup {
         Ok(sources)
     }
 
+    /// Source names the config already uses: an explicit source wins over a discovered one.
+    fn taken(&self) -> HashSet<String> {
+        self.chosen
+            .iter()
+            .map(|(s, _)| s.name().to_owned())
+            .collect()
+    }
+
     /// The source that finds and reads catalogue services, when the config turns it on.
     fn services_source(&self, platform: &Arc<dyn Platform>) -> Option<Arc<dyn Source>> {
         let catalogue = platform.services();
@@ -224,19 +236,22 @@ impl Setup {
         let build: BuildSource = Arc::new(move |section: &SourceSection| {
             build_source(platform.as_ref(), section, &host, &agent)
         });
-        let taken: HashSet<String> = self
-            .chosen
-            .iter()
-            .map(|(s, _)| s.name().to_owned())
-            .collect();
         Some(Arc::new(ServicesSource::new(
             catalogue,
             self.config.discover.clone(),
             Duration::from_secs(self.config.discover.rescan_secs),
             build,
-            taken,
+            self.taken(),
         )))
     }
+}
+
+/// The discovered sources that will run: those whose name no listed source takes.
+fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
+    found
+        .into_iter()
+        .filter(|d| !taken.contains(d.section.name()))
+        .collect()
 }
 
 async fn run(platform: &Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
@@ -307,5 +322,28 @@ fn start_record(host: &Host, agent: &AgentInfo) -> Record {
         },
         labels: Labels::default(),
         event: serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_core::config::FileSection;
+
+    use super::*;
+
+    #[test]
+    fn a_discovered_source_a_listed_one_takes_is_not_counted() {
+        let detected = |name: &str| Detected {
+            section: SourceSection::File(FileSection::new(name, vec!["/x".into()])),
+            reason: String::new(),
+        };
+        let found = vec![detected("iis-w3c"), detected("mssql-errorlog")];
+        let taken = HashSet::from(["iis-w3c".to_owned()]);
+
+        let left: Vec<String> = unclaimed(found, &taken)
+            .iter()
+            .map(|d| d.section.name().to_owned())
+            .collect();
+        assert_eq!(left, vec!["mssql-errorlog"]);
     }
 }

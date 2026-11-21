@@ -72,6 +72,11 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("ok, 1 sources, plus a heartbeat every 300s"),
+        "the count leaves out what runs: {stdout}"
+    );
 
     let typo = dir.path().join("typo.yaml");
     fs::write(
@@ -118,7 +123,9 @@ fn a_windows_only_source_is_refused_by_name_on_another_os() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("`sec`") && stderr.contains("does not have"),
+        stderr.contains("`sec`")
+            && stderr.contains("needs windows")
+            && stderr.contains("does not have"),
         "{stderr}"
     );
 }
