@@ -28,7 +28,7 @@ Each step is a box or arrow in Figure 1.
 
 ## External dependencies
 
-The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. A gRPC receiver gets each batch as one Vector `PushEvents` call. It must be on a loopback address, because the gRPC client has no TLS settings yet. The `file` sink writes NDJSON to a local path, for tests and air gaps.
+The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. A gRPC receiver gets each batch as one Vector `PushEvents` call, over TLS with the `tls` settings at an `https://` address, or plain at a loopback `http://` one. The `file` sink writes NDJSON to a local path, for tests and air gaps.
 
 TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
 

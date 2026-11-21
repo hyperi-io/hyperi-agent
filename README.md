@@ -16,19 +16,15 @@ Collects a host's logs and ships them over HTTPS
 - Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
 - Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
-- On Linux, reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why.
-- On Windows, reads the Event Log by channel or by a WEF `QueryList`.
 - Opens no listening port. It never changes what the host logs.
 
-- On Windows, finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange, and reads the logs their own config names.
-- On Linux, finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba, and reads the logs their own config names. A service that logs to syslog or stderr is read from the journal by its unit.
-- Runs as a Windows service under its own account, `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place.
+On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange and reads the logs their config names. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place.
 
-Windows comes first, then Linux, then macOS.
+On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
 
 ## Quick start
 
-Build from source until the first release:
+Build from source:
 
 ```bash
 git clone https://github.com/hyperi-io/hyperi-agent.git && cd hyperi-agent
@@ -45,10 +41,10 @@ agent.yaml: ok, 1 sources, plus a heartbeat every 300s
 
 `hyperi-agent run --config agent.yaml` then runs it in the foreground.
 
-On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI the CI's `msi` job builds:
+On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
 
 ```powershell
-msiexec /i hyperi-agent-0.1.0.msi /qn
+msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
 The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEROOT=<root thumbprint>` adds a daily task that installs a newer release when its hash and signer check out.
@@ -72,10 +68,10 @@ sink:
 - `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`, or with neither, the journal's auth and authpriv entries. On Windows it reads the Event Log selection the MSI installs as `queries.xml`. macOS needs it listed.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
-- On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's own account. Credential files are rejected there.
+- On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's own account.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `state_dir`: where positions are kept. Defaults per OS.
-- `pipeline.heartbeat_secs`: how often the agent reports its own counts. 0 turns it off.
+- `pipeline.heartbeat_secs`: how often the agent reports its counts. 0 turns it off.
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 

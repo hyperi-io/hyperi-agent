@@ -13,7 +13,7 @@ repo-local git hooks.** Standard tooling is enough.
    `npm test`, `go test ./...`). Lint via the standard tools
    the project declares in its manifest (`ruff`, `clippy`,
    `eslint`, `golangci-lint`, etc.). The project's pyproject /
-   Cargo.toml / package.json carries the lint config; your IDE
+   Cargo.toml / package.json carries the lint config, and your IDE
    picks it up without further setup.
 3. Commit with whatever message format your workflow uses.
    Open a PR against `main`.
@@ -52,17 +52,17 @@ Maintainer workflow:
 
 1. Land changes on `main` via PR or direct push (your call).
 2. `hyperi-ci push` instead of `git push`. The pre-push hook
-   enforces this; bypass with `HYPERCI_PUSH=1 git push` if you
+   enforces this. Bypass it with `HYPERCI_PUSH=1 git push` if you
    know what you are doing.
 3. `hyperi-ci push --release` when you want to ship a release.
-   Amends a `Release: true` trailer to HEAD; the CI pipeline
+   Amends a `Release: true` trailer to HEAD. The CI pipeline
    picks that up, predicts the next version, stamps it, and
    publishes.
 
 ## What happens when you push commits to your fork
 
 Nothing on this repo's side. Your fork has its own GitHub
-Actions context; this repo's workflows are not triggered until
+Actions context, and this repo's workflows are not triggered until
 you open a PR. Your fork's own CI (if you enabled it) runs in
 your namespace.
 
@@ -90,7 +90,7 @@ hyperi-agent collects a host's log files and delivers them at least once over HT
 | Path | Holds |
 |---|---|
 | `src/` | The binary: the command line, and wiring the config into sources, the pipeline and a sink |
-| `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core (no OS implements a catalogue service yet), the sinks, the secret file reader |
+| `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core, the sinks, the secret file reader |
 | `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
 | `crates/agent-core/tests/integration.rs` | One integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
 | `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink |
