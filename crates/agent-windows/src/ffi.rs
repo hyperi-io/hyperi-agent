@@ -58,6 +58,13 @@ impl Code {
         )
     }
 
+    /// What a subscription that has answered no more items says to each read until its next
+    /// event arrives.
+    #[must_use]
+    pub const fn is_caught_up(self) -> bool {
+        self.0 == ERROR_INVALID_OPERATION
+    }
+
     /// The host has no such channel.
     #[must_use]
     pub const fn is_missing_channel(self) -> bool {

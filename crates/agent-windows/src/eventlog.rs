@@ -191,6 +191,8 @@ struct Stream {
     signal: Signal,
     id: StreamId,
     query: ChannelQuery,
+    /// The last read found nothing, so a 4317 means no new event rather than a gap.
+    drained: bool,
 }
 
 struct Reader {
@@ -299,6 +301,7 @@ impl Reader {
             signal,
             id,
             query,
+            drained: false,
         });
         Ok(())
     }
@@ -378,20 +381,22 @@ impl Reader {
 
     /// Reads one batch from one stream. Returns whether there was anything to read.
     fn read_batch(&mut self, i: usize) -> Result<bool, Stop> {
-        let Some(stream) = self.streams.get(i) else {
+        let Some(stream) = self.streams.get_mut(i) else {
             return Ok(false);
         };
         let events = match ffi::next(&stream.subscription, BATCH) {
             Ok(events) => events,
+            Err(code) if stream.drained && code.is_caught_up() => Vec::new(),
             Err(code) if code.is_gap() => {
                 self.restart_at_oldest(i, code)?;
                 return Ok(true);
             }
             Err(code) => {
-                let channel = &stream.query.channel;
-                return Err(self.failed(&format!("channel {channel}: read: {code}")));
+                let message = format!("channel {}: read: {code}", stream.query.channel);
+                return Err(self.failed(&message));
             }
         };
+        stream.drained = events.is_empty();
         if events.is_empty() {
             stream.signal.reset();
             return Ok(false);
@@ -417,6 +422,7 @@ impl Reader {
         })?;
         stream.subscription = subscription;
         stream.bookmark = bookmark;
+        stream.drained = false;
         let id = stream.id.clone();
         let channel = stream.query.channel.clone();
         let reason = format!("the log was cleared or wrapped while being read ({code})");

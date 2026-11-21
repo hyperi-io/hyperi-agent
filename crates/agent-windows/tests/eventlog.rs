@@ -167,14 +167,31 @@ async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
 
     let first = token("first");
     write_event(&first);
-    let seen = read_until(&source, Cursors::new(), &first).await;
-    let last = seen.last().unwrap();
-    let record = last.record.as_ref().unwrap();
-    assert!(
-        record.event.to_string().contains(&first),
-        "{:?}",
+    // Reading on after catching up: a filtered subscription then answers each read with 4317.
+    let seen = read_within(
+        &source,
+        Cursors::new(),
+        "never-written",
+        Duration::from_secs(3),
+    )
+    .await;
+    let hits: Vec<&Envelope> = seen
+        .iter()
+        .filter(|e| {
+            e.record
+                .as_ref()
+                .is_some_and(|r| r.event.to_string().contains(&first))
+        })
+        .collect();
+    assert_eq!(
+        hits.len(),
+        1,
+        "read {} times: {:?}",
+        hits.len(),
         texts(&seen)
     );
+    let last = hits[0];
+    let record = last.record.as_ref().unwrap();
     assert_eq!(record.source.kind, "windows_event_log");
     assert_eq!(record.event["system"]["provider"], PROVIDER);
     assert_eq!(record.event["system"]["event_id"], 100);
