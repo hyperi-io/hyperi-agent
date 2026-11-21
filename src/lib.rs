@@ -271,15 +271,19 @@ fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
 /// token.
 #[cfg(windows)]
 fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
-    agent_windows::service::run_as_service(Box::new(move |shutdown| {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        runtime
-            .block_on(run(&platform, path, shutdown))
-            .map_err(|e| format!("{e:#}"))
-    }))
+    let log = platform.paths().state.join("agent.log");
+    agent_windows::service::run_as_service(
+        log,
+        Box::new(move |shutdown| {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            runtime
+                .block_on(run(&platform, path, shutdown))
+                .map_err(|e| format!("{e:#}"))
+        }),
+    )
     .map_err(anyhow::Error::msg)
 }
 

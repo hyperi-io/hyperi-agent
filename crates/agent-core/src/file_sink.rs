@@ -29,7 +29,7 @@ pub struct Rotation {
     pub keep: u32,
 }
 
-/// Appends NDJSON lines to a file and syncs before it answers.
+/// Appends lines to a file rotated by size, and syncs before it answers.
 #[derive(Debug, Clone)]
 pub struct NdjsonFile {
     inner: Arc<Inner>,
@@ -76,6 +76,15 @@ impl NdjsonFile {
         tokio::task::spawn_blocking(move || inner.write(&body))
             .await
             .map_err(io::Error::other)?
+    }
+
+    /// Appends `body` as it is and syncs it, blocking the calling thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from rotating, writing or syncing.
+    pub fn append_raw_blocking(&self, body: &[u8]) -> io::Result<()> {
+        self.inner.write(body)
     }
 }
 

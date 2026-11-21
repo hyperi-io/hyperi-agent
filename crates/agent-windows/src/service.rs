@@ -14,9 +14,11 @@
 #![allow(unsafe_code)]
 
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use agent_core::file_sink::{NdjsonFile, Rotation};
 use tokio_util::sync::CancellationToken;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
@@ -37,22 +39,63 @@ const STOP_WAIT: Duration = Duration::from_secs(20);
 /// manager as a failure, so its recovery actions restart the service.
 pub type Run = Box<dyn FnOnce(CancellationToken) -> Result<(), String> + Send>;
 
+/// The service log: 30 MB at most, the oldest rotated file dropped first.
+const LOG_ROTATION: Rotation = Rotation {
+    max_bytes: 10 << 20,
+    keep: 2,
+};
+
 static RUN: OnceLock<Mutex<Option<Run>>> = OnceLock::new();
+static LOG: OnceLock<PathBuf> = OnceLock::new();
 
 define_windows_service!(ffi_service_main, service_main);
 
-/// Hands this process to the service control manager and runs `run` as the service. Blocks
-/// until the service stops.
+/// Hands this process to the service control manager and runs `run` as the service, its log
+/// written to `log`. Blocks until the service stops.
 ///
 /// # Errors
 ///
 /// Returns the dispatcher's error, such as when the process was started from a console and
 /// not by the service control manager.
-pub fn run_as_service(run: Run) -> Result<(), String> {
+pub fn run_as_service(log: PathBuf, run: Run) -> Result<(), String> {
     *RUN.get_or_init(|| Mutex::new(None))
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(run);
+    let _ = LOG.set(log);
     service_dispatcher::start(SERVICE_NAME, ffi_service_main).map_err(|e| e.to_string())
+}
+
+/// Copies what is written to stderr from now on, which is where the logger writes, into
+/// `path`. A service's stderr goes nowhere otherwise.
+fn stderr_to_file(path: &Path) -> std::io::Result<()> {
+    use std::io::BufRead;
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+
+    let (reader, writer) = std::io::pipe()?;
+    let handle = writer.into_raw_handle();
+    // SAFETY: handle is an open pipe end, never closed, so stderr stays valid for the process.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let file = NdjsonFile::new(path, LOG_ROTATION);
+    std::thread::Builder::new()
+        .name("service-log".into())
+        .spawn(move || {
+            let mut reader = std::io::BufReader::new(reader);
+            let mut line = Vec::new();
+            let mut reported = false;
+            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                if let Err(e) = file.append_raw_blocking(&line)
+                    && !reported
+                {
+                    reported = true;
+                    report_to_event_log(&format!("cannot write {}: {e}", file.path().display()));
+                }
+                line.clear();
+            }
+        })?;
+    Ok(())
 }
 
 fn service_main(_arguments: Vec<OsString>) {
@@ -98,6 +141,11 @@ fn serve() -> Result<(), String> {
         .get()
         .and_then(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take())
         .ok_or("the service started with no agent to run")?;
+    if let Some(log) = LOG.get()
+        && let Err(e) = stderr_to_file(log)
+    {
+        report_to_event_log(&format!("cannot write {}: {e}", log.display()));
+    }
     let token = CancellationToken::new();
     let stop = token.clone();
     let registered: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
