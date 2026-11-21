@@ -204,3 +204,34 @@ fn a_missing_channel_or_a_bad_xpath_is_refused_at_build_unless_optional() {
         .to_string();
     assert!(bad.contains("query 0 for channel Application"), "{bad}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_after_the_log_was_cleared_sends_a_gap_then_reads_what_is_new() {
+    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
+    let source = build(&section("Application", Some(&query), &[])).unwrap();
+    let before = token("before-clear");
+    write_event(&before);
+    let seen = read_until(&source, Cursors::new(), &before).await;
+    let last = seen.last().unwrap();
+
+    let cleared = Command::new("wevtutil")
+        .args(["cl", "Application"])
+        .status()
+        .unwrap();
+    assert!(cleared.success(), "wevtutil cl failed: {cleared}");
+    let after = token("after-clear");
+    write_event(&after);
+
+    let mut cursors = Cursors::new();
+    cursors.insert(last.stream.clone(), last.cursor.clone());
+    let resumed = read_until(&source, cursors, &after).await;
+    let records: Vec<_> = resumed.iter().filter_map(|e| e.record.as_ref()).collect();
+    assert_eq!(
+        records.first().unwrap().event["gap"],
+        true,
+        "{:?}",
+        texts(&resumed)
+    );
+    assert!(texts(&resumed).last().unwrap().contains(&after));
+    assert!(texts(&resumed).iter().all(|t| !t.contains(&before)));
+}
