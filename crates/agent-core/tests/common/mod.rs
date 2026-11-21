@@ -200,10 +200,21 @@ pub fn append(path: &Path, lines: &[String]) {
     file.sync_all().unwrap();
 }
 
-pub fn read_records(path: &Path) -> Vec<Record> {
-    fs::read_to_string(path)
-        .unwrap_or_default()
+/// The lines of `path` that end in a newline. The sink may be mid-append, and a final line
+/// with no newline yet is not whole.
+pub fn whole_lines(path: &Path) -> Vec<String> {
+    let bytes = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    text.rsplit_once('\n')
+        .map_or("", |(whole, _)| whole)
         .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn read_records(path: &Path) -> Vec<Record> {
+    whole_lines(path)
+        .iter()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
 }
