@@ -15,7 +15,7 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use super::Host;
+use super::{Host, Unread};
 
 /// Most files one config may pull in through includes.
 const MAX_FILES: usize = 300;
@@ -57,13 +57,22 @@ pub enum Item {
     },
 }
 
+/// What reading a config and its includes passed over.
+#[derive(Debug, Default)]
+pub struct Passed {
+    /// An unreadable file, a loop, a cap reached.
+    pub notes: Vec<String>,
+    /// A file not read because it fails the file trust check, and why.
+    pub refused: Vec<String>,
+}
+
 /// Reads a config and the files it includes.
 pub struct Reader<'a> {
     host: &'a dyn Host,
     seen: HashSet<PathBuf>,
     bytes: usize,
-    /// What was passed over: an unreadable file, a loop, a cap reached.
-    pub notes: Vec<String>,
+    /// What was passed over.
+    pub passed: Passed,
 }
 
 impl<'a> Reader<'a> {
@@ -74,7 +83,7 @@ impl<'a> Reader<'a> {
             host,
             seen: HashSet::new(),
             bytes: 0,
-            notes: Vec::new(),
+            passed: Passed::default(),
         }
     }
 
@@ -100,7 +109,7 @@ impl<'a> Reader<'a> {
         out: &mut Vec<Setting>,
     ) {
         if depth > MAX_DEPTH {
-            self.notes.push(format!(
+            self.passed.notes.push(format!(
                 "{}: includes nest deeper than {MAX_DEPTH}",
                 path.display()
             ));
@@ -122,7 +131,7 @@ impl<'a> Reader<'a> {
                 Item::Include { patterns, required } => {
                     let files = self.expand_all(&patterns);
                     if files.is_empty() && required {
-                        self.notes.push(format!(
+                        self.passed.notes.push(format!(
                             "{}: an include matches no file: {}",
                             path.display(),
                             patterns
@@ -147,13 +156,14 @@ impl<'a> Reader<'a> {
             .unwrap_or_default()
     }
 
-    /// The text of `path`, once: a file already read, over the cap or unreadable is `None`.
+    /// The text of `path`, once: a file already read, over the cap, unreadable or failing the
+    /// file trust check is `None`.
     pub fn read_once(&mut self, path: &Path) -> Option<String> {
         if !self.seen.insert(path.to_path_buf()) {
             return None;
         }
         if self.seen.len() > MAX_FILES {
-            self.notes.push(format!(
+            self.passed.notes.push(format!(
                 "more than {MAX_FILES} files included: {} not read",
                 path.display()
             ));
@@ -161,7 +171,7 @@ impl<'a> Reader<'a> {
         }
         match self.host.read_text(path) {
             Ok(text) if self.bytes + text.len() > MAX_TOTAL_BYTES => {
-                self.notes.push(format!(
+                self.passed.notes.push(format!(
                     "more than {MAX_TOTAL_BYTES} bytes of config: {} not read",
                     path.display()
                 ));
@@ -171,8 +181,15 @@ impl<'a> Reader<'a> {
                 self.bytes += text.len();
                 Some(text)
             }
-            Err(why) => {
-                self.notes.push(format!("{}: {why}", path.display()));
+            Err(Unread::Untrusted(why)) => {
+                self.passed.refused.push(format!(
+                    "config file {} not read: it fails the file trust check: {why}",
+                    path.display()
+                ));
+                None
+            }
+            Err(why @ Unread::Failed(_)) => {
+                self.passed.notes.push(format!("{}: {why}", path.display()));
                 None
             }
         }
@@ -413,22 +430,6 @@ pub fn substitute(
     Some(out)
 }
 
-/// `text` as a literal in a glob, so a folder named `[old]` is not read as a class.
-#[must_use]
-pub fn escape_glob(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '*' | '?' | '[') {
-            out.push('[');
-            out.push(c);
-            out.push(']');
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// `path` made absolute against `base`, with no `..` or `.` left in it.
 #[must_use]
 pub fn resolve(base: &Path, path: &str) -> PathBuf {
@@ -651,7 +652,7 @@ pub fn walk_blocks(
     root: &Path,
     c_comments: bool,
     visit: &mut dyn FnMut(&Node, &[String]),
-) -> Vec<String> {
+) -> Passed {
     let mut reader = Reader::new(host);
     let base = root
         .parent()
@@ -665,7 +666,7 @@ pub fn walk_blocks(
         0,
         visit,
     );
-    reader.notes
+    reader.passed
 }
 
 fn walk_file(
@@ -678,7 +679,7 @@ fn walk_file(
     visit: &mut dyn FnMut(&Node, &[String]),
 ) {
     if depth > MAX_DEPTH {
-        reader.notes.push(format!(
+        reader.passed.notes.push(format!(
             "{}: includes nest deeper than {MAX_DEPTH}",
             path.display()
         ));
@@ -689,7 +690,10 @@ fn walk_file(
     };
     match parse_blocks(&text, c_comments) {
         Ok(nodes) => walk_nodes(reader, &nodes, base, c_comments, context, depth, visit),
-        Err(why) => reader.notes.push(format!("{}: {why}", path.display())),
+        Err(why) => reader
+            .passed
+            .notes
+            .push(format!("{}: {why}", path.display())),
     }
 }
 
@@ -843,6 +847,5 @@ mod tests {
         );
         assert_eq!(resolve(base, "../a/./b"), Path::new("/etc/a/b"));
         assert_eq!(resolve(base, "/abs"), Path::new("/abs"));
-        assert_eq!(escape_glob("/v/[old]/a*b?"), "/v/[[]old]/a[*]b[?]");
     }
 }

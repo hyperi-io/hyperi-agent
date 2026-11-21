@@ -14,17 +14,27 @@
 //! through [`Host`], so the parsing runs on any OS against fixtures and only [`FsHost`] touches
 //! the real file system.
 //!
+//! Every config file, include, unit file and `envvars` file is read only when nobody besides
+//! root and the agent's own user can change it, a folder above it or a link on the way, so a
+//! config another user can write cannot point the agent at a file only root may read. A log
+//! folder is named by a config that passed that check, so any account may own it, and it is
+//! refused only when it or a folder above it is writable by anyone without the sticky bit.
+//! Links in a log path are left to the file tail's own checks. A path that fails is named in
+//! the discovery report and passed over.
+//!
 //! A service that logs to syslog or stderr, or whose config names no file, is read from the
 //! journal by its unit. No log path is assumed: a service whose config is silent about a log
 //! has no source for it, except where the service itself documents its default in the config
 //! (Squid), or where a setting's default is a name the config's own settings complete.
 
+use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::{FileSection, JournaldSection, SourceSection, StartSection};
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, LogSource, Logs, Service, escape_glob};
+use agent_core::secret::check_trusted_path;
 
 mod bind;
 mod conf;
@@ -52,6 +62,7 @@ pub use samba::Samba;
 pub use slapd::Slapd;
 pub use squid::Squid;
 
+use conf::Passed;
 use unit::Unit;
 
 /// The folders systemd reads unit files from, highest precedence first.
@@ -66,17 +77,44 @@ const UNIT_DIRS: &[&str] = &[
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 4 << 20;
 
+/// Why a file was not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unread {
+    /// Someone besides root and the agent's own user can change it, a folder above it or a
+    /// link on the way to it. The text names the part that failed.
+    Untrusted(String),
+    /// Missing, not a regular file, too large or unreadable.
+    Failed(String),
+}
+
+impl fmt::Display for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Untrusted(why) => write!(f, "fails the file trust check: {why}"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
 /// What a service's discovery reads from the host.
 pub trait Host: Send + Sync {
     /// Whether a file or folder exists.
     fn exists(&self, path: &Path) -> bool;
 
-    /// A text file.
+    /// A text file, read only when it passes the file trust check.
     ///
     /// # Errors
     ///
-    /// Why the file could not be read.
-    fn read_text(&self, path: &Path) -> Result<String, String>;
+    /// Why the file was not read.
+    fn read_text(&self, path: &Path) -> Result<String, Unread>;
+
+    /// Whether a folder a log is written to passes the log folder check: neither it nor a folder
+    /// above it is writable by anyone without the sticky bit. Its owner is not checked.
+    ///
+    /// # Errors
+    ///
+    /// Names the folder that failed.
+    fn trust_folder(&self, dir: &Path) -> Result<(), String>;
 
     /// The names in a folder, sorted.
     ///
@@ -98,20 +136,31 @@ impl Host for FsHost {
         path.exists()
     }
 
-    fn read_text(&self, path: &Path) -> Result<String, String> {
-        let kind = std::fs::metadata(path).map_err(|e| format!("cannot be opened: {e}"))?;
+    /// The check holds every folder and link on the way to the file to root and the agent's
+    /// user, which is what stops a swap between the check and the open.
+    fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        let kind = std::fs::metadata(path)
+            .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
         if !kind.is_file() {
-            return Err("is not a regular file".to_owned());
+            return Err(Unread::Failed("is not a regular file".to_owned()));
         }
-        let file = std::fs::File::open(path).map_err(|e| format!("cannot be opened: {e}"))?;
+        check_trusted_path(path).map_err(|e| Unread::Untrusted(e.to_string()))?;
+        let file = std::fs::File::open(path)
+            .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
         let mut bytes = Vec::new();
         file.take(MAX_CONFIG_BYTES + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| format!("cannot be read: {e}"))?;
+            .map_err(|e| Unread::Failed(format!("cannot be read: {e}")))?;
         if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(format!("is larger than {MAX_CONFIG_BYTES} bytes"));
+            return Err(Unread::Failed(format!(
+                "is larger than {MAX_CONFIG_BYTES} bytes"
+            )));
         }
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn trust_folder(&self, dir: &Path) -> Result<(), String> {
+        open_folder(dir).map_or(Ok(()), Err)
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -303,10 +352,31 @@ impl Found {
         });
     }
 
-    /// The logs, or the reasons there are none.
-    pub fn done(self, notes: Vec<String>) -> Result<Vec<LogSource>, String> {
+    /// The logs whose folders pass the log folder check, or the reasons there are none.
+    /// `read` is what reading the config passed over.
+    pub fn done(mut self, host: &dyn Host, read: Passed) -> Result<Logs, String> {
+        let Passed { notes, mut refused } = read;
+        for log in &mut self.logs {
+            let part = log.part;
+            if let SourceSection::File(file) = &mut log.section {
+                file.paths
+                    .retain(|pattern| match host.trust_folder(&log_folder(host, pattern)) {
+                        Ok(()) => true,
+                        Err(why) => {
+                            refused.push(format!(
+                                "{part} log {pattern} not read: its folder fails the log folder check: {why}"
+                            ));
+                            false
+                        }
+                    });
+            }
+        }
+        self.logs.retain(
+            |log| !matches!(&log.section, SourceSection::File(file) if file.paths.is_empty()),
+        );
         if self.logs.is_empty() {
             let mut why = self.passed;
+            why.extend(refused);
             why.extend(notes);
             return Err(if why.is_empty() {
                 "it names no log".to_owned()
@@ -314,8 +384,74 @@ impl Found {
                 why.join("; ")
             });
         }
-        Ok(self.logs)
+        Ok(Logs {
+            sources: self.logs,
+            refused,
+        })
     }
+}
+
+/// The first folder on the way to `dir`, as written and with its links resolved, that anyone
+/// may write and that has no sticky bit.
+#[cfg(unix)]
+fn open_folder(dir: &Path) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let real = std::fs::canonicalize(dir).ok();
+    let paths = std::iter::once(dir).chain(real.as_deref());
+    paths.flat_map(Path::ancestors).find_map(|folder| {
+        let mode = std::fs::metadata(folder).ok()?.permissions().mode();
+        open_to_others(mode).then(|| {
+            format!(
+                "{} is writable by others without the sticky bit (mode {:o})",
+                folder.display(),
+                mode & 0o7777
+            )
+        })
+    })
+}
+
+/// Systems without Unix modes leave log folders to the file tail.
+#[cfg(not(unix))]
+fn open_folder(_dir: &Path) -> Option<String> {
+    None
+}
+
+/// Whether a folder of `mode` lets anyone create or replace the files in it.
+const fn open_to_others(mode: u32) -> bool {
+    mode & 0o002 != 0 && mode & 0o1000 == 0
+}
+
+/// The folder a log pattern's files are written to: the deepest one named without a wildcard,
+/// or the nearest folder above it that exists, as only who can write that one can create it.
+fn log_folder(host: &dyn Host, pattern: &str) -> PathBuf {
+    let segments: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let mut folder = PathBuf::from("/");
+    for segment in &segments[..segments.len().saturating_sub(1)] {
+        match literal(segment) {
+            Some(name) => folder.push(name),
+            None => break,
+        }
+    }
+    while !host.exists(&folder) && folder.pop() {}
+    folder
+}
+
+/// `segment` of a glob with each `[c]` escape undone, or `None` when it holds a wildcard.
+fn literal(segment: &str) -> Option<String> {
+    let mut out = String::with_capacity(segment.len());
+    let mut chars = segment.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '[' => match (chars.next(), chars.next()) {
+                (Some(inner @ ('*' | '?' | '[')), Some(']')) => out.push(inner),
+                _ => return None,
+            },
+            '*' | '?' => return None,
+            c => out.push(c),
+        }
+    }
+    Some(out)
 }
 
 /// A glob matching what `raw` names. A variable, found by `variable` as the length of the one at
@@ -330,7 +466,7 @@ pub(crate) fn glob_pattern(raw: &str, variable: fn(&str) -> usize) -> String {
             out.push('*');
             rest = &rest[len..];
         } else {
-            out.push_str(&conf::escape_glob(&c.to_string()));
+            out.push_str(&escape_glob(&c.to_string()));
             rest = &rest[c.len_utf8()..];
         }
     }
@@ -397,12 +533,118 @@ mod tests {
     fn the_journal_is_never_read_whole_for_want_of_a_unit() {
         let mut found = Found::default();
         found.journal(&[], "it logs to syslog");
-        let why = found.done(Vec::new()).unwrap_err();
+        let why = found.done(&FsHost, Passed::default()).unwrap_err();
         assert!(why.contains("no systemd unit"), "{why}");
 
         let mut found = Found::default();
         found.journal(&["a.service".into()], "it logs to syslog");
         found.journal(&["a.service".into()], "again");
-        assert_eq!(found.done(Vec::new()).unwrap().len(), 1);
+        let logs = found.done(&FsHost, Passed::default()).unwrap();
+        assert_eq!(logs.sources.len(), 1);
+    }
+
+    /// A host where only the folders listed exist, and a folder fails the trust check when its
+    /// name starts with `open`.
+    struct Folders(&'static [&'static str]);
+
+    impl Host for Folders {
+        fn exists(&self, path: &Path) -> bool {
+            path == Path::new("/") || self.0.iter().any(|dir| Path::new(dir) == path)
+        }
+
+        fn read_text(&self, _path: &Path) -> Result<String, Unread> {
+            Err(Unread::Failed("no files".to_owned()))
+        }
+
+        fn trust_folder(&self, dir: &Path) -> Result<(), String> {
+            let open = dir
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("open"));
+            if open {
+                Err(format!("{} is open", dir.display()))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn list_dir(&self, _path: &Path) -> Result<Vec<String>, String> {
+            Err("no listing".to_owned())
+        }
+
+        fn unit_file(&self, _name: &str) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_log_folder_is_refused_only_when_anyone_may_write_it_without_the_sticky_bit() {
+        // (mode, refused): any owner, group writes allowed, as /var/log is root:syslog 0775.
+        let cases = [
+            (0o40_755, false),
+            (0o40_750, false),
+            (0o40_775, false),
+            (0o41_777, false),
+            (0o40_777, true),
+            (0o40_757, true),
+            (0o40_702, true),
+        ];
+        for (mode, refused) in cases {
+            assert_eq!(open_to_others(mode), refused, "{mode:o}");
+        }
+    }
+
+    #[test]
+    fn a_log_folder_is_its_deepest_literal_folder_that_exists() {
+        let host = Folders(&["/v", "/v/log", "/v/[old]", "/v/a*b"]);
+        let cases = [
+            ("/v/log/a.log", "/v/log"),
+            ("/v/log/*.log", "/v/log"),
+            ("/v/*/a.log", "/v"),
+            ("/v/[[]old]/a.log", "/v/[old]"),
+            ("/v/a[*]b/a.log", "/v/a*b"),
+            ("/v/[ab]/a.log", "/v"),
+            ("/v/log/new/deeper/a.log", "/v/log"),
+            ("/nowhere/a.log", "/"),
+            ("/a.log", "/"),
+        ];
+        for (pattern, want) in cases {
+            assert_eq!(log_folder(&host, pattern), Path::new(want), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_log_whose_folder_fails_the_check_is_dropped_and_named() {
+        let host = Folders(&["/v", "/v/ok", "/v/open"]);
+        let mut found = Found::default();
+        found.file("access", "/v/ok/a.log".to_owned());
+        found.file("access", "/v/open/a.log".to_owned());
+        found.file("error", "/v/open/new/e.log".to_owned());
+        let read = Passed {
+            notes: vec!["a note".to_owned()],
+            refused: vec!["config file /v/x.conf not read".to_owned()],
+        };
+        let logs = found.done(&host, read).unwrap();
+        assert_eq!(logs.sources.len(), 1, "the error log had no folder left");
+        let SourceSection::File(file) = &logs.sources[0].section else {
+            panic!("the access log is a file")
+        };
+        assert_eq!(file.paths, ["/v/ok/a.log"]);
+        assert_eq!(
+            logs.refused,
+            [
+                "config file /v/x.conf not read",
+                "access log /v/open/a.log not read: its folder fails the log folder check: /v/open is open",
+                "error log /v/open/new/e.log not read: its folder fails the log folder check: /v/open is open",
+            ]
+        );
+
+        let mut found = Found::default();
+        found.file("error", "/v/open/e.log".to_owned());
+        found.pass("a log goes to a remote host");
+        let why = found.done(&host, Passed::default()).unwrap_err();
+        assert_eq!(
+            why,
+            "a log goes to a remote host; error log /v/open/e.log not read: its folder fails the log folder check: /v/open is open"
+        );
     }
 }

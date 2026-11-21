@@ -152,6 +152,40 @@ pub struct LogSource {
     pub section: SourceSection,
 }
 
+/// What step 3 read out of one copy's config.
+#[derive(Debug, Default)]
+pub struct Logs {
+    /// The logs to read.
+    pub sources: Vec<LogSource>,
+    /// A line per file or folder the config names that the agent would not read, and why.
+    pub refused: Vec<String>,
+}
+
+impl From<Vec<LogSource>> for Logs {
+    fn from(sources: Vec<LogSource>) -> Self {
+        Self {
+            sources,
+            refused: Vec::new(),
+        }
+    }
+}
+
+/// `text` as a literal in a glob, so a folder named `[old]` is not read as a class.
+#[must_use]
+pub fn escape_glob(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '*' | '?' | '[') {
+            out.push('[');
+            out.push(c);
+            out.push(']');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// A service in the catalogue, as one OS finds it.
 pub trait Service: Send + Sync {
     /// The catalogue id.
@@ -176,7 +210,7 @@ pub trait Service: Send + Sync {
     /// # Errors
     ///
     /// Why the config names none the agent can read.
-    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String>;
+    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String>;
 }
 
 /// What one pass over the selected services found.
@@ -253,8 +287,11 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
             }
         };
         match service.logs_from(&copy, &config) {
-            Ok(logs) if !logs.is_empty() => {
-                for log in logs {
+            Ok(logs) if !logs.sources.is_empty() => {
+                report
+                    .skipped
+                    .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
+                for log in logs.sources {
                     let mut section = log.section;
                     section.set_name(format!("{base}-{}", log.part));
                     report.found.push(Detected {
@@ -268,9 +305,14 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
                     });
                 }
             }
-            Ok(_) => report
-                .skipped
-                .push(format!("{base}: {} names no log", config.display())),
+            Ok(logs) => {
+                report
+                    .skipped
+                    .push(format!("{base}: {} names no log", config.display()));
+                report
+                    .skipped
+                    .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
+            }
             Err(why) => report.skipped.push(format!(
                 "{base}: no log read from {}: {why}",
                 config.display()
@@ -391,5 +433,26 @@ impl Source for ServicesSource {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glob_special_in_a_path_is_escaped_on_either_os() {
+        let cases = [
+            ("/v/[old]/a*b?", "/v/[[]old]/a[*]b[?]"),
+            (r"D:\[old]\a*b?", r"D:\[[]old]\a[*]b[?]"),
+            ("/plain/a.log", "/plain/a.log"),
+            ("", ""),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(escape_glob(raw), want, "{raw}");
+            let pattern = glob::Pattern::new(want).unwrap();
+            assert!(pattern.matches(raw), "{want} must match only {raw} itself");
+            assert!(!pattern.matches(&format!("{raw}x")), "{want} matched more");
+        }
     }
 }

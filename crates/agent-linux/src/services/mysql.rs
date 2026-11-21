@@ -21,9 +21,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::conf::{Item, Reader, dir_of, escape_glob, name_value, resolve};
+use super::conf::{Item, Reader, dir_of, name_value, resolve};
 use super::{Found, Host, Layout, absolute};
 
 const LAYOUT: Layout = Layout {
@@ -62,7 +62,7 @@ impl Service for MySql {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let mut reader = Reader::new(host);
         let settings = reader.settings(config, "#;", &mut |file, line| classify(file, line));
@@ -76,7 +76,7 @@ impl Service for MySql {
         let units = LAYOUT.present_units(host);
         let mut found = Found::default();
         resolve_logs(&mut found, &values, &units);
-        found.done(reader.notes)
+        found.done(host, reader.passed)
     }
 }
 

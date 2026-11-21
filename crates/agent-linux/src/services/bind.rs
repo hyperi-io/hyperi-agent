@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::conf::{Node, escape_glob, walk_blocks};
+use super::conf::{Node, walk_blocks};
 use super::{Found, Host, Layout, absolute};
 
 const LAYOUT: Layout = Layout {
@@ -66,12 +66,12 @@ impl Service for Bind {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
         let mut categories: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut directory: Option<PathBuf> = None;
-        let notes = walk_blocks(host, config, true, &mut |node, context| {
+        let passed = walk_blocks(host, config, true, &mut |node, context| {
             if !context.is_empty() {
                 return;
             }
@@ -95,7 +95,7 @@ impl Service for Bind {
             directory.as_deref(),
             &units,
         );
-        found.done(notes)
+        found.done(host, passed)
     }
 }
 
@@ -171,6 +171,8 @@ fn route(
 
 #[cfg(test)]
 mod tests {
+    use super::super::FsHost;
+    use super::super::conf::Passed;
     use super::*;
 
     #[test]
@@ -185,7 +187,7 @@ mod tests {
             None,
             &["named.service".to_owned()],
         );
-        let logs = found.done(Vec::new()).unwrap();
+        let logs = found.done(&FsHost, Passed::default()).unwrap().sources;
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].part, "journal");
     }

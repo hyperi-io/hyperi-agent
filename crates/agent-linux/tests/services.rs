@@ -23,7 +23,7 @@ use agent_core::platform::Platform;
 use agent_linux::LinuxPlatform;
 use agent_linux::services::{
     Bind, Dovecot, FsHost, HaProxy, Host, Httpd, MySql, Nginx, Postfix, PostgreSql, Samba, Slapd,
-    Squid, catalogue,
+    Squid, Unread, catalogue,
 };
 
 const NGINX: &str = include_str!("fixtures/nginx.conf");
@@ -81,11 +81,15 @@ impl Host for Fs {
         self.files.contains_key(key.as_ref()) || self.files.keys().any(|k| k.starts_with(&folder))
     }
 
-    fn read_text(&self, path: &Path) -> Result<String, String> {
+    fn read_text(&self, path: &Path) -> Result<String, Unread> {
         self.files
             .get(path.to_string_lossy().as_ref())
             .cloned()
-            .ok_or_else(|| "cannot be read".to_owned())
+            .ok_or_else(|| Unread::Failed("cannot be read".to_owned()))
+    }
+
+    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -115,7 +119,7 @@ fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSour
     let mut found = Vec::new();
     for copy in service.installed()? {
         let config = service.config_of(&copy)?;
-        let logs = service.logs_from(&copy, &config)?;
+        let logs = service.logs_from(&copy, &config)?.sources;
         found.push((copy, config, logs));
     }
     Ok(found)
@@ -750,12 +754,14 @@ fn the_real_host_reads_text_lists_sorted_and_finds_no_unit_that_is_not_there() {
     assert!(
         host.read_text(&dir.join("c.conf"))
             .unwrap_err()
+            .to_string()
             .contains("cannot be opened")
     );
     assert!(host.list_dir(&dir.join("c")).is_err());
     assert!(
         host.read_text(&dir)
             .unwrap_err()
+            .to_string()
             .contains("not a regular file")
     );
     assert!(
@@ -785,5 +791,163 @@ fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
             "{} is neither found nor skipped",
             entry.id
         );
+    }
+}
+
+/// A config tree on disk with each folder set to its mode: `conf` holds the root config, `inc`
+/// the file it includes, `logs` the log the root config names and `inclogs` the one the
+/// include names. An `@` in a file's text is the tree's root.
+#[cfg(unix)]
+struct Tree {
+    root: PathBuf,
+}
+
+#[cfg(unix)]
+impl Tree {
+    fn new(n: usize, modes: [(&str, u32); 4], files: &[(&str, &str)]) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("agent-linux-trust-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tree = Self { root };
+        for (dir, _) in modes {
+            std::fs::create_dir_all(tree.root.join(dir)).unwrap();
+        }
+        for (file, text) in files {
+            let path = tree.root.join(file);
+            std::fs::write(&path, text.replace('@', &tree.root.display().to_string())).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        for (dir, mode) in modes {
+            std::fs::set_permissions(tree.root.join(dir), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        }
+        tree
+    }
+
+    fn path(&self, rest: &str) -> String {
+        self.root.join(rest).display().to_string()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Each file of a [`Tree`] and its text.
+#[cfg(unix)]
+type Files = &'static [(&'static str, &'static str)];
+
+#[cfg(unix)]
+#[test]
+fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
+    let nginx_files: Files = &[
+        (
+            "conf/service.conf",
+            "error_log @/logs/error.log;\ninclude @/inc/*.conf;\n",
+        ),
+        ("inc/site.conf", "access_log @/inclogs/access.log;\n"),
+    ];
+    let dovecot_files: Files = &[
+        (
+            "conf/service.conf",
+            "log_path = @/logs/error.log\n!include @/inc/*.conf\n",
+        ),
+        ("inc/site.conf", "info_log_path = @/inclogs/access.log\n"),
+    ];
+    let open = 0o777;
+    let owned = 0o755;
+    let sticky = 0o1777;
+    let group = 0o775;
+    let both: &[&str] = &["logs/error.log", "inclogs/access.log"];
+    // (conf, inc, logs, inclogs folder modes, the logs read, what is named as refused, with
+    // `<path>` for a path in the tree). A config folder is held to the file trust check, and a
+    // log folder only to the log folder check, which a group write or the sticky bit passes.
+    let cases: [([u32; 4], &[&str], &[&str]); 6] = [
+        ([owned; 4], both, &[]),
+        ([owned, owned, sticky, owned], both, &[]),
+        ([owned, owned, group, owned], both, &[]),
+        (
+            [owned, open, owned, owned],
+            &["logs/error.log"],
+            &["config file <inc/site.conf> not read: it fails the file trust check"],
+        ),
+        (
+            [owned, owned, open, owned],
+            &["inclogs/access.log"],
+            &["log <logs/error.log> not read: its folder fails the log folder check"],
+        ),
+        (
+            [open, owned, owned, owned],
+            &[],
+            &["config file <conf/service.conf> not read: it fails the file trust check"],
+        ),
+    ];
+    let installed = Installed {
+        instance: None,
+        detail: String::new(),
+    };
+    let host: Arc<dyn Host> = Arc::new(FsHost);
+    let services: [(Arc<dyn Service>, Files); 2] = [
+        (Arc::new(Nginx::new(Arc::clone(&host))), nginx_files),
+        (Arc::new(Dovecot::new(Arc::clone(&host))), dovecot_files),
+    ];
+    for (n, ((service, files), (modes, read, refused))) in services
+        .iter()
+        .flat_map(|svc| cases.iter().map(move |case| (svc, case)))
+        .enumerate()
+    {
+        let [conf, inc, logs, inclogs] = *modes;
+        let tree = Tree::new(
+            n,
+            [
+                ("conf", conf),
+                ("inc", inc),
+                ("logs", logs),
+                ("inclogs", inclogs),
+            ],
+            files,
+        );
+        let case = format!("{} {:?}", service.id(), modes.map(|m| format!("{m:o}")));
+        let result = service.logs_from(&installed, &tree.root.join("conf/service.conf"));
+        let (paths, lines): (Vec<String>, Vec<String>) = match result {
+            Ok(found) => (
+                found
+                    .sources
+                    .iter()
+                    .filter_map(|log| match &log.section {
+                        SourceSection::File(file) => Some(file.paths.clone()),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect(),
+                found.refused,
+            ),
+            Err(why) => (Vec::new(), vec![why]),
+        };
+        let want: Vec<String> = read.iter().map(|p| tree.path(p)).collect();
+        if n == 0 {
+            use std::os::unix::fs::MetadataExt;
+
+            let mine = std::fs::metadata(&tree.root).unwrap().uid();
+            let root_owner = std::fs::metadata("/").unwrap().uid();
+            assert!(
+                mine == root_owner || host.trust_folder(Path::new("/")).is_ok(),
+                "a log folder owned by another account passes"
+            );
+        }
+        assert_eq!(paths, want, "{case}: the logs read");
+        assert_eq!(lines.len(), refused.len(), "{case}: {lines:?}");
+        for (line, needle) in lines.iter().zip(refused.iter()) {
+            let (head, rest) = needle.split_once('<').unwrap();
+            let (rel, tail) = rest.split_once('>').unwrap();
+            let needle = format!("{head}{}{tail}", tree.path(rel));
+            assert!(line.contains(&needle), "{case}: {line}");
+        }
     }
 }

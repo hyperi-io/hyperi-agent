@@ -119,23 +119,6 @@ pub fn join(dir: &str, tail: &str) -> String {
     format!("{}\\{tail}", dir.trim_end_matches(['\\', '/']))
 }
 
-/// `text` as a literal in a glob, so a folder named `[old]` is not read as a character class.
-#[must_use]
-pub fn escape_glob(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '*' | '?' | '[' => {
-                out.push('[');
-                out.push(c);
-                out.push(']');
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 /// The registry key of a service, under `HKLM`.
 #[must_use]
 pub fn service_key(name: &str) -> String {
@@ -291,9 +274,9 @@ mod tests {
     }
 
     #[test]
-    fn a_glob_special_in_a_folder_name_is_escaped_and_a_trailing_slash_dropped() {
-        assert_eq!(escape_glob(r"D:\[old]\a*b?"), r"D:\[[]old]\a[*]b[?]");
+    fn a_trailing_slash_is_dropped_before_a_join() {
         assert_eq!(join(r"D:\logs\", "x.log"), r"D:\logs\x.log");
+        assert_eq!(join(r"D:\logs/", "x.log"), r"D:\logs\x.log");
     }
 
     #[test]

@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service};
 
 use super::conf::{Item, Reader, name_value};
 use super::{Found, Host, Layout, glob_pattern, percent_variable};
@@ -64,7 +64,7 @@ impl Service for Samba {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let mut reader = Reader::new(host);
         let settings = reader.settings(config, "#;", &mut |_file, line| classify(line));
@@ -92,7 +92,7 @@ impl Service for Samba {
         if to_syslog || log_file.is_none() {
             found.journal(&units, "Samba logs to syslog or names no log file");
         }
-        found.done(reader.notes)
+        found.done(host, reader.passed)
     }
 }
 

@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service};
 
 use super::conf::walk_blocks;
 use super::{Found, Host, Layout, dollar_variable, glob_pattern};
@@ -63,22 +63,25 @@ impl Service for Nginx {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
+        let host = self.host.as_ref();
         let mut directives: Vec<(&'static str, Vec<String>)> = Vec::new();
-        let notes = walk_blocks(self.host.as_ref(), config, false, &mut |node, _| match node
-            .name
-            .as_str()
-        {
-            "error_log" => directives.push(("error", node.args.clone())),
-            "access_log" => directives.push(("access", node.args.clone())),
-            _ => {}
-        });
-        let units = LAYOUT.present_units(self.host.as_ref());
+        let passed = walk_blocks(
+            host,
+            config,
+            false,
+            &mut |node, _| match node.name.as_str() {
+                "error_log" => directives.push(("error", node.args.clone())),
+                "access_log" => directives.push(("access", node.args.clone())),
+                _ => {}
+            },
+        );
+        let units = LAYOUT.present_units(host);
         let mut found = Found::default();
         for (part, args) in directives {
             route(&mut found, part, &args, &units);
         }
-        found.done(notes)
+        found.done(host, passed)
     }
 }
 

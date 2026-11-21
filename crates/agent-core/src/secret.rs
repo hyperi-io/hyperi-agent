@@ -62,6 +62,43 @@ pub fn read_trusted_file(path: &Path, readers: Readers) -> Result<Vec<u8>, Secre
     read_checked(path, readers)
 }
 
+/// Whether nobody besides root and the agent's own user can change `path`, a folder above it,
+/// or a link on the way to it.
+///
+/// Unlike [`read_trusted_file`], a link is followed, and its owner and folder are held to the
+/// same rule as what it points to. Other systems apply the check [`set_file_check`] set, and
+/// pass without one.
+///
+/// # Errors
+///
+/// Returns [`SecretFileError`] naming the part of the path that failed.
+pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
+    #[cfg(unix)]
+    {
+        let mistrust = mistrust().map_err(|e| SecretFileError(e.to_string()))?;
+        mistrust
+            .verifier()
+            .permit_readable()
+            .check(path)
+            .map_err(|e| SecretFileError(e.to_string()))
+    }
+    #[cfg(not(unix))]
+    {
+        match FILE_CHECK.get() {
+            Some(check) => check(path, Readers::Anyone).map_err(SecretFileError),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Trusts root and the agent's own user, whatever the environment says.
+#[cfg(unix)]
+fn mistrust() -> Result<fs_mistrust::Mistrust, fs_mistrust::Error> {
+    fs_mistrust::Mistrust::builder()
+        .ignore_environment()
+        .build()
+}
+
 /// The check holds every parent folder to not-writable by others, which is what stops a swap
 /// between the check and the open. The device and inode compare closes the remaining gap.
 #[cfg(unix)]
@@ -71,10 +108,7 @@ fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileErro
 
     let failed = |e: &dyn std::fmt::Display| SecretFileError(format!("{}: {e}", path.display()));
     let named = std::fs::symlink_metadata(path).map_err(|e| failed(&e))?;
-    let mistrust = fs_mistrust::Mistrust::builder()
-        .ignore_environment()
-        .build()
-        .map_err(|e| failed(&e))?;
+    let mistrust = mistrust().map_err(|e| failed(&e))?;
     let verifier = mistrust.verifier().require_file();
     let verifier = match readers {
         Readers::Anyone => verifier.permit_readable(),
@@ -191,6 +225,47 @@ mod tests {
         assert!(
             read_trusted_file(&inside, Readers::Anyone).is_err(),
             "config read below a world-writable folder"
+        );
+    }
+
+    #[test]
+    fn a_checked_path_follows_a_link_only_through_folders_nobody_else_can_change() {
+        let dir = private_dir();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let real = dir.path().join("real");
+        fs::write(&real, "x").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o644)).unwrap();
+        let link = dir.path().join("link");
+        symlink(&real, &link).unwrap();
+        let open = dir.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        let link_in_open = open.join("link");
+        symlink(&real, &link_in_open).unwrap();
+        let writable = dir.path().join("writable");
+        fs::write(&writable, "x").unwrap();
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o646)).unwrap();
+        let to_writable = dir.path().join("to-writable");
+        symlink(&writable, &to_writable).unwrap();
+
+        let cases = [
+            (dir.path().to_path_buf(), true),
+            (real, true),
+            (link, true),
+            (open.clone(), false),
+            (link_in_open, false),
+            (writable, false),
+            (to_writable, false),
+            (dir.path().join("missing"), false),
+        ];
+        for (path, trusted) in cases {
+            let got = check_trusted_path(&path);
+            assert_eq!(got.is_ok(), trusted, "{}: {got:?}", path.display());
+        }
+        let why = check_trusted_path(&open).unwrap_err().to_string();
+        assert!(
+            why.contains("/open\" is"),
+            "names the folder that failed: {why}"
         );
     }
 }

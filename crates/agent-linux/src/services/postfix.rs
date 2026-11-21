@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::conf::{Unset, escape_glob, name_value, substitute};
+use super::conf::{Passed, Unset, name_value, substitute};
 use super::{Found, Host, Layout, present};
 
 const LAYOUT: Layout = Layout {
@@ -60,7 +60,7 @@ impl Service for Postfix {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let text = host
             .read_text(config)
@@ -82,7 +82,7 @@ impl Service for Postfix {
             }
             found.journal(&units, "maillog_file is empty, so Postfix logs to syslog");
         }
-        found.done(Vec::new())
+        found.done(host, Passed::default())
     }
 }
 

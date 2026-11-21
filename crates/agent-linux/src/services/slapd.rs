@@ -17,9 +17,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::conf::{escape_glob, logical_lines, words};
+use super::conf::{Passed, logical_lines, words};
 use super::{Found, Host, Layout};
 
 const LAYOUT: Layout = Layout {
@@ -63,7 +63,7 @@ impl Service for Slapd {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let file = if host.list_dir(config).is_ok() {
             config.join(GLOBAL_LDIF)
@@ -93,7 +93,7 @@ impl Service for Slapd {
                 "slapd logs to syslog unless it is set to log to a file only",
             );
         }
-        found.done(Vec::new())
+        found.done(host, Passed::default())
     }
 }
 

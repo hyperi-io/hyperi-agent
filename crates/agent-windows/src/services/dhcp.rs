@@ -15,11 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::SourceSection;
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
 use super::{
-    Machine, absolute_dir, escape_glob, file_log, join, key_of, registered_service,
-    registry_config, service_key,
+    Machine, absolute_dir, file_log, join, key_of, registered_service, registry_config, service_key,
 };
 
 const SERVICE: &str = "DHCPServer";
@@ -63,7 +62,7 @@ impl Service for Dhcp {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let key = key_of(config, self.id())?;
         if self.machine.dword(&key, "ActivityLogFlag") == Some(0) {
             return Err("audit logging is off: ActivityLogFlag is 0".into());
@@ -83,6 +82,6 @@ impl Service for Dhcp {
         if let SourceSection::File(file) = &mut log.section {
             file.include = vec![RECORD.to_owned()];
         }
-        Ok(vec![log])
+        Ok(vec![log].into())
     }
 }

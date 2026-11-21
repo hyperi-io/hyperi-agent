@@ -20,10 +20,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
 use super::conf::{
-    Item, Reader, Unset, dir_of, escape_glob, logical_lines, name_value, resolve, substitute, words,
+    Item, Reader, Unset, dir_of, logical_lines, name_value, resolve, substitute, words,
 };
 use super::{Found, Host, Layout};
 
@@ -60,7 +60,7 @@ impl Service for Httpd {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let dir = dir_of(config);
         let mut defines = envvars(host, &dir.join("envvars"));
@@ -90,7 +90,7 @@ impl Service for Httpd {
                 &units,
             );
         }
-        found.done(reader.notes)
+        found.done(host, reader.passed)
     }
 }
 

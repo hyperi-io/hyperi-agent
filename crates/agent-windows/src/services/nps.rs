@@ -14,12 +14,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 use roxmltree::{Document, Node};
 
-use super::{
-    Machine, absolute_dir, escape_glob, expand, file_log, is_absolute, join, registered_service,
-};
+use super::{Machine, absolute_dir, expand, file_log, is_absolute, join, registered_service};
 
 const SERVICE: &str = "IAS";
 const CONFIG: &str = r"%SystemRoot%\System32\ias\ias.xml";
@@ -58,7 +56,7 @@ impl Service for Nps {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let env = |name: &str| self.machine.var(name);
         let xml = self.machine.read_text(config)?;
         let raw = log_directory(&xml).ok_or(
@@ -73,7 +71,8 @@ impl Service for Nps {
         Ok(vec![file_log(
             "accounting",
             vec![join(&escape_glob(&dir), "IN*.log")],
-        )])
+        )]
+        .into())
     }
 }
 

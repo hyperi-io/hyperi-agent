@@ -16,10 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::{FormatSection, SourceSection};
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, LogSource, Logs, Service, escape_glob};
 use roxmltree::{Document, Node};
 
-use super::{Machine, absolute_dir, escape_glob, expand, file_log, join};
+use super::{Machine, absolute_dir, expand, file_log, join};
 
 const INSTALL_KEY: &str = r"SOFTWARE\Microsoft\InetStp";
 const HTTP_KEY: &str = r"SYSTEM\CurrentControlSet\Services\HTTP\Parameters";
@@ -71,7 +71,7 @@ impl Service for Iis {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let env = |name: &str| self.machine.var(name);
         let xml = self.machine.read_text(config)?;
         let mut logs = logs_from_application_host(&xml, &env)?;
@@ -85,7 +85,7 @@ impl Service for Iis {
                 vec![join(&escape_glob(&dir), r"HTTPERR\httperr*.log")],
             ));
         }
-        Ok(logs)
+        Ok(logs.into())
     }
 }
 

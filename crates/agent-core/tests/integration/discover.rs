@@ -16,7 +16,9 @@ use agent_core::config::{
     DiscoverSection, FileSection, IdentitySection, SelectionKeyword, ServiceOverride,
     ServiceSelection, SourceSection, StartSection,
 };
-use agent_core::discover::{BuildSource, Installed, LogSource, Service, ServicesSource, discover};
+use agent_core::discover::{
+    BuildSource, Installed, LogSource, Logs, Service, ServicesSource, discover,
+};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
 use agent_core::source::Source;
@@ -24,7 +26,8 @@ use agent_core::source::Source;
 use crate::common::{Fixture, agent, append, eventually, host, pipeline_config};
 
 /// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
-/// each, and a `log_dir = <dir>` line in that config naming where its logs go.
+/// each, a `log_dir = <dir>` line in that config naming where its logs go, and a
+/// `refused = <why>` line per path the config names that the service would not read.
 struct DirService {
     root: PathBuf,
 }
@@ -57,7 +60,7 @@ impl Service for DirService {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let text = fs::read_to_string(config).map_err(|e| e.to_string())?;
         let dir = text
             .lines()
@@ -69,10 +72,17 @@ impl Service for DirService {
         file.identity = IdentitySection::Native;
         file.poll_ms = 20;
         file.scan_ms = 20;
-        Ok(vec![LogSource {
-            part: "main",
-            section: SourceSection::File(file),
-        }])
+        Ok(Logs {
+            sources: vec![LogSource {
+                part: "main",
+                section: SourceSection::File(file),
+            }],
+            refused: text
+                .lines()
+                .filter_map(|l| l.strip_prefix("refused = "))
+                .map(str::to_owned)
+                .collect(),
+        })
     }
 }
 
@@ -118,7 +128,10 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
     fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
     fs::write(
         root.join("a.conf"),
-        format!("log_dir = {}\n", root.join("logs").display()),
+        format!(
+            "log_dir = {}\nrefused = /x/e.log not read\n",
+            root.join("logs").display()
+        ),
     )
     .unwrap();
     fs::write(root.join("c.conf"), "port = 1\n").unwrap();
@@ -133,9 +146,13 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
         "{}",
         report.found[0].reason
     );
-    assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
-    assert!(report.skipped[0].starts_with("testsvc-b: installed, but its config was not found"));
-    assert!(report.skipped[1].starts_with("testsvc-c: no log read from"));
+    assert_eq!(report.skipped.len(), 3, "{:?}", report.skipped);
+    assert_eq!(
+        report.skipped[0], "testsvc-a: /x/e.log not read",
+        "a path refused beside a found log is still named"
+    );
+    assert!(report.skipped[1].starts_with("testsvc-b: installed, but its config was not found"));
+    assert!(report.skipped[2].starts_with("testsvc-c: no log read from"));
 }
 
 #[test]

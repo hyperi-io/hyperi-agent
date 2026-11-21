@@ -21,7 +21,7 @@ Each step is a box or arrow in Figure 1.
 
 | Part | Role | Page |
 |---|---|---|
-| Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a File tail per log. Off by default. The catalogue lists seven Windows services, and no build finds any of them yet | this page |
+| Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a File tail per log. Off by default. The catalogue lists seven Windows services (IIS, SQL Server, AD CS, AD FS, DHCP Server, NPS, Exchange) and eleven Linux ones (nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP slapd, Samba) | this page |
 | File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
 | Pipeline | Batching, the start record probe, delivery retries, reject narrowing and cursor commits | this page |
 | Sink | Delivers a batch: HTTPS, syslog over TCP or TLS, gRPC to a loopback receiver, or an NDJSON file | this page |
@@ -43,7 +43,8 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 - No listening port. The agent connects out, and nothing connects in.
 - No TLS verification bypass. A self-signed receiver needs its certificate in `tls.extra_ca`.
 - Symbolic links are skipped unless `follow_symlinks` is set. Skipped, a user who can write a log folder cannot point the agent at a file they cannot read themselves: the listing never descends a linked folder, and on Linux the path the kernel reports for the opened file must match the listed one. Hard links rely on the host's `fs.protected_hardlinks`, which lets a user link only files they own or can read and write.
-- The config, its CA bundles and its client key are read through a trust check on Unix: each file and every folder above it must be owned by root or the agent's user and writable by nobody else. A key, `password_file` and `token_file` must also be readable by nobody else. Windows reads them as they are until its ACL check lands, and rejects `password_file` and `token_file`.
+- The config, its CA bundles and its client key are read through a trust check on Unix: each file and every folder above it must be owned by root or the agent's user and writable by nobody else. A key, `password_file` and `token_file` must also be readable by nobody else. Windows reads each file's ACL instead: only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it, and the readers rule is the same.
+- Linux service discovery holds every service config file, include, unit file and `envvars` file it reads to the same check. A link is followed only when the link and its folder pass it too. A log folder those configs name may have any owner, and is refused only when it or a folder above it is writable by anyone without the sticky bit. A path that fails is passed over and named by `validate --explain`.
 - A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address.
 - Disk use is bounded. Cursors are one file, rewritten at most once per flush. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 - Syslog has no acknowledgement. A syslog batch counts as delivered once written and flushed, so a receiver that fails after that loses it.

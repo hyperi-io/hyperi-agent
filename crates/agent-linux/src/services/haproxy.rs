@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service};
 
 use super::conf::{Item, Reader, words};
 use super::{Found, Host, Layout};
@@ -67,7 +67,7 @@ impl Service for HaProxy {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let mut reader = Reader::new(host);
         let settings = reader.settings(config, "#", &mut |_file, line| {
@@ -95,6 +95,6 @@ impl Service for HaProxy {
                 ));
             }
         }
-        found.done(reader.notes)
+        found.done(host, reader.passed)
     }
 }

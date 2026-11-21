@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::SourceSection;
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::{Machine, absolute_dir, escape_glob, file_log, join};
+use super::{Machine, absolute_dir, file_log, join};
 
 const SETUP_KEY: &str = r"SOFTWARE\Microsoft\ExchangeServer\v15\Setup";
 const ENVIRONMENT_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
@@ -96,7 +96,7 @@ impl Service for Exchange {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let root = config.to_string_lossy();
         let mut logs = Vec::new();
         for (part, folder, files) in LOGS {
@@ -115,7 +115,7 @@ impl Service for Exchange {
                 LOGS.map(|(_, folder, _)| folder).join(", ")
             ));
         }
-        Ok(logs)
+        Ok(logs.into())
     }
 }
 

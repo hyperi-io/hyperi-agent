@@ -157,7 +157,7 @@ fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSour
     let mut found = Vec::new();
     for copy in service.installed()? {
         let config = service.config_of(&copy)?;
-        let logs = service.logs_from(&copy, &config)?;
+        let logs = service.logs_from(&copy, &config)?.sources;
         found.push((copy, config, logs));
     }
     Ok(found)

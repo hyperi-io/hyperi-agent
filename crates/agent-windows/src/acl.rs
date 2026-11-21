@@ -9,7 +9,7 @@
 //! Refuses a file the config names when anyone but SYSTEM, Administrators, `TrustedInstaller`
 //! and the agent's own account can change it, or a folder above it.
 //!
-//! The Windows half of the D8 trust check. A file nobody else can change, in folders nobody
+//! The Windows half of `agent_core::secret`'s trust check. A file nobody else can change, in folders nobody
 //! else can empty, cannot be swapped between the check and the read.
 
 use std::path::Path;

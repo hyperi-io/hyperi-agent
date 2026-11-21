@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::{FileSection, MultilineSection};
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
 use super::conf::{Item, Reader, dir_of, resolve};
 use super::{Found, Host, UNIT_DIRS, absolute, glob_pattern, percent_variable, present};
@@ -163,7 +163,7 @@ impl Service for PostgreSql {
         }
     }
 
-    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let mut reader = Reader::new(host);
         let settings = reader.settings(config, "#", &mut |file, line| classify(file, line));
@@ -174,7 +174,7 @@ impl Service for PostgreSql {
         let mut found = Found::default();
         let units = self.units_of(installed);
         resolve_logs(&mut found, &values, config, &units);
-        found.done(reader.notes)
+        found.done(host, reader.passed)
     }
 }
 
@@ -285,7 +285,7 @@ fn resolve_logs(
     let filename = values
         .get("log_filename")
         .map_or(DEFAULT_FILENAME, String::as_str);
-    let dir = super::conf::escape_glob(&dir.display().to_string());
+    let dir = escape_glob(&dir.display().to_string());
     if wants("stderr") {
         found.file(
             "stderr",

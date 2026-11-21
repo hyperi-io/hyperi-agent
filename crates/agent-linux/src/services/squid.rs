@@ -17,9 +17,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::conf::{Item, Reader, dir_of, escape_glob, resolve, words};
+use super::conf::{Item, Reader, dir_of, resolve, words};
 use super::{Found, Host, Layout};
 
 const LAYOUT: Layout = Layout {
@@ -58,7 +58,7 @@ impl Service for Squid {
         LAYOUT.config(self.host.as_ref())
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let host = self.host.as_ref();
         let dir = dir_of(config);
         let mut reader = Reader::new(host);
@@ -101,7 +101,7 @@ impl Service for Squid {
                 route(&mut found, part, tag, &words(&value), &units);
             }
         }
-        found.done(reader.notes)
+        found.done(host, reader.passed)
     }
 }
 

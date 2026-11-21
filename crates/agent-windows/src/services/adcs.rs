@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service};
 
 use super::{Machine, channel_log, key_of, registered_service, registry_config, service_key};
 
@@ -61,13 +61,14 @@ impl Service for AdCs {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         key_of(config, self.id())?;
         Ok(vec![channel_log(
             "service",
             "Application",
             Some(SERVICE_EVENTS),
             false,
-        )])
+        )]
+        .into())
     }
 }

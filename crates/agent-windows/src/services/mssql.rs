@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::config::{EncodingSection, SourceSection};
-use agent_core::discover::{Installed, LogSource, Service};
+use agent_core::discover::{Installed, Logs, Service, escape_glob};
 
-use super::{Machine, absolute_dir, escape_glob, file_log, key_of, registry_config};
+use super::{Machine, absolute_dir, file_log, key_of, registry_config};
 
 const NAMES_KEY: &str = r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL";
 
@@ -73,7 +73,7 @@ impl Service for SqlServer {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Vec<LogSource>, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let key = key_of(config, self.id())?;
         let args = self
             .machine
@@ -87,7 +87,7 @@ impl Service for SqlServer {
         if let SourceSection::File(file) = &mut log.section {
             file.encoding = EncodingSection::Utf16Le;
         }
-        Ok(vec![log])
+        Ok(vec![log].into())
     }
 }
 
