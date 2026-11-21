@@ -252,28 +252,11 @@ impl Reader {
         let opened = match stored {
             Some(cursor) if cursor.as_ref() != OLDEST => {
                 let xml = String::from_utf8_lossy(&cursor).into_owned();
-                // The API takes some XML that is not a bookmark, then fails every read after it.
-                let bookmark = if xml.contains("<BookmarkList") {
-                    ffi::bookmark(Some(&xml)).ok()
-                } else {
-                    None
-                };
-                match bookmark {
-                    Some(bookmark) => {
-                        match ffi::subscribe(&signal, &query.xml, StartAt::After(&bookmark)) {
-                            Ok(subscription) => Ok((subscription, bookmark)),
-                            Err(code) if code.is_gap() => {
-                                gap = Some((format!("the bookmarked event is gone ({code})"), xml));
-                                oldest(&signal, &query)
-                            }
-                            Err(code) => Err(code),
-                        }
-                    }
-                    None => {
-                        gap = Some(("the stored cursor is not a bookmark".into(), xml));
-                        oldest(&signal, &query)
-                    }
+                let (opened, reason) = resume(&signal, &query, &xml);
+                if let Some(reason) = reason {
+                    gap = Some((reason, xml));
                 }
+                opened
             }
             Some(_) => oldest(&signal, &query),
             None if self.config.start == StartSection::Now && retried != Some(Waiting::Missing) => {
@@ -512,7 +495,31 @@ fn error(source_name: &str, message: &str) -> SourceError {
     }
 }
 
-fn oldest(signal: &Signal, query: &ChannelQuery) -> Result<(EvtHandle, EvtHandle), Code> {
+type Opened = Result<(EvtHandle, EvtHandle), Code>;
+
+/// Subscribes after the stored bookmark `xml`, or from the oldest event with the reason
+/// when that cannot be done.
+fn resume(signal: &Signal, query: &ChannelQuery, xml: &str) -> (Opened, Option<String>) {
+    // The API takes some XML that is not a bookmark, then fails every read after it.
+    let bookmark = xml
+        .contains("<BookmarkList")
+        .then(|| ffi::bookmark(Some(xml)).ok())
+        .flatten();
+    let Some(bookmark) = bookmark else {
+        let reason = "the stored cursor is not a bookmark".to_owned();
+        return (oldest(signal, query), Some(reason));
+    };
+    match ffi::subscribe(signal, &query.xml, StartAt::After(&bookmark)) {
+        Ok(subscription) => (Ok((subscription, bookmark)), None),
+        Err(code) if code.is_gap() => {
+            let reason = format!("the bookmarked event is gone ({code})");
+            (oldest(signal, query), Some(reason))
+        }
+        Err(code) => (Err(code), None),
+    }
+}
+
+fn oldest(signal: &Signal, query: &ChannelQuery) -> Opened {
     let subscription = ffi::subscribe(signal, &query.xml, StartAt::Oldest)?;
     Ok((subscription, ffi::bookmark(None)?))
 }
