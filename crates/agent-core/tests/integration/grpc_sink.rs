@@ -73,6 +73,7 @@ fn sink(url: &str) -> GrpcSink {
     GrpcSink::new(&GrpcSinkConfig {
         url: url.into(),
         connect_timeout: Duration::from_secs(2),
+        tls: agent_core::http_sink::TlsSettings::default(),
     })
     .unwrap()
 }

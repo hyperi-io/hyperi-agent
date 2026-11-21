@@ -77,8 +77,13 @@
     - [4.2.6. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
   - [4.3. Property `AgentConfig > sink > oneOf > item 2`](#sink_oneOf_i2)
     - [4.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`](#sink_oneOf_i2_connect_timeout_ms)
-    - [4.3.2. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
-    - [4.3.3. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
+    - [4.3.2. Property `AgentConfig > sink > oneOf > item 2 > tls`](#sink_oneOf_i2_tls)
+      - [4.3.2.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
+      - [4.3.2.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
+      - [4.3.2.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
+        - [4.3.2.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
+    - [4.3.3. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
+    - [4.3.4. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
   - [4.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
     - [4.4.1. Property `AgentConfig > sink > oneOf > item 3 > keep`](#sink_oneOf_i3_keep)
     - [4.4.2. Property `AgentConfig > sink > oneOf > item 3 > max_bytes`](#sink_oneOf_i3_max_bytes)
@@ -1179,11 +1184,12 @@ Specific value: `"syslog"`
 
 **Description:** gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.
 
-| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                         |
-| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------- |
-| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -          | How long a dial may take. At least 100.                                   |
-| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -          | -                                                                         |
-| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -          | An \`http://\` URL to a loopback host and port. TLS is not supported yet. |
+| Property                                                   | Pattern | Type    | Deprecated | Definition            | Title/Description                                                |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | --------------------- | ---------------------------------------------------------------- |
+| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -                     | How long a dial may take. At least 100.                          |
+| - [tls](#sink_oneOf_i2_tls )                               | No      | object  | No         | In #/$defs/TlsSection | Trust and identity, for an \`https://\` URL.                     |
+| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -                     | -                                                                |
+| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -                     | An \`https://\` URL, or \`http://\` to a loopback host and port. |
 
 #### <a name="sink_oneOf_i2_connect_timeout_ms"></a>4.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`
 
@@ -1200,7 +1206,73 @@ Specific value: `"syslog"`
 | ------------ | -------- |
 | **Minimum**  | &ge; 100 |
 
-#### <a name="sink_oneOf_i2_type"></a>4.3.2. Property `AgentConfig > sink > oneOf > item 2 > type`
+#### <a name="sink_oneOf_i2_tls"></a>4.3.2. Property `AgentConfig > sink > oneOf > item 2 > tls`
+
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| **Type**                  | `object`                                                        |
+| **Required**              | No                                                              |
+| **Additional properties** | Not allowed                                                     |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
+| **Defined in**            | #/$defs/TlsSection                                              |
+
+**Description:** Trust and identity, for an `https://` URL.
+
+| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+
+##### <a name="sink_oneOf_i0_tls_client_identity"></a>4.3.2.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** Absolute path of a PEM file with a client certificate chain and key.
+
+##### <a name="sink_oneOf_i0_tls_exclusive"></a>4.3.2.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Trust only `extra_ca`, which then needs at least one file.
+
+##### <a name="sink_oneOf_i0_tls_extra_ca"></a>4.3.2.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                     | Description |
+| --------------------------------------------------- | ----------- |
+| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+
+###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>4.3.2.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+#### <a name="sink_oneOf_i2_type"></a>4.3.3. Property `AgentConfig > sink > oneOf > item 2 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -1209,14 +1281,14 @@ Specific value: `"syslog"`
 
 Specific value: `"grpc"`
 
-#### <a name="sink_oneOf_i2_url"></a>4.3.3. Property `AgentConfig > sink > oneOf > item 2 > url`
+#### <a name="sink_oneOf_i2_url"></a>4.3.4. Property `AgentConfig > sink > oneOf > item 2 > url`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | Yes      |
 
-**Description:** An `http://` URL to a loopback host and port. TLS is not supported yet.
+**Description:** An `https://` URL, or `http://` to a loopback host and port.
 
 ### <a name="sink_oneOf_i3"></a>4.4. Property `AgentConfig > sink > oneOf > item 3`
 

@@ -503,12 +503,15 @@ pub enum SinkSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrpcSection {
-    /// An `http://` URL to a loopback host and port. TLS is not supported yet.
+    /// An `https://` URL, or `http://` to a loopback host and port.
     pub url: String,
     /// How long a dial may take. At least 100.
     #[serde(default = "default_grpc_connect_ms")]
     #[schemars(range(min = 100))]
     pub connect_timeout_ms: u64,
+    /// Trust and identity, for an `https://` URL.
+    #[serde(default)]
+    pub tls: TlsSection,
 }
 
 const fn default_grpc_connect_ms() -> u64 {
@@ -522,6 +525,7 @@ impl GrpcSection {
         GrpcSinkConfig {
             url: self.url.clone(),
             connect_timeout: Duration::from_millis(self.connect_timeout_ms),
+            tls: self.tls.to_settings(),
         }
     }
 }
@@ -1268,14 +1272,25 @@ impl AgentConfig {
     fn validate_grpc(check: &Checker<'_>, g: &GrpcSection) -> Result<(), ConfigError> {
         let shown = without_userinfo(&g.url);
         match Url::parse(&g.url) {
-            Ok(url) if url.scheme() == "http" && is_loopback(&url) && url.port().is_some() => {}
-            Ok(url) if url.scheme() == "https" || url.scheme() == "http" => {
+            Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
+                check.tls("sink.tls", &g.tls)?;
+            }
+            Ok(url) if url.scheme() == "http" && is_loopback(&url) && url.port().is_some() => {
+                if !g.tls.is_default() {
+                    return Err(check.invalid("sink.tls", "applies only to an https:// URL"));
+                }
+            }
+            Ok(url) if url.scheme() == "http" => {
                 return Err(check.invalid(
                     "sink.url",
-                    format!("`{shown}`: the gRPC sink has no TLS yet, so it takes only an http:// loopback address with a port"),
+                    format!("`{shown}`: plain http:// is for a loopback address with a port. Use https://"),
                 ));
             }
-            _ => return Err(check.invalid("sink.url", format!("`{shown}` is not an http URL"))),
+            _ => {
+                return Err(
+                    check.invalid("sink.url", format!("`{shown}` is not an http or https URL"))
+                );
+            }
         }
         if g.connect_timeout_ms < 100 {
             return Err(check.invalid("sink.connect_timeout_ms", "at least 100"));
@@ -1630,7 +1645,7 @@ sink:
     }
 
     #[test]
-    fn a_grpc_sink_takes_only_a_loopback_http_url_with_a_port() {
+    fn a_grpc_sink_takes_https_or_a_loopback_http_url_with_a_port() {
         let sources = GOOD.split("sink:").next().unwrap_or_default();
         let grpc = |rest: &str| format!("{sources}sink:\n  type: grpc\n{rest}");
         let config = load(&grpc("  url: http://127.0.0.1:6000\n")).unwrap();
@@ -1641,8 +1656,16 @@ sink:
             section.to_sink_config().connect_timeout,
             Duration::from_secs(10)
         );
+        load(&grpc("  url: https://receiver.example:6000\n")).unwrap();
         for (rest, key) in [
-            ("  url: https://127.0.0.1:6000\n", "sink.url"),
+            (
+                "  url: https://receiver.example\n  tls: { exclusive: true }\n",
+                "sink.tls.exclusive",
+            ),
+            (
+                "  url: http://127.0.0.1:6000\n  tls: { exclusive: true }\n",
+                "sink.tls",
+            ),
             ("  url: http://receiver.example:6000\n", "sink.url"),
             ("  url: http://127.0.0.1\n", "sink.url"),
             ("  url: not a url\n", "sink.url"),

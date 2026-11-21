@@ -14,7 +14,7 @@ Collects a host's logs and ships them over HTTPS
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
 - Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
-- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
+- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
 - On Linux, reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why.
 - On Windows, reads the Event Log by channel or by a WEF `QueryList`.

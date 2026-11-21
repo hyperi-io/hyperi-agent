@@ -8,23 +8,27 @@
 
 //! Delivers batches over gRPC with Vector's `PushEvents` protocol, which dfe-receiver takes.
 //!
-//! The receiver must be on a loopback address: scalo's client takes no TLS settings.
+//! An `https://` receiver is reached over TLS. Plain `http://` is for a loopback address only.
 
 use std::time::Duration;
 
-use scalo::transport::vector_compat::VectorCompatClient;
+use scalo::transport::vector_compat::{VectorCompatClient, VectorCompatTls};
 use tokio::time::Instant;
 
+use crate::http_sink::TlsSettings;
 use crate::record::Record;
+use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// Where and how to reach the receiver.
 #[derive(Debug, Clone)]
 pub struct GrpcSinkConfig {
-    /// `http://` and a loopback host.
+    /// `https://`, or `http://` and a loopback host.
     pub url: String,
     /// How long a dial may take before the attempt is retried.
     pub connect_timeout: Duration,
+    /// Trust and identity for an `https://` URL.
+    pub tls: TlsSettings,
 }
 
 /// A gRPC sink that cannot be built.
@@ -43,11 +47,30 @@ impl GrpcSink {
     ///
     /// # Errors
     ///
-    /// Returns [`GrpcSinkError`] for a URL the client cannot use.
+    /// Returns [`GrpcSinkError`] for a URL the client cannot use, a client identity others can
+    /// read or change, or a trust or identity file that does not load.
     pub fn new(config: &GrpcSinkConfig) -> Result<Self, GrpcSinkError> {
         let dial_ms = u64::try_from(config.connect_timeout.as_millis()).unwrap_or(u64::MAX);
-        let client = VectorCompatClient::connect_lazy_within(&config.url, dial_ms)
-            .map_err(|e| GrpcSinkError(e.to_string()))?;
+        let failed = |e: &dyn std::fmt::Display| GrpcSinkError(e.to_string());
+        let client = if config.url.starts_with("https://") {
+            let tls = &config.tls;
+            if let Some(identity) = &tls.client_identity {
+                read_trusted_file(identity, Readers::OwnerOnly).map_err(|e| failed(&e))?;
+            }
+            // One PEM file holds the identity: the certificate and the key are each read from it.
+            let settings = VectorCompatTls {
+                native_roots: !tls.exclusive,
+                extra_roots: tls.extra_ca.clone(),
+                exclusive: tls.exclusive,
+                domain: None,
+                client_cert: tls.client_identity.clone(),
+                client_key: tls.client_identity.clone(),
+            };
+            VectorCompatClient::connect_lazy_tls(&config.url, dial_ms, &settings)
+        } else {
+            VectorCompatClient::connect_lazy_within(&config.url, dial_ms)
+        }
+        .map_err(|e| failed(&e))?;
         Ok(Self {
             client,
             url: config.url.clone(),

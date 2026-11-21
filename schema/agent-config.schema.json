@@ -608,12 +608,21 @@
               "default": 10000,
               "minimum": 100
             },
+            "tls": {
+              "description": "Trust and identity, for an `https://` URL.",
+              "$ref": "#/$defs/TlsSection",
+              "default": {
+                "client_identity": null,
+                "exclusive": false,
+                "extra_ca": []
+              }
+            },
             "type": {
               "type": "string",
               "const": "grpc"
             },
             "url": {
-              "description": "An `http://` URL to a loopback host and port. TLS is not supported yet.",
+              "description": "An `https://` URL, or `http://` to a loopback host and port.",
               "type": "string"
             }
           },
