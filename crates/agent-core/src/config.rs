@@ -503,8 +503,7 @@ pub enum SinkSection {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrpcSection {
-    /// `http://` and a loopback host, such as `http://127.0.0.1:6000`. TLS is not supported
-    /// yet.
+    /// An `http://` URL to a loopback host and port. TLS is not supported yet.
     pub url: String,
     /// How long a dial may take. At least 100.
     #[serde(default = "default_grpc_connect_ms")]

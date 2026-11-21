@@ -13,6 +13,11 @@ project:
   status: experimental
 quality:
   enabled: true
+  ignore:
+    - tool: osv-scanner
+      ids:
+        - RUSTSEC-2026-0543
+      reason: "chrono is unmaintained, with no fixed release, and no vulnerability is listed. It reaches the agent only through scalo and scalo's cel and file-rotate. scalo-rs#502 moves scalo itself to jiff."
 test:
   enabled: true
   coverage: false

@@ -1107,11 +1107,11 @@ Specific value: `"syslog"`
 
 **Description:** gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.
 
-| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                  |
-| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | -------------------------------------------------------------------------------------------------- |
-| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -          | How long a dial may take. At least 100.                                                            |
-| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -          | -                                                                                                  |
-| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -          | \`http://\` and a loopback host, such as \`http://127.0.0.1:6000\`. TLS is not supported<br />yet. |
+| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                         |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------- |
+| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -          | How long a dial may take. At least 100.                                   |
+| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -          | -                                                                         |
+| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -          | An \`http://\` URL to a loopback host and port. TLS is not supported yet. |
 
 #### <a name="sink_oneOf_i2_connect_timeout_ms"></a>4.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`
 
@@ -1144,8 +1144,7 @@ Specific value: `"grpc"`
 | **Type**     | `string` |
 | **Required** | Yes      |
 
-**Description:** `http://` and a loopback host, such as `http://127.0.0.1:6000`. TLS is not supported
-yet.
+**Description:** An `http://` URL to a loopback host and port. TLS is not supported yet.
 
 ### <a name="sink_oneOf_i3"></a>4.4. Property `AgentConfig > sink > oneOf > item 3`
 

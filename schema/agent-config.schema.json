@@ -576,7 +576,7 @@
               "const": "grpc"
             },
             "url": {
-              "description": "`http://` and a loopback host, such as `http://127.0.0.1:6000`. TLS is not supported\nyet.",
+              "description": "An `http://` URL to a loopback host and port. TLS is not supported yet.",
               "type": "string"
             }
           },
