@@ -125,3 +125,7 @@ Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site co
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
 Write-Host 'MSI install, upgrade and uninstall all checked.'
+
+# Every check above throws on failure, so reaching here passes, whatever the last native
+# command left in $LASTEXITCODE.
+exit 0
