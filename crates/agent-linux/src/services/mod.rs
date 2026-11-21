@@ -413,11 +413,12 @@ fn open_folder(dir: &Path) -> Option<String> {
 
 /// Systems without Unix modes leave log folders to the file tail.
 #[cfg(not(unix))]
-fn open_folder(_dir: &Path) -> Option<String> {
+const fn open_folder(_dir: &Path) -> Option<String> {
     None
 }
 
 /// Whether a folder of `mode` lets anyone create or replace the files in it.
+#[cfg(unix)]
 const fn open_to_others(mode: u32) -> bool {
     mode & 0o002 != 0 && mode & 0o1000 == 0
 }
