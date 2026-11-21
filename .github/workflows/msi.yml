@@ -31,7 +31,7 @@ jobs:
       - name: Install WiX
         run: |
           dotnet tool install --global wix --version 7.0.1
-          wix extension add --global WixToolset.Util.wixext/7.0.1
+          wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
 
       # The same binary twice, the second a patch version on, to test a major upgrade.
       - name: Build the MSIs
