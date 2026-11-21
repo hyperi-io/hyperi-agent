@@ -65,21 +65,38 @@ pub fn run_as_service(log: PathBuf, run: Run) -> Result<(), String> {
     service_dispatcher::start(SERVICE_NAME, ffi_service_main).map_err(|e| e.to_string())
 }
 
+/// The pipe stderr is copied through, and the thread writing it to the log file.
+struct ServiceLog {
+    writer: std::io::PipeWriter,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl ServiceLog {
+    /// Detaches stderr and waits for the thread to write every line it was given, so the last
+    /// lines before the process exits reach the file.
+    fn finish(self) {
+        use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+        // SAFETY: a null stderr makes later writes fail quietly instead of reaching the closed pipe.
+        unsafe { SetStdHandle(STD_ERROR_HANDLE, std::ptr::null_mut()) };
+        drop(self.writer);
+        let _ = self.thread.join();
+    }
+}
+
 /// Copies what is written to stderr from now on, which is where the logger writes, into
 /// `path`. A service's stderr goes nowhere otherwise.
-fn stderr_to_file(path: &Path) -> std::io::Result<()> {
+fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
     use std::io::BufRead;
-    use std::os::windows::io::IntoRawHandle;
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
 
     let (reader, writer) = std::io::pipe()?;
-    let handle = writer.into_raw_handle();
-    // SAFETY: handle is an open pipe end, never closed, so stderr stays valid for the process.
-    if unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) } == 0 {
+    // SAFETY: the handle stays open while `writer` lives, and `finish` detaches it before closing.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, writer.as_raw_handle()) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
     let file = NdjsonFile::new(path, LOG_ROTATION);
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("service-log".into())
         .spawn(move || {
             let mut reader = std::io::BufReader::new(reader);
@@ -95,7 +112,7 @@ fn stderr_to_file(path: &Path) -> std::io::Result<()> {
                 line.clear();
             }
         })?;
-    Ok(())
+    Ok(ServiceLog { writer, thread })
 }
 
 fn service_main(_arguments: Vec<OsString>) {
@@ -141,11 +158,11 @@ fn serve() -> Result<(), String> {
         .get()
         .and_then(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take())
         .ok_or("the service started with no agent to run")?;
-    if let Some(log) = LOG.get()
-        && let Err(e) = stderr_to_file(log)
-    {
-        report_to_event_log(&format!("cannot write {}: {e}", log.display()));
-    }
+    let log = LOG.get().and_then(|path| {
+        stderr_to_file(path)
+            .inspect_err(|e| report_to_event_log(&format!("cannot write {}: {e}", path.display())))
+            .ok()
+    });
     let token = CancellationToken::new();
     let stop = token.clone();
     let registered: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
@@ -172,7 +189,11 @@ fn serve() -> Result<(), String> {
     let result = run(token);
     // Before STOPPED, as the process may end as soon as it is reported.
     if let Err(e) = &result {
+        tracing::error!(error = %e, "the service stopped with an error");
         report_to_event_log(&format!("the service stopped with an error: {e}"));
+    }
+    if let Some(log) = log {
+        log.finish();
     }
     handle
         .set_service_status(status(ServiceState::Stopped, u32::from(result.is_err())))

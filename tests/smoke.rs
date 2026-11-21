@@ -307,7 +307,7 @@ fn listening_sockets(pid: u32) -> Vec<String> {
         .collect()
 }
 
-/// A13: the service control manager starts the agent, which ships a line, then stops it cleanly.
+/// The service control manager starts the agent, which ships a line, then stops it cleanly.
 /// Needs an administrator, as the CI runner is.
 #[cfg(windows)]
 #[test]
@@ -332,7 +332,43 @@ fn the_service_control_manager_starts_and_stops_the_agent() {
     );
 }
 
-/// A13: a killed agent is started again by the service control manager's recovery action and
+/// A start through a junction an administrator planted over the cursor folder is refused, its
+/// reason reaches the Application log, and nothing is written through the junction.
+#[cfg(windows)]
+#[test]
+fn a_service_start_through_a_junction_is_refused_and_says_why() {
+    let dir = service_dir().unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let service = ScService::install("Junction", &config);
+    let elsewhere = service_dir().unwrap();
+    let state = dir.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+    let cursors = state.join("cursors").display().to_string();
+    let target = elsewhere.path().display().to_string();
+    let made = Command::new("cmd")
+        .args(["/C", "mklink", "/J", &cursors, &target])
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+
+    service.sc("start");
+    service.wait_for("STOPPED");
+    let error = last_service_error();
+    assert!(
+        error.contains("cursors"),
+        "the reason names the folder: {error}"
+    );
+    assert!(
+        fs::read_dir(elsewhere.path()).unwrap().next().is_none(),
+        "something was written through the junction"
+    );
+}
+
+/// A killed agent is started again by the service control manager's recovery action and
 /// reads on from its stored position.
 #[cfg(windows)]
 #[test]
@@ -378,7 +414,7 @@ fn the_service_control_manager_restarts_the_agent_after_a_crash() {
     );
 }
 
-/// A13: with the sink holding a batch unanswered, a stop still ends inside the 20 s the
+/// With the sink holding a batch unanswered, a stop still ends inside the 20 s the
 /// service tells the service control manager to wait, and reports no failure.
 #[cfg(windows)]
 #[test]

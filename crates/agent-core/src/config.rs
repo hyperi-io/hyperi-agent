@@ -1389,7 +1389,7 @@ impl AgentConfig {
     pub fn reject_file(state_dir: &Path) -> NdjsonFile {
         NdjsonFile::new(
             state_dir.join("rejects.ndjson"),
-            // A27: 30 MB at most, the oldest rotated file dropped first.
+            // 30 MB at most, the oldest rotated file dropped first.
             Rotation {
                 max_bytes: 10 << 20,
                 keep: 2,

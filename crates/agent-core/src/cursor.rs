@@ -527,7 +527,7 @@ mod tests {
         assert_eq!(first_link(&real.join("state"), is_link), None);
     }
 
-    /// A23: a junction planted where the state folder goes, as a non-admin can.
+    /// A junction planted where the state folder goes, as a non-admin can.
     #[cfg(windows)]
     #[test]
     fn a_state_folder_under_a_junction_is_refused() {
