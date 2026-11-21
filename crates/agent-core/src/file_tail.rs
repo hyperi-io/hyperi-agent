@@ -1410,6 +1410,12 @@ impl Walk {
     }
 
     #[cfg(not(unix))]
+    #[allow(
+        clippy::unused_self,
+        clippy::missing_const_for_fn,
+        clippy::needless_pass_by_ref_mut,
+        reason = "the same signature as the Unix check, which records each folder in self"
+    )]
     fn first_visit(&mut self, _dir: &Path) -> bool {
         true
     }
