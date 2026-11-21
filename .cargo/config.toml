@@ -1,0 +1,14 @@
+# Project:   hyperi-agent
+# File:      .cargo/config.toml
+# Purpose:   Build settings every cargo invocation in this repo shares
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# A clean Windows Server has no Visual C++ runtime, so the C runtime is linked in.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

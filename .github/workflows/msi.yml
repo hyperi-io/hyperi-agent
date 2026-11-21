@@ -48,6 +48,17 @@ jobs:
       - name: Build the agent
         run: cargo build --release --locked
 
+      # The runner has the Visual C++ runtime, and a clean server does not.
+      - name: Check the agent needs no Visual C++ runtime
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $imports = & $dumpbin.FullName /dependents target\release\hyperi-agent.exe
+          $imports | Where-Object { $_ -match '\.dll' } | ForEach-Object { Write-Host "imports $($_.Trim())" }
+          if ($imports -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw 'hyperi-agent.exe needs the Visual C++ runtime' }
+
       - name: Install WiX
         run: |
           dotnet tool install --global wix --version 7.0.1
