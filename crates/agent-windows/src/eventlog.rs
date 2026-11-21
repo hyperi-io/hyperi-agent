@@ -58,7 +58,8 @@ pub struct EventLogConfig {
 /// # Errors
 ///
 /// Returns [`BuildError::Invalid`] for a query list that cannot be read or parsed, a channel
-/// the host lacks that is not in `optional_channels`, or an `XPath` the Event Log refuses.
+/// the host lacks that is not in `optional_channels`, an Analytic or Debug channel, or an
+/// `XPath` the Event Log refuses.
 pub fn build(
     section: &WindowsEventLogSection,
     host: &Host,
@@ -81,6 +82,12 @@ pub fn build(
         ));
     };
     for q in &channels {
+        if let Ok(Some(kind)) = ffi::unsubscribable(&q.channel) {
+            return Err(invalid(format!(
+                "channel {} is of type {kind}, which the Event Log delivers to no subscriber",
+                q.channel
+            )));
+        }
         match ffi::probe(&q.xml) {
             Ok(()) => {}
             Err(code) if code.is_missing_channel() => {

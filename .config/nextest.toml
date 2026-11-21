@@ -13,3 +13,8 @@ application-log = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = 'package(agent-windows) & binary(eventlog)'
 test-group = 'application-log'
+
+# Prints the XPath clause limit this Windows build holds to.
+[[profile.default.overrides]]
+filter = 'package(agent-windows) & test(cannot_serve_is_refused_at_build)'
+success-output = "final"

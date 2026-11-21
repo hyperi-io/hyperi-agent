@@ -184,7 +184,7 @@ async fn a_stored_cursor_that_is_not_a_bookmark_is_a_gap_and_reads_from_the_olde
 }
 
 #[test]
-fn a_missing_channel_or_a_bad_xpath_is_refused_at_build_unless_optional() {
+fn a_channel_or_xpath_the_event_log_cannot_serve_is_refused_at_build() {
     let missing = build(&section("HyperI-No-Such/Channel", None, &[]))
         .err()
         .unwrap()
@@ -203,6 +203,41 @@ fn a_missing_channel_or_a_bad_xpath_is_refused_at_build_unless_optional() {
         .unwrap()
         .to_string();
     assert!(bad.contains("query 0 for channel Application"), "{bad}");
+
+    // EvtQuery accepts an analytic channel that EvtSubscribe then refuses.
+    let analytic = build(&section(
+        "Microsoft-Windows-Kernel-Process/Analytic",
+        None,
+        &[],
+    ))
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(analytic.contains("of type Analytic"), "{analytic}");
+
+    build(&section("ForwardedEvents", None, &[])).unwrap();
+
+    // NXLog documents 22 clauses, Microsoft 32 expressions: the run prints which holds here.
+    let clauses = |n: usize| {
+        let ids: Vec<String> = (1..=n).map(|id| format!("EventID={id}")).collect();
+        format!("*[System[({})]]", ids.join(" or "))
+    };
+    build(&section("Application", Some(&clauses(20)), &[])).unwrap();
+    let first_refused = (21..=64)
+        .find(|&n| build(&section("Application", Some(&clauses(n)), &[])).is_err())
+        .expect("64 clauses were accepted");
+    eprintln!(
+        "the Event Log takes at most {} EventID clauses in one XPath",
+        first_refused - 1
+    );
+    let refused = build(&section("Application", Some(&clauses(first_refused)), &[]))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        refused.contains("query 0 for channel Application"),
+        "{refused}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

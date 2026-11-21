@@ -22,10 +22,11 @@ use windows_sys::Win32::Foundation::{
     ERROR_TIMEOUT, GetLastError, HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
-    EVT_HANDLE, EvtClose, EvtCreateBookmark, EvtNext, EvtQuery, EvtQueryChannelPath,
-    EvtQueryReverseDirection, EvtRender, EvtRenderBookmark, EvtRenderEventXml, EvtSubscribe,
-    EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict,
-    EvtUpdateBookmark,
+    EVT_HANDLE, EVT_VARIANT, EvtChannelConfigType, EvtChannelTypeAnalytic, EvtChannelTypeDebug,
+    EvtClose, EvtCreateBookmark, EvtGetChannelConfigProperty, EvtNext, EvtOpenChannelConfig,
+    EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderBookmark,
+    EvtRenderEventXml, EvtSubscribe, EvtSubscribeStartAfterBookmark,
+    EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict, EvtUpdateBookmark,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForMultipleObjects};
 
@@ -221,6 +222,47 @@ pub fn probe(query: &str) -> Result<(), Code> {
     // SAFETY: query is NUL-terminated and outlives the call. A structured query takes a null path.
     let handle = unsafe { EvtQuery(0, ptr::null(), query.as_ptr(), EvtQueryChannelPath) };
     owned(handle).map(drop)
+}
+
+/// `Analytic` or `Debug` for a channel of a type no subscriber can read, which `EvtQuery`
+/// still accepts. `None` for an Admin or Operational channel.
+///
+/// # Errors
+///
+/// Returns the Win32 error for a channel the host lacks or the agent may not configure.
+pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
+    let path = wide(channel);
+    #[allow(unsafe_code)]
+    // SAFETY: path is NUL-terminated and outlives the call. Session 0 is the local host.
+    let config = owned(unsafe { EvtOpenChannelConfig(0, path.as_ptr(), 0) })?;
+    #[allow(unsafe_code)]
+    // SAFETY: EVT_VARIANT is plain data, for which all zeroes is a valid value.
+    let mut value: EVT_VARIANT = unsafe { std::mem::zeroed() };
+    let size = u32::try_from(std::mem::size_of::<EVT_VARIANT>()).unwrap_or(u32::MAX);
+    let mut used = 0u32;
+    #[allow(unsafe_code)]
+    // SAFETY: value is a writable EVT_VARIANT of `size` bytes and config is an open handle.
+    let ok = unsafe {
+        EvtGetChannelConfigProperty(
+            config.0,
+            EvtChannelConfigType,
+            0,
+            size,
+            &raw mut value,
+            &raw mut used,
+        )
+    };
+    if ok == 0 {
+        return Err(Code::last());
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: the channel type property is returned as an EvtVarTypeUInt32.
+    let kind = unsafe { value.Anonymous.UInt32Val };
+    Ok(match i32::try_from(kind) {
+        Ok(EvtChannelTypeAnalytic) => Some("Analytic"),
+        Ok(EvtChannelTypeDebug) => Some("Debug"),
+        _ => None,
+    })
 }
 
 /// A bookmark on the newest event of `channel`, whatever the query, so a new stream can start
