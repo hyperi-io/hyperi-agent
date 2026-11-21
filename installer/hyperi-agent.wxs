@@ -90,9 +90,9 @@
     </Feature>
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
-         is not. -->
+         is not. An upgrade finds the account a member already. -->
     <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;try { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists,*') { throw } }&quot;" />
     <CustomAction Id="JoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="LeaveEventLogReaders" Sequence="execute" Before="LeaveEventLogReaders"
