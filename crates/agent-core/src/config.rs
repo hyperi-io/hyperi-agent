@@ -30,7 +30,7 @@ use crate::http_sink::{
 };
 use crate::pipeline::PipelineConfig;
 use crate::record::{AgentInfo, Host, Labels};
-use crate::secret::read_secret_file;
+use crate::secret::{Readers, SecretFileError, read_secret_file, read_trusted_file};
 use crate::syslog_sink::SyslogSinkConfig;
 
 /// Fewest events a batch may hold.
@@ -653,6 +653,9 @@ pub enum ConfigError {
     /// The file is not valid YAML or does not fit the schema.
     #[error(transparent)]
     Parse(#[from] scalo::yaml::YamlError),
+    /// The file failed the trust check, or could not be read.
+    #[error(transparent)]
+    Untrusted(#[from] SecretFileError),
     /// Keys the schema does not have.
     #[error("{file}: unknown keys: {}", keys.join(", "))]
     UnknownKeys {
@@ -718,8 +721,8 @@ impl Checker<'_> {
         for (j, path) in tls.extra_ca.iter().enumerate() {
             let key = format!("{key}.extra_ca[{j}]");
             self.absolute(&key, path)?;
-            let pem = std::fs::read(path)
-                .map_err(|e| self.invalid(&key, format!("`{}`: {e}", path.display())))?;
+            let pem = read_trusted_file(path, Readers::Anyone)
+                .map_err(|e| self.invalid(&key, e.to_string()))?;
             match Certificate::from_pem_bundle(&pem) {
                 Ok(found) if !found.is_empty() => {}
                 Ok(_) => {
@@ -781,8 +784,15 @@ impl AgentConfig {
     ///
     /// Returns [`ConfigError`] naming the file, and the line or key where it can.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let loaded = scalo::yaml::from_path_reporting::<Self>(path, scalo::yaml::Profile::Config)?;
         let file = path.display().to_string();
+        let bytes = read_trusted_file(path, Readers::Anyone)?;
+        let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
+            file: file.clone(),
+            key: String::new(),
+            message: "not UTF-8".into(),
+        })?;
+        let loaded =
+            scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
         if !loaded.unknown_keys.is_empty() {
             return Err(ConfigError::UnknownKeys {
                 file,

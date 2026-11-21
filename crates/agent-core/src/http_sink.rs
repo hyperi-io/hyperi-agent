@@ -26,6 +26,7 @@ use reqwest::{Certificate, Client, Identity, Proxy, StatusCode};
 use tokio::time::Instant;
 
 use crate::record::Record;
+use crate::secret::{Readers, SecretFileError, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// How a batch is laid out in the request body.
@@ -185,15 +186,9 @@ impl HttpSinkConfig {
 /// Errors building the sink.
 #[derive(Debug, thiserror::Error)]
 pub enum HttpSinkError {
-    /// A file the TLS settings name could not be read.
-    #[error("reading {path}: {source}")]
-    Read {
-        /// The file.
-        path: PathBuf,
-        /// The error.
-        #[source]
-        source: io::Error,
-    },
+    /// A file the TLS settings name failed the trust check, or could not be read.
+    #[error(transparent)]
+    Read(SecretFileError),
     /// A certificate, key, proxy, header or the client itself is invalid.
     #[error("{0}")]
     Invalid(String),
@@ -222,11 +217,8 @@ impl HttpSink {
     /// Returns [`HttpSinkError`] when a named file cannot be read or does not parse.
     pub fn new(config: HttpSinkConfig) -> Result<Self, HttpSinkError> {
         let invalid = |e: reqwest::Error| HttpSinkError::Invalid(e.to_string());
-        let read = |path: &PathBuf| {
-            std::fs::read(path).map_err(|source| HttpSinkError::Read {
-                path: path.clone(),
-                source,
-            })
+        let read = |path: &PathBuf, readers: Readers| {
+            read_trusted_file(path, readers).map_err(HttpSinkError::Read)
         };
 
         let mut headers = HeaderMap::new();
@@ -246,7 +238,9 @@ impl HttpSink {
 
         let mut roots = Vec::new();
         for path in &config.tls.extra_ca {
-            roots.extend(Certificate::from_pem_bundle(&read(path)?).map_err(invalid)?);
+            roots.extend(
+                Certificate::from_pem_bundle(&read(path, Readers::Anyone)?).map_err(invalid)?,
+            );
         }
         if config.tls.exclusive {
             builder = builder.tls_certs_only(roots);
@@ -254,7 +248,8 @@ impl HttpSink {
             builder = builder.tls_certs_merge(roots);
         }
         if let Some(path) = &config.tls.client_identity {
-            builder = builder.identity(Identity::from_pem(&read(path)?).map_err(invalid)?);
+            builder = builder
+                .identity(Identity::from_pem(&read(path, Readers::OwnerOnly)?).map_err(invalid)?);
         }
         builder = match &config.proxy {
             ProxySetting::None => builder.no_proxy(),

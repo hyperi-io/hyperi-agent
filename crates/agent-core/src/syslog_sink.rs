@@ -31,6 +31,7 @@ use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 use crate::http_sink::TlsSettings;
 use crate::record::Record;
+use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// Syslog sink settings.
@@ -236,21 +237,27 @@ fn client_config(settings: &TlsSettings) -> Result<ClientConfig, SyslogSinkError
     match &settings.client_identity {
         None => Ok(builder.with_no_client_auth()),
         Some(path) => {
-            let key = PrivateKeyDer::from_pem_file(path)
+            let pem = read_trusted_file(path, Readers::OwnerOnly)
+                .map_err(|e| SyslogSinkError(e.to_string()))?;
+            let key = PrivateKeyDer::from_pem_slice(&pem)
                 .map_err(|e| fail(&path.display().to_string(), &e))?;
             builder
-                .with_client_auth_cert(read_certs(path)?, key)
+                .with_client_auth_cert(certs_in(&pem, path)?, key)
                 .map_err(|e| fail("client_identity", &e))
         }
     }
 }
 
 fn read_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>, SyslogSinkError> {
-    let fail = |e: &dyn std::fmt::Display| SyslogSinkError(format!("{}: {e}", path.display()));
-    CertificateDer::pem_file_iter(path)
-        .map_err(|e| fail(&e))?
+    let pem =
+        read_trusted_file(path, Readers::Anyone).map_err(|e| SyslogSinkError(e.to_string()))?;
+    certs_in(&pem, path)
+}
+
+fn certs_in(pem: &[u8], path: &Path) -> Result<Vec<CertificateDer<'static>>, SyslogSinkError> {
+    CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| fail(&e))
+        .map_err(|e| SyslogSinkError(format!("{}: {e}", path.display())))
 }
 
 #[cfg(test)]

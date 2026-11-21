@@ -1,38 +1,70 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/secret.rs
-// Purpose:   Reads a credential from a file only the agent and its admins can reach
+// Purpose:   Reads the files a config names only when nobody else can change them
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Reads a credential from a file only the agent and its admins can reach.
+//! Reads the files a config names only when nobody else can change them.
+//!
+//! The config says where a host's logs go and which certificates to trust, so a file another
+//! user can write is a way to redirect them.
 
 use std::path::Path;
 
-/// A secret file that failed the trust check or could not be read.
+/// A file that failed the trust check or could not be read.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct SecretFileError(String);
 
-/// The file's contents, trailing line ending removed.
+/// Who besides the owner may read a file the config names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readers {
+    /// A config, a CA bundle or a query list: anyone may read it.
+    Anyone,
+    /// A key or a credential: nobody else may read it.
+    OwnerOnly,
+}
+
+/// A credential's contents, trailing line ending removed.
 ///
 /// On Unix the file and every folder above it must be owned by root or the agent's own
 /// user and writable by nobody else, and the file readable by nobody else. A link as the
 /// file is refused, and the file opened must be the one the path named when the check began.
+/// Other systems refuse, having no ACL check yet.
 ///
 /// # Errors
 ///
 /// Returns [`SecretFileError`] saying which check failed, or why the read did.
 pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
-    let text = read_trusted(path)?;
+    if !cfg!(unix) {
+        return Err(SecretFileError(format!(
+            "{}: this build cannot check a file's ACL yet, so it reads no secret from a file. Put the credential in the config",
+            path.display()
+        )));
+    }
+    let bytes = read_trusted_file(path, Readers::OwnerOnly)?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| SecretFileError(format!("{}: not UTF-8", path.display())))?;
     Ok(text.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// A file the config names, through the same check as [`read_secret_file`] with `readers`
+/// deciding whether others may read it. Other systems read it as it is until their ACL
+/// check is built.
+///
+/// # Errors
+///
+/// Returns [`SecretFileError`] saying which check failed, or why the read did.
+pub fn read_trusted_file(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    read_checked(path, readers)
 }
 
 /// The check holds every parent folder to not-writable by others, which is what stops a swap
 /// between the check and the open. The device and inode compare closes the remaining gap.
 #[cfg(unix)]
-fn read_trusted(path: &Path) -> Result<String, SecretFileError> {
+fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
@@ -42,11 +74,12 @@ fn read_trusted(path: &Path) -> Result<String, SecretFileError> {
         .ignore_environment()
         .build()
         .map_err(|e| failed(&e))?;
-    mistrust
-        .verifier()
-        .require_file()
-        .check(path)
-        .map_err(|e| failed(&e))?;
+    let verifier = mistrust.verifier().require_file();
+    let verifier = match readers {
+        Readers::Anyone => verifier.permit_readable(),
+        Readers::OwnerOnly => verifier,
+    };
+    verifier.check(path).map_err(|e| failed(&e))?;
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
@@ -56,17 +89,14 @@ fn read_trusted(path: &Path) -> Result<String, SecretFileError> {
     if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
         return Err(failed(&"the file was replaced while it was checked"));
     }
-    let mut text = String::new();
-    file.read_to_string(&mut text).map_err(|e| failed(&e))?;
-    Ok(text)
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| failed(&e))?;
+    Ok(bytes)
 }
 
 #[cfg(not(unix))]
-fn read_trusted(path: &Path) -> Result<String, SecretFileError> {
-    Err(SecretFileError(format!(
-        "{}: this build cannot check a file's ACL yet, so it reads no secret from a file. Put the credential in the config",
-        path.display()
-    )))
+fn read_checked(path: &Path, _readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    std::fs::read(path).map_err(|e| SecretFileError(format!("{}: {e}", path.display())))
 }
 
 #[cfg(all(test, unix))]
@@ -83,28 +113,37 @@ mod tests {
     }
 
     #[test]
-    fn a_private_file_is_read_and_one_others_can_reach_is_refused() {
-        // (folder mode, file mode, read): a folder others can list is fine, as for /etc.
+    fn a_file_is_read_only_when_nobody_else_can_change_it_or_read_a_secret() {
+        // (folder mode, file mode, read as a secret, read as a config).
         let cases = [
-            (0o700, 0o600, Some("s3cret")),
-            (0o755, 0o600, Some("s3cret")),
-            (0o700, 0o400, Some("s3cret")),
-            (0o700, 0o644, None),
-            (0o700, 0o606, None),
-            (0o700, 0o602, None),
+            (0o700, 0o600, true, true),
+            (0o755, 0o600, true, true),
+            (0o700, 0o400, true, true),
+            (0o700, 0o644, false, true),
+            (0o755, 0o444, false, true),
+            (0o700, 0o606, false, false),
+            (0o700, 0o602, false, false),
+            (0o777, 0o600, false, false),
         ];
-        for (dir_mode, mode, expected) in cases {
+        for (dir_mode, mode, as_secret, as_config) in cases {
             let dir = private_dir();
-            let path = dir.path().join("token");
+            let path = dir.path().join("file");
             fs::write(&path, "s3cret\n").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(dir_mode)).unwrap();
-            let read = read_secret_file(&path).ok();
+            let secret = read_secret_file(&path).ok();
             assert_eq!(
-                read.as_deref(),
-                expected,
-                "folder {dir_mode:o} file {mode:o}"
+                secret.as_deref(),
+                as_secret.then_some("s3cret"),
+                "secret: folder {dir_mode:o} file {mode:o}"
             );
+            let config = read_trusted_file(&path, Readers::Anyone).ok();
+            assert_eq!(
+                config.as_deref(),
+                as_config.then_some(b"s3cret\n".as_slice()),
+                "config: folder {dir_mode:o} file {mode:o}"
+            );
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         }
     }
 
@@ -117,6 +156,10 @@ mod tests {
         let link = dir.path().join("link");
         symlink(&real, &link).unwrap();
         assert!(read_secret_file(&link).is_err(), "read through a link");
+        assert!(
+            read_trusted_file(&link, Readers::Anyone).is_err(),
+            "config read through a link"
+        );
 
         let open = dir.path().join("open");
         fs::create_dir(&open).unwrap();
@@ -127,6 +170,10 @@ mod tests {
         assert!(
             read_secret_file(&inside).is_err(),
             "read below a world-writable folder"
+        );
+        assert!(
+            read_trusted_file(&inside, Readers::Anyone).is_err(),
+            "config read below a world-writable folder"
         );
     }
 }
