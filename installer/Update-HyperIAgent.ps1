@@ -6,6 +6,9 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+# Windows PowerShell 5.1 ships with every Windows the agent supports, so nothing is installed.
+#Requires -Version 5.1
+
 <#
 .SYNOPSIS
 Installs a newer HyperI Agent from the release feed when the feed's signature and the MSI's hash

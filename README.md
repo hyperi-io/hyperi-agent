@@ -41,6 +41,8 @@ agent.yaml: ok, 1 sources, plus a heartbeat every 300s
 
 `hyperi-agent run --config agent.yaml` then runs it in the foreground.
 
+Windows builds run on Windows 10 and Windows Server 2016 or later, the floor of Rust's Windows target. Everything the MSI and the update task run uses the Windows PowerShell 5.1 those versions ship, so nothing extra is installed.
+
 On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
 
 ```powershell
