@@ -111,17 +111,10 @@ try {
     throw
 }
 
-# What adding the account again says, for an upgrade that fails in its own add.
-try {
-    Add-LocalGroupMember -SID $EventLogReaders -Member $ServiceSid -ErrorAction Stop
-    Write-Host 'add again: no error'
-} catch {
-    Write-Host "add again: $($_.FullyQualifiedErrorId) ($($_.Exception.GetType().FullName))"
-}
 Msiexec 'i' $Second 'upgrade.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
-Check (Test-Path (Join-Path $Data 'state\cursors.json')) 'the upgrade kept the cursors'
+Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the upgrade kept the cursors'
 Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
 
 Msiexec 'x' $Second 'uninstall.log'
