@@ -130,6 +130,14 @@
       - [5.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 1 > query_list`](#sources_items_oneOf_i1_query_list)
       - [5.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`](#sources_items_oneOf_i1_start)
       - [5.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`](#sources_items_oneOf_i1_type)
+    - [5.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`](#sources_items_oneOf_i2)
+      - [5.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`](#sources_items_oneOf_i2_matches)
+        - [5.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items](#sources_items_oneOf_i2_matches_items)
+      - [5.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`](#sources_items_oneOf_i2_name)
+      - [5.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`](#sources_items_oneOf_i2_start)
+      - [5.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`](#sources_items_oneOf_i2_type)
+      - [5.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
+        - [5.1.3.5.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
 - [6. Property `AgentConfig > state_dir`](#state_dir)
 
 **Title:** AgentConfig
@@ -1238,6 +1246,7 @@ Specific value: `"file"`
 | --------------------------------- |
 | [item 0](#sources_items_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i1) |
+| [item 2](#sources_items_oneOf_i2) |
 
 #### <a name="sources_items_oneOf_i0"></a>5.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`
 
@@ -1910,6 +1919,114 @@ Specific value: `"file"`
 | **Required** | Yes     |
 
 Specific value: `"windows_event_log"`
+
+#### <a name="sources_items_oneOf_i2"></a>5.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** The systemd journal.
+
+| Property                                      | Pattern | Type            | Deprecated | Definition                                      | Title/Description                                                                                                                                                                                         |
+| --------------------------------------------- | ------- | --------------- | ---------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [matches](#sources_items_oneOf_i2_matches ) | No      | array of string | No         | -                                               | Journal field matches, each \`FIELD=value\` such as \`_SYSTEMD_UNIT=sshd.service\`. An<br />entry is read when it fits any of them. With no \`matches\` and no \`units\`, the whole<br />journal is read. |
+| + [name](#sources_items_oneOf_i2_name )       | No      | string          | No         | -                                               | Unique among sources.                                                                                                                                                                                     |
+| - [start](#sources_items_oneOf_i2_start )     | No      | object          | No         | Same as [start](#sources_items_oneOf_i0_start ) | Where the journal is read from when no position is stored.                                                                                                                                                |
+| + [type](#sources_items_oneOf_i2_type )       | No      | const           | No         | -                                               | -                                                                                                                                                                                                         |
+| - [units](#sources_items_oneOf_i2_units )     | No      | array of string | No         | -                                               | Unit names, a shorthand for \`_SYSTEMD_UNIT=<unit>\` matches. A name with no \`.\` is a<br />service: \`sshd\` is \`sshd.service\`.                                                                       |
+
+##### <a name="sources_items_oneOf_i2_matches"></a>5.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Journal field matches, each `FIELD=value` such as `_SYSTEMD_UNIT=sshd.service`. An
+entry is read when it fits any of them. With no `matches` and no `units`, the whole
+journal is read.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                        | Description |
+| ------------------------------------------------------ | ----------- |
+| [matches items](#sources_items_oneOf_i2_matches_items) | -           |
+
+###### <a name="sources_items_oneOf_i2_matches_items"></a>5.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+##### <a name="sources_items_oneOf_i2_name"></a>5.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Unique among sources.
+
+##### <a name="sources_items_oneOf_i2_start"></a>5.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`
+
+|                           |                                        |
+| ------------------------- | -------------------------------------- |
+| **Type**                  | `combining`                            |
+| **Required**              | No                                     |
+| **Additional properties** | Any type allowed                       |
+| **Same definition as**    | [start](#sources_items_oneOf_i0_start) |
+
+**Description:** Where the journal is read from when no position is stored.
+
+##### <a name="sources_items_oneOf_i2_type"></a>5.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | Yes     |
+
+Specific value: `"journald"`
+
+##### <a name="sources_items_oneOf_i2_units"></a>5.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Unit names, a shorthand for `_SYSTEMD_UNIT=<unit>` matches. A name with no `.` is a
+service: `sshd` is `sshd.service`.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                    | Description |
+| -------------------------------------------------- | ----------- |
+| [units items](#sources_items_oneOf_i2_units_items) | -           |
+
+###### <a name="sources_items_oneOf_i2_units_items"></a>5.1.3.5.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
 
 ## <a name="state_dir"></a>6. Property `AgentConfig > state_dir`
 

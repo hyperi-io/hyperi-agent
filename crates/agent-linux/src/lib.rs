@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::config::{FileSection, SourceSection};
+use agent_core::config::{FileSection, JournaldSection, SourceSection, StartSection};
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
@@ -27,6 +27,13 @@ use crate::journald::{JournaldConfig, JournaldSource};
 
 /// Authentication logs, by distribution family.
 const AUTH_LOGS: &[&str] = &["/var/log/auth.log", "/var/log/secure"];
+
+/// Present while systemd-journald runs.
+const JOURNALD_RUNNING: &str = "/run/systemd/journal";
+
+/// The syslog facilities auth (4) and authpriv (10), which a host with no syslog daemon keeps
+/// only in the journal.
+const AUTH_FACILITIES: &[&str] = &["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"];
 
 /// The Linux platform.
 #[derive(Debug, Default)]
@@ -55,7 +62,7 @@ impl Platform for LinuxPlatform {
     }
 
     fn detect_sources(&self, _host: &HostFacts) -> Vec<Detected> {
-        detect_auth(AUTH_LOGS)
+        detect_auth(AUTH_LOGS, Path::new(JOURNALD_RUNNING))
     }
 
     fn build_source(
@@ -74,18 +81,34 @@ impl Platform for LinuxPlatform {
     }
 }
 
-/// The first of `candidates` that exists, as the `auth` source. Rotated copies are left out:
-/// an open file is read to its end after rotation, and `auth.log.2.gz` is not text.
-fn detect_auth(candidates: &[&str]) -> Vec<Detected> {
-    candidates
+/// The first of `candidates` that exists, as the `auth` source, else the journal's auth
+/// facilities while `journald` exists. Rotated copies are left out: an open file is read to
+/// its end after rotation, and `auth.log.2.gz` is not text.
+fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
+    let file = candidates
         .iter()
         .find(|p| Path::new(p).exists())
         .map(|p| Detected {
             section: SourceSection::File(FileSection::new("auth", vec![(*p).to_owned()])),
             reason: format!("{p} exists"),
+        });
+    file.or_else(|| {
+        journald.exists().then(|| Detected {
+            section: SourceSection::Journald(JournaldSection {
+                name: "auth".into(),
+                matches: AUTH_FACILITIES.iter().map(|m| (*m).to_owned()).collect(),
+                units: Vec::new(),
+                start: StartSection::default(),
+            }),
+            reason: format!(
+                "no {} but {} exists",
+                candidates.join(" or "),
+                journald.display()
+            ),
         })
-        .into_iter()
-        .collect()
+    })
+    .into_iter()
+    .collect()
 }
 
 #[cfg(test)]
@@ -101,14 +124,26 @@ mod tests {
         std::fs::write(&other, "").unwrap();
         let (secure, other) = (secure.display().to_string(), other.display().to_string());
 
-        let found = detect_auth(&["/no/such/auth.log", &secure, &other]);
+        let found = detect_auth(&["/no/such/auth.log", &secure, &other], &dir);
         assert_eq!(found.len(), 1);
         let SourceSection::File(file) = &found[0].section else {
-            panic!("not a file source")
+            panic!("a file beats the journal")
         };
         assert_eq!(file.paths, vec![secure], "no glob, no rotated copies");
 
-        assert!(detect_auth(&["/no/such/auth.log", "/no/such/secure"]).is_empty());
+        let none = ["/no/such/auth.log", "/no/such/secure"];
+        let found = detect_auth(&none, &dir);
+        assert_eq!(found.len(), 1);
+        let SourceSection::Journald(journal) = &found[0].section else {
+            panic!("no auth file, so the journal")
+        };
+        assert_eq!(journal.name, "auth");
+        assert_eq!(
+            journal.all_matches(),
+            ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"]
+        );
+
+        assert!(detect_auth(&none, Path::new("/no/such/journal")).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
