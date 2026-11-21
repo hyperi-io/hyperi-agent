@@ -162,7 +162,7 @@ fn built_in() -> Catalogue {
     Catalogue::built_in().unwrap()
 }
 
-/// Every built-in Windows service, coded or defined, as `machine` has it.
+/// Every built-in Windows service, as `machine` has it.
 fn all(machine: &Arc<dyn Machine>) -> Vec<Arc<dyn Service>> {
     catalogue(&built_in(), machine).unwrap()
 }

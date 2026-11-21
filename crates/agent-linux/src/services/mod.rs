@@ -116,7 +116,7 @@ impl Host for FsHost {
     }
 }
 
-/// Every Linux service `catalogue` holds, defined or coded, in its order.
+/// Every Linux service `catalogue` holds, in its order.
 ///
 /// # Errors
 ///
@@ -132,7 +132,7 @@ pub fn catalogue(
         ),
         ("bind", Arc::new(bind::Bind) as Arc<dyn Handler>),
     ]);
-    catalogue.services("linux", Vec::new(), host, &handlers)
+    catalogue.services("linux", host, &handlers)
 }
 
 /// The names in `units` the host has a unit file for.

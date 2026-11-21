@@ -43,7 +43,7 @@ pub fn catalogue(
     machine: &Arc<dyn Machine>,
 ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
     let handlers: Handlers = [("iis", Arc::new(iis::IisLogs) as Arc<dyn Handler>)].into();
-    catalogue.services("windows", Vec::new(), machine, &handlers)
+    catalogue.services("windows", machine, &handlers)
 }
 
 /// A drive path or a UNC path.

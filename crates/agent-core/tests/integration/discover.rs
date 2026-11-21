@@ -231,7 +231,7 @@ fn selection_none_all_exclude_and_a_service_for_another_os() {
             "dhcp: DHCP Server runs on windows, not on this host",
             "iis: IIS runs on windows, not on this host",
         ],
-        "a defined service and a coded one alike"
+        "each service of another OS is named"
     );
 }
 
@@ -395,9 +395,7 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         .into_iter()
         .map(|name| (name, Arc::new(Unselected) as Arc<dyn Handler>))
         .collect();
-    let services = catalogue
-        .services("linux", Vec::new(), &probe, &handlers)
-        .unwrap();
+    let services = catalogue.services("linux", &probe, &handlers).unwrap();
     let report = discover(catalogue, &services, &loaded.discover);
     let mut found = names(&report);
     found.sort();

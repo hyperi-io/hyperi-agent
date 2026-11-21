@@ -63,6 +63,50 @@ fn binary_refuses_an_unknown_argument() {
 }
 
 #[test]
+fn services_lists_the_catalogue_and_shows_a_site_definition_that_replaces_a_built_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "  - type: file\n    name: logs\n    paths: ['/x/*.log']\n",
+    );
+    let site = dir.path().join("services.d");
+    fs::create_dir(&site).unwrap();
+    let definition = "# ours\nid: nginx\nname: nginx (site)\nos: linux\ninstalled: [{ unit: nginx.service }]\nlogs:\n  - part: app\n    file: /srv/nginx/*.log\n";
+    fs::write(site.join("nginx.yaml"), definition).unwrap();
+
+    let output = agent(&["services", "list", "--config", &config]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let nginx = text
+        .lines()
+        .find(|l| l.starts_with("nginx\t"))
+        .unwrap_or_default();
+    assert!(
+        nginx.contains("nginx (site)") && nginx.contains("services.d"),
+        "{text}"
+    );
+    assert!(
+        nginx.contains("replacing the one built in from catalogue/linux/nginx.yaml"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|l| l.starts_with("iis\twindows\t")),
+        "{text}"
+    );
+
+    let output = agent(&["services", "show", "nginx", "--config", &config]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), definition);
+
+    let output = agent(&["services", "show", "no-such", "--config", &config]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no service `no-such`"));
+}
+
+#[test]
 fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     let dir = tempfile::tempdir().unwrap();
     let good = write_config(dir.path(), &file_source(dir.path()));

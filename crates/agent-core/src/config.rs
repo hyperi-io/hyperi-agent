@@ -2175,28 +2175,36 @@ sink:
 
     /// `HYPERI_AGENT_WRITE_SCHEMA=1` rewrites the committed schema from these types.
     #[test]
-    fn the_committed_config_schema_matches_the_code() {
-        let schema = schemars::schema_for!(AgentConfig);
-        let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/agent-config.schema.json");
-        if std::env::var_os("HYPERI_AGENT_WRITE_SCHEMA").is_some() {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &text).unwrap();
+    fn the_committed_schemas_match_the_code() {
+        let schemas = [
+            ("agent-config", schemars::schema_for!(AgentConfig)),
+            (
+                "service-definition",
+                schemars::schema_for!(crate::catalogue::Definition),
+            ),
+        ];
+        for (name, schema) in schemas {
+            let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../schema/{name}.schema.json"));
+            if std::env::var_os("HYPERI_AGENT_WRITE_SCHEMA").is_some() {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, &text).unwrap();
+            }
+            // A Windows checkout can turn the committed LF endings into CRLF.
+            let committed = std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .replace("\r\n", "\n");
+            let first_difference = committed
+                .lines()
+                .zip(text.lines())
+                .position(|(a, b)| a != b);
+            assert!(
+                committed == text,
+                "schema/{name}.schema.json is stale from line {:?}: run this test with \
+                 HYPERI_AGENT_WRITE_SCHEMA=1",
+                first_difference.map(|n| n + 1)
+            );
         }
-        // A Windows checkout can turn the committed LF endings into CRLF.
-        let committed = std::fs::read_to_string(&path)
-            .unwrap_or_default()
-            .replace("\r\n", "\n");
-        let first_difference = committed
-            .lines()
-            .zip(text.lines())
-            .position(|(a, b)| a != b);
-        assert!(
-            committed == text,
-            "schema/agent-config.schema.json is stale from line {:?}: run this test with \
-             HYPERI_AGENT_WRITE_SCHEMA=1",
-            first_difference.map(|n| n + 1)
-        );
     }
 }

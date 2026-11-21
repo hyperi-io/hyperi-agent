@@ -21,7 +21,7 @@ Each step is a box or arrow in Figure 1.
 
 | Part | Role | Page |
 |---|---|---|
-| Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a File tail per log. Off by default. The catalogue lists seven Windows services (IIS, SQL Server, AD CS, AD FS, DHCP Server, NPS, Exchange) and eleven Linux ones (nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP slapd, Samba) | this page |
+| Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a File tail per log. Off by default. Each service is a YAML definition, built in from `catalogue/` or a site's own in `services.d/` ([services.md](services.md)): seven Windows services, eleven Linux ones and seventeen Kubernetes node services and pod families. IIS, PostgreSQL and BIND name a handler in code | [services.md](services.md) |
 | File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
 | Pipeline | Batching, the start record probe, delivery retries, reject narrowing and cursor commits | this page |
 | Sink | Delivers a batch: HTTPS, syslog over TCP or TLS, gRPC to a loopback receiver, or an NDJSON file | this page |

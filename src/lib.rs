@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_core::catalogue::Catalogue;
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
 use agent_core::cursor::CursorStore;
 use agent_core::discover::{self, BuildSource, ServicesSource};
@@ -61,6 +62,31 @@ pub enum Command {
         /// Also print the sources that will run, and why each was chosen.
         #[arg(long)]
         explain: bool,
+    },
+    /// List the service catalogue, or print one service's definition.
+    Services {
+        /// What to print.
+        #[command(subcommand)]
+        action: ServicesAction,
+    },
+}
+
+/// `services` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum ServicesAction {
+    /// Every service discovery can find, and the file each comes from.
+    List {
+        /// The config file, for its site definitions. Defaults to this OS's config path.
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+    },
+    /// Print one service's definition as written, a start for a site's own.
+    Show {
+        /// The service's id.
+        id: String,
+        /// The config file, for its site definitions. Defaults to this OS's config path.
+        #[arg(short, long)]
+        config: Option<PathBuf>,
     },
 }
 
@@ -129,6 +155,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
             );
             Ok(())
         }
+        Command::Services { action } => services(platform.as_ref(), action),
         Command::Run {
             config,
             service: false,
@@ -273,6 +300,45 @@ fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
         .into_iter()
         .filter(|d| !taken.contains(d.section.name()))
         .collect()
+}
+
+/// Prints the catalogue, or one definition's YAML.
+fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
+    let (config, id) = match action {
+        ServicesAction::List { config } => (config, None),
+        ServicesAction::Show { id, config } => (config, Some(id)),
+    };
+    let catalogue = catalogue_for(platform, config)?;
+    let Some(id) = id else {
+        for entry in catalogue.entries() {
+            let replaces = entry.replaces.as_ref().map_or_else(String::new, |origin| {
+                format!(", replacing the one {origin}")
+            });
+            println!(
+                "{}\t{}\t{}\t{}{replaces}",
+                entry.id, entry.os, entry.name, entry.origin
+            );
+        }
+        return Ok(());
+    };
+    let entry = catalogue
+        .entry(&id)
+        .with_context(|| format!("no service `{id}` in the catalogue"))?;
+    print!("{}", entry.source);
+    Ok(())
+}
+
+/// The catalogue a config sees: the built-ins and its site definitions, or the built-ins alone
+/// when no config is given and none is at this OS's path.
+fn catalogue_for(platform: &dyn Platform, config: Option<PathBuf>) -> Result<Catalogue> {
+    let default = || {
+        let path = platform.paths().config;
+        path.exists().then_some(path)
+    };
+    let Some(path) = config.or_else(default) else {
+        return Ok(Catalogue::built_in()?);
+    };
+    Ok(AgentConfig::load(&path)?.catalogue)
 }
 
 /// Hands the process to the service control manager, which stops the agent through `run`'s

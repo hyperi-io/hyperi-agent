@@ -219,8 +219,6 @@ pub type Handlers = BTreeMap<&'static str, Arc<dyn Handler>>;
 /// Where a catalogue entry comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
-    /// Rust code in an OS crate.
-    Coded,
     /// A definition compiled in, by its path in the repository.
     BuiltIn(&'static str),
     /// A site's definition file.
@@ -230,7 +228,6 @@ pub enum Origin {
 impl fmt::Display for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Coded => f.write_str("built in"),
             Self::BuiltIn(path) => write!(f, "built in from {path}"),
             Self::Site(path) => path.display().fmt(f),
         }
@@ -250,8 +247,10 @@ pub struct Entry {
     pub origin: Origin,
     /// The built-in a site definition replaced.
     pub replaces: Option<Origin>,
-    /// The definition, unless the service is coded.
-    pub definition: Option<Arc<Definition>>,
+    /// The definition.
+    pub definition: Arc<Definition>,
+    /// The definition's YAML as written, comments kept.
+    pub source: Arc<str>,
 }
 
 /// Every service the agent can find, on any OS. Empty until loaded.
@@ -261,7 +260,7 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    /// The built-in definitions and coded services.
+    /// The built-in definitions.
     ///
     /// # Errors
     ///
@@ -270,7 +269,7 @@ impl Catalogue {
         let mut catalogue = Self::default();
         for (path, text) in BUILT_IN {
             let definition = parse(text, path)?;
-            catalogue.add(definition, Origin::BuiltIn(path))?;
+            catalogue.add(definition, Origin::BuiltIn(path), Arc::from(*text))?;
         }
         Ok(catalogue)
     }
@@ -332,20 +331,26 @@ impl Catalogue {
                 message: "not UTF-8".into(),
             })?;
             let definition = parse(&text, &shown)?;
-            catalogue.add(definition, Origin::Site(path))?;
+            catalogue.add(definition, Origin::Site(path), Arc::from(text))?;
         }
         Ok(catalogue)
     }
 
     /// Adds a definition, replacing a built-in of the same id.
-    fn add(&mut self, definition: Definition, origin: Origin) -> Result<(), ConfigError> {
+    fn add(
+        &mut self,
+        definition: Definition,
+        origin: Origin,
+        source: Arc<str>,
+    ) -> Result<(), ConfigError> {
         let entry = Entry {
             id: definition.id.clone(),
             os: definition.os.as_str().to_owned(),
             name: definition.name.clone(),
             origin,
             replaces: None,
-            definition: Some(Arc::new(definition)),
+            definition: Arc::new(definition),
+            source,
         };
         let Some(at) = self.entries.iter().position(|e| e.id == entry.id) else {
             self.entries.push(entry);
@@ -375,9 +380,7 @@ impl Catalogue {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// The services of `os` in catalogue order: a definition through `probe` and `handlers`,
-    /// otherwise the `coded` service of that id. A coded service a site definition replaced is
-    /// left out.
+    /// The services of `os` in catalogue order, each read through `probe` and `handlers`.
     ///
     /// # Errors
     ///
@@ -385,20 +388,12 @@ impl Catalogue {
     pub fn services(
         &self,
         os: &str,
-        coded: Vec<Arc<dyn Service>>,
         probe: &Arc<dyn Probe>,
         handlers: &Handlers,
     ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
-        let mut coded: BTreeMap<String, Arc<dyn Service>> = coded
-            .into_iter()
-            .map(|service| (service.id().to_owned(), service))
-            .collect();
         let mut out: Vec<Arc<dyn Service>> = Vec::new();
         for entry in self.entries.iter().filter(|entry| entry.os == os) {
-            let Some(definition) = &entry.definition else {
-                out.extend(coded.remove(&entry.id));
-                continue;
-            };
+            let definition = &entry.definition;
             let handler = match &definition.handler {
                 None => None,
                 Some(name) => Some(handlers.get(name.as_str()).cloned().ok_or_else(|| {

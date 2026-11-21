@@ -155,11 +155,11 @@ fn service(body: &str, host: &Mem, handlers: &Handlers) -> Result<Arc<dyn Servic
     let mut catalogue = Catalogue::default();
     let os = definition.os.as_str();
     catalogue
-        .add(definition, Origin::BuiltIn("t.yaml"))
+        .add(definition, Origin::BuiltIn("t.yaml"), Arc::from(""))
         .map_err(|e| e.to_string())?;
     let probe: Arc<dyn Probe> = Arc::new(host.clone());
     let mut services = catalogue
-        .services(os, Vec::new(), &probe, handlers)
+        .services(os, &probe, handlers)
         .map_err(|e| e.to_string())?;
     Ok(services.remove(0))
 }
@@ -1293,7 +1293,7 @@ fn every_built_in_parses_names_its_file_and_is_compiled_in() {
         .map(|name| (name, Arc::new(Fixed) as Arc<dyn Handler>))
         .collect();
     for os in ["linux", "windows"] {
-        let services = catalogue.services(os, Vec::new(), &probe, &handlers);
+        let services = catalogue.services(os, &probe, &handlers);
         assert!(
             services.is_ok(),
             "{os}: a built-in names a handler the OS crates do not hold: {held:?}"

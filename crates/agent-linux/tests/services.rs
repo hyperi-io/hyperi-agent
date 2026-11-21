@@ -123,7 +123,7 @@ fn built_in() -> Catalogue {
     Catalogue::built_in().unwrap()
 }
 
-/// Every built-in Linux service, coded or defined, as `host` has it.
+/// Every built-in Linux service, as `host` has it.
 fn all(host: &Arc<dyn Host>) -> Vec<Arc<dyn Service>> {
     catalogue(&built_in(), host).unwrap()
 }
