@@ -225,6 +225,106 @@ fn listening_sockets(pid: u32) -> Vec<String> {
         .collect()
 }
 
+/// A13: the service control manager starts the agent, which ships a line, then stops it cleanly.
+/// Needs an administrator, as the CI runner is.
+#[cfg(windows)]
+#[test]
+fn the_service_control_manager_starts_and_stops_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.log"), "hello from the service\n").unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let service = ScService::create(
+        &format!("HyperIAgentTest{}", std::process::id()),
+        &format!(
+            "\"{}\" run --service --config \"{config}\"",
+            env!("CARGO_BIN_EXE_hyperi-agent")
+        ),
+    );
+    service.sc("start");
+    service.wait_for("RUNNING");
+
+    let out = dir.path().join("out.ndjson");
+    let shipped = || {
+        fs::read_to_string(&out)
+            .unwrap_or_default()
+            .contains("hello from the service")
+    };
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until && !shipped() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(shipped(), "the service shipped nothing");
+
+    service.sc("stop");
+    let stopped = service.wait_for("STOPPED");
+    assert_eq!(
+        sc_word(&stopped, "WIN32_EXIT_CODE", 0),
+        Some("0"),
+        "a clean stop reports a failure: {stopped}"
+    );
+}
+
+/// A test service, stopped and deleted when dropped.
+#[cfg(windows)]
+struct ScService(String);
+
+#[cfg(windows)]
+impl ScService {
+    fn create(name: &str, bin_path: &str) -> Self {
+        let output = Command::new("sc.exe")
+            .args(["create", name, "binPath=", bin_path, "start=", "demand"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "sc.exe create: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        Self(name.to_owned())
+    }
+
+    fn sc(&self, verb: &str) -> String {
+        let output = Command::new("sc.exe")
+            .args([verb, &self.0])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// The `sc.exe query` text once the service reaches `state`.
+    fn wait_for(&self, state: &str) -> String {
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut text = self.sc("query");
+        while Instant::now() < until {
+            // `STATE : 4  RUNNING`: the second word is the state's name.
+            if sc_word(&text, "STATE", 1) == Some(state) {
+                return text;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            text = self.sc("query");
+        }
+        panic!("{} never reached {state}: {text}", self.0);
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ScService {
+    fn drop(&mut self) {
+        self.sc("stop");
+        self.sc("delete");
+    }
+}
+
+/// Word `n` after `name :` in `sc.exe query` output.
+#[cfg(windows)]
+fn sc_word<'a>(text: &'a str, name: &str, n: usize) -> Option<&'a str> {
+    text.lines()
+        .map(str::trim_start)
+        .find(|l| l.starts_with(name))
+        .and_then(|l| l.split_once(':'))
+        .and_then(|(_, value)| value.split_whitespace().nth(n))
+}
+
 /// The "agents are a last resort" banner is shared word for word with edge-integration-windows,
 /// edge-integration-linux and edge-integration-macos. A wording change lands in all four
 /// together, with this hash.
