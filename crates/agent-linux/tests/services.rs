@@ -189,6 +189,9 @@ fn the_catalogue_has_every_linux_entry_in_order() {
     assert_eq!(ids.len(), 28);
 }
 
+/// Each log's part and what it reads, as `shape` gives them.
+type Shape<'a> = Vec<(&'a str, Vec<String>)>;
+
 #[test]
 fn kubernetes_node_services_read_their_journal_files_and_pod_logs() {
     let host = Fs::default()
@@ -198,7 +201,7 @@ fn kubernetes_node_services_read_their_journal_files_and_pod_logs() {
         .unit("docker.service", "")
         .host();
     let pod_logs = |part: &'static str, glob: &str| (part, vec![format!("/var/log/pods/{glob}")]);
-    let cases: Vec<(&str, Vec<(&str, Vec<String>)>)> = vec![
+    let cases: Vec<(&str, Shape)> = vec![
         ("kubelet", vec![("journal", strings(&["kubelet.service"]))]),
         ("containerd", vec![]),
         (
