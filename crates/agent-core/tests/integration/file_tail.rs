@@ -9,7 +9,9 @@
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
 
-use agent_core::file_tail::{Identity, Links, Start};
+#[cfg(unix)]
+use agent_core::file_tail::Links;
+use agent_core::file_tail::{Identity, Start};
 
 use crate::common::{Fixture, append, eventually, lines, read_records, regex};
 
