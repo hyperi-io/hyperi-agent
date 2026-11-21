@@ -668,21 +668,23 @@ fn nps_finds_ias_xml_and_resolves_the_folder() {
     let why = resolve(&Nps::new(host("<Root/>").machine())).unwrap_err();
     assert!(why.contains("discover.overrides.nps.paths"), "{why}");
 
-    let no_file = Nps::new(
-        Host::new()
-            .key(r"SYSTEM\CurrentControlSet\Services\IAS")
-            .machine(),
-    );
-    assert!(
-        resolve(&no_file)
-            .unwrap_err()
-            .contains(r"ias\ias.xml does not exist")
-    );
     assert!(
         Nps::new(Host::new().machine())
             .installed()
             .unwrap_err()
             .contains("IAS")
+    );
+}
+
+#[test]
+fn nps_without_ias_xml_logs_to_its_default_folder() {
+    let fresh = Host::new().key(r"SYSTEM\CurrentControlSet\Services\IAS");
+    let (_, config, logs) = resolve(&Nps::new(fresh.machine())).unwrap().remove(0);
+    assert_eq!(config.to_str(), Some(r"C:\Windows\System32\ias\ias.xml"));
+    assert_eq!(parts(&logs), ["accounting"]);
+    assert_eq!(
+        files_of(&logs[0]).paths,
+        [r"C:\Windows\System32\LogFiles\IN*.log"]
     );
 }
 
@@ -832,14 +834,22 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     let report = discover(&built_in(), &services, &section);
     let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["dhcp-audit", "iis-httperr", "iis-ncsa", "iis-w3c"]);
+    assert_eq!(
+        names,
+        [
+            "dhcp-audit",
+            "iis-httperr",
+            "iis-ncsa",
+            "iis-w3c",
+            "nps-accounting"
+        ]
+    );
     let skipped = report.skipped.join("\n");
     for needle in [
         "adcs: not installed: no service CertSvc",
         "adfs: not installed: no service adfssrv",
         r"exchange: not installed: neither MsiInstallPath",
         r"mssql-SQLEXPRESS: installed, but its config was not found: HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQLServer\Parameters is absent",
-        r"nps: installed, but its config was not found: C:\Windows\System32\ias\ias.xml does not exist",
     ] {
         assert!(skipped.contains(needle), "{needle}\n{skipped}");
     }
