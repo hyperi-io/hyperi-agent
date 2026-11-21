@@ -238,6 +238,19 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_default_selection_parses_and_covers_the_core_channels() {
+        let queries = from_query_list(include_str!("../assets/queries.xml")).unwrap();
+        let channels: Vec<&str> = queries.iter().map(|q| q.channel.as_str()).collect();
+        for wanted in ["Security", "System", "Application"] {
+            assert!(channels.contains(&wanted), "{wanted} missing: {channels:?}");
+        }
+        let mut sorted = channels.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), channels.len(), "a channel split twice");
+    }
+
+    #[test]
     fn a_bad_query_list_is_refused_with_the_query_id() {
         assert!(from_query_list("<QueryList><Query").is_err());
         for (text, wanted) in [
