@@ -1052,6 +1052,10 @@ fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
 }
 
 #[cfg(not(target_os = "linux"))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the Linux check, which can fail"
+)]
 const fn opened_as(_file: &File, _expected: &Path) -> io::Result<bool> {
     Ok(true)
 }
