@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
-    DiscoverSection, SelectionKeyword, ServiceOverride, ServiceSelection, SourceSection,
+    DiscoverSection, FormatSection, SelectionKeyword, ServiceOverride, ServiceSelection,
+    SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::platform::Platform;
@@ -185,7 +186,94 @@ fn the_catalogue_has_every_linux_entry_in_order() {
         .map(|entry| entry.id.as_str())
         .collect();
     assert_eq!(ids, want);
-    assert_eq!(ids.len(), 11);
+    assert_eq!(ids.len(), 28);
+}
+
+#[test]
+fn kubernetes_node_services_read_their_journal_files_and_pod_logs() {
+    let host = Fs::default()
+        .unit("kubelet.service", "")
+        .unit("k3s.service", "")
+        .unit("rke2-server.service", "")
+        .unit("docker.service", "")
+        .host();
+    let pod_logs = |part: &'static str, glob: &str| (part, vec![format!("/var/log/pods/{glob}")]);
+    let cases: Vec<(&str, Vec<(&str, Vec<String>)>)> = vec![
+        ("kubelet", vec![("journal", strings(&["kubelet.service"]))]),
+        ("containerd", vec![]),
+        (
+            "k3s",
+            vec![
+                ("journal", strings(&["k3s.service"])),
+                (
+                    "containerd",
+                    strings(&["/var/lib/rancher/k3s/agent/containerd/containerd.log"]),
+                ),
+            ],
+        ),
+        (
+            "rke2",
+            vec![
+                ("journal", strings(&["rke2-server.service"])),
+                (
+                    "kubelet",
+                    strings(&["/var/lib/rancher/rke2/agent/logs/kubelet.log"]),
+                ),
+                (
+                    "containerd",
+                    strings(&["/var/lib/rancher/rke2/agent/containerd/containerd.log"]),
+                ),
+            ],
+        ),
+        (
+            "docker",
+            vec![
+                ("journal", strings(&["docker.service"])),
+                (
+                    "containers",
+                    strings(&["/var/lib/docker/containers/*/*-json.log"]),
+                ),
+            ],
+        ),
+        (
+            "coredns",
+            vec![pod_logs("pods", "kube-system_*coredns*_*/coredns/*.log")],
+        ),
+        (
+            "calico",
+            vec![
+                pod_logs(
+                    "operator",
+                    "calico-system_calico-node-*_*/calico-node/*.log",
+                ),
+                pod_logs("manifest", "kube-system_calico-node-*_*/calico-node/*.log"),
+            ],
+        ),
+    ];
+    for (id, want) in cases {
+        let service = svc(&host, id);
+        if want.is_empty() {
+            let why = resolve(service.as_ref()).unwrap_err();
+            assert!(why.contains("containerd.service"), "{id}: {why}");
+            continue;
+        }
+        let logs = logs_of(service.as_ref());
+        assert_eq!(shape(&logs), want, "{id}");
+        for log in &logs {
+            if let SourceSection::File(file) = &log.section {
+                let pods = file.paths.iter().any(|p| p.starts_with("/var/log/pods/"));
+                let docker = file.paths.iter().any(|p| p.ends_with("-json.log"));
+                let want_format = if pods {
+                    FormatSection::Cri
+                } else if docker {
+                    FormatSection::DockerJson
+                } else {
+                    FormatSection::Plain
+                };
+                assert_eq!(file.format, want_format, "{id} {}", log.part);
+            }
+        }
+    }
 }
 
 #[test]
@@ -734,7 +822,10 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     ] {
         assert!(skipped.contains(needle), "{needle}\n{skipped}");
     }
-    assert!(!skipped.contains("nginx"), "{skipped}");
+    assert!(
+        !skipped.lines().any(|line| line.starts_with("nginx")),
+        "{skipped}"
+    );
 }
 
 #[test]

@@ -85,6 +85,74 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/samba.yaml"),
     ),
     (
+        "catalogue/linux/kubelet.yaml",
+        include_str!("../../../../catalogue/linux/kubelet.yaml"),
+    ),
+    (
+        "catalogue/linux/containerd.yaml",
+        include_str!("../../../../catalogue/linux/containerd.yaml"),
+    ),
+    (
+        "catalogue/linux/crio.yaml",
+        include_str!("../../../../catalogue/linux/crio.yaml"),
+    ),
+    (
+        "catalogue/linux/etcd.yaml",
+        include_str!("../../../../catalogue/linux/etcd.yaml"),
+    ),
+    (
+        "catalogue/linux/keepalived.yaml",
+        include_str!("../../../../catalogue/linux/keepalived.yaml"),
+    ),
+    (
+        "catalogue/linux/k3s.yaml",
+        include_str!("../../../../catalogue/linux/k3s.yaml"),
+    ),
+    (
+        "catalogue/linux/rke2.yaml",
+        include_str!("../../../../catalogue/linux/rke2.yaml"),
+    ),
+    (
+        "catalogue/linux/docker.yaml",
+        include_str!("../../../../catalogue/linux/docker.yaml"),
+    ),
+    (
+        "catalogue/linux/coredns.yaml",
+        include_str!("../../../../catalogue/linux/coredns.yaml"),
+    ),
+    (
+        "catalogue/linux/rancher.yaml",
+        include_str!("../../../../catalogue/linux/rancher.yaml"),
+    ),
+    (
+        "catalogue/linux/kube-control-plane.yaml",
+        include_str!("../../../../catalogue/linux/kube-control-plane.yaml"),
+    ),
+    (
+        "catalogue/linux/kube-proxy.yaml",
+        include_str!("../../../../catalogue/linux/kube-proxy.yaml"),
+    ),
+    (
+        "catalogue/linux/calico.yaml",
+        include_str!("../../../../catalogue/linux/calico.yaml"),
+    ),
+    (
+        "catalogue/linux/cilium.yaml",
+        include_str!("../../../../catalogue/linux/cilium.yaml"),
+    ),
+    (
+        "catalogue/linux/flannel.yaml",
+        include_str!("../../../../catalogue/linux/flannel.yaml"),
+    ),
+    (
+        "catalogue/linux/ingress-nginx.yaml",
+        include_str!("../../../../catalogue/linux/ingress-nginx.yaml"),
+    ),
+    (
+        "catalogue/linux/traefik.yaml",
+        include_str!("../../../../catalogue/linux/traefik.yaml"),
+    ),
+    (
         "catalogue/windows/dhcp.yaml",
         include_str!("../../../../catalogue/windows/dhcp.yaml"),
     ),
