@@ -25,6 +25,10 @@
     <MajorUpgrade DowngradeErrorMessage="A newer HyperI Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Shown in Add or Remove Programs, from graphics.hyperi.io/hyperi-hound/light. -->
+    <Icon Id="HyperIHound.ico" SourceFile="installer\assets\hyperi-hound.ico" />
+    <Property Id="ARPPRODUCTICON" Value="HyperIHound.ico" />
+
     <!-- The config is the site's, placed by its deployment tool. The MSI never installs or
          removes it, and starts the service only when it is there. -->
     <Property Id="CONFIGPRESENT">
