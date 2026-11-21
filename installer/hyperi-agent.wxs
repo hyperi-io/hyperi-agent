@@ -99,14 +99,14 @@
       </Component>
     </Feature>
 
-    <!-- Off unless selected: ADDLOCAL=Agent,UpdateTask with UPDATEROOT set. -->
+    <!-- Off unless selected: ADDLOCAL=Agent,UpdateTask. UPDATEKEY overrides the built-in update key. -->
     <Feature Id="UpdateTask" Level="1000" Title="Daily update from the release feed">
       <Component Id="UpdateScript" Directory="INSTALLFOLDER">
         <File Id="UpdateScript" Source="installer\Update-HyperIAgent.ps1" KeyPath="yes" />
       </Component>
     </Feature>
     <Property Id="UPDATEFEED" Value="$(FeedUrl)" />
-    <Property Id="UPDATEROOT" Secure="yes" />
+    <Property Id="UPDATEKEY" Value="$(UpdateKey)" Secure="yes" />
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
          is not. An upgrade finds the account a member already. -->
@@ -122,7 +122,7 @@
     <!-- The script registers and removes its own task. The old product's removal in an
          upgrade keeps it, as the upgrade may be the task's own run. -->
     <SetProperty Id="RegisterUpdateTask" Sequence="execute" Before="RegisterUpdateTask"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -TrustedRoot &quot;[UPDATEROOT]&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -UpdateKey &quot;[UPDATEKEY]&quot;" />
     <CustomAction Id="RegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="UnregisterUpdateTask" Sequence="execute" Before="UnregisterUpdateTask"

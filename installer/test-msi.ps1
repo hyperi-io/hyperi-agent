@@ -133,31 +133,26 @@ Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site co
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
 
-# A17: the update task refuses a wrong hash and an unsigned release, and installs a signed newer
-# one, with a throwaway signing certificate this machine trusts as a root.
+# The update task refuses a wrong hash, a feed signed by another key and an unsigned feed, and
+# installs a newer release from a feed signed by the key it was given. The keys are throwaway.
 $SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
 $feedDir = Join-Path $env:SystemDrive 'hyperi-agent-feed'
 New-Item -ItemType Directory -Force $feedDir | Out-Null
-$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=HyperI Agent test signing' -CertStoreLocation Cert:\LocalMachine\My
-$rootStore = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
-$rootStore.Open('ReadWrite')
-$rootStore.Add($cert)
-$rootStore.Close()
-$signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
-Check ([bool]$signtool) 'signtool is on the runner'
-$signed = Join-Path $feedDir 'hyperi-agent-signed.msi'
-$unsigned = Join-Path $feedDir 'hyperi-agent-unsigned.msi'
-Copy-Item $Second $signed
-Copy-Item $Second $unsigned
-$ErrorActionPreference = 'Continue'
-& $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint /sm /s My $signed 2>&1 | ForEach-Object { Write-Host "signtool: $_" }
-$signedOk = $LASTEXITCODE -eq 0
-$ErrorActionPreference = 'Stop'
-Check $signedOk 'signtool signed the test release'
+$updateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
+$otherKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
+$release = Join-Path $feedDir 'hyperi-agent-next.msi'
+Copy-Item $Second $release
 
-function Write-Feed([string] $msi, [string] $sha256) {
-    @{ version = $SecondVersion; msi = $msi; sha256 = $sha256 } | ConvertTo-Json |
-        Set-Content -Encoding ascii (Join-Path $feedDir 'feed.json')
+function Write-Feed([string] $sha256, $signer) {
+    $feed = Join-Path $feedDir 'feed.json'
+    $signatureFile = "$feed.sig"
+    @{ version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $sha256 } | ConvertTo-Json |
+        Set-Content -Encoding ascii $feed
+    Remove-Item -LiteralPath $signatureFile -ErrorAction SilentlyContinue
+    if ($signer) {
+        $signature = $signer.SignData([IO.File]::ReadAllBytes($feed), 'SHA256')
+        [IO.File]::WriteAllText($signatureFile, [Convert]::ToBase64String($signature))
+    }
 }
 
 function Get-AgentVersion {
@@ -178,22 +173,25 @@ function Invoke-UpdateTask {
     return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult
 }
 
-Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEROOT=$($cert.Thumbprint)")
+$modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEKEY=$modulus")
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
 Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
 $firstVersion = Get-AgentVersion
 
-Write-Feed 'hyperi-agent-signed.msi' ('0' * 64)
-$result = Invoke-UpdateTask
-Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "a wrong hash is refused (task result $result)"
+$releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+foreach ($case in @(
+        @{ hash = ('0' * 64); signer = $updateKey; what = 'a wrong hash' },
+        @{ hash = $releaseHash; signer = $otherKey; what = 'a feed signed by another key' },
+        @{ hash = $releaseHash; signer = $null; what = 'an unsigned feed' })) {
+    Write-Feed $case.hash $case.signer
+    $result = Invoke-UpdateTask
+    Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "$($case.what) is refused (task result $result)"
+}
 
-Write-Feed 'hyperi-agent-unsigned.msi' (Get-FileHash -LiteralPath $unsigned -Algorithm SHA256).Hash
-$result = Invoke-UpdateTask
-Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "an unsigned release is refused (task result $result)"
-
-Write-Feed 'hyperi-agent-signed.msi' (Get-FileHash -LiteralPath $signed -Algorithm SHA256).Hash
+Write-Feed $releaseHash $updateKey
 $result = Invoke-UpdateTask
 if ($result -ne 0) {
     Write-Host 'the update task said:'
@@ -201,14 +199,14 @@ if ($result -ne 0) {
     $updateLog = Join-Path $Data 'state\update.log'
     if (Test-Path $updateLog) { Get-Content $updateLog -Tail 40 | ForEach-Object { Write-Host "  $_" } }
 }
-Check ($result -eq 0) "a signed newer release is accepted (task result $result)"
+Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
 Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the update kept its task'
 
-Msiexec 'x' $signed 'uninstall-task.log'
+Msiexec 'x' $release 'uninstall-task.log'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 Write-Host 'MSI install, upgrade, uninstall and the update task all checked.'
 

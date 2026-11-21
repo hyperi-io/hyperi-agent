@@ -75,10 +75,12 @@ jobs:
           $next = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
           $channel = (Select-String -Path .hyperi-ci.yaml -Pattern '^\s+channel:\s*(\S+)').Matches[0].Groups[1].Value
           $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
+          # The public key the update task checks feed.json against. `none` until one is committed.
+          $updateKey = if (Test-Path installer\update-key.txt) { (Get-Content -Raw installer\update-key.txt).Trim() } else { 'none' }
           foreach ($version in $v, $next) {
             wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext `
               -d Version=$version -d BinDir=target\release `
-              -d FeedUrl="https://downloads.hyperi.io/$prefix/latest" `
+              -d FeedUrl="https://downloads.hyperi.io/$prefix/latest" -d UpdateKey="$updateKey" `
               -o "hyperi-agent-$version.msi" installer\hyperi-agent.wxs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -101,6 +103,31 @@ jobs:
             *.log
           if-no-files-found: ignore
 
+      # Signs the exact bytes uploaded below. Without the key the feed goes out unsigned, and the
+      # update task refuses it.
+      - name: Write and sign the feed
+        if: inputs.release-version != ''
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:VERSION -ne '${{ inputs.release-version }}') {
+            throw "The tag builds $env:VERSION, not the released ${{ inputs.release-version }}."
+          }
+          $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
+          @{ version = $env:VERSION; msi = $env:FIRST; sha256 = $sha256 } | ConvertTo-Json |
+            Set-Content -Encoding ascii feed.json
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            Write-Host '::warning::UPDATE_SIGNING_KEY is not set, so feed.json goes out unsigned and the update task refuses it.'
+            exit 0
+          }
+          $rsa = [Security.Cryptography.RSA]::Create()
+          $rsa.ImportFromPem($env:UPDATE_SIGNING_KEY)
+          $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          [Convert]::ToBase64String($signature) | Set-Content -Encoding ascii -NoNewline feed.json.sig
+
       # Beside hyperi-ci's files, not among them: it prunes <project>/<channel>/latest/ to its own.
       - name: Publish the MSI and its feed to R2
         if: inputs.release-version != ''
@@ -112,14 +139,9 @@ jobs:
           R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:VERSION -ne '${{ inputs.release-version }}') {
-            throw "The tag builds $env:VERSION, not the released ${{ inputs.release-version }}."
-          }
-          $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
-          @{ version = $env:VERSION; msi = $env:FIRST; sha256 = $sha256 } | ConvertTo-Json |
-            Set-Content -Encoding ascii feed.json
+          $files = @($env:FIRST, 'feed.json') + @(Get-Item feed.json.sig -ErrorAction SilentlyContinue | ForEach-Object Name)
           foreach ($dir in "v$env:VERSION", 'latest') {
-            foreach ($file in $env:FIRST, 'feed.json') {
+            foreach ($file in $files) {
               aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }

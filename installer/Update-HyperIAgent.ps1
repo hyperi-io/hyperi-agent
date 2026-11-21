@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      installer/Update-HyperIAgent.ps1
-# Purpose:   The opt-in update task: installs a newer, correctly signed agent MSI
+# Purpose:   The opt-in update task: installs a newer agent MSI from a signed feed
 # Language:  PowerShell
 #
 # License:   Apache-2.0
@@ -8,21 +8,24 @@
 
 <#
 .SYNOPSIS
-Installs a newer HyperI Agent from the release feed when its hash and signer check out.
+Installs a newer HyperI Agent from the release feed when the feed's signature and the MSI's hash
+check out.
 
 .DESCRIPTION
-Reads feed.json (version, msi, sha256) from the feed, and when it names a newer version than the
-one installed, stages the MSI where only SYSTEM and Administrators can write, holds it open
-against change, checks its SHA-256 against the feed and its Authenticode signature against the
-pinned root thumbprints, then hands it to Windows Installer. Exits non-zero on any refusal.
+Fetches feed.json (version, msi, sha256) and feed.json.sig into a folder only SYSTEM and
+Administrators can write, holds them open against change, and checks the signature against the
+pinned update keys before reading the feed. When the feed names a newer version than the one
+installed, it fetches and holds the MSI, checks its SHA-256 against the feed, then hands it to
+Windows Installer. Exits non-zero on any refusal.
 
 -Register and -Unregister add and remove the daily scheduled task that runs it as SYSTEM.
 
 .PARAMETER Feed
 An https:// URL, or a folder, holding feed.json and the MSI it names.
 
-.PARAMETER TrustedRoot
-The thumbprints of the root certificates a release's signer must chain to.
+.PARAMETER UpdateKey
+The RSA public keys a feed's signature may verify against, each the base64 of its modulus with
+exponent 65537, comma separated. `none` stands for no key.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Update')]
 param(
@@ -33,7 +36,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Update')]
     [Parameter(ParameterSetName = 'Register')]
     [AllowEmptyString()] [AllowEmptyCollection()]
-    [string[]] $TrustedRoot = @(),
+    [string[]] $UpdateKey = @(),
 
     [Parameter(Mandatory, ParameterSetName = 'Register')] [switch] $Register,
     [Parameter(Mandatory, ParameterSetName = 'Unregister')] [switch] $Unregister
@@ -47,18 +50,22 @@ $TaskName = 'Agent update'
 $ProductName = 'HyperI Agent'
 
 function Register-UpdateTask {
-    $roots = @($TrustedRoot | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+    $keys = Get-UpdateKeys
     $existing = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
-    # A running task is the update installing this package, and an upgrade given no root keeps
+    # A running task is the update installing this package, and an upgrade given no key keeps
     # the task it finds: either way its definition stays as it is.
-    if ($existing -and ($existing.State -eq 'Running' -or -not $roots)) { return }
-    if (-not $roots) { throw 'No trusted root thumbprint given (UPDATEROOT), so no release could pass the signer check.' }
-    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Feed "{1}" -TrustedRoot "{2}"' -f $PSCommandPath, $Feed, ($roots -join ',')
+    if ($existing -and ($existing.State -eq 'Running' -or -not $keys)) { return }
+    if (-not $keys) { throw 'No update key given (UPDATEKEY), so no feed could pass the signature check.' }
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Feed "{1}" -UpdateKey "{2}"' -f $PSCommandPath, $Feed, ($keys -join ',')
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Daily -At '03:00' -RandomDelay (New-TimeSpan -Hours 2)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+}
+
+function Get-UpdateKeys {
+    return @($UpdateKey | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'none' })
 }
 
 function New-StagingDirectory {
@@ -100,17 +107,21 @@ function Lock-File([string] $Path) {
     return [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 }
 
-function Assert-Signed([string] $Path, [string[]] $Roots) {
-    $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($signature.Status -ne 'Valid') {
-        throw "$Path is not validly signed (status $($signature.Status))."
+# True when `$Signature` is an RSA PKCS#1 v1.5 SHA-256 signature of `$Data` under one of `$Keys`.
+function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Keys) {
+    foreach ($key in $Keys) {
+        $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+        try {
+            $parameters = New-Object Security.Cryptography.RSAParameters
+            $parameters.Modulus = [Convert]::FromBase64String($key)
+            $parameters.Exponent = [byte[]](1, 0, 1)
+            $rsa.ImportParameters($parameters)
+            if ($rsa.VerifyData($Data, 'SHA256', $Signature)) { return $true }
+        } finally {
+            $rsa.Dispose()
+        }
     }
-    $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
-    [void]$chain.Build($signature.SignerCertificate)
-    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.Thumbprint
-    if ($Roots -notcontains $root) {
-        throw "$Path is signed under root $root, which is not a pinned root."
-    }
+    return $false
 }
 
 if ($Unregister) {
@@ -122,14 +133,24 @@ if ($Register) {
     exit 0
 }
 
-$roots = @($TrustedRoot | ForEach-Object { $_ -split ',' } | Where-Object { $_ } | ForEach-Object { $_.ToUpperInvariant() })
+$keys = Get-UpdateKeys
 $staging = New-StagingDirectory
 $locks = @()
 try {
+    if (-not $keys) { throw 'No update key given, so no feed could pass the signature check.' }
     $feedFile = Join-Path $staging 'feed.json'
+    $signatureFile = Join-Path $staging 'feed.json.sig'
     Get-FeedFile 'feed.json' $feedFile
+    Get-FeedFile 'feed.json.sig' $signatureFile
     $locks += Lock-File $feedFile
-    $release = Get-Content -Raw -LiteralPath $feedFile | ConvertFrom-Json
+    $locks += Lock-File $signatureFile
+    # The bytes checked are the bytes read, so nothing can change the feed between the two.
+    $feedBytes = [IO.File]::ReadAllBytes($feedFile)
+    $signature = [Convert]::FromBase64String(([IO.File]::ReadAllText($signatureFile)).Trim())
+    if (-not (Test-FeedSignature $feedBytes $signature $keys)) {
+        throw 'feed.json is not signed by a pinned update key.'
+    }
+    $release = [Text.Encoding]::UTF8.GetString($feedBytes) | ConvertFrom-Json
     $wanted = [version]$release.version
     $installed = Get-InstalledVersion
     if ($installed -and $wanted -le $installed) {
@@ -146,7 +167,6 @@ try {
     if ($hash -ne ([string]$release.sha256).ToUpperInvariant()) {
         throw "$($release.msi) has SHA-256 $hash, and the feed says $($release.sha256)."
     }
-    Assert-Signed $msi $roots
     $log = Join-Path $env:ProgramData 'HyperI\Agent\state\update.log'
     # 1618: another installation is running. It is waited out for up to 10 minutes.
     $until = (Get-Date).AddMinutes(10)

@@ -47,7 +47,7 @@ On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and insta
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEROOT=<root thumbprint>` adds a daily task that installs a newer release when its hash and signer check out.
+The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release when `feed.json` carries a valid signature from our update key and the MSI matches its SHA-256. `UPDATEKEY=<base64 RSA modulus>` replaces the built-in key.
 
 ## Configuration
 
