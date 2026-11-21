@@ -826,3 +826,313 @@ async fn csv_columns_from_the_config_name_the_fields_of_a_file_with_no_header() 
     assert_eq!(events[0]["fields"], serde_json::json!({"a": "1", "b": "2"}));
     assert_eq!(events[1]["parse_error"], "expected 2 fields, got 1");
 }
+
+/// A CRI line, time `00:00:<sec>`.
+fn cri(sec: u32, stream: &str, tag: &str, text: &str) -> String {
+    format!("2024-01-01T00:00:{sec:02}.000000000Z {stream} {tag} {text}")
+}
+
+/// A Docker json-file line, time `00:00:<sec>`.
+fn docker(sec: u32, stream: &str, log: &str) -> String {
+    serde_json::json!({
+        "log": log,
+        "stream": stream,
+        "time": format!("2024-01-01T00:00:{sec:02}.000000000Z"),
+    })
+    .to_string()
+}
+
+/// A log under a kubelet-style folder, `pods/<pod folder>/<container>/<name>`, which the
+/// pattern `pods/*/*/*.log` finds.
+fn pod_log(fixture: &Fixture, pod_folder: &str, container: &str, name: &str) -> std::path::PathBuf {
+    let dir = fixture.log("pods").join(pod_folder).join(container);
+    fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cri_lines_are_unwrapped_with_the_pod_named_and_a_line_that_is_not_cri_goes_out_whole() {
+    let fixture = Fixture::new();
+    let log = pod_log(
+        &fixture,
+        "kube-system_coredns-abc_0a1b-2c3d",
+        "coredns",
+        "2.log",
+    );
+    let mut tail = fixture.tail_config("pods/*/*/*.log");
+    tail.format = Format::Cri;
+    let first = cri(1, "stdout", "F", "hello");
+    append(
+        &log,
+        &[
+            first.clone(),
+            cri(2, "stderr", "P", "par"),
+            cri(3, "stdout", "F", "between"),
+            cri(4, "stderr", "P", "ti"),
+            cri(5, "stderr", "F", "al"),
+            "2024-01-01T00:00:06.000000000+00:00 stdout F other offset form".into(),
+            "no tag here".into(),
+            "2024-01-01T00:00:07Z stdin F odd stream".into(),
+            cri(8, "stdout", "F", ""),
+        ],
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 7).await);
+    running.stop().await;
+
+    assert_eq!(
+        fixture.delivered(),
+        [
+            "hello",
+            "between",
+            "partial",
+            "other offset form",
+            "no tag here",
+            "2024-01-01T00:00:07Z stdin F odd stream",
+            ""
+        ],
+        "a stderr run is joined around a stdout line"
+    );
+    let events = file_events(&fixture);
+    let pod = serde_json::json!({
+        "namespace": "kube-system",
+        "pod": "coredns-abc",
+        "pod_uid": "0a1b-2c3d",
+        "container": "coredns",
+        "restart": 2,
+    });
+    let with_pod = |time: &str, stream: &str| {
+        let mut fields = pod.clone();
+        fields["time"] = time.into();
+        fields["stream"] = stream.into();
+        fields
+    };
+    assert_eq!(
+        events[0]["fields"],
+        with_pod("2024-01-01T00:00:01.000000000Z", "stdout")
+    );
+    assert_eq!(
+        events[2]["fields"],
+        with_pod("2024-01-01T00:00:02.000000000Z", "stderr"),
+        "a joined line has the time of its first piece"
+    );
+    assert_eq!(
+        events[2]["offset"],
+        first.len() + 1,
+        "a joined line is placed at its first piece"
+    );
+    assert_eq!(
+        events[3]["fields"]["time"],
+        "2024-01-01T00:00:06.000000000+00:00"
+    );
+    for (n, reason) in [
+        (4, "the time is not RFC 3339"),
+        (5, "the stream is neither stdout nor stderr"),
+    ] {
+        assert_eq!(events[n]["parse_error"], reason);
+        assert_eq!(events[n]["fields"]["pod"], "coredns-abc");
+        assert!(events[n]["fields"].get("time").is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn container_pieces_are_joined_and_a_line_past_the_limit_is_cut_and_marked() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    tail.max_line_bytes = 80;
+    let (x, y, z) = ("x".repeat(30), "y".repeat(30), "z".repeat(30));
+    // The euro sign is three bytes, split between two pieces as a runtime may split it.
+    let euro = "\u{20ac}".as_bytes();
+    let mut head = cri(8, "stdout", "P", "cost ").into_bytes();
+    head.extend_from_slice(&euro[..2]);
+    let mut tail_piece = cri(9, "stdout", "F", "").into_bytes();
+    tail_piece.extend_from_slice(&euro[2..]);
+    tail_piece.extend_from_slice(b" 5.");
+    let mut file = Vec::new();
+    for line in [
+        cri(1, "stdout", "P", "aaaa").into_bytes(),
+        cri(2, "stdout", "P", "bbbb").into_bytes(),
+        cri(3, "stdout", "F", "cccc").into_bytes(),
+        cri(4, "stdout", "P", &x).into_bytes(),
+        cri(5, "stdout", "P", &y).into_bytes(),
+        cri(6, "stdout", "F", &z).into_bytes(),
+        cri(7, "stdout", "F", "after").into_bytes(),
+        head,
+        tail_piece,
+    ] {
+        file.extend_from_slice(&line);
+        file.push(b'\n');
+    }
+    fs::write(fixture.log("a.log"), file).unwrap();
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 4).await);
+    running.stop().await;
+
+    let events = file_events(&fixture);
+    assert_eq!(events[0]["message"], "aaaabbbbcccc");
+    assert!(events[0].get("truncated").is_none());
+    assert_eq!(events[1]["message"], format!("{x}{y}{}", &z[..20]));
+    assert_eq!(events[1]["truncated"], true);
+    assert_eq!(events[2]["message"], "after");
+    assert!(events[2].get("truncated").is_none());
+    assert_eq!(
+        events[3]["message"], "cost \u{20ac} 5.",
+        "a character split between pieces is whole once they are joined"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_mid_run_of_pieces_replays_the_whole_line_once() {
+    let fixture = Fixture::new();
+    let log = fixture.log("a.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    let one = cri(1, "stdout", "F", "one");
+    append(
+        &log,
+        &[
+            one.clone(),
+            cri(2, "stdout", "P", "alpha-"),
+            cri(3, "stdout", "P", "beta-"),
+        ],
+    );
+
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["one"]);
+
+    // The stored position is at the first piece, which was held and never sent.
+    append(
+        &log,
+        &[
+            cri(4, "stdout", "F", "gamma"),
+            cri(5, "stdout", "F", "three"),
+        ],
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 3).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["one", "alpha-beta-gamma", "three"]);
+    assert_eq!(file_events(&fixture)[1]["offset"], one.len() + 1);
+    let ids = line_ids(&fixture);
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        3
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pieces_with_no_last_piece_are_sent_after_the_wait_and_the_cursor_moves_on() {
+    let fixture = Fixture::new();
+    let log = fixture.log("a.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    append(
+        &log,
+        &[cri(1, "stdout", "P", "a"), cri(2, "stdout", "P", "b")],
+    );
+    let running = fixture.start(tail.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        fixture.delivered().is_empty(),
+        "the pieces were sent before the wait"
+    );
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["ab"]);
+
+    append(&log, &[cri(3, "stdout", "F", "c")]);
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        ["ab", "c"],
+        "a sent run was read again"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn container_lines_are_joined_from_their_pieces_before_multiline_joins_records() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    tail.multiline = Some(multiline(100, 200));
+    append(
+        &fixture.log("a.log"),
+        &[
+            cri(1, "stdout", "P", "2024-01-01 ERR"),
+            cri(2, "stdout", "F", " boom"),
+            cri(3, "stdout", "F", "  at a.b"),
+            cri(4, "stdout", "F", "2024-01-02 next"),
+        ],
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        ["2024-01-01 ERR boom\n  at a.b", "2024-01-02 next"]
+    );
+    let events = file_events(&fixture);
+    assert_eq!(events[0]["offset"], 0);
+    assert_eq!(
+        events[0]["fields"]["time"],
+        "2024-01-01T00:00:01.000000000Z"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn docker_json_lines_are_unwrapped_and_pieces_end_at_a_newline() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::DockerJson;
+    append(
+        &fixture.log("c-json.log"),
+        &[
+            docker(1, "stdout", "hello\n"),
+            docker(2, "stderr", "par"),
+            docker(3, "stdout", "between\n"),
+            docker(4, "stderr", "tial\n"),
+            "not json at all".into(),
+            docker(6, "stdin", "odd\n"),
+            docker(7, "stdout", "\n"),
+        ],
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 6).await);
+    running.stop().await;
+
+    assert_eq!(
+        fixture.delivered(),
+        [
+            "hello",
+            "between",
+            "partial",
+            "not json at all",
+            &docker(6, "stdin", "odd\n"),
+            ""
+        ]
+    );
+    let events = file_events(&fixture);
+    assert_eq!(
+        events[2]["fields"],
+        serde_json::json!({"time": "2024-01-01T00:00:02.000000000Z", "stream": "stderr"}),
+        "no pod fields for Docker"
+    );
+    assert!(
+        events[3]["parse_error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("not a json-file line"))
+    );
+    assert!(events[3].get("fields").is_none());
+    assert_eq!(
+        events[4]["parse_error"],
+        "the stream is neither stdout nor stderr"
+    );
+}

@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::catalogue::Catalogue;
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
-    Encoding, FileTailConfig, Format, Identity, Links, MAX_NAMES_BYTES, Multiline, Start,
+    DEFAULT_MAX_WAIT_MS, Encoding, FileTailConfig, Format, Identity, Links, MAX_NAMES_BYTES,
+    Multiline, Start,
 };
 use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
@@ -351,7 +352,8 @@ pub struct FileSection {
     pub multiline: Option<MultilineSection>,
     /// How a record is split into fields. `plain` (the default) leaves the line as the
     /// message. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180
-    /// lines. Both add `event.fields` and keep the line as `event.message`.
+    /// lines. Those three add `event.fields` and keep the line as `event.message`. `cri` and
+    /// `docker-json` unwrap container logs, and join the pieces of a long line first.
     #[serde(default)]
     pub format: FormatSection,
 }
@@ -389,6 +391,13 @@ pub enum FormatSection {
     W3c,
     /// RFC 4180 lines.
     Csv(CsvSection),
+    /// Kubernetes CRI log lines, from containerd and CRI-O: the text is `event.message`, `time`
+    /// and `stream` are fields, and a file under `pods/<namespace>_<pod>_<uid>/<container>/`
+    /// adds `namespace`, `pod`, `pod_uid`, `container` and `restart`.
+    Cri,
+    /// Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.
+    #[serde(rename = "docker-json")]
+    DockerJson,
 }
 
 /// CSV settings.
@@ -1469,6 +1478,8 @@ impl FileSection {
                 FormatSection::Csv(csv) => Format::Csv {
                     columns: (!csv.header).then(|| csv.columns.clone()),
                 },
+                FormatSection::Cri => Format::Cri,
+                FormatSection::DockerJson => Format::DockerJson,
             },
             host: host.clone(),
             agent: agent.clone(),
@@ -1538,7 +1549,7 @@ const fn default_multiline_lines() -> usize {
 }
 
 const fn default_multiline_wait_ms() -> u64 {
-    1000
+    DEFAULT_MAX_WAIT_MS
 }
 
 const fn default_clean_removed_secs() -> u64 {
@@ -1640,6 +1651,8 @@ sink:
         let cases: &[(&str, Format)] = &[
             ("format: w3c", Format::W3c),
             ("format: plain", Format::Plain),
+            ("format: cri", Format::Cri),
+            ("format: docker-json", Format::DockerJson),
             ("format: { csv: {} }", Format::Csv { columns: None }),
             (
                 "format: { csv: { header: false, columns: [a, b] } }",

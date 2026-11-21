@@ -1,12 +1,12 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/file_tail/format.rs
-// Purpose:   W3C and CSV field names and line splitting for the file tail
+// Purpose:   W3C, CSV and container log line formats for the file tail
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! W3C extended and CSV log lines: which fields a line holds and how it splits.
+//! W3C extended, CSV and container log lines: which fields a line holds and how it splits.
 //!
 //! The field names a stream has seen are part of its cursor, so a file resumed past its
 //! header still knows them.
@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use serde_json::{Map, Value};
+
+use super::container::{self, Piece};
 
 /// The most bytes of field names kept in one stream's cursor. Names past it are not kept, and
 /// the lines they would have named go out with a `parse_error`.
@@ -32,6 +34,10 @@ pub enum Format {
         /// The field names, or `None` when the first line of the file holds them.
         columns: Option<Vec<String>>,
     },
+    /// Kubernetes CRI lines: time, stream, a `P` or `F` tag and the content.
+    Cri,
+    /// Docker json-file lines.
+    DockerJson,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,14 +118,28 @@ impl Names {
 }
 
 impl Format {
-    /// Whether lines are split into fields at all.
-    pub(super) const fn splits(&self) -> bool {
-        !matches!(self, Self::Plain)
+    /// Whether a line is split into named columns.
+    pub(super) const fn is_tabular(&self) -> bool {
+        matches!(self, Self::W3c | Self::Csv { .. })
+    }
+
+    /// Whether a line is one piece of a container's log, wrapped with its time and stream.
+    pub(super) const fn is_container(&self) -> bool {
+        matches!(self, Self::Cri | Self::DockerJson)
+    }
+
+    /// A container log line taken apart, or why it is not in the format.
+    pub(super) fn piece(&self, line: &[u8]) -> Result<Piece, String> {
+        match self {
+            Self::Cri => container::parse_cri(line),
+            Self::DockerJson => container::parse_docker(line),
+            _ => Err("the format wraps no container lines".to_owned()),
+        }
     }
 
     const fn kind(&self) -> Option<Kind> {
         match self {
-            Self::Plain => None,
+            Self::Plain | Self::Cri | Self::DockerJson => None,
             Self::W3c => Some(Kind::W3c),
             Self::Csv { .. } => Some(Kind::Csv),
         }
@@ -158,7 +178,7 @@ impl Format {
         first_line: bool,
     ) -> bool {
         match self {
-            Self::Plain | Self::Csv { columns: Some(_) } => false,
+            Self::Plain | Self::Cri | Self::DockerJson | Self::Csv { columns: Some(_) } => false,
             Self::W3c => {
                 let Some(directive) = text.strip_prefix('#') else {
                     return false;
@@ -194,7 +214,9 @@ impl Format {
             });
         };
         let values: Vec<String> = match self {
-            Self::Plain => return Err("the format splits nothing".to_owned()),
+            Self::Plain | Self::Cri | Self::DockerJson => {
+                return Err("the format splits nothing".to_owned());
+            }
             Self::W3c => text
                 .split_ascii_whitespace()
                 .map(|v| {

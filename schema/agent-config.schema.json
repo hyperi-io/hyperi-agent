@@ -331,6 +331,16 @@
           "required": [
             "csv"
           ]
+        },
+        {
+          "description": "Kubernetes CRI log lines, from containerd and CRI-O: the text is `event.message`, `time`\nand `stream` are fields, and a file under `pods/<namespace>_<pod>_<uid>/<container>/`\nadds `namespace`, `pod`, `pod_uid`, `container` and `restart`.",
+          "type": "string",
+          "const": "cri"
+        },
+        {
+          "description": "Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.",
+          "type": "string",
+          "const": "docker-json"
         }
       ]
     },
@@ -709,7 +719,7 @@
               "default": false
             },
             "format": {
-              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Both add `event.fields` and keep the line as `event.message`.",
+              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Those three add `event.fields` and keep the line as `event.message`. `cri` and\n`docker-json` unwrap container logs, and join the pieces of a long line first.",
               "$ref": "#/$defs/FormatSection",
               "default": "plain"
             },

@@ -16,7 +16,9 @@
 //!
 //! With `multiline` set, lines are joined into records. A record held in memory keeps the
 //! cursor at its first line, so a restart replays it whole. With a `format` set, a record's
-//! fields are split out, and the field names in force are kept in the cursor.
+//! fields are split out, and the field names in force are kept in the cursor. A container
+//! format (`cri`, `docker-json`) unwraps each line first and joins the partial pieces of a
+//! long line, holding the cursor at the first piece the same way.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -40,8 +42,10 @@ use crate::cursor::{Cursor, StreamId};
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
+mod container;
 mod format;
 
+use container::{Origin, Stream};
 use format::Names;
 pub use format::{Format, MAX_NAMES_BYTES};
 
@@ -56,6 +60,10 @@ const MAX_BOM: usize = 3;
 
 /// How much of a file's head is read to find field names a stream was resumed past.
 const NAMES_SCAN_BYTES: usize = 64 * 1024;
+
+/// How long pieces of a container line wait for the rest when no multiline wait is set. The
+/// same as the default `max_wait_ms` of `multiline`.
+pub const DEFAULT_MAX_WAIT_MS: u64 = 1000;
 
 /// How many folders below the fixed part of a pattern containing `**` are walked.
 const MAX_WALK_DEPTH: usize = 32;
@@ -158,6 +166,17 @@ pub struct FileTailConfig {
     pub host: Host,
     /// Stamped on every record.
     pub agent: AgentInfo,
+}
+
+impl FileTailConfig {
+    /// How long a run of container pieces, or a multiline record, waits for its next line.
+    fn max_wait(&self) -> Duration {
+        self.multiline
+            .as_ref()
+            .map_or(Duration::from_millis(DEFAULT_MAX_WAIT_MS), |multiline| {
+                multiline.max_wait
+            })
+    }
 }
 
 /// Tails files matched by glob patterns.
@@ -388,14 +407,22 @@ struct Tracked {
     first: u64,
     /// The multiline record being joined. The cursor stays at its first line until it is sent.
     pending: Option<Pending>,
+    /// The container line being joined from its pieces, one per stream. The cursor stays at
+    /// the first piece until the last arrives.
+    runs: [Option<Run>; 2],
     /// The field names in force after the last record taken.
     names: Option<Names>,
 }
 
 impl Tracked {
-    /// The furthest the cursor may move: up to the record held in memory, if there is one.
+    /// The furthest the cursor may move: up to the first record or container line held in
+    /// memory, if there is one.
     fn safe(&self) -> u64 {
-        self.pending.as_ref().map_or(self.consumed, |p| p.start)
+        self.pending
+            .iter()
+            .map(|p| p.start)
+            .chain(self.runs.iter().flatten().map(|r| r.start))
+            .fold(self.consumed, u64::min)
     }
 
     /// The cursor for `offset`, with the head and field names in force.
@@ -419,6 +446,8 @@ struct Pending {
     full: bool,
     /// When the last line joined.
     last_at: Instant,
+    /// What the first line said of itself, for a container format.
+    origin: Option<Origin>,
 }
 
 impl Pending {
@@ -431,6 +460,7 @@ impl Pending {
             truncated: line.truncated,
             full: false,
             last_at: Instant::now(),
+            origin: line.origin,
         }
     }
 
@@ -456,6 +486,57 @@ impl Pending {
         if fits || room >= newline.len() {
             self.joined.extend_from_slice(newline);
             self.joined.extend_from_slice(&line.bytes[..take]);
+        }
+    }
+}
+
+/// The pieces of one container line read so far, from its first piece to the last.
+struct Run {
+    /// Offset of the first piece.
+    start: u64,
+    /// Offset just past the last piece.
+    end: u64,
+    /// The pieces' content joined with nothing between, cut at the line limit.
+    content: Vec<u8>,
+    truncated: bool,
+    /// The time of the first piece.
+    time: String,
+    /// When the last piece joined.
+    last_at: Instant,
+}
+
+impl Run {
+    fn begin(line: &Line, time: String) -> Self {
+        Self {
+            start: line.start,
+            end: line.end,
+            content: Vec::new(),
+            truncated: false,
+            time,
+            last_at: Instant::now(),
+        }
+    }
+
+    /// Adds a piece, keeping the bytes within `limit`.
+    fn add(&mut self, line: &Line, content: &[u8], limit: usize) {
+        self.end = self.end.max(line.end);
+        self.last_at = Instant::now();
+        self.truncated |= line.truncated;
+        let take = content.len().min(limit.saturating_sub(self.content.len()));
+        self.truncated |= take < content.len();
+        self.content.extend_from_slice(&content[..take]);
+    }
+
+    fn into_line(self, stream: Stream) -> Line {
+        Line {
+            start: self.start,
+            end: self.end,
+            bytes: self.content,
+            truncated: self.truncated,
+            origin: Some(Origin::Parsed {
+                time: self.time,
+                stream,
+            }),
         }
     }
 }
@@ -532,17 +613,20 @@ impl Tail {
         }
     }
 
-    /// How long to sleep: a poll, or less when a multiline record falls due sooner.
+    /// How long to sleep: a poll, or less when a multiline record or a run of container
+    /// pieces falls due sooner.
     fn next_wake(&self) -> Duration {
-        let poll = self.config.poll;
-        let Some(multiline) = &self.config.multiline else {
-            return poll;
-        };
+        let wait = self.config.max_wait();
         self.tracked
             .values()
-            .filter_map(|t| t.pending.as_ref())
-            .map(|p| multiline.max_wait.saturating_sub(p.last_at.elapsed()))
-            .fold(poll, Duration::min)
+            .flat_map(|t| {
+                t.pending
+                    .iter()
+                    .map(|p| p.last_at)
+                    .chain(t.runs.iter().flatten().map(|r| r.last_at))
+            })
+            .map(|last_at| wait.saturating_sub(last_at.elapsed()))
+            .fold(self.config.poll, Duration::min)
     }
 
     /// Re-checks tracked heads, lists the patterns, starts new files and drops cursors of
@@ -809,6 +893,7 @@ impl Tail {
                 idle_polls: 0,
                 first: bom,
                 pending: None,
+                runs: [None, None],
                 names,
             },
         );
@@ -1022,7 +1107,7 @@ impl Shaper<'_> {
     }
 
     /// Lines the patterns dropped, and directives, still move the cursor, or a restart
-    /// rereads them. It stops at a record being joined.
+    /// rereads them. It stops at a record or container line being joined.
     fn settle(&self, tracked: &Tracked, sent: u64) -> Result<(), Closed> {
         let safe = tracked.safe();
         if safe > sent {
@@ -1031,20 +1116,63 @@ impl Shaper<'_> {
         Ok(())
     }
 
-    /// Takes one line: a record of its own, or a part of the multiline record it joins.
-    /// Returns the offset a record was sent up to.
-    fn feed(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
+    /// How the bytes of a line after `feed` are read: a container line is rebuilt as UTF-8.
+    const fn line_text(&self, tracked: &Tracked) -> Text {
+        if self.config.format.is_container() {
+            Text::Utf8
+        } else {
+            tracked.text
+        }
+    }
+
+    /// Takes one line off the file. A container line is unwrapped first, and a piece of a
+    /// longer line waits for the rest. Returns the offset a record was sent up to.
+    fn feed(&self, tracked: &mut Tracked, mut line: Line) -> Result<Option<u64>, Closed> {
+        let format = &self.config.format;
+        if !format.is_container() {
+            return self.feed_line(tracked, line);
+        }
+        let raw = if tracked.text == Text::Utf8 {
+            std::mem::take(&mut line.bytes)
+        } else {
+            tracked.text.decode(&line.bytes).into_bytes()
+        };
+        match format.piece(&raw) {
+            Ok(piece) => {
+                let limit = line_limit(self.config.max_line_bytes, 1);
+                let slot = piece.stream.slot();
+                let mut run = tracked.runs[slot]
+                    .take()
+                    .unwrap_or_else(|| Run::begin(&line, piece.time));
+                run.add(&line, &piece.content, limit);
+                if piece.last {
+                    self.feed_line(tracked, run.into_line(piece.stream))
+                } else {
+                    tracked.runs[slot] = Some(run);
+                    Ok(None)
+                }
+            }
+            Err(reason) => {
+                line.bytes = raw;
+                line.origin = Some(Origin::Unparsed(reason));
+                self.feed_line(tracked, line)
+            }
+        }
+    }
+
+    /// Takes one whole line: a record of its own, or a part of the multiline record it joins.
+    fn feed_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
         let Some(multiline) = &self.config.multiline else {
             return self.record(tracked, &line);
         };
-        let message = tracked.text.decode(&line.bytes);
+        let text = self.line_text(tracked);
+        let message = text.decode(&line.bytes);
         let mut sent = if tracked.pending.is_some() && multiline.start.is_match(&message) {
             self.take_pending(tracked)?
         } else {
             None
         };
-        let limit = line_limit(self.config.max_line_bytes, tracked.text.unit());
-        let text = tracked.text;
+        let limit = line_limit(self.config.max_line_bytes, text.unit());
         match tracked.pending.as_mut() {
             Some(pending) => pending.join(&line, text, limit),
             None => tracked.pending = Some(Pending::begin(line)),
@@ -1071,26 +1199,65 @@ impl Shaper<'_> {
                 end: pending.end,
                 bytes: pending.joined,
                 truncated: pending.truncated,
+                origin: pending.origin,
             },
         )
     }
 
-    /// Sends the record being joined and moves the cursor past it.
-    fn flush(&self, tracked: &mut Tracked) -> Result<(), Closed> {
-        let Some(start) = tracked.pending.as_ref().map(|p| p.start) else {
-            return Ok(());
+    /// Sends the container line made of the pieces of `stream` so far, as the line it is.
+    fn take_run(&self, tracked: &mut Tracked, stream: Stream) -> Result<Option<u64>, Closed> {
+        let Some(run) = tracked.runs[stream.slot()].take() else {
+            return Ok(None);
         };
-        let sent = self.take_pending(tracked)?.unwrap_or(start);
+        self.feed_line(tracked, run.into_line(stream))
+    }
+
+    /// Sends the pieces of `stream` as a line and moves the cursor over them.
+    fn send_run(&self, tracked: &mut Tracked, stream: Stream) -> Result<(), Closed> {
+        let before = tracked.safe();
+        let sent = self
+            .take_run(tracked, stream)?
+            .map_or(before, |end| before.max(end));
         self.settle(tracked, sent)
     }
 
-    /// Sends the record being joined once its wait has passed with no line joining it.
+    /// Sends the record being joined and moves the cursor past it.
+    fn send_pending(&self, tracked: &mut Tracked) -> Result<(), Closed> {
+        let before = tracked.safe();
+        let sent = self
+            .take_pending(tracked)?
+            .map_or(before, |end| before.max(end));
+        self.settle(tracked, sent)
+    }
+
+    /// Sends the pieces and the record being joined, and moves the cursor past them.
+    fn flush(&self, tracked: &mut Tracked) -> Result<(), Closed> {
+        for stream in Stream::ALL {
+            self.send_run(tracked, stream)?;
+        }
+        self.send_pending(tracked)
+    }
+
+    /// Sends the pieces and the record being joined whose wait has passed with nothing
+    /// joining them.
     fn send_if_due(&self, tracked: &mut Tracked) -> Result<(), Closed> {
-        let due = match (&self.config.multiline, &tracked.pending) {
-            (Some(multiline), Some(pending)) => pending.last_at.elapsed() >= multiline.max_wait,
-            _ => false,
-        };
-        if due { self.flush(tracked) } else { Ok(()) }
+        let wait = self.config.max_wait();
+        for stream in Stream::ALL {
+            let due = tracked.runs[stream.slot()]
+                .as_ref()
+                .is_some_and(|run| run.last_at.elapsed() >= wait);
+            if due {
+                self.send_run(tracked, stream)?;
+            }
+        }
+        if tracked
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.last_at.elapsed() >= wait)
+        {
+            self.send_pending(tracked)?;
+        }
+        Ok(())
     }
 
     /// The last line of a file that has no newline, sent as a line because none is coming.
@@ -1117,17 +1284,19 @@ impl Shaper<'_> {
                 end,
                 bytes,
                 truncated,
+                origin: None,
             }],
             before,
         )
     }
 
     /// Sends the record one finished line or joined record makes, unless it is a header, a
-    /// directive, blank or filtered out. Returns the offset it was sent up to.
+    /// directive, blank or filtered out. Returns the offset it was sent up to, which stops at
+    /// the first line or container line still held.
     fn record(&self, tracked: &mut Tracked, line: &Line) -> Result<Option<u64>, Closed> {
-        let mut message = tracked.text.decode(&line.bytes);
+        let mut message = self.line_text(tracked).decode(&line.bytes);
         let format = &self.config.format;
-        if format.splits() {
+        if format.is_tabular() {
             message.retain(|c| c != '\0');
             if message.trim().is_empty()
                 || format.takes_state(&message, &mut tracked.names, line.start == tracked.first)
@@ -1149,10 +1318,28 @@ impl Shaper<'_> {
         if line.truncated {
             event["truncated"] = serde_json::Value::Bool(true);
         }
-        if format.splits() {
+        if format.is_tabular() {
             match format.fields(&message, tracked.names.as_ref()) {
                 Ok(fields) => event["fields"] = serde_json::Value::Object(fields),
                 Err(reason) => event["parse_error"] = serde_json::Value::String(reason),
+            }
+        } else if format.is_container() {
+            let mut fields = serde_json::Map::new();
+            match &line.origin {
+                Some(Origin::Parsed { time, stream }) => {
+                    fields.insert("time".into(), time.as_str().into());
+                    fields.insert("stream".into(), stream.name().into());
+                }
+                Some(Origin::Unparsed(reason)) => {
+                    event["parse_error"] = serde_json::Value::String(reason.clone());
+                }
+                None => {}
+            }
+            if *format == Format::Cri {
+                fields.extend(container::pod_fields(&tracked.path).unwrap_or_default());
+            }
+            if !fields.is_empty() {
+                event["fields"] = serde_json::Value::Object(fields);
             }
         }
         let start = line.start.to_le_bytes();
@@ -1174,8 +1361,9 @@ impl Shaper<'_> {
             labels: Labels::default(),
             event,
         };
-        self.send(tracked, Some(record), line.end)?;
-        Ok(Some(line.end))
+        let upto = line.end.min(tracked.safe());
+        self.send(tracked, Some(record), upto)?;
+        Ok(Some(upto))
     }
 }
 
@@ -1196,6 +1384,8 @@ struct Line {
     end: u64,
     bytes: Vec<u8>,
     truncated: bool,
+    /// What a container format made of the line, once it has been unwrapped.
+    origin: Option<Origin>,
 }
 
 /// The longest line kept, in bytes, on a character boundary.
@@ -1228,6 +1418,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
             end,
             bytes,
             truncated,
+            origin: None,
         });
     }
     tracked.partial.drain(..at);
@@ -1239,6 +1430,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
             end: start,
             bytes,
             truncated: true,
+            origin: None,
         });
         tracked.skipping = true;
     }
@@ -1366,8 +1558,8 @@ fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     Ok(HeadCheck::Same)
 }
 
-/// Starts a tracked file over from its first line, its encoding read again and any record
-/// being joined dropped.
+/// Starts a tracked file over from its first line, its encoding read again and any record or
+/// container line being joined dropped.
 fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     let head = read_head(&mut tracked.file, FINGERPRINT_BYTES)?;
     let (text, bom) = Text::settle(config.encoding, &head);
@@ -1381,6 +1573,7 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     tracked.skipping = false;
     tracked.first = bom;
     tracked.pending = None;
+    tracked.runs = [None, None];
     tracked.names = config.format.initial_names();
     Ok(())
 }
@@ -2024,6 +2217,7 @@ mod tests {
             index: None,
             first: 0,
             pending: None,
+            runs: [None, None],
             names: None,
         };
         (temp, tracked)
@@ -2049,6 +2243,7 @@ mod tests {
             end: bytes.len() as u64,
             bytes: bytes.to_vec(),
             truncated: false,
+            origin: None,
         };
         let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
 
@@ -2066,6 +2261,45 @@ mod tests {
         record.join(&line(&utf16("cd")), Text::Utf16Le, 8);
         assert_eq!(record.joined, utf16("ab\nc"));
         assert!(record.truncated);
+    }
+
+    #[test]
+    fn pieces_join_with_nothing_between_and_the_cursor_waits_at_the_first_of_any_stream() {
+        let piece = |start: u64, end: u64| Line {
+            start,
+            end,
+            bytes: Vec::new(),
+            truncated: false,
+            origin: None,
+        };
+        let mut run = Run::begin(&piece(10, 20), "t".to_owned());
+        run.add(&piece(10, 20), b"abcd", 10);
+        run.add(&piece(20, 30), b"efg", 10);
+        assert_eq!(
+            (run.content.as_slice(), run.start, run.end),
+            (&b"abcdefg"[..], 10, 30)
+        );
+        assert!(!run.truncated);
+        run.add(&piece(30, 40), b"hijkl", 10);
+        assert_eq!(run.content, b"abcdefghij");
+        assert!(run.truncated);
+        run.add(&piece(40, 50), b"zzz", 10);
+        assert_eq!((run.content.len(), run.end), (10, 50));
+
+        let (_temp, mut tracked) = tracked_with(b"", Text::Utf8);
+        tracked.consumed = 100;
+        assert_eq!(tracked.safe(), 100);
+        tracked.runs[Stream::Stderr.slot()] = Some(Run::begin(&piece(60, 70), "t".to_owned()));
+        assert_eq!(tracked.safe(), 60);
+        tracked.runs[Stream::Stdout.slot()] = Some(Run::begin(&piece(40, 50), "t".to_owned()));
+        tracked.pending = Some(Pending::begin(piece(80, 90)));
+        assert_eq!(
+            tracked.safe(),
+            40,
+            "the earliest of the runs and the record"
+        );
+        tracked.runs[Stream::Stdout.slot()] = None;
+        assert_eq!(tracked.safe(), 60);
     }
 
     #[test]
