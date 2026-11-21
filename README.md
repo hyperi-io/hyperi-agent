@@ -13,8 +13,8 @@ Collects a host's logs and ships them over HTTPS
 ## What it does
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
-- Delivers at least once over HTTPS: a stream's position is saved only after the receiver has stored what came before it. Syslog has no acknowledgement, so there a batch counts as stored once it is written.
-- Posts JSON batches to an HTTPS intake, or sends syslog over TLS or TCP, trusting the host's own certificate store plus any CAs you add.
+- Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
+- Posts JSON batches to an HTTPS intake, or sends syslog over TLS or TCP. TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
 - On Linux, reads `auth.log` or `secure` when the config lists no sources, and says why.
 - On Windows, reads the Event Log by channel or by a WEF `QueryList`.
@@ -58,9 +58,9 @@ sink:
 ```
 
 - `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`. Windows and macOS need it listed.
-- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless it names this machine.
+- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
-- Every file the config names, and the config itself, must be writable by root or the agent's user alone, or the agent rejects it. A key or token file must be readable by them alone.
+- On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. Windows reads the config and TLS files as they are, and rejects credential files.
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its own counts. 0 turns it off.
 
