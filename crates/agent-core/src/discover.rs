@@ -169,20 +169,22 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
             return;
         }
     };
+    if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
+        let details: Vec<&str> = copies.iter().map(|copy| copy.detail.as_str()).collect();
+        report.found.push(Detected {
+            section: SourceSection::File(FileSection::new(
+                format!("{id}-files"),
+                fixed.paths.clone(),
+            )),
+            reason: format!("{}; paths from discover.overrides.{id}", details.join("; ")),
+        });
+        return;
+    }
     for copy in copies {
         let base = copy
             .instance
             .as_ref()
             .map_or_else(|| id.to_owned(), |instance| format!("{id}-{instance}"));
-        if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
-            let mut section = SourceSection::File(FileSection::new("", fixed.paths.clone()));
-            section.set_name(format!("{base}-files"));
-            report.found.push(Detected {
-                section,
-                reason: format!("{}; paths from discover.overrides.{id}", copy.detail),
-            });
-            continue;
-        }
         let config = overrides
             .and_then(|o| o.config.clone())
             .map_or_else(|| service.config_of(&copy), Ok);

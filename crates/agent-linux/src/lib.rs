@@ -51,15 +51,7 @@ impl Platform for LinuxPlatform {
     }
 
     fn detect_sources(&self, _host: &HostFacts) -> Vec<Detected> {
-        AUTH_LOGS
-            .iter()
-            .filter(|p| Path::new(p).exists())
-            .map(|p| Detected {
-                section: SourceSection::File(FileSection::new("auth", vec![format!("{p}*")])),
-                reason: format!("{p} exists"),
-            })
-            .take(1)
-            .collect()
+        detect_auth(AUTH_LOGS)
     }
 
     fn build_source(
@@ -69,5 +61,40 @@ impl Platform for LinuxPlatform {
         _agent: &AgentInfo,
     ) -> Result<Arc<dyn Source>, BuildError> {
         Err(UnsupportedSource::new(section).into())
+    }
+}
+
+/// The first of `candidates` that exists, as the `auth` source. Rotated copies are left out:
+/// an open file is read to its end after rotation, and `auth.log.2.gz` is not text.
+fn detect_auth(candidates: &[&str]) -> Vec<Detected> {
+    candidates
+        .iter()
+        .find(|p| Path::new(p).exists())
+        .map(|p| Detected {
+            section: SourceSection::File(FileSection::new("auth", vec![(*p).to_owned()])),
+            reason: format!("{p} exists"),
+        })
+        .into_iter()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_is_the_first_existing_log_by_exact_name() {
+        let found = detect_auth(&["/no/such/auth.log", "/proc/version", "/proc/uptime"]);
+        assert_eq!(found.len(), 1);
+        let SourceSection::File(file) = &found[0].section else {
+            panic!("not a file source")
+        };
+        assert_eq!(
+            file.paths,
+            vec!["/proc/version"],
+            "no glob, no rotated copies"
+        );
+
+        assert!(detect_auth(&["/no/such/auth.log", "/no/such/secure"]).is_empty());
     }
 }

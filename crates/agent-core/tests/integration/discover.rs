@@ -170,6 +170,14 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
     let report = discover(&services, &fixed);
     assert_eq!(names(&report), vec!["testsvc-files"]);
     assert_eq!(paths(&report.found[0]), vec!["/var/fixed/*.txt"]);
+
+    fs::write(root.join("installed"), "a\nb\n").unwrap();
+    let report = discover(&services, &fixed);
+    assert_eq!(
+        names(&report),
+        vec!["testsvc-files"],
+        "fixed paths are read once, however many copies are installed"
+    );
 }
 
 #[test]
