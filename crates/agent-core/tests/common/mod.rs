@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use agent_core::cursor::CursorStore;
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
-use agent_core::file_tail::{Encoding, FileTailConfig, FileTailSource, Identity, Links, Start};
+use agent_core::file_tail::{
+    Encoding, FileTailConfig, FileTailSource, Format, Identity, Links, Start,
+};
 use agent_core::pipeline::{Pipeline, PipelineConfig};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
 use agent_core::sink::Sink;
@@ -65,6 +67,8 @@ impl Fixture {
             scan: Duration::from_millis(20),
             start: Start::Oldest,
             max_line_bytes: 1024,
+            multiline: None,
+            format: Format::Plain,
             release_after_idle_polls: 5,
             links: Links::Skip,
             ignore_older: None,

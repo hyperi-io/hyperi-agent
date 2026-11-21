@@ -13,6 +13,10 @@
 //! is the byte offset just past the last complete line handed to the pipeline, with the head
 //! of the file it was taken in, so a file replaced while the agent was stopped is read from
 //! its start.
+//!
+//! With `multiline` set, lines are joined into records. A record held in memory keeps the
+//! cursor at its first line, so a restart replays it whole. With a `format` set, a record's
+//! fields are split out, and the field names in force are kept in the cursor.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -29,11 +33,17 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+
+mod format;
+
+use format::Names;
+pub use format::{Format, MAX_NAMES_BYTES};
 
 /// Bytes hashed for a fingerprint identity, and re-read to spot a rewritten file.
 pub const FINGERPRINT_BYTES: usize = 1024;
@@ -43,6 +53,9 @@ const READ_CHUNK: u64 = 1 << 20;
 
 /// The longest byte order mark: a file shorter than this may still be growing into one.
 const MAX_BOM: usize = 3;
+
+/// How much of a file's head is read to find field names a stream was resumed past.
+const NAMES_SCAN_BYTES: usize = 64 * 1024;
 
 /// How many folders below the fixed part of a pattern containing `**` are walked.
 const MAX_WALK_DEPTH: usize = 32;
@@ -94,6 +107,17 @@ pub enum Identity {
     Fingerprint,
 }
 
+/// Joins lines into records.
+#[derive(Debug, Clone)]
+pub struct Multiline {
+    /// A line matching this begins a record. The lines after it that do not match join it.
+    pub start: Regex,
+    /// A record holds at most this many lines. The next line begins a new one.
+    pub max_lines: usize,
+    /// A record whose next line has not come this long after its last line is sent.
+    pub max_wait: Duration,
+}
+
 /// One file tail source's settings.
 #[derive(Debug, Clone)]
 pub struct FileTailConfig {
@@ -111,8 +135,13 @@ pub struct FileTailConfig {
     pub scan: Duration,
     /// Where a file with no stored cursor starts.
     pub start: Start,
-    /// A longer line is cut to this many bytes and marked `truncated`.
+    /// A longer line is cut to this many bytes and marked `truncated`. A multiline record is
+    /// cut to the same length, so a record held in memory never passes it.
     pub max_line_bytes: usize,
+    /// Joins lines into records, when set.
+    pub multiline: Option<Multiline>,
+    /// How a record's text is split into fields.
+    pub format: Format,
     /// Polls with no growth after which a file that left the glob is let go.
     pub release_after_idle_polls: u32,
     /// Whether symbolic links are read.
@@ -182,6 +211,15 @@ impl Text {
         match self {
             Self::Utf8 => 1,
             Self::Utf16Le | Self::Utf16Be => 2,
+        }
+    }
+
+    /// A newline, as the file writes it.
+    const fn newline(self) -> &'static [u8] {
+        match self {
+            Self::Utf8 => b"\n",
+            Self::Utf16Le => &[b'\n', 0],
+            Self::Utf16Be => &[0, b'\n'],
         }
     }
 
@@ -281,19 +319,23 @@ impl Head {
     }
 }
 
-/// A stored position: where reading resumes, and the head of the file it was taken in.
-/// A cursor of 8 bytes, written before heads were stored, is an offset alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A stored position: where reading resumes, the head of the file it was taken in, and the
+/// field names in force there. A cursor of 8 bytes, written before heads were stored, is an
+/// offset alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Position {
     offset: u64,
     head: Option<Head>,
+    names: Option<Names>,
 }
 
-fn encode_position(offset: u64, head: Head) -> Cursor {
-    let mut bytes = Vec::with_capacity(26);
+fn encode_position(offset: u64, head: Head, names: Option<&Names>) -> Cursor {
+    let stored = names.and_then(Names::stored).unwrap_or_default();
+    let mut bytes = Vec::with_capacity(26 + stored.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
     bytes.extend_from_slice(&head.len.to_le_bytes());
     bytes.extend_from_slice(&head.hash);
+    bytes.extend_from_slice(stored);
     Cursor(Bytes::from(bytes))
 }
 
@@ -301,16 +343,25 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
     let (offset, rest) = cursor.0.as_ref().split_first_chunk::<8>()?;
     let offset = u64::from_le_bytes(*offset);
     if rest.is_empty() {
-        return Some(Position { offset, head: None });
+        return Some(Position {
+            offset,
+            head: None,
+            names: None,
+        });
     }
-    let (len, hash) = rest.split_first_chunk::<2>()?;
-    let hash: [u8; 16] = hash.try_into().ok()?;
+    let (len, rest) = rest.split_first_chunk::<2>()?;
+    let (hash, names) = rest.split_first_chunk::<16>()?;
     Some(Position {
         offset,
         head: Some(Head {
             len: u16::from_le_bytes(*len),
-            hash,
+            hash: *hash,
         }),
+        names: if names.is_empty() {
+            None
+        } else {
+            Some(Names::decode(names)?)
+        },
     })
 }
 
@@ -333,6 +384,80 @@ struct Tracked {
     /// The file's own index when it was tracked, which tells apart files that share a
     /// fingerprint.
     index: Option<String>,
+    /// Offset of the first line of the file, past any byte order mark.
+    first: u64,
+    /// The multiline record being joined. The cursor stays at its first line until it is sent.
+    pending: Option<Pending>,
+    /// The field names in force after the last record taken.
+    names: Option<Names>,
+}
+
+impl Tracked {
+    /// The furthest the cursor may move: up to the record held in memory, if there is one.
+    fn safe(&self) -> u64 {
+        self.pending.as_ref().map_or(self.consumed, |p| p.start)
+    }
+
+    /// The cursor for `offset`, with the head and field names in force.
+    fn cursor(&self, offset: u64) -> Cursor {
+        encode_position(offset, self.head, self.names.as_ref())
+    }
+}
+
+/// Lines joined into one record and not yet sent.
+struct Pending {
+    /// Offset of the first line.
+    start: u64,
+    /// Offset just past the last line.
+    end: u64,
+    lines: usize,
+    /// The lines joined by the file's newline, cut at the record limit.
+    joined: Vec<u8>,
+    /// The record was cut, by the line or the record limit.
+    truncated: bool,
+    /// Whether the record limit was reached: later lines add no bytes.
+    full: bool,
+    /// When the last line joined.
+    last_at: Instant,
+}
+
+impl Pending {
+    fn begin(line: Line) -> Self {
+        Self {
+            start: line.start,
+            end: line.end,
+            lines: 1,
+            joined: line.bytes,
+            truncated: line.truncated,
+            full: false,
+            last_at: Instant::now(),
+        }
+    }
+
+    /// Adds a line, keeping the joined bytes within `limit`.
+    fn join(&mut self, line: &Line, text: Text, limit: usize) {
+        self.end = self.end.max(line.end);
+        self.lines += 1;
+        self.last_at = Instant::now();
+        self.truncated |= line.truncated;
+        if self.full {
+            return;
+        }
+        let newline = text.newline();
+        let room = limit.saturating_sub(self.joined.len());
+        let fits = newline.len() + line.bytes.len() <= room;
+        let take = if fits {
+            line.bytes.len()
+        } else {
+            self.full = true;
+            self.truncated = true;
+            room.saturating_sub(newline.len()) / text.unit() * text.unit()
+        };
+        if fits || room >= newline.len() {
+            self.joined.extend_from_slice(newline);
+            self.joined.extend_from_slice(&line.bytes[..take]);
+        }
+    }
 }
 
 /// What a scan found at the head of a tracked file.
@@ -397,14 +522,27 @@ impl Tail {
                 continue;
             }
             let shutdown = self.ctx.shutdown.clone();
-            let poll = self.config.poll;
+            let wait = self.next_wake();
             handle.block_on(async move {
                 tokio::select! {
                     () = shutdown.cancelled() => {}
-                    () = tokio::time::sleep(poll) => {}
+                    () = tokio::time::sleep(wait) => {}
                 }
             });
         }
+    }
+
+    /// How long to sleep: a poll, or less when a multiline record falls due sooner.
+    fn next_wake(&self) -> Duration {
+        let poll = self.config.poll;
+        let Some(multiline) = &self.config.multiline else {
+            return poll;
+        };
+        self.tracked
+            .values()
+            .filter_map(|t| t.pending.as_ref())
+            .map(|p| multiline.max_wait.saturating_sub(p.last_at.elapsed()))
+            .fold(poll, Duration::min)
     }
 
     /// Re-checks tracked heads, lists the patterns, starts new files and drops cursors of
@@ -451,6 +589,7 @@ impl Tail {
             let Some(tracked) = self.tracked.get_mut(&stream) else {
                 continue;
             };
+            shaper(&self.config, &self.ctx, &stream).send_if_due(tracked)?;
             tracked.idle_polls = if growth == Growth::Idle {
                 tracked.idle_polls + 1
             } else {
@@ -467,43 +606,18 @@ impl Tail {
     }
 
     /// Stops reading a stream, remembering where it got to for a later rediscovery. A last
-    /// line with no newline is sent first, because none is coming.
+    /// line with no newline is sent first, because none is coming, and so is a record still
+    /// being joined.
     fn release(&mut self, stream: &StreamId) -> Result<(), Closed> {
         let Some(mut tracked) = self.tracked.remove(stream) else {
             return Ok(());
         };
-        self.send_last_line(stream, &mut tracked)?;
-        self.ctx.cursors.insert(
-            stream.clone(),
-            encode_position(tracked.consumed, tracked.head),
-        );
-        Ok(())
-    }
-
-    fn send_last_line(&self, stream: &StreamId, tracked: &mut Tracked) -> Result<(), Closed> {
-        let unit = tracked.text.unit();
-        let whole = tracked.partial.len() / unit * unit;
-        if whole == 0 {
-            return Ok(());
-        }
-        let limit = line_limit(self.config.max_line_bytes, unit);
-        let start = tracked.consumed;
-        let end = start + whole as u64;
-        let mut bytes = tracked.partial[..whole].to_vec();
-        tracked.text.strip_carriage_return(&mut bytes);
-        let truncated = bytes.len() > limit;
-        bytes.truncate(limit);
-        let line = Line {
-            start,
-            end,
-            bytes,
-            truncated,
-        };
-        let path = tracked.path.display().to_string();
-        let record = self.build_record(stream, &path, tracked.text, &line);
-        self.send(stream.clone(), record, end, tracked.head)?;
-        tracked.consumed = end;
-        tracked.partial.clear();
+        let shaper = shaper(&self.config, &self.ctx, stream);
+        shaper.send_last_line(&mut tracked)?;
+        shaper.flush(&mut tracked)?;
+        self.ctx
+            .cursors
+            .insert(stream.clone(), tracked.cursor(tracked.consumed));
         Ok(())
     }
 
@@ -628,18 +742,29 @@ impl Tail {
         };
         let head = Head::of(&head_bytes);
         let (text, bom) = Text::settle(self.config.encoding, &head_bytes);
+        let had_cursor = stored.is_some();
+        let format = &self.config.format;
+        let mut names = format.initial_names();
         let offset = match stored {
             Some(Position {
                 offset,
                 head: Some(was),
+                ..
             }) if !was.matches(&head_bytes) => {
                 tracing::warn!(path = %path.display(), "file was replaced since its cursor was stored; reading from the start");
                 let gap =
                     self.gap_record(&stream, &path.display().to_string(), "rewritten", offset);
-                self.send(stream.clone(), Some(gap), bom, head)?;
+                self.send_cursor(stream.clone(), Some(gap), encode_position(bom, head, None))?;
                 bom
             }
-            Some(Position { offset, .. }) if offset <= size => offset,
+            Some(Position {
+                offset,
+                names: stored_names,
+                ..
+            }) if offset <= size => {
+                names = stored_names.filter(|n| format.accepts(n)).or(names);
+                offset
+            }
             Some(Position { offset, .. }) => {
                 tracing::warn!(path = %path.display(), offset, size, "file is shorter than its cursor; reading from the start");
                 let gap = self.gap_record(
@@ -648,7 +773,7 @@ impl Tail {
                     "shorter_than_cursor",
                     offset,
                 );
-                self.send(stream.clone(), Some(gap), bom, head)?;
+                self.send_cursor(stream.clone(), Some(gap), encode_position(bom, head, None))?;
                 bom
             }
             None if first_scan && self.config.start == Start::Now => {
@@ -659,8 +784,12 @@ impl Tail {
         if file.seek(SeekFrom::Start(offset)).is_err() {
             return Ok(());
         }
-        if stored.is_none() {
-            self.send(stream.clone(), None, offset, head)?;
+        if offset > bom && names.is_none() && format.names_in_file() {
+            names = scan_names(&mut file, text, format, bom, offset);
+        }
+        if !had_cursor {
+            let cursor = encode_position(offset, head, names.as_ref());
+            self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
         let index = native_id(&file, &path);
@@ -678,6 +807,9 @@ impl Tail {
                 partial: Vec::new(),
                 skipping: false,
                 idle_polls: 0,
+                first: bom,
+                pending: None,
+                names,
             },
         );
         Ok(())
@@ -709,29 +841,30 @@ impl Tail {
         }
     }
 
-    /// Reads a rewritten or truncated file again from its start. An in-place file restarts
-    /// under its own stream. A fingerprinted file is a new stream by its new head, so it is
-    /// let go and the next scan finds it, which reads it once.
+    /// Reads a rewritten or truncated file again from its start. A record being joined is sent
+    /// first. An in-place file restarts under its own stream. A fingerprinted file is a new
+    /// stream by its new head, so it is let go and the next scan finds it, which reads it once.
     fn rewrite(&mut self, stream: &StreamId, reason: &str) -> Result<(), Closed> {
-        let Some(tracked) = self.tracked.get(stream) else {
+        let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
+        shaper(&self.config, &self.ctx, stream).flush(tracked)?;
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
-        let head = tracked.head;
+        let cursor = tracked.cursor(lost_after);
         tracing::warn!(%path, reason, "file was rewritten; reading from the start");
         let gap = self.gap_record(stream, &path, reason, lost_after);
         if self.is_fingerprinted(stream) {
-            self.send(stream.clone(), Some(gap), lost_after, head)?;
+            self.send_cursor(stream.clone(), Some(gap), cursor)?;
             self.tracked.remove(stream);
             return Ok(());
         }
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
-        if restart(tracked, self.config.encoding).is_ok() {
-            let (from, head) = (tracked.read_at, tracked.head);
-            self.send(stream.clone(), Some(gap), from, head)?;
+        if restart(tracked, &self.config).is_ok() {
+            let cursor = tracked.cursor(tracked.read_at);
+            self.send_cursor(stream.clone(), Some(gap), cursor)?;
         }
         Ok(())
     }
@@ -770,7 +903,7 @@ impl Tail {
             self.rewrite(stream, "truncated")?;
             return Ok(Growth::Grew);
         }
-        resettle(tracked, self.config.encoding);
+        resettle(tracked, &self.config);
 
         let chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
             Ok(chunk) => chunk,
@@ -795,26 +928,12 @@ impl Tail {
             }
         }
         let full = chunk.len() as u64 >= READ_CHUNK;
-        let before = tracked.consumed;
+        let before = tracked.safe();
         tracked.read_at += chunk.len() as u64;
         tracked.partial.extend_from_slice(&chunk);
 
         let lines = take_lines(tracked, self.config.max_line_bytes);
-        let path = tracked.path.display().to_string();
-        let text = tracked.text;
-        let consumed = tracked.consumed;
-        let head = tracked.head;
-        let mut sent_up_to = before;
-        for line in lines {
-            if let Some(record) = self.build_record(stream, &path, text, &line) {
-                self.send(stream.clone(), Some(record), line.end, head)?;
-                sent_up_to = line.end;
-            }
-        }
-        // Lines the patterns dropped still move the cursor, or a restart rereads them.
-        if consumed > sent_up_to {
-            self.send(stream.clone(), None, consumed, head)?;
-        }
+        shaper(&self.config, &self.ctx, stream).lines(tracked, lines, before)?;
         Ok(if full { Growth::Full } else { Growth::Grew })
     }
 
@@ -842,58 +961,6 @@ impl Tail {
         }
     }
 
-    fn build_record(
-        &self,
-        stream: &StreamId,
-        path: &str,
-        text: Text,
-        line: &Line,
-    ) -> Option<Record> {
-        let message = text.decode(&line.bytes);
-        if self.config.exclude.iter().any(|re| re.is_match(&message)) {
-            return None;
-        }
-        if !self.config.include.is_empty()
-            && !self.config.include.iter().any(|re| re.is_match(&message))
-        {
-            return None;
-        }
-        let mut event =
-            serde_json::json!({ "message": message, "path": path, "offset": line.start });
-        if line.truncated {
-            event["truncated"] = serde_json::Value::Bool(true);
-        }
-        let start = line.start.to_le_bytes();
-        Some(Record {
-            id: derive_id(&[
-                self.config.host.name.as_bytes(),
-                stream.0.as_bytes(),
-                &start,
-                &line.bytes,
-            ]),
-            time: None,
-            collected: OffsetDateTime::now_utc(),
-            host: self.config.host.clone(),
-            agent: self.config.agent.clone(),
-            source: SourceInfo {
-                kind: "file".into(),
-                name: self.config.name.clone(),
-            },
-            labels: Labels::default(),
-            event,
-        })
-    }
-
-    fn send(
-        &self,
-        stream: StreamId,
-        record: Option<Record>,
-        offset: u64,
-        head: Head,
-    ) -> Result<(), Closed> {
-        self.send_cursor(stream, record, encode_position(offset, head))
-    }
-
     fn send_cursor(
         &self,
         stream: StreamId,
@@ -907,6 +974,208 @@ impl Tail {
             start_no: self.ctx.start_no,
         };
         self.ctx.out.blocking_send(envelope).map_err(|_| Closed)
+    }
+}
+
+/// Turns the lines read from one stream into records and sends them with their cursors.
+struct Shaper<'a> {
+    config: &'a FileTailConfig,
+    out: &'a mpsc::Sender<Envelope>,
+    start_no: u32,
+    stream: &'a StreamId,
+}
+
+const fn shaper<'a>(
+    config: &'a FileTailConfig,
+    ctx: &'a SourceCtx,
+    stream: &'a StreamId,
+) -> Shaper<'a> {
+    Shaper {
+        config,
+        out: &ctx.out,
+        start_no: ctx.start_no,
+        stream,
+    }
+}
+
+impl Shaper<'_> {
+    fn send(&self, tracked: &Tracked, record: Option<Record>, offset: u64) -> Result<(), Closed> {
+        let envelope = Envelope {
+            stream: self.stream.clone(),
+            record,
+            cursor: tracked.cursor(offset),
+            start_no: self.start_no,
+        };
+        self.out.blocking_send(envelope).map_err(|_| Closed)
+    }
+
+    /// Sends the records `lines` make, then moves the cursor over what made none. `sent` is
+    /// where the cursor was before them.
+    fn lines(&self, tracked: &mut Tracked, lines: Vec<Line>, before: u64) -> Result<(), Closed> {
+        let mut sent = before;
+        for line in lines {
+            if let Some(end) = self.feed(tracked, line)? {
+                sent = sent.max(end);
+            }
+        }
+        self.settle(tracked, sent)
+    }
+
+    /// Lines the patterns dropped, and directives, still move the cursor, or a restart
+    /// rereads them. It stops at a record being joined.
+    fn settle(&self, tracked: &Tracked, sent: u64) -> Result<(), Closed> {
+        let safe = tracked.safe();
+        if safe > sent {
+            self.send(tracked, None, safe)?;
+        }
+        Ok(())
+    }
+
+    /// Takes one line: a record of its own, or a part of the multiline record it joins.
+    /// Returns the offset a record was sent up to.
+    fn feed(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
+        let Some(multiline) = &self.config.multiline else {
+            return self.record(tracked, &line);
+        };
+        let message = tracked.text.decode(&line.bytes);
+        let mut sent = if tracked.pending.is_some() && multiline.start.is_match(&message) {
+            self.take_pending(tracked)?
+        } else {
+            None
+        };
+        let limit = line_limit(self.config.max_line_bytes, tracked.text.unit());
+        let text = tracked.text;
+        match tracked.pending.as_mut() {
+            Some(pending) => pending.join(&line, text, limit),
+            None => tracked.pending = Some(Pending::begin(line)),
+        }
+        if tracked
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.lines >= multiline.max_lines)
+        {
+            sent = self.take_pending(tracked)?.or(sent);
+        }
+        Ok(sent)
+    }
+
+    /// Sends the record being joined.
+    fn take_pending(&self, tracked: &mut Tracked) -> Result<Option<u64>, Closed> {
+        let Some(pending) = tracked.pending.take() else {
+            return Ok(None);
+        };
+        self.record(
+            tracked,
+            &Line {
+                start: pending.start,
+                end: pending.end,
+                bytes: pending.joined,
+                truncated: pending.truncated,
+            },
+        )
+    }
+
+    /// Sends the record being joined and moves the cursor past it.
+    fn flush(&self, tracked: &mut Tracked) -> Result<(), Closed> {
+        let Some(start) = tracked.pending.as_ref().map(|p| p.start) else {
+            return Ok(());
+        };
+        let sent = self.take_pending(tracked)?.unwrap_or(start);
+        self.settle(tracked, sent)
+    }
+
+    /// Sends the record being joined once its wait has passed with no line joining it.
+    fn send_if_due(&self, tracked: &mut Tracked) -> Result<(), Closed> {
+        let due = match (&self.config.multiline, &tracked.pending) {
+            (Some(multiline), Some(pending)) => pending.last_at.elapsed() >= multiline.max_wait,
+            _ => false,
+        };
+        if due { self.flush(tracked) } else { Ok(()) }
+    }
+
+    /// The last line of a file that has no newline, sent as a line because none is coming.
+    fn send_last_line(&self, tracked: &mut Tracked) -> Result<(), Closed> {
+        let unit = tracked.text.unit();
+        let whole = tracked.partial.len() / unit * unit;
+        if whole == 0 {
+            return Ok(());
+        }
+        let limit = line_limit(self.config.max_line_bytes, unit);
+        let start = tracked.consumed;
+        let end = start + whole as u64;
+        let mut bytes = tracked.partial[..whole].to_vec();
+        tracked.text.strip_carriage_return(&mut bytes);
+        let truncated = bytes.len() > limit;
+        bytes.truncate(limit);
+        let before = tracked.safe();
+        tracked.consumed = end;
+        tracked.partial.clear();
+        self.lines(
+            tracked,
+            vec![Line {
+                start,
+                end,
+                bytes,
+                truncated,
+            }],
+            before,
+        )
+    }
+
+    /// Sends the record one finished line or joined record makes, unless it is a header, a
+    /// directive, blank or filtered out. Returns the offset it was sent up to.
+    fn record(&self, tracked: &mut Tracked, line: &Line) -> Result<Option<u64>, Closed> {
+        let mut message = tracked.text.decode(&line.bytes);
+        let format = &self.config.format;
+        if format.splits() {
+            message.retain(|c| c != '\0');
+            if message.trim().is_empty()
+                || format.takes_state(&message, &mut tracked.names, line.start == tracked.first)
+            {
+                return Ok(None);
+            }
+        }
+        if self.config.exclude.iter().any(|re| re.is_match(&message)) {
+            return Ok(None);
+        }
+        if !self.config.include.is_empty()
+            && !self.config.include.iter().any(|re| re.is_match(&message))
+        {
+            return Ok(None);
+        }
+        let path = tracked.path.display().to_string();
+        let mut event =
+            serde_json::json!({ "message": message, "path": path, "offset": line.start });
+        if line.truncated {
+            event["truncated"] = serde_json::Value::Bool(true);
+        }
+        if format.splits() {
+            match format.fields(&message, tracked.names.as_ref()) {
+                Ok(fields) => event["fields"] = serde_json::Value::Object(fields),
+                Err(reason) => event["parse_error"] = serde_json::Value::String(reason),
+            }
+        }
+        let start = line.start.to_le_bytes();
+        let record = Record {
+            id: derive_id(&[
+                self.config.host.name.as_bytes(),
+                self.stream.0.as_bytes(),
+                &start,
+                &line.bytes,
+            ]),
+            time: None,
+            collected: OffsetDateTime::now_utc(),
+            host: self.config.host.clone(),
+            agent: self.config.agent.clone(),
+            source: SourceInfo {
+                kind: "file".into(),
+                name: self.config.name.clone(),
+            },
+            labels: Labels::default(),
+            event,
+        };
+        self.send(tracked, Some(record), line.end)?;
+        Ok(Some(line.end))
     }
 }
 
@@ -1097,10 +1366,11 @@ fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     Ok(HeadCheck::Same)
 }
 
-/// Starts a tracked file over from its first line, its encoding read again.
-fn restart(tracked: &mut Tracked, encoding: Encoding) -> io::Result<()> {
+/// Starts a tracked file over from its first line, its encoding read again and any record
+/// being joined dropped.
+fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     let head = read_head(&mut tracked.file, FINGERPRINT_BYTES)?;
-    let (text, bom) = Text::settle(encoding, &head);
+    let (text, bom) = Text::settle(config.encoding, &head);
     tracked.file.seek(SeekFrom::Start(bom))?;
     tracked.text = text;
     tracked.head = Head::of(&head);
@@ -1109,20 +1379,52 @@ fn restart(tracked: &mut Tracked, encoding: Encoding) -> io::Result<()> {
     tracked.consumed = bom;
     tracked.partial.clear();
     tracked.skipping = false;
+    tracked.first = bom;
+    tracked.pending = None;
+    tracked.names = config.format.initial_names();
     Ok(())
 }
 
 /// A file settled on fewer bytes than a byte order mark may be growing into one, so while
 /// nothing has been consumed it is settled again once it has grown.
-fn resettle(tracked: &mut Tracked, encoding: Encoding) {
+fn resettle(tracked: &mut Tracked, config: &FileTailConfig) {
     if tracked.settled_len >= MAX_BOM || tracked.consumed != 0 {
         return;
     }
     let grown = read_head(&mut tracked.file, FINGERPRINT_BYTES)
         .is_ok_and(|head| head.len() > tracked.settled_len);
-    if grown && let Err(e) = restart(tracked, encoding) {
+    if grown && let Err(e) = restart(tracked, config) {
         tracing::debug!(path = %tracked.path.display(), error = %e, "cannot settle the encoding yet; will retry");
     }
+}
+
+/// The field names the head of a file holds before `limit`, found by taking its lines as they
+/// would have been taken, for a stream resumed past them.
+fn scan_names(
+    file: &mut File,
+    text: Text,
+    format: &Format,
+    first: u64,
+    limit: u64,
+) -> Option<Names> {
+    let head = read_head(file, NAMES_SCAN_BYTES).ok()?;
+    let mut rest = head.get(usize::try_from(first).ok()?..)?;
+    let mut start = first;
+    let mut names = None;
+    while let Some(newline) = text.find_newline(rest) {
+        let end = start + (newline + text.unit()) as u64;
+        if end > limit {
+            break;
+        }
+        let mut bytes = rest[..newline].to_vec();
+        text.strip_carriage_return(&mut bytes);
+        let mut line = text.decode(&bytes);
+        line.retain(|c| c != '\0');
+        format.takes_state(&line, &mut names, start == first);
+        rest = &rest[newline + text.unit()..];
+        start = end;
+    }
+    names
 }
 
 /// `offset` moved down to a character boundary.
@@ -1591,12 +1893,24 @@ mod tests {
     #[test]
     fn a_cursor_with_a_head_round_trips_and_an_offset_alone_still_loads() {
         let head = Head::of(b"first line\n");
-        let with_head = encode_position(42, head);
+        let with_head = encode_position(42, head, None);
         assert_eq!(
             decode_position(&with_head),
             Some(Position {
                 offset: 42,
-                head: Some(head)
+                head: Some(head),
+                names: None,
+            })
+        );
+        let mut names = None;
+        assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
+        let with_names = encode_position(42, head, names.as_ref());
+        assert_eq!(
+            decode_position(&with_names),
+            Some(Position {
+                offset: 42,
+                head: Some(head),
+                names,
             })
         );
         let legacy = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
@@ -1604,7 +1918,8 @@ mod tests {
             decode_position(&legacy),
             Some(Position {
                 offset: 7,
-                head: None
+                head: None,
+                names: None,
             })
         );
         for bad in [&b""[..], &[1, 2, 3], &[0; 9], &[0; 10], &[0; 27]] {
@@ -1685,6 +2000,9 @@ mod tests {
             skipping: false,
             idle_polls: 0,
             index: None,
+            first: 0,
+            pending: None,
+            names: None,
         };
         (temp, tracked)
     }
@@ -1700,6 +2018,32 @@ mod tests {
         assert_eq!(got, [(0, 5, &b"one"[..]), (5, 9, &b"two"[..])]);
         assert_eq!(tracked.consumed, 9);
         assert_eq!(tracked.partial, b"three");
+    }
+
+    #[test]
+    fn a_joined_record_stops_growing_at_the_limit_on_a_character_boundary() {
+        let line = |bytes: &[u8]| Line {
+            start: 0,
+            end: bytes.len() as u64,
+            bytes: bytes.to_vec(),
+            truncated: false,
+        };
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+
+        let mut record = Pending::begin(line(b"abcd"));
+        record.join(&line(b"efg"), Text::Utf8, 10);
+        assert_eq!(record.joined, b"abcd\nefg");
+        assert!(!record.truncated);
+        record.join(&line(b"hijklm"), Text::Utf8, 10);
+        assert_eq!(record.joined, b"abcd\nefg\nh");
+        assert!(record.truncated && record.full);
+        record.join(&line(b"zzz"), Text::Utf8, 10);
+        assert_eq!((record.joined.len(), record.lines), (10, 4));
+
+        let mut record = Pending::begin(line(&utf16("ab")));
+        record.join(&line(&utf16("cd")), Text::Utf16Le, 8);
+        assert_eq!(record.joined, utf16("ab\nc"));
+        assert!(record.truncated);
     }
 
     #[test]

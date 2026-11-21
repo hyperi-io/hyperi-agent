@@ -11,9 +11,30 @@ use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
 use agent_core::file_tail::Links;
-use agent_core::file_tail::{Identity, Start};
+use agent_core::file_tail::{Format, Identity, Multiline, Start};
 
 use crate::common::{Fixture, append, eventually, lines, read_records, regex};
+
+/// The events of the records a file source wrote, in order.
+fn file_events(fixture: &Fixture) -> Vec<serde_json::Value> {
+    read_records(&fixture.out())
+        .into_iter()
+        .filter(|r| r.source.kind == "file")
+        .map(|r| r.event)
+        .collect()
+}
+
+fn multiline(max_lines: usize, max_wait_ms: u64) -> Multiline {
+    Multiline {
+        start: regex(r"^\d{4}-"),
+        max_lines,
+        max_wait: Duration::from_millis(max_wait_ms),
+    }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
 
 /// The ids of the records a file source wrote for lines, gap records left out.
 fn line_ids(fixture: &Fixture) -> Vec<String> {
@@ -544,4 +565,264 @@ async fn the_folder_of_a_pattern_swapped_for_a_link_after_the_start_is_not_read(
     running.stop().await;
 
     assert_eq!(fixture.delivered(), vec!["inside"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stack_trace_is_one_record_and_the_last_record_is_sent_after_the_wait() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.multiline = Some(multiline(100, 1500));
+    append(
+        &fixture.log("app.log"),
+        &strings(&[
+            "2024-01-01 ERROR boom",
+            "  at a.b",
+            "  at c.d",
+            "2024-01-01 INFO next",
+            "  detail",
+        ]),
+    );
+    let running = fixture.start(tail);
+
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert_eq!(
+        fixture.delivered(),
+        vec!["2024-01-01 ERROR boom\n  at a.b\n  at c.d"],
+        "the record still being joined was sent early"
+    );
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered()[1], "2024-01-01 INFO next\n  detail");
+    let events = file_events(&fixture);
+    assert_eq!(
+        events[0]["offset"], 0,
+        "a record is placed at its first line"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_record_past_max_lines_is_sent_and_the_next_line_begins_another() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.multiline = Some(multiline(3, 200));
+    append(
+        &fixture.log("app.log"),
+        &strings(&["2024-01-01 a", "b", "c", "d", "e"]),
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["2024-01-01 a\nb\nc", "d\ne"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_mid_record_replays_the_whole_record_with_no_line_lost_or_doubled() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.multiline = Some(multiline(100, 60_000));
+    append(
+        &log,
+        &strings(&["2024-01-01 one", " a", "2024-01-01 two", " b"]),
+    );
+
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["2024-01-01 one\n a"]);
+
+    // The stored position is at the start of "two", which was held and never sent.
+    append(&log, &strings(&[" c", "2024-01-01 three"]));
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        vec!["2024-01-01 one\n a", "2024-01-01 two\n b\n c"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn include_and_exclude_judge_the_joined_record_and_a_dropped_record_moves_the_cursor() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.multiline = Some(multiline(100, 200));
+    tail.exclude = vec![regex("secret")];
+    append(
+        &log,
+        &strings(&[
+            "2024-01-01 ok",
+            " secret detail",
+            "2024-01-01 keep",
+            " more",
+            "2024-01-01 end",
+        ]),
+    );
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        vec!["2024-01-01 keep\n more", "2024-01-01 end"]
+    );
+
+    let running = fixture.start(tail);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered().len(),
+        2,
+        "a dropped or sent record was read again"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_record_longer_than_the_line_limit_is_cut_and_marked() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.multiline = Some(multiline(100, 200));
+    tail.max_line_bytes = 20;
+    append(
+        &fixture.log("app.log"),
+        &strings(&["2024-01-01 aaaa", "bbbbbbbb", "cccccccc", "2024-01-01 next"]),
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(events[0]["message"], "2024-01-01 aaaa\nbbbb");
+    assert_eq!(events[0]["truncated"], true);
+    assert!(events[1].get("truncated").is_none());
+}
+
+const IIS_TWO_BLOCKS: [&str; 9] = [
+    "#Software: Microsoft Internet Information Services 10.0",
+    "#Version: 1.0",
+    "#Date: 2024-01-01 00:00:00",
+    "#Fields: date time cs-method cs-uri-stem",
+    "2024-01-01 00:00:01 GET /a",
+    "2024-01-01 00:00:02 POST -",
+    "#Software: Microsoft Internet Information Services 10.0",
+    "#Fields: date time sc-status",
+    "2024-01-01 00:00:03 200",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn iis_w3c_lines_are_named_by_the_fields_line_before_them_and_a_restart_keeps_the_names() {
+    let fixture = Fixture::new();
+    let log = fixture.log("u_ex240101.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::W3c;
+    // The filler pushes the second #Fields line past the 64 KiB of the file head that is
+    // searched for names, so a restart can only learn them from the cursor.
+    let filler = format!("2024-01-01 00:00:05 GET /{}", "x".repeat(1000));
+    let mut written = strings(&IIS_TWO_BLOCKS[..6]);
+    written.extend(std::iter::repeat_n(filler, 70));
+    written.extend(strings(&IIS_TWO_BLOCKS[6..]));
+    append(&log, &written);
+
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 73).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(events[0]["message"], "2024-01-01 00:00:01 GET /a");
+    assert_eq!(
+        events[0]["fields"],
+        serde_json::json!({
+            "date": "2024-01-01",
+            "time": "00:00:01",
+            "cs-method": "GET",
+            "cs-uri-stem": "/a"
+        })
+    );
+    assert_eq!(events[1]["fields"]["cs-uri-stem"], "", "a dash is empty");
+    assert_eq!(
+        events[72]["fields"],
+        serde_json::json!({"date": "2024-01-01", "time": "00:00:03", "sc-status": "200"}),
+        "the second #Fields line names the lines after it"
+    );
+
+    // The cursor sits past both headers, so the names come from it.
+    append(&log, &strings(&["2024-01-01 00:00:04 404"]));
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 74).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(events[73]["fields"]["sc-status"], "404");
+    assert!(events[73].get("parse_error").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_w3c_file_first_found_past_its_header_takes_the_names_from_its_head() {
+    let fixture = Fixture::new();
+    let log = fixture.log("u_ex240101.log");
+    append(&log, &strings(&IIS_TWO_BLOCKS[..6]));
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::W3c;
+    tail.start = Start::Now;
+
+    let running = fixture.start(tail);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    append(&log, &strings(&["2024-01-01 00:00:09 PUT /z"]));
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["fields"]["cs-method"], "PUT");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn csv_lines_split_with_quotes_and_a_line_that_does_not_split_goes_out_with_a_parse_error() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.csv");
+    tail.format = Format::Csv { columns: None };
+    append(
+        &fixture.log("audit.csv"),
+        &strings(&[
+            "id,name,note",
+            "1,\"Smith, J\",\"said \"\"hi\"\"\"",
+            "2,short",
+            "\0\0\0\0\0\0",
+            "4,a,b\0\0\0",
+            "5,\"open,x",
+        ]),
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 4).await);
+    running.stop().await;
+
+    let events = file_events(&fixture);
+    assert_eq!(
+        events[0]["fields"],
+        serde_json::json!({"id": "1", "name": "Smith, J", "note": "said \"hi\""})
+    );
+    assert_eq!(events[1]["message"], "2,short");
+    assert_eq!(events[1]["parse_error"], "expected 3 fields, got 2");
+    assert!(events[1].get("fields").is_none());
+    assert_eq!(
+        events[2]["fields"],
+        serde_json::json!({"id": "4", "name": "a", "note": "b"}),
+        "NUL padding is dropped and a padding-only line is not a record"
+    );
+    assert_eq!(events[2]["message"], "4,a,b");
+    assert_eq!(events[3]["parse_error"], "a quoted field is not closed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn csv_columns_from_the_config_name_the_fields_of_a_file_with_no_header() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.csv");
+    tail.format = Format::Csv {
+        columns: Some(strings(&["a", "b"])),
+    };
+    append(&fixture.log("x.csv"), &strings(&["1,2", "3"]));
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(events[0]["fields"], serde_json::json!({"a": "1", "b": "2"}));
+    assert_eq!(events[1]["parse_error"], "expected 2 fields, got 1");
 }

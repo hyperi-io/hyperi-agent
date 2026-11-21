@@ -176,6 +176,26 @@
         }
       ]
     },
+    "CsvSection": {
+      "description": "CSV settings.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The field names, in place of a header line. Needed when `header` is `false`, and not\nallowed when it is `true`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "header": {
+          "description": "The first line of each file holds the field names. With `false`, `columns` names them.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
     "DiscoverSection": {
       "description": "Catalogue services to find and read.",
       "type": "object",
@@ -252,6 +272,34 @@
         "url"
       ]
     },
+    "FormatSection": {
+      "description": "How a file's records are split into fields.",
+      "oneOf": [
+        {
+          "description": "No fields: the line is the message.",
+          "type": "string",
+          "const": "plain"
+        },
+        {
+          "description": "W3C extended log format: `#Fields:` names the fields, wherever one appears, and the\nother `#` lines are skipped. A `-` value is empty.",
+          "type": "string",
+          "const": "w3c"
+        },
+        {
+          "description": "RFC 4180 lines.",
+          "type": "object",
+          "properties": {
+            "csv": {
+              "$ref": "#/$defs/CsvSection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "csv"
+          ]
+        }
+      ]
+    },
     "IdentitySection": {
       "description": "File identity.",
       "oneOf": [
@@ -270,6 +318,35 @@
           "type": "string",
           "const": "fingerprint"
         }
+      ]
+    },
+    "MultilineSection": {
+      "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",
+      "type": "object",
+      "properties": {
+        "max_lines": {
+          "description": "Most lines in one record, from 1 to 100000. The record is sent at that many and the\nnext line begins another.",
+          "type": "integer",
+          "format": "uint",
+          "default": 500,
+          "maximum": 100000,
+          "minimum": 1
+        },
+        "max_wait_ms": {
+          "description": "Milliseconds with no further line after which the record is sent. At least 10.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 1000,
+          "minimum": 10
+        },
+        "start": {
+          "description": "A regular expression. A line that matches begins a record.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start"
       ]
     },
     "PipelineSection": {
@@ -575,6 +652,10 @@
               "type": "boolean",
               "default": false
             },
+            "format": {
+              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Both add `event.fields` and keep the line as `event.message`.",
+              "$ref": "#/$defs/FormatSection"
+            },
             "identity": {
               "description": "How a file is told apart from others across renames.",
               "$ref": "#/$defs/IdentitySection"
@@ -603,6 +684,17 @@
               "format": "uint",
               "default": 1048576,
               "minimum": 2
+            },
+            "multiline": {
+              "description": "Joins lines into records, for stack traces and other entries that span lines. Left\nout, every line is a record.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MultilineSection"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Unique among sources.",

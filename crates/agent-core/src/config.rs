@@ -24,7 +24,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::file_sink::{NdjsonFile, Rotation};
-use crate::file_tail::{Encoding, FileTailConfig, Identity, Links, Start};
+use crate::file_tail::{
+    Encoding, FileTailConfig, Format, Identity, Links, MAX_NAMES_BYTES, Multiline, Start,
+};
 use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
     Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
@@ -48,6 +50,12 @@ const MIN_POLL_MS: u64 = 10;
 const MIN_SCAN_MS: u64 = 10;
 /// Shortest line cut a file source may ask for, in bytes.
 const MIN_LINE_BYTES: usize = 2;
+/// Fewest lines a multiline record may hold.
+const MIN_MULTILINE_LINES: usize = 1;
+/// Most lines a multiline record may hold.
+const MAX_MULTILINE_LINES: usize = 100_000;
+/// Shortest wait for the next line of a multiline record, in milliseconds.
+const MIN_MULTILINE_WAIT_MS: u64 = 10;
 /// Shortest syslog message every RFC 5424 receiver takes.
 const MIN_MESSAGE_BYTES: usize = 480;
 /// Highest syslog facility.
@@ -323,6 +331,63 @@ pub struct FileSection {
     /// How a file is told apart from others across renames.
     #[serde(default)]
     pub identity: IdentitySection,
+    /// Joins lines into records, for stack traces and other entries that span lines. Left
+    /// out, every line is a record.
+    #[serde(default)]
+    pub multiline: Option<MultilineSection>,
+    /// How a record is split into fields. `plain` (the default) leaves the line as the
+    /// message. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180
+    /// lines. Both add `event.fields` and keep the line as `event.message`.
+    #[serde(default)]
+    pub format: FormatSection,
+}
+
+/// Lines joined into one record. A line matching `start` begins a record, and the lines after
+/// it that do not match join it.
+///
+/// A record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory
+/// keeps the stored position at its first line, so a restart sends it whole.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MultilineSection {
+    /// A regular expression. A line that matches begins a record.
+    pub start: String,
+    /// Most lines in one record, from 1 to 100000. The record is sent at that many and the
+    /// next line begins another.
+    #[serde(default = "default_multiline_lines")]
+    #[schemars(range(min = MIN_MULTILINE_LINES, max = MAX_MULTILINE_LINES))]
+    pub max_lines: usize,
+    /// Milliseconds with no further line after which the record is sent. At least 10.
+    #[serde(default = "default_multiline_wait_ms")]
+    #[schemars(range(min = MIN_MULTILINE_WAIT_MS))]
+    pub max_wait_ms: u64,
+}
+
+/// How a file's records are split into fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FormatSection {
+    /// No fields: the line is the message.
+    #[default]
+    Plain,
+    /// W3C extended log format: `#Fields:` names the fields, wherever one appears, and the
+    /// other `#` lines are skipped. A `-` value is empty.
+    W3c,
+    /// RFC 4180 lines.
+    Csv(CsvSection),
+}
+
+/// CSV settings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CsvSection {
+    /// The first line of each file holds the field names. With `false`, `columns` names them.
+    #[serde(default = "default_true")]
+    pub header: bool,
+    /// The field names, in place of a header line. Needed when `header` is `false`, and not
+    /// allowed when it is `true`.
+    #[serde(default)]
+    pub columns: Vec<String>,
 }
 
 /// File text encodings.
@@ -935,7 +1000,67 @@ impl AgentConfig {
             &format!("{key}.max_line_bytes"),
             wide(f.max_line_bytes),
             wide(MIN_LINE_BYTES),
+        )?;
+        if let Some(m) = &f.multiline {
+            Self::validate_multiline(check, &format!("{key}.multiline"), m)?;
+        }
+        if let FormatSection::Csv(csv) = &f.format {
+            Self::validate_csv(check, &format!("{key}.format.csv"), csv)?;
+        }
+        Ok(())
+    }
+
+    fn validate_multiline(
+        check: &Checker<'_>,
+        key: &str,
+        m: &MultilineSection,
+    ) -> Result<(), ConfigError> {
+        Regex::new(&m.start).map_err(|e| check.invalid(format!("{key}.start"), e.to_string()))?;
+        check.at_least(
+            &format!("{key}.max_lines"),
+            wide(m.max_lines),
+            wide(MIN_MULTILINE_LINES),
+        )?;
+        if m.max_lines > MAX_MULTILINE_LINES {
+            return Err(check.invalid(
+                format!("{key}.max_lines"),
+                format!(
+                    "{} is above the maximum, {MAX_MULTILINE_LINES}",
+                    m.max_lines
+                ),
+            ));
+        }
+        check.at_least(
+            &format!("{key}.max_wait_ms"),
+            m.max_wait_ms,
+            MIN_MULTILINE_WAIT_MS,
         )
+    }
+
+    fn validate_csv(check: &Checker<'_>, key: &str, csv: &CsvSection) -> Result<(), ConfigError> {
+        if csv.header && !csv.columns.is_empty() {
+            return Err(check.invalid(
+                format!("{key}.columns"),
+                "the header line names the fields: set `header: false` to name them here",
+            ));
+        }
+        if !csv.header && csv.columns.is_empty() {
+            return Err(check.invalid(
+                format!("{key}.columns"),
+                "needed when `header` is false: nothing else names the fields",
+            ));
+        }
+        if csv.columns.iter().any(String::is_empty) {
+            return Err(check.invalid(format!("{key}.columns"), "a column name is empty"));
+        }
+        let size: usize = csv.columns.iter().map(|c| c.len() + 2).sum();
+        if size > MAX_NAMES_BYTES {
+            return Err(check.invalid(
+                format!("{key}.columns"),
+                format!("{size} bytes of names is above the maximum, {MAX_NAMES_BYTES}"),
+            ));
+        }
+        Ok(())
     }
 
     fn validate_discover(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -1161,6 +1286,8 @@ impl FileSection {
             clean_removed_secs: default_clean_removed_secs(),
             encoding: EncodingSection::default(),
             identity: IdentitySection::default(),
+            multiline: None,
+            format: FormatSection::default(),
         }
     }
 
@@ -1203,6 +1330,18 @@ impl FileSection {
                 IdentitySection::Auto => Identity::Auto,
                 IdentitySection::Native => Identity::Native,
                 IdentitySection::Fingerprint => Identity::Fingerprint,
+            },
+            multiline: self.multiline.as_ref().map(|m| Multiline {
+                start: Regex::new(&m.start).expect("validated at load"),
+                max_lines: m.max_lines.max(MIN_MULTILINE_LINES),
+                max_wait: Duration::from_millis(m.max_wait_ms.max(MIN_MULTILINE_WAIT_MS)),
+            }),
+            format: match &self.format {
+                FormatSection::Plain => Format::Plain,
+                FormatSection::W3c => Format::W3c,
+                FormatSection::Csv(csv) => Format::Csv {
+                    columns: (!csv.header).then(|| csv.columns.clone()),
+                },
             },
             host: host.clone(),
             agent: agent.clone(),
@@ -1265,6 +1404,14 @@ const fn default_poll_ms() -> u64 {
 
 const fn default_scan_ms() -> u64 {
     10_000
+}
+
+const fn default_multiline_lines() -> usize {
+    500
+}
+
+const fn default_multiline_wait_ms() -> u64 {
+    1000
 }
 
 const fn default_clean_removed_secs() -> u64 {
@@ -1331,6 +1478,53 @@ sink:
       auth: { type: bearer, token: abc }
     - url: https://backup.example/ingest
 ";
+
+    #[test]
+    fn multiline_and_format_settings_reach_the_tail_config() {
+        let tail = |extra: &str| {
+            let config =
+                load(&GOOD.replace("'^debug']", &format!("'^debug']\n    {extra}"))).unwrap();
+            let Some(SourceSection::File(file)) = config.sources.as_deref().and_then(<[_]>::first)
+            else {
+                panic!("no file source")
+            };
+            let host = Host {
+                id: None,
+                name: "h".into(),
+                os: "linux".into(),
+                via: None,
+            };
+            let agent = AgentInfo {
+                version: "0".into(),
+                id: "a".into(),
+            };
+            file.to_tail_config(&host, &agent)
+        };
+
+        let plain = tail("poll_ms: 1000");
+        assert!(plain.multiline.is_none());
+        assert_eq!(plain.format, Format::Plain);
+
+        let multi = tail("multiline: { start: '^\\d{4}-' }").multiline.unwrap();
+        assert_eq!(multi.max_lines, 500);
+        assert_eq!(multi.max_wait, Duration::from_secs(1));
+        assert!(multi.start.is_match("2024-01-01 boom"));
+
+        let cases: &[(&str, Format)] = &[
+            ("format: w3c", Format::W3c),
+            ("format: plain", Format::Plain),
+            ("format: { csv: {} }", Format::Csv { columns: None }),
+            (
+                "format: { csv: { header: false, columns: [a, b] } }",
+                Format::Csv {
+                    columns: Some(vec!["a".into(), "b".into()]),
+                },
+            ),
+        ];
+        for (yaml, want) in cases {
+            assert_eq!(&tail(yaml).format, want, "{yaml}");
+        }
+    }
 
     #[test]
     fn a_grpc_sink_takes_only_a_loopback_http_url_with_a_port() {
@@ -1568,6 +1762,55 @@ sink:
             (
                 &GOOD.replace("state_dir:", "discover: { services: some }\nstate_dir:"),
                 "`none`, `all` or a list of service ids",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),
+                "sources[0].multiline.start",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: 'x', max_lines: 0 }"),
+                "sources[0].multiline.max_lines: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace(
+                    "'^debug']",
+                    "'^debug']\n    multiline: { start: 'x', max_lines: 100001 }",
+                ),
+                "sources[0].multiline.max_lines: 100001 is above the maximum, 100000",
+            ),
+            (
+                &GOOD.replace(
+                    "'^debug']",
+                    "'^debug']\n    multiline: { start: 'x', max_wait_ms: 5 }",
+                ),
+                "sources[0].multiline.max_wait_ms: 5 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    multiline: { max_lines: 3 }"),
+                "start",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    format: { csv: { columns: [a] } }"),
+                "sources[0].format.csv.columns",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    format: { csv: { header: false } }"),
+                "sources[0].format.csv.columns: needed when `header` is false",
+            ),
+            (
+                &GOOD.replace(
+                    "'^debug']",
+                    "'^debug']\n    format: { csv: { header: false, columns: [a, ''] } }",
+                ),
+                "sources[0].format.csv.columns: a column name is empty",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    format: { csv: { heder: true } }"),
+                "heder",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    format: iis"),
+                "iis",
             ),
         ];
         for (text, needle) in cases {
