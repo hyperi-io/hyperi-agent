@@ -347,12 +347,19 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
     for n in 0..total {
         write_entry(&tag, &format!("entry {n}"));
     }
-    for _ in 0..100 {
+    // Under a full test run the journal can lag well behind `logger`, so it must show every
+    // entry before the source is judged.
+    for _ in 0..300 {
         if visible(&tag) >= total {
             break;
         }
         sleep(Duration::from_millis(100)).await;
     }
+    let shown = visible(&tag);
+    assert_eq!(
+        shown, total,
+        "the journal showed {shown} of {total} entries after 30 s"
+    );
 
     let (out, mut receiver) = mpsc::channel(2);
     let shutdown = CancellationToken::new();
