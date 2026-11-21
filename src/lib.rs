@@ -81,6 +81,8 @@ pub fn platform() -> Arc<dyn Platform> {
 ///
 /// Returns the config error, or the error that stopped the agent.
 pub async fn dispatch(args: Args) -> Result<()> {
+    #[cfg(windows)]
+    agent_core::secret::set_file_check(agent_windows::acl::check);
     let platform = platform();
     match args.command {
         Command::Validate { config, explain } => {

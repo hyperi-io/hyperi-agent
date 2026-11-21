@@ -255,7 +255,7 @@ fn listening_sockets(pid: u32) -> Vec<String> {
 #[cfg(windows)]
 #[test]
 fn the_service_control_manager_starts_and_stops_the_agent() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = service_dir().unwrap();
     fs::write(dir.path().join("app.log"), "hello from the service\n").unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let service = ScService::install("Stop", &config);
@@ -280,7 +280,7 @@ fn the_service_control_manager_starts_and_stops_the_agent() {
 #[cfg(windows)]
 #[test]
 fn the_service_control_manager_restarts_the_agent_after_a_crash() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = service_dir().unwrap();
     let log = dir.path().join("app.log");
     fs::write(&log, "before the crash\n").unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
@@ -341,7 +341,7 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
         });
     }
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = service_dir().unwrap();
     fs::write(dir.path().join("app.log"), "held by the sink\n").unwrap();
     let config = dir.path().join("agent.yaml");
     fs::write(
@@ -374,6 +374,35 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
     );
 }
 
+/// A folder under ProgramData, as the service runs as SYSTEM and refuses a config that the
+/// test's own account, owner of its temp folder, could change.
+#[cfg(windows)]
+fn service_dir() -> std::io::Result<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .prefix("HyperIAgentTest")
+        .tempdir_in(std::env::var_os("ProgramData").unwrap())
+}
+
+/// Leaves `dir` and what is in it owned by Administrators and changeable by them and SYSTEM
+/// alone, as the MSI leaves the agent's own folder.
+#[cfg(windows)]
+fn lock_down(dir: &Path) {
+    for args in [
+        &["/setowner", "*S-1-5-32-544", "/T", "/C"][..],
+        &[
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "/T",
+            "/C",
+        ][..],
+    ] {
+        let status = Command::new("icacls").arg(dir).args(args).status().unwrap();
+        assert!(status.success(), "icacls {args:?}: {status}");
+    }
+}
+
 /// Whether the file sink in `dir` holds `text`.
 #[cfg(windows)]
 fn shipped(dir: &Path, text: &str) -> bool {
@@ -403,6 +432,7 @@ struct ScService(String);
 impl ScService {
     /// The built binary as a demand-start service running `config`, named for this test.
     fn install(label: &str, config: &str) -> Self {
+        lock_down(Path::new(config).parent().unwrap());
         let name = format!("HyperIAgentTest{label}{}", std::process::id());
         let bin_path = format!(
             "\"{}\" run --service --config \"{config}\"",

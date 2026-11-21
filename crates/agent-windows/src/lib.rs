@@ -14,6 +14,8 @@
 
 #![deny(unsafe_code)]
 
+#[cfg(windows)]
+pub mod acl;
 pub mod event;
 #[cfg(windows)]
 pub mod eventlog;

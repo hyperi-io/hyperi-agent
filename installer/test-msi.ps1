@@ -60,6 +60,8 @@ sink:
   type: file
   path: '$Out'
 "@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
+# A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
+& icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
 
 Msiexec 'i' $First 'install.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the install'

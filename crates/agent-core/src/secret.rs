@@ -50,9 +50,10 @@ pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
     Ok(text.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-/// A file the config names, through the same check as [`read_secret_file`] with `readers`
-/// deciding whether others may read it. Other systems read it as it is until their ACL
-/// check is built.
+/// A file the config names, through the same check as [`read_secret_file`].
+///
+/// `readers` decides whether others may read it. Other systems apply the check
+/// [`set_file_check`] set, and read the file as it is without one.
 ///
 /// # Errors
 ///
@@ -94,9 +95,25 @@ fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileErro
     Ok(bytes)
 }
 
+/// Checks who besides the agent may change, or read, a file the config names.
+pub type FileCheck = fn(&Path, Readers) -> Result<(), String>;
+
+static FILE_CHECK: std::sync::OnceLock<FileCheck> = std::sync::OnceLock::new();
+
+/// Sets the check a system without Unix modes applies before reading, once, at start. The
+/// Windows binary sets its ACL check here, and a library left without one reads files as
+/// they are.
+pub fn set_file_check(check: FileCheck) {
+    let _ = FILE_CHECK.set(check);
+}
+
 #[cfg(not(unix))]
-fn read_checked(path: &Path, _readers: Readers) -> Result<Vec<u8>, SecretFileError> {
-    std::fs::read(path).map_err(|e| SecretFileError(format!("{}: {e}", path.display())))
+fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    let failed = |e: &dyn std::fmt::Display| SecretFileError(format!("{}: {e}", path.display()));
+    if let Some(check) = FILE_CHECK.get() {
+        check(path, readers).map_err(|e| failed(&e))?;
+    }
+    std::fs::read(path).map_err(|e| failed(&e))
 }
 
 #[cfg(all(test, unix))]
