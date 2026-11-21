@@ -1,0 +1,205 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/tests/eventlog.rs
+// Purpose:   The Event Log source against the runner's own Application log
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The Event Log source against this host's Application log. Needs Windows and an account
+//! that may run `eventcreate`, which a CI runner has.
+
+#![cfg(windows)]
+
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use agent_core::config::{SourceSection, StartSection, WindowsEventLogSection};
+use agent_core::cursor::{Cursor, Cursors};
+use agent_core::platform::{BuildError, Platform};
+use agent_core::record::{AgentInfo, Host};
+use agent_core::source::{Envelope, Source, SourceCtx};
+use agent_windows::WindowsPlatform;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+const PROVIDER: &str = "HyperIAgentTest";
+
+fn host() -> Host {
+    Host {
+        id: None,
+        name: "runner".into(),
+        os: "windows".into(),
+        via: None,
+    }
+}
+
+fn agent() -> AgentInfo {
+    AgentInfo {
+        version: "test".into(),
+        id: "test".into(),
+    }
+}
+
+fn section(channel: &str, query: Option<&str>, optional: &[&str]) -> SourceSection {
+    SourceSection::WindowsEventLog(WindowsEventLogSection {
+        name: "test".into(),
+        channel: Some(channel.into()),
+        query: query.map(str::to_owned),
+        query_list: None,
+        optional_channels: optional.iter().map(|&c| c.to_owned()).collect(),
+        start: StartSection::Oldest,
+    })
+}
+
+fn build(section: &SourceSection) -> Result<Arc<dyn Source>, BuildError> {
+    WindowsPlatform.build_source(section, &host(), &agent())
+}
+
+/// Writes one Application event from the test provider, its description `text`.
+fn write_event(text: &str) {
+    let status = Command::new("eventcreate")
+        .args([
+            "/L",
+            "APPLICATION",
+            "/T",
+            "INFORMATION",
+            "/SO",
+            PROVIDER,
+            "/ID",
+            "100",
+            "/D",
+            text,
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success(), "eventcreate failed: {status}");
+}
+
+fn token(label: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{label}-{nanos}")
+}
+
+/// Runs `source` from `cursors` until an envelope's record holds `wanted`, returning every
+/// envelope up to it.
+async fn read_until(source: &Arc<dyn Source>, cursors: Cursors, wanted: &str) -> Vec<Envelope> {
+    let (out, mut received) = mpsc::channel(1024);
+    let shutdown = CancellationToken::new();
+    let task = source.spawn(SourceCtx {
+        cursors,
+        out,
+        shutdown: shutdown.clone(),
+        start_no: 1,
+    });
+    let mut seen = Vec::new();
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until {
+        let Ok(Some(envelope)) =
+            tokio::time::timeout(Duration::from_secs(1), received.recv()).await
+        else {
+            continue;
+        };
+        let hit = envelope
+            .record
+            .as_ref()
+            .is_some_and(|r| r.event.to_string().contains(wanted));
+        seen.push(envelope);
+        if hit {
+            break;
+        }
+    }
+    shutdown.cancel();
+    drop(received);
+    task.await.unwrap().unwrap();
+    seen
+}
+
+fn texts(envelopes: &[Envelope]) -> Vec<String> {
+    envelopes
+        .iter()
+        .filter_map(|e| e.record.as_ref())
+        .map(|r| r.event.to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
+    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
+    let source = build(&section("Application", Some(&query), &[])).unwrap();
+
+    let first = token("first");
+    write_event(&first);
+    let seen = read_until(&source, Cursors::new(), &first).await;
+    let last = seen.last().unwrap();
+    let record = last.record.as_ref().unwrap();
+    assert!(
+        record.event.to_string().contains(&first),
+        "{:?}",
+        texts(&seen)
+    );
+    assert_eq!(record.source.kind, "windows_event_log");
+    assert_eq!(record.event["system"]["provider"], PROVIDER);
+    assert_eq!(record.event["system"]["event_id"], 100);
+    assert_eq!(record.event["system"]["channel"], "Application");
+    assert!(
+        String::from_utf8_lossy(&last.cursor.0).contains("<BookmarkList"),
+        "cursor is not a bookmark"
+    );
+
+    let second = token("second");
+    write_event(&second);
+    let mut cursors = Cursors::new();
+    cursors.insert(last.stream.clone(), last.cursor.clone());
+    let resumed = read_until(&source, cursors, &second).await;
+    let resumed_texts = texts(&resumed);
+    assert!(
+        resumed_texts.iter().all(|t| !t.contains(&first)),
+        "the bookmarked event was read again: {resumed_texts:?}"
+    );
+    assert!(resumed_texts.last().unwrap().contains(&second));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_cursor_that_is_not_a_bookmark_is_a_gap_and_reads_from_the_oldest() {
+    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
+    let source = build(&section("Application", Some(&query), &[])).unwrap();
+    let marker = token("after-gap");
+    write_event(&marker);
+    let stream = agent_core::cursor::StreamId("windows_event_log:test:Application".into());
+    let mut cursors = Cursors::new();
+    cursors.insert(
+        stream,
+        Cursor(bytes::Bytes::from_static(b"<not a bookmark/>")),
+    );
+    let seen = read_until(&source, cursors, &marker).await;
+    let first = seen.iter().find_map(|e| e.record.as_ref()).unwrap();
+    assert_eq!(first.event["gap"], true, "{:?}", texts(&seen));
+    assert_eq!(first.event["channel"], "Application");
+}
+
+#[test]
+fn a_missing_channel_or_a_bad_xpath_is_refused_at_build_unless_optional() {
+    let missing = build(&section("HyperI-No-Such/Channel", None, &[]))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(missing.contains("not on this host"), "{missing}");
+
+    build(&section(
+        "HyperI-No-Such/Channel",
+        None,
+        &["hyperi-no-such/channel"],
+    ))
+    .unwrap();
+
+    let bad = build(&section("Application", Some("*[System[(EventID=]]"), &[]))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(bad.contains("query 0 for channel Application"), "{bad}");
+}
