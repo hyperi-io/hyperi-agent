@@ -12,7 +12,7 @@
 //! `include` followed in place so a later file can override an earlier one. Brace formats
 //! (nginx, BIND) are read as a tree by [`parse_blocks`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::probe::{Probe, Unread};
@@ -27,6 +27,8 @@ const MAX_DEPTH: usize = 16;
 const MAX_MATCHES: usize = 500;
 /// Deepest block nesting parsed.
 const MAX_BLOCK_DEPTH: usize = 64;
+/// Lines of a `TAG:` block searched for its `Default:`.
+const TAG_LINES: usize = 400;
 
 /// One setting of a config: its name, the rest of its line, and the section it sits in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,6 +459,37 @@ pub fn dir_of(path: &Path) -> &Path {
     path.parent().unwrap_or_else(|| Path::new("/"))
 }
 
+/// `name` without case, `-`, `_` and spaces, as setting names are compared.
+#[must_use]
+pub fn fold(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The value a config documents as the default of `tag`: the line after `Default:` in the
+/// `TAG: <tag>` block, without its leading name.
+#[must_use]
+pub fn documented_default(text: &str, tag: &str) -> Option<String> {
+    let mut lines = text.lines().map(|l| l.trim_start_matches('#').trim());
+    lines.find(|line| line.strip_prefix("TAG:").is_some_and(|t| t.trim() == tag))?;
+    for _ in 0..TAG_LINES {
+        let line = lines.next()?;
+        if line.starts_with("TAG:") {
+            return None;
+        }
+        if line == "Default:" {
+            let next = lines.next()?;
+            return next
+                .strip_prefix(tag)
+                .filter(|rest| rest.starts_with(char::is_whitespace))
+                .map(|rest| rest.trim().to_owned());
+        }
+    }
+    None
+}
+
 /// Whether the file name `name` ends in `.ext`, in any case.
 #[must_use]
 pub fn has_extension(name: &str, ext: &str) -> bool {
@@ -733,6 +766,115 @@ fn walk_nodes(
     }
 }
 
+/// What reading an Apache config has learned so far: its `Define`s and its `ServerRoot`.
+///
+/// A line is a directive and the rest of the line. `Include` and `IncludeOptional` take a path,
+/// a glob or a folder, read against `ServerRoot`. A `${NAME}` is filled from `Define` lines and
+/// from the `export` lines of the `envvars` file beside the config, which is how Debian sets
+/// `APACHE_LOG_DIR`. Conditional sections (`<IfModule>`, `<IfDefine>`) are all read, whether or
+/// not they apply.
+pub struct Apache<'a> {
+    host: &'a dyn Probe,
+    dir: &'a Path,
+    defines: BTreeMap<String, String>,
+    server_root: Option<PathBuf>,
+}
+
+impl<'a> Apache<'a> {
+    /// A reader of `config`, with the `envvars` file beside it read.
+    #[must_use]
+    pub fn new(host: &'a dyn Probe, config: &'a Path) -> Self {
+        let dir = dir_of(config);
+        Self {
+            host,
+            dir,
+            defines: envvars(host, &dir.join("envvars")),
+            server_root: None,
+        }
+    }
+
+    /// What one logical line of the config is.
+    pub fn classify(&mut self, line: &str) -> Item {
+        if line.starts_with('<') {
+            return Item::Skip;
+        }
+        let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = fill(rest.trim(), &self.defines, Unset::Keep);
+        let args = words(&rest);
+        match name.to_ascii_lowercase().as_str() {
+            "define" => {
+                if let Some(key) = args.first() {
+                    let value = args.get(1).cloned().unwrap_or_default();
+                    self.defines.insert(key.clone(), value);
+                }
+                Item::Skip
+            }
+            "include" | "includeoptional" => Item::Include {
+                patterns: args
+                    .first()
+                    .map(|pattern| self.include_candidates(pattern))
+                    .unwrap_or_default(),
+                required: name.eq_ignore_ascii_case("include"),
+            },
+            lower => {
+                if lower == "serverroot"
+                    && let Some(root) = args.first()
+                {
+                    self.server_root = Some(PathBuf::from(root));
+                }
+                Item::Setting(name.to_owned(), rest)
+            }
+        }
+    }
+
+    /// The absolute patterns an `Include` of `pattern` may mean. A folder includes every file in
+    /// it. With no `ServerRoot` yet, the config's folder and the one above it are tried.
+    fn include_candidates(&self, pattern: &str) -> Vec<PathBuf> {
+        let bases: Vec<PathBuf> = self.server_root.as_ref().map_or_else(
+            || vec![self.dir.to_path_buf(), self.dir.join("..")],
+            |root| vec![root.clone()],
+        );
+        bases
+            .iter()
+            .map(|base| resolve(base, pattern))
+            .map(|path| {
+                if self.host.list_dir(&path).is_ok() {
+                    path.join("*")
+                } else {
+                    path
+                }
+            })
+            .collect()
+    }
+}
+
+/// `$NAME` and `${NAME}` replaced from `defines`. A name not defined is handled as `unset` says:
+/// the script `envvars` is empties it, and a config leaves it as written.
+fn fill(text: &str, defines: &BTreeMap<String, String>, unset: Unset) -> String {
+    substitute(text, &|name| defines.get(name).cloned(), unset).unwrap_or_default()
+}
+
+/// The `export NAME=value` lines of Debian's `envvars`, with `$NAME` filled from the ones
+/// above. A line that needs the shell to evaluate it is left out.
+fn envvars(host: &dyn Probe, path: &Path) -> BTreeMap<String, String> {
+    let mut defines = BTreeMap::new();
+    let Ok(text) = host.read_text(path) else {
+        return defines;
+    };
+    for line in logical_lines(&text, "#") {
+        let Some((name, value)) = line.strip_prefix("export ").and_then(name_value) else {
+            continue;
+        };
+        let shell = ["$(", "`", ":-", "##"];
+        if shell.iter().any(|needle| value.contains(needle)) {
+            continue;
+        }
+        let value = fill(&value, &defines, Unset::Empty);
+        defines.insert(name, value);
+    }
+    defines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,6 +978,31 @@ mod tests {
         for (text, unset, want) in cases {
             assert_eq!(substitute(text, &lookup, unset).as_deref(), want, "{text}");
         }
+    }
+
+    #[test]
+    fn names_fold_and_a_documented_default_is_the_line_after_its_heading() {
+        for (name, want) in [
+            ("Log File", "logfile"),
+            ("log-error", "logerror"),
+            ("A_b", "ab"),
+        ] {
+            assert_eq!(fold(name), want);
+        }
+        let text = "#  TAG: cache_store_log\n#\tx\n#Default:\n# none\n\n#  TAG: access_log\n#\tdoc\n#Default:\n# access_log daemon:/var/log/squid/access.log squid\n#Default Doc:\n#  TAG: cache_log\n#Default:\n# cache_log /var/log/squid/cache.log\n";
+        let cases = [
+            ("access_log", Some("daemon:/var/log/squid/access.log squid")),
+            ("cache_log", Some("/var/log/squid/cache.log")),
+            ("cache_store_log", None),
+            ("logfile_daemon", None),
+        ];
+        for (tag, want) in cases {
+            assert_eq!(documented_default(text, tag).as_deref(), want, "{tag}");
+        }
+        assert_eq!(
+            documented_default("#  TAG: access_log\n#  TAG: x\n", "access_log"),
+            None
+        );
     }
 
     #[test]

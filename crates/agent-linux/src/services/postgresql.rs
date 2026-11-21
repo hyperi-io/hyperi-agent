@@ -19,12 +19,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
+use agent_core::catalogue::Handler;
+use agent_core::catalogue::conf::{Item, Reader, dir_of, resolve};
+use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
-use agent_core::discover::{Installed, Logs, Service, escape_glob};
+use agent_core::discover::{Installed, Logs, escape_glob};
 
-use super::conf::{Item, Reader, dir_of, resolve};
 use super::{Found, Host, UNIT_DIRS, absolute, glob_pattern, percent_variable, present};
 
 const CLUSTERS: &str = "/etc/postgresql";
@@ -35,69 +36,58 @@ const DEFAULT_FILENAME: &str = "postgresql-%Y-%m-%d_%H%M%S.log";
 const CSV_RECORD: &str = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}";
 
 /// PostgreSQL.
-pub struct PostgreSql {
-    host: Arc<dyn Host>,
+pub struct PostgreSql;
+
+/// Each Debian cluster: one config per version and cluster name.
+fn debian_clusters(host: &dyn Host) -> Vec<Installed> {
+    let mut found = Vec::new();
+    for version in host.list_dir(Path::new(CLUSTERS)).unwrap_or_default() {
+        let versions = Path::new(CLUSTERS).join(&version);
+        for cluster in host.list_dir(&versions).unwrap_or_default() {
+            let conf = versions.join(&cluster).join("postgresql.conf");
+            if host.exists(&conf) {
+                found.push(Installed {
+                    instance: Some(format!("{version}-{cluster}")),
+                    detail: format!("cluster {version}/{cluster} has {}", conf.display()),
+                });
+            }
+        }
+    }
+    found
 }
 
-impl PostgreSql {
-    /// PostgreSQL as `host` has it.
-    #[must_use]
-    pub fn new(host: Arc<dyn Host>) -> Self {
-        Self { host }
-    }
-
-    fn debian_clusters(&self) -> Vec<Installed> {
-        let host = self.host.as_ref();
-        let mut found = Vec::new();
-        for version in host.list_dir(Path::new(CLUSTERS)).unwrap_or_default() {
-            let versions = Path::new(CLUSTERS).join(&version);
-            for cluster in host.list_dir(&versions).unwrap_or_default() {
-                let conf = versions.join(&cluster).join("postgresql.conf");
-                if host.exists(&conf) {
-                    found.push(Installed {
-                        instance: Some(format!("{version}-{cluster}")),
-                        detail: format!("cluster {version}/{cluster} has {}", conf.display()),
-                    });
-                }
+/// Each RHEL unit: one `postgresql*.service` per version.
+fn unit_copies(host: &dyn Host) -> Vec<Installed> {
+    let mut names: Vec<String> = UNIT_DIRS
+        .iter()
+        .flat_map(|dir| host.list_dir(Path::new(dir)).unwrap_or_default())
+        .filter(|name| {
+            name.starts_with("postgresql") && name.ends_with(".service") && !name.contains('@')
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let stem = name.trim_end_matches(".service").to_owned();
+            Installed {
+                detail: format!("systemd unit {name} is present"),
+                instance: (stem != "postgresql").then_some(stem),
             }
-        }
-        found
-    }
+        })
+        .collect()
+}
 
-    fn unit_copies(&self) -> Vec<Installed> {
-        let host = self.host.as_ref();
-        let mut names: Vec<String> = UNIT_DIRS
-            .iter()
-            .flat_map(|dir| host.list_dir(Path::new(dir)).unwrap_or_default())
-            .filter(|name| {
-                name.starts_with("postgresql") && name.ends_with(".service") && !name.contains('@')
-            })
-            .collect();
-        names.sort();
-        names.dedup();
-        names
-            .into_iter()
-            .map(|name| {
-                let stem = name.trim_end_matches(".service").to_owned();
-                Installed {
-                    detail: format!("systemd unit {name} is present"),
-                    instance: (stem != "postgresql").then_some(stem),
-                }
-            })
-            .collect()
-    }
-
-    /// The units whose journal holds this copy's output.
-    fn units_of(&self, installed: &Installed) -> Vec<String> {
-        let host = self.host.as_ref();
-        if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
-            if host.unit_file(TEMPLATE_UNIT).is_some() {
-                return vec![format!("postgresql@{version}-{cluster}.service")];
-            }
-            return Vec::new();
+/// The units whose journal holds this copy's output.
+fn units_of(host: &dyn Host, installed: &Installed) -> Vec<String> {
+    if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
+        if host.unit_file(TEMPLATE_UNIT).is_some() {
+            return vec![format!("postgresql@{version}-{cluster}.service")];
         }
-        present(host, &[unit_name(installed).as_str()])
+        return Vec::new();
     }
+    present(host, &[unit_name(installed).as_str()])
 }
 
 /// A Debian cluster instance, `16-main`, as its version and cluster.
@@ -115,56 +105,59 @@ fn unit_name(installed: &Installed) -> String {
     )
 }
 
-impl Service for PostgreSql {
-    fn id(&self) -> &'static str {
-        "postgresql"
-    }
-
-    fn installed(&self) -> Result<Vec<Installed>, String> {
-        let mut copies = self.debian_clusters();
+impl Handler for PostgreSql {
+    fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, String>> {
+        let mut copies = debian_clusters(host);
         if copies.is_empty() {
-            copies = self.unit_copies();
+            copies = unit_copies(host);
         }
-        if copies.is_empty() {
-            return Err(format!(
+        Some(if copies.is_empty() {
+            Err(format!(
                 "no cluster under {CLUSTERS} and no postgresql*.service unit"
-            ));
-        }
-        Ok(copies)
+            ))
+        } else {
+            Ok(copies)
+        })
     }
 
-    fn config_of(&self, installed: &Installed) -> Result<PathBuf, String> {
-        let host = self.host.as_ref();
+    fn config_of(&self, host: &dyn Host, installed: &Installed) -> Option<Result<PathBuf, String>> {
         if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
             let conf = Path::new(CLUSTERS)
                 .join(version)
                 .join(cluster)
                 .join("postgresql.conf");
-            return Ok(conf);
+            return Some(Ok(conf));
         }
         let unit_name = unit_name(installed);
-        let unit = super::unit::Unit::read(host, &unit_name)
-            .ok_or_else(|| format!("unit {unit_name} is gone"))?;
-        let data = unit
+        let Some(unit) = Unit::read(host, &unit_name) else {
+            return Some(Err(format!("unit {unit_name} is gone")));
+        };
+        let Some(data) = unit
             .var("PGDATA")
             .map(PathBuf::from)
             .or_else(|| unit.path_after(&["-D"]))
-            .ok_or_else(|| {
-                format!("unit {unit_name} sets no PGDATA and starts postgres with no -D")
-            })?;
+        else {
+            return Some(Err(format!(
+                "unit {unit_name} sets no PGDATA and starts postgres with no -D"
+            )));
+        };
         let conf = data.join("postgresql.conf");
-        if host.exists(&conf) {
+        Some(if host.exists(&conf) {
             Ok(conf)
         } else {
             Err(format!(
                 "unit {unit_name} names {}, which does not exist",
                 conf.display()
             ))
-        }
+        })
     }
 
-    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String> {
-        let host = self.host.as_ref();
+    fn logs_from(
+        &self,
+        host: &dyn Host,
+        installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String> {
         let mut reader = Reader::new(host);
         let settings = reader.settings(config, "#", &mut |file, line| classify(file, line));
         let mut values: BTreeMap<String, String> = BTreeMap::new();
@@ -172,7 +165,7 @@ impl Service for PostgreSql {
             values.insert(setting.name.to_ascii_lowercase(), setting.value);
         }
         let mut found = Found::default();
-        let units = self.units_of(installed);
+        let units = units_of(host, installed);
         resolve_logs(&mut found, &values, config, &units);
         found.done(host, reader.passed)
     }

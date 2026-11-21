@@ -68,56 +68,6 @@ pub const CATALOGUE: &[CatalogueEntry] = &[
         os: "windows",
         name: "Exchange Server",
     },
-    CatalogueEntry {
-        id: "httpd",
-        os: "linux",
-        name: "Apache httpd",
-    },
-    CatalogueEntry {
-        id: "postgresql",
-        os: "linux",
-        name: "PostgreSQL",
-    },
-    CatalogueEntry {
-        id: "mysql",
-        os: "linux",
-        name: "MySQL and MariaDB",
-    },
-    CatalogueEntry {
-        id: "haproxy",
-        os: "linux",
-        name: "HAProxy",
-    },
-    CatalogueEntry {
-        id: "squid",
-        os: "linux",
-        name: "Squid",
-    },
-    CatalogueEntry {
-        id: "bind",
-        os: "linux",
-        name: "BIND",
-    },
-    CatalogueEntry {
-        id: "postfix",
-        os: "linux",
-        name: "Postfix",
-    },
-    CatalogueEntry {
-        id: "dovecot",
-        os: "linux",
-        name: "Dovecot",
-    },
-    CatalogueEntry {
-        id: "slapd",
-        os: "linux",
-        name: "OpenLDAP slapd",
-    },
-    CatalogueEntry {
-        id: "samba",
-        os: "linux",
-        name: "Samba",
-    },
 ];
 
 /// One installed copy of a service: the host's only one, or a named instance.

@@ -24,10 +24,7 @@ use agent_core::config::{
 use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::platform::Platform;
 use agent_linux::LinuxPlatform;
-use agent_linux::services::{
-    Bind, Dovecot, FsHost, HaProxy, Host, Httpd, MySql, Postfix, PostgreSql, Samba, Slapd, Squid,
-    Unread, catalogue,
-};
+use agent_linux::services::{FsHost, Host, Unread, catalogue};
 
 const NGINX: &str = include_str!("fixtures/nginx.conf");
 const NGINX_SITE: &str = include_str!("fixtures/nginx-site.conf");
@@ -130,9 +127,13 @@ fn all(host: &Arc<dyn Host>) -> Vec<Arc<dyn Service>> {
     catalogue(&built_in(), host).unwrap()
 }
 
-/// nginx, which a definition describes.
+/// The built-in service `id`, as `host` has it.
+fn svc(host: &Arc<dyn Host>, id: &str) -> Arc<dyn Service> {
+    all(host).into_iter().find(|s| s.id() == id).unwrap()
+}
+
 fn nginx(host: &Arc<dyn Host>) -> Arc<dyn Service> {
-    all(host).into_iter().find(|s| s.id() == "nginx").unwrap()
+    svc(host, "nginx")
 }
 
 /// Runs the three steps by hand, returning the first step's error.
@@ -212,9 +213,9 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
 #[test]
 fn a_client_only_config_does_not_make_a_server_installed() {
     let mysql = Fs::default().file("/etc/mysql/my.cnf", MY_CNF).host();
-    assert!(MySql::new(mysql).installed().is_err());
+    assert!(svc(&mysql, "mysql").installed().is_err());
     let samba = Fs::default().file("/etc/samba/smb.conf", SMB).host();
-    assert!(Samba::new(samba).installed().is_err());
+    assert!(svc(&samba, "samba").installed().is_err());
 }
 
 #[test]
@@ -303,7 +304,7 @@ fn apache_fills_debians_log_dir_from_envvars_and_skips_a_piped_log() {
         .file("/etc/apache2/envvars", APACHE2_ENVVARS)
         .file("/etc/apache2/sites-enabled/example.conf", APACHE2_SITE)
         .host();
-    let logs = logs_of(&Httpd::new(host));
+    let logs = logs_of(svc(&host, "httpd").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -334,7 +335,7 @@ fn apache_reads_relative_logs_against_server_root_on_rhel() {
         .file("/etc/httpd/conf.d/vhost.conf", "ErrorLog syslog:local3\n")
         .file("/etc/httpd/logs/error_log", "")
         .host();
-    let logs = logs_of(&Httpd::new(host));
+    let logs = logs_of(svc(&host, "httpd").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -349,12 +350,15 @@ fn apache_reads_relative_logs_against_server_root_on_rhel() {
 fn apache_reports_a_log_with_an_unset_variable_and_a_missing_server_root() {
     let conf = "ErrorLog ${NOPE}/e.log\nCustomLog logs/a.log combined\n";
     let host = Fs::default().file("/etc/apache2/apache2.conf", conf).host();
-    let why = resolve(&Httpd::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "httpd").as_ref()).unwrap_err();
     assert!(
         why.contains("names a variable the config does not set"),
         "{why}"
     );
-    assert!(why.contains("is under no ServerRoot that exists"), "{why}");
+    assert!(
+        why.contains("is relative and none of /etc/apache2, /etc has its folder"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -371,7 +375,7 @@ fn postgresql_debian_clusters_are_each_a_source_with_collector_or_journal() {
             "log_destination = 'syslog'\n",
         )
         .host();
-    let found = resolve(&PostgreSql::new(host)).unwrap();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
     let instances: Vec<Option<&str>> = found.iter().map(|f| f.0.instance.as_deref()).collect();
     assert_eq!(instances, [Some("16-main"), Some("16-replica")]);
     assert_eq!(
@@ -403,7 +407,7 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
         .unit("postgresql-16.service", unit)
         .file("/var/lib/pgsql/16/data/postgresql.conf", PG_RHEL)
         .host();
-    let found = resolve(&PostgreSql::new(host)).unwrap();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
     assert_eq!(found[0].0.instance.as_deref(), Some("postgresql-16"));
     assert_eq!(
         found[0].1,
@@ -420,7 +424,7 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
     let host = Fs::default()
         .unit("postgresql.service", "[Service]\nExecStart=/bin/true\n")
         .host();
-    let why = resolve(&PostgreSql::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
     assert!(why.contains("sets no PGDATA"), "{why}");
 }
 
@@ -430,7 +434,7 @@ fn postgresql_csvlog_without_a_collector_is_passed_over() {
     let host = Fs::default()
         .file("/etc/postgresql/16/main/postgresql.conf", conf)
         .host();
-    let why = resolve(&PostgreSql::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
     assert!(
         why.contains("csvlog is written only with logging_collector on"),
         "{why}"
@@ -448,7 +452,7 @@ fn mysql_follows_includedir_and_names_what_it_cannot_resolve() {
             "[client]\nlog_error = /not/this\n",
         )
         .host();
-    let logs = logs_of(&MySql::new(host));
+    let logs = logs_of(svc(&host, "mysql").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -462,7 +466,7 @@ fn mysql_follows_includedir_and_names_what_it_cannot_resolve() {
         .unit("mariadb.service", "")
         .file("/etc/my.cnf", conf)
         .host();
-    let logs = logs_of(&MySql::new(host));
+    let logs = logs_of(svc(&host, "mysql").as_ref());
     assert_eq!(shape(&logs), [("journal", strings(&["mariadb.service"]))]);
 }
 
@@ -473,12 +477,9 @@ fn mysql_with_a_relative_error_log_and_no_datadir_says_so() {
         .unit("mysqld.service", "")
         .file("/etc/my.cnf", conf)
         .host();
-    let why = resolve(&MySql::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "mysql").as_ref()).unwrap_err();
     assert!(why.contains("`error.log` is relative"), "{why}");
-    assert!(
-        why.contains("slow_query_log is on and slow_query_log_file is not set"),
-        "{why}"
-    );
+    assert!(why.contains("slow_query_log_file is not set"), "{why}");
 }
 
 #[test]
@@ -488,14 +489,14 @@ fn haproxy_reads_the_local_socket_from_the_journal_and_names_a_remote_target() {
         .unit("haproxy.service", unit)
         .file("/etc/haproxy/haproxy.cfg", HAPROXY)
         .host();
-    let logs = logs_of(&HaProxy::new(host));
+    let logs = logs_of(svc(&host, "haproxy").as_ref());
     assert_eq!(shape(&logs), [("journal", strings(&["haproxy.service"]))]);
 
     let conf = "frontend a\n  log 10.1.1.1:514 local2\n";
     let host = Fs::default().file("/etc/haproxy/haproxy.cfg", conf).host();
-    let why = resolve(&HaProxy::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "haproxy").as_ref()).unwrap_err();
     assert!(
-        why.contains("log 10.1.1.1:514 is not the local syslog socket"),
+        why.contains("log `10.1.1.1:514` is not the local syslog socket"),
         "{why}"
     );
 }
@@ -506,7 +507,7 @@ fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() 
         .unit("squid.service", "")
         .file("/etc/squid/squid.conf", SQUID)
         .host();
-    let logs = logs_of(&Squid::new(host));
+    let logs = logs_of(svc(&host, "squid").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -520,7 +521,7 @@ fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() 
         .file("/etc/squid/squid.conf", SQUID)
         .file("/etc/squid/conf.d/log.conf", SQUID_EXTRA)
         .host();
-    let logs = logs_of(&Squid::new(host));
+    let logs = logs_of(svc(&host, "squid").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -535,9 +536,9 @@ fn squid_with_a_trimmed_config_names_the_missing_default() {
     let host = Fs::default()
         .file("/etc/squid/squid.conf", "http_port 3128\n")
         .host();
-    let why = resolve(&Squid::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "squid").as_ref()).unwrap_err();
     assert!(
-        why.contains("access_log is not set and /etc/squid/squid.conf documents no default"),
+        why.contains("access_log is not set and the config documents no default"),
         "{why}"
     );
 }
@@ -549,7 +550,7 @@ fn bind_reads_only_the_channels_a_category_sends_to() {
         .file("/etc/bind/named.conf", NAMED)
         .file("/etc/bind/named.conf.options", NAMED_OPTIONS)
         .host();
-    let logs = logs_of(&Bind::new(host));
+    let logs = logs_of(svc(&host, "bind").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -568,12 +569,12 @@ fn bind_with_no_logging_statement_logs_to_syslog_and_a_relative_file_needs_a_dir
         .unit("named.service", "")
         .file("/etc/named.conf", "options { recursion yes; };\n")
         .host();
-    let logs = logs_of(&Bind::new(host));
+    let logs = logs_of(svc(&host, "bind").as_ref());
     assert_eq!(shape(&logs), [("journal", strings(&["named.service"]))]);
 
     let conf = "logging { channel q { file \"q.log\"; }; category default { q; }; };\n";
     let host = Fs::default().file("/etc/named.conf", conf).host();
-    let why = resolve(&Bind::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "bind").as_ref()).unwrap_err();
     assert!(why.contains("channel file `q.log` is relative"), "{why}");
 }
 
@@ -584,7 +585,7 @@ fn postfix_reads_its_mail_log_file_or_the_journal_of_both_units() {
         .unit("postfix@.service", "")
         .file("/etc/postfix/main.cf", POSTFIX)
         .host();
-    let logs = logs_of(&Postfix::new(host));
+    let logs = logs_of(svc(&host, "postfix").as_ref());
     assert_eq!(
         shape(&logs),
         [(
@@ -596,7 +597,7 @@ fn postfix_reads_its_mail_log_file_or_the_journal_of_both_units() {
     let host = Fs::default()
         .file("/etc/postfix/main.cf", POSTFIX_FILE)
         .host();
-    let logs = logs_of(&Postfix::new(host));
+    let logs = logs_of(svc(&host, "postfix").as_ref());
     assert_eq!(
         shape(&logs),
         [("mail", strings(&["/var/lib/postfix/mail.log"]))]
@@ -605,9 +606,9 @@ fn postfix_reads_its_mail_log_file_or_the_journal_of_both_units() {
     let host = Fs::default()
         .file("/etc/postfix/main.cf", "maillog_file = $nowhere/m.log\n")
         .host();
-    let why = resolve(&Postfix::new(host)).unwrap_err();
+    let why = resolve(svc(&host, "postfix").as_ref()).unwrap_err();
     assert!(
-        why.contains("maillog_file `$nowhere/m.log` is not an absolute path"),
+        why.contains("`$nowhere/m.log` names a variable the config does not set"),
         "{why}"
     );
 }
@@ -619,7 +620,7 @@ fn dovecot_reads_top_level_log_paths_and_defaults_to_the_journal() {
         .file("/etc/dovecot/dovecot.conf", DOVECOT)
         .file("/etc/dovecot/conf.d/10-logging.conf", DOVECOT_LOGGING)
         .host();
-    let logs = logs_of(&Dovecot::new(host));
+    let logs = logs_of(svc(&host, "dovecot").as_ref());
     assert_eq!(
         shape(&logs),
         [(
@@ -632,7 +633,7 @@ fn dovecot_reads_top_level_log_paths_and_defaults_to_the_journal() {
         .unit("dovecot.service", "")
         .file("/etc/dovecot/dovecot.conf", DOVECOT)
         .host();
-    let logs = logs_of(&Dovecot::new(host));
+    let logs = logs_of(svc(&host, "dovecot").as_ref());
     assert_eq!(shape(&logs), [("journal", strings(&["dovecot.service"]))]);
 }
 
@@ -642,8 +643,8 @@ fn slapd_reads_its_log_file_from_the_config_database_or_slapd_conf() {
         .unit("slapd.service", "")
         .file("/etc/ldap/slapd.d/cn=config.ldif", SLAPD_LDIF)
         .host();
-    let found = resolve(&Slapd::new(host)).unwrap();
-    assert_eq!(found[0].1, Path::new("/etc/ldap/slapd.d"));
+    let found = resolve(svc(&host, "slapd").as_ref()).unwrap();
+    assert_eq!(found[0].1, Path::new("/etc/ldap/slapd.d/cn=config.ldif"));
     assert_eq!(
         shape(&found[0].2),
         [
@@ -655,14 +656,14 @@ fn slapd_reads_its_log_file_from_the_config_database_or_slapd_conf() {
     let host = Fs::default()
         .file("/etc/openldap/slapd.conf", SLAPD_CONF)
         .host();
-    let logs = logs_of(&Slapd::new(host));
+    let logs = logs_of(svc(&host, "slapd").as_ref());
     assert_eq!(shape(&logs), [("log", strings(&["/var/log/slapd.log"]))]);
 
     let host = Fs::default()
         .unit("slapd.service", "")
         .file("/etc/ldap/slapd.d/cn=config.ldif", "dn: cn=config\n")
         .host();
-    let logs = logs_of(&Slapd::new(host));
+    let logs = logs_of(svc(&host, "slapd").as_ref());
     assert_eq!(shape(&logs), [("journal", strings(&["slapd.service"]))]);
 }
 
@@ -673,7 +674,7 @@ fn samba_reads_the_global_log_file_with_substitutions_as_wildcards() {
         .unit("nmbd.service", "")
         .file("/etc/samba/smb.conf", SMB)
         .host();
-    let logs = logs_of(&Samba::new(host));
+    let logs = logs_of(svc(&host, "samba").as_ref());
     assert_eq!(shape(&logs), [("log", strings(&["/var/log/samba/log.*"]))]);
 
     let host = Fs::default()
@@ -681,7 +682,7 @@ fn samba_reads_the_global_log_file_with_substitutions_as_wildcards() {
         .unit("nmbd.service", "")
         .file("/etc/samba/smb.conf", SMB_JOURNAL)
         .host();
-    let logs = logs_of(&Samba::new(host));
+    let logs = logs_of(svc(&host, "samba").as_ref());
     assert_eq!(
         shape(&logs),
         [("journal", strings(&["smbd.service", "nmbd.service"]))]
@@ -691,7 +692,7 @@ fn samba_reads_the_global_log_file_with_substitutions_as_wildcards() {
 #[test]
 fn a_config_that_cannot_be_found_stops_at_step_two_naming_the_candidates() {
     let host = Fs::default().unit("squid.service", "").host();
-    let squid = Squid::new(host);
+    let squid = svc(&host, "squid");
     let copy = squid.installed().unwrap().remove(0);
     let why = squid.config_of(&copy).unwrap_err();
     assert!(why.contains("/etc/squid/squid.conf"), "{why}");
@@ -734,6 +735,35 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         assert!(skipped.contains(needle), "{needle}\n{skipped}");
     }
     assert!(!skipped.contains("nginx"), "{skipped}");
+}
+
+#[test]
+fn a_target_the_agent_cannot_read_is_named_beside_the_logs_it_does() {
+    let host = Fs::default()
+        .unit("nginx.service", "")
+        .file("/etc/nginx/nginx.conf", NGINX)
+        .file("/etc/nginx/sites-enabled/default", NGINX_SITE)
+        .host();
+    let section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    let report = discover(&built_in(), &all(&host), &section);
+    assert!(
+        report
+            .found
+            .iter()
+            .any(|d| d.section.name() == "nginx-access")
+    );
+    for needle in [
+        "nginx: access_log `syslog:server=10.0.0.9:514,facility=local7` goes to a syslog server",
+        "nginx: error_log `logs/api-error.log` is relative to nginx's prefix",
+    ] {
+        assert!(
+            report.skipped.iter().any(|line| line.starts_with(needle)),
+            "{needle}"
+        );
+    }
 }
 
 #[test]
@@ -926,7 +956,7 @@ fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
     let host: Arc<dyn Host> = Arc::new(FsHost);
     let services: [(Arc<dyn Service>, Files); 2] = [
         (nginx(&host), nginx_files),
-        (Arc::new(Dovecot::new(Arc::clone(&host))), dovecot_files),
+        (svc(&host, "dovecot"), dovecot_files),
     ];
     for (n, ((service, files), (modes, read, refused))) in services
         .iter()

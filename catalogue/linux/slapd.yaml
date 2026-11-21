@@ -1,0 +1,43 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/slapd.yaml
+# Purpose:   OpenLDAP slapd: olcLogFile or logfile from its config, else the journal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The config is the unit's -F folder or -f file, else the distro's. slapd always logs to syslog
+# unless olcLogFileOnly (logfile-only) is on, so the journal is read as well as a named log file.
+# Unverified against a real install: that the unit's syslog entries carry its unit name on every
+# distro, and a cn=config.ldif line wrapped over several lines, which is read as it stands.
+
+id: slapd
+name: OpenLDAP slapd
+os: linux
+installed:
+  - unit: slapd.service
+  - dir: /etc/ldap/slapd.d
+  - dir: /etc/openldap/slapd.d
+  - file: /etc/ldap/slapd.conf
+  - file: /etc/openldap/slapd.conf
+config:
+  - unit_arg: { unit: slapd.service, flag: -F, file: cn=config.ldif }
+  - unit_arg: { unit: slapd.service, flag: -f }
+  - file: /etc/ldap/slapd.d/cn=config.ldif
+  - file: /etc/openldap/slapd.d/cn=config.ldif
+  - file: /etc/ldap/slapd.conf
+  - file: /etc/openldap/slapd.conf
+format: keyvalue
+logs:
+  - part: log
+    each: { setting: olcLogFile, word: 1 }
+    rules: &file
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: log
+    each: { setting: logfile, word: 1 }
+    rules: *file
+  - part: journal
+    when:
+      - { setting: olcLogFileOnly, not: "TRUE" }
+      - { setting: logfile-only, not: "on" }
+    journal: true

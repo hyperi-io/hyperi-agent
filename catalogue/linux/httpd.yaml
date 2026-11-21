@@ -1,0 +1,40 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/httpd.yaml
+# Purpose:   Apache httpd: ErrorLog, CustomLog and TransferLog from the config and what it includes
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Unverified against a real install: the ServerRoot a build compiles in when the config leaves it
+# unset, and the log level that decides whether ErrorLog is written at all.
+
+id: httpd
+name: Apache httpd
+os: linux
+installed:
+  - unit: apache2.service
+  - unit: httpd.service
+  - file: /etc/apache2/apache2.conf
+  - file: /etc/httpd/conf/httpd.conf
+config:
+  - unit_arg: { unit: [apache2.service, httpd.service], flag: -f }
+  - file: /etc/apache2/apache2.conf
+  - file: /etc/httpd/conf/httpd.conf
+format: apache
+values:
+  server_root: { setting: ServerRoot, word: 1 }
+logs:
+  - part: error
+    each: { setting: ErrorLog, word: 1 }
+    rules: &targets
+      - { match: "|*", skip: "is piped to a program, which the agent cannot read" }
+      - { match: [syslog, "syslog:*"], journal: true }
+      - { match: "*${*", skip: "names a variable the config does not set" }
+      - file: "{value}"
+        relative_to: ["{server_root}", "{config_dir}", "{config_dir}/.."]
+  - part: access
+    each: { setting: CustomLog, word: 1 }
+    rules: *targets
+  - part: access
+    each: { setting: TransferLog, word: 1 }
+    rules: *targets

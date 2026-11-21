@@ -14,10 +14,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::*;
-use crate::config::{FormatSection, SourceSection};
+#[cfg(unix)]
+use crate::config::FormatSection;
+use crate::config::SourceSection;
 
 #[derive(Clone)]
 enum Reg {
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "only the Unix tests make text values")
+    )]
     Text(String),
     Number(u32),
 }
@@ -82,7 +88,11 @@ impl Probe for Mem {
             .collect();
         names.sort();
         names.dedup();
-        Ok(names)
+        if names.is_empty() {
+            Err("cannot be listed".into())
+        } else {
+            Ok(names)
+        }
     }
 
     fn trust_folder(&self, dir: &Path) -> Result<(), String> {
@@ -133,6 +143,7 @@ impl Probe for Mem {
     }
 }
 
+#[cfg(unix)]
 fn text(value: &str) -> Reg {
     Reg::Text(value.into())
 }
@@ -154,6 +165,7 @@ fn service(body: &str, host: &Mem, handlers: &Handlers) -> Result<Arc<dyn Servic
 }
 
 /// Each source found, as `<copy>/<part> <what it reads>`, or the first step's error.
+#[cfg(unix)]
 fn run(body: &str, host: &Mem) -> Result<Vec<String>, String> {
     let service = service(body, host, &Handlers::new())?;
     let mut lines = Vec::new();
@@ -174,10 +186,12 @@ fn run(body: &str, host: &Mem) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
-/// Asserts `got` is `Ok` of exactly `lines`, or an `Err` holding each of `needles`.
 /// The lines a case finds, or the needles its error holds.
+#[cfg(unix)]
 type Want<'a> = Result<&'a [&'a str], &'a [&'a str]>;
 
+/// Asserts `got` is `Ok` of exactly `lines`, or an `Err` holding each of `needles`.
+#[cfg(unix)]
 fn check(case: &str, got: Result<Vec<String>, String>, want: Want<'_>) {
     match (got, want) {
         (Ok(got), Ok(lines)) => assert_eq!(got, lines, "{case}"),
@@ -197,9 +211,14 @@ fn each_install_probe_holds_or_the_error_names_every_one_wanted() {
     let host = Mem::default()
         .file("/x/f", "")
         .unit("a.service", "")
+        .unit("t@.service", "")
         .key(r"SYSTEM\CurrentControlSet\Services\Svc")
         .reg("K", "N", Reg::Number(1));
-    let cases: [(&str, Result<&str, &str>); 7] = [
+    let cases: [(&str, Result<&str, &str>); 8] = [
+        (
+            "[unit: 't@1.service']",
+            Ok("systemd unit t@1.service is at /units/t@.service"),
+        ),
         ("[file: /x/f]", Ok("/x/f exists")),
         ("[dir: /x]", Ok("/x exists")),
         (
@@ -280,10 +299,20 @@ fn config_lookups_take_the_first_that_resolves_and_stop_at_one_that_names_nothin
         .var("ROOT", "C:")
         .file(r"C:\c.xml", "");
     let unset = Mem::default().reg("K", "P", text(r"%NOPE%\c.xml"));
-    let cases: [(String, Mem, Result<&str, &str>); 8] = [
+    let cases: [(String, Mem, Result<&str, &str>); 10] = [
         (
             format!("[{arg}, file: /c/b.conf]"),
             unit("ExecStart=/a -c /c/b.conf"),
+            Ok("/c/b.conf"),
+        ),
+        (
+            "[{ unit_arg: { unit: [z.service, a.service], flag: [--config, -c] } }]".into(),
+            unit("ExecStart=/a -c /c/b.conf"),
+            Ok("/c/b.conf"),
+        ),
+        (
+            "[{ unit_arg: { unit: a.service, flag: -d, file: b.conf } }]".into(),
+            unit("ExecStart=/a -d /c"),
             Ok("/c/b.conf"),
         ),
         (
@@ -409,8 +438,38 @@ fn a_value_is_selected_defaulted_expanded_made_absolute_and_escaped() {
         .file("/c/x.conf", "");
     let registry = "installed: [registry_key: K]\nconfig: [registry_key: K]";
     let file = "installed: [file: /c/x.conf]\nconfig: [file: /c/x.conf]";
-    let cases: [(&str, &str, &str, Result<&str, &str>); 12] = [
+    let cases: [(&str, &str, &str, Result<&str, &str>); 17] = [
         (registry, "{ const: x }", "/v/{a}.log", Ok("/v/x.log")),
+        (
+            registry,
+            "{ const: 'a b c', word: 2 }",
+            "/v/{a}.log",
+            Ok("/v/b.log"),
+        ),
+        (
+            registry,
+            r#"{ const: '"a b" c', word: 1 }"#,
+            "/v/{a}.log",
+            Ok("/v/a b.log"),
+        ),
+        (
+            registry,
+            "{ const: 'a b', word: 3 }",
+            "/v/{a}.log",
+            Ok("/v/.log"),
+        ),
+        (
+            registry,
+            "{ const: 'daemon:/x', strip_prefix: ['stdio:', 'daemon:'] }",
+            "{a}.log",
+            Ok("/x.log"),
+        ),
+        (
+            registry,
+            "{ env: NONE, default: '{b}/d' }",
+            "/v/{a}.log",
+            Ok("/v/x/d.log"),
+        ),
         (registry, "{ env: HOME }", "/v/{a}.log", Ok("/v/h.log")),
         (registry, "{ registry: N }", "/v/{a}.log", Ok("/v/t.log")),
         (
@@ -470,7 +529,7 @@ fn a_value_is_selected_defaulted_expanded_made_absolute_and_escaped() {
     ];
     for (setup, value, template, want) in cases {
         let body = format!(
-            "os: linux\n{setup}\nvalues: {{ a: {value} }}\nlogs: [{{ part: p, file: '{template}' }}]"
+            "os: linux\n{setup}\nvalues: {{ b: {{ const: x }}, a: {value} }}\nlogs: [{{ part: p, file: '{template}' }}]"
         );
         let line = want.map(|path| format!("-/p {path}"));
         let got = run(&body, &host);
@@ -488,12 +547,18 @@ fn the_first_rule_that_fits_a_value_decides_and_a_skip_says_why() {
     let rules = r#"[
       { match: "off", skip: true },
       { match: stderr, journal: true },
-      { match: "remote:*", skip: "goes to a remote host" },
+      { match: ["remote:*", "away:*"], skip: "goes to a remote host" },
+      { match: "", skip: "is empty" },
       { match: "/*", file: "{value}", variables: dollar }
     ]"#;
     let journal =
         "log `stderr` goes to the journal, but no systemd unit of this service is installed";
-    let cases: [(&str, bool, Want<'_>); 5] = [
+    let cases: [(&str, bool, Want<'_>); 6] = [
+        (
+            "log away:2;",
+            true,
+            Err(&["log `away:2` goes to a remote host"]),
+        ),
         (
             "log /v/a$host.log; log off; log stderr;",
             true,
@@ -590,8 +655,15 @@ fn a_when_reads_its_value_and_says_what_it_was_when_it_fails() {
         .var("ON", "Yes")
         .var("ZERO", "0")
         .var("WORD", "abc");
-    let cases: [(&str, Option<&str>); 12] = [
+    let cases: [(&str, Option<&str>); 19] = [
         ("{ env: ON, is: on }", None),
+        ("{ env: ON, is: enabled }", None),
+        ("{ env: ZERO, is: enabled }", Some("ZERO is 0")),
+        ("{ env: NONE, is: enabled }", Some("NONE is unset")),
+        ("{ const: '', is: enabled }", None),
+        ("{ env: ON, equals: YES }", None),
+        ("{ env: WORD, contains: BC }", None),
+        ("{ env: WORD, not: ABC }", Some("WORD is abc")),
         ("{ env: ZERO, is: off }", None),
         ("{ env: ZERO, is: on }", Some("ZERO is 0")),
         ("{ env: NONE, is: unset }", None),
@@ -734,6 +806,34 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             format!("{ok}logs: [{{ part: p, file: '/v/{{copy}}' }}]"),
             "`{copy}` is not a value here, which may use: none",
         ),
+        (
+            format!("{ok}values: {{ a: {{ const: x, word: 0 }} }}\n{LOG}"),
+            "values.a: `word` counts from 1",
+        ),
+        (
+            format!("{ok}values: {{ a: {{ const: x, documented: true }} }}\n{LOG}"),
+            "values.a: `documented` reads",
+        ),
+        (
+            format!("{ok}values: {{ a: {{ const: x, expand_settings: true }} }}\n{LOG}"),
+            "values.a: `expand_settings` reads",
+        ),
+        (
+            format!("{nginx}[{{ journal: true, relative_to: /b }}] }}]"),
+            "logs[0].rules[0].relative_to: belongs with `file`",
+        ),
+        (
+            format!("{ok}logs: [{{ part: p, file: /a, when_any: [{{ env: X }}] }}]"),
+            "logs[0].when_any[0]: give one test",
+        ),
+        (
+            format!("{ok}logs: [{{ part: p, each: {{ value: nope }}, file: /a }}]"),
+            "logs[0].each: no value is named nope",
+        ),
+        (
+            format!("{ok}config: [{{ unit_arg: {{ unit: '{{nope}}', flag: -c }} }}]\n{LOG}"),
+            "config[0]",
+        ),
     ];
     for (body, needle) in cases {
         let text = if body.starts_with("id:") {
@@ -747,15 +847,262 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_ini_setting_is_found_by_its_folded_name_in_any_listed_section() {
+    let conf = "[MySQLD]\nLog-Error = /v/e.log # note\nloose-general_log\ndatadir=/v/d\n\
+                [client]\nlog_error = /v/no.log\n[mariadb]\ngeneral-log-file=\"/v/g.log\"\n";
+    let host = Mem::default().file("/c/my.cnf", conf);
+    let each: [(&str, Want<'_>); 5] = [
+        (
+            "{ setting: LOG_ERROR, section: mysqld }",
+            Ok(&["-/p /v/e.log"]),
+        ),
+        (
+            "{ setting: log_error, section: [mysqld, client] }",
+            Ok(&["-/p /v/e.log,/v/no.log"]),
+        ),
+        ("{ setting: log_error }", Ok(&["-/p /v/e.log,/v/no.log"])),
+        (
+            "{ setting: general_log_file, section: [mariadb] }",
+            Ok(&["-/p /v/g.log"]),
+        ),
+        (
+            "{ setting: log_error, section: mariadb }",
+            Err(&["it names no log"]),
+        ),
+    ];
+    let when: [(&str, Want<'_>); 3] = [
+        (
+            "{ setting: general_log, section: mysqld, is: enabled }",
+            Ok(&["-/p /v/on.log"]),
+        ),
+        (
+            "{ setting: log_error, section: mysqld, is: enabled }",
+            Err(&["log_error is /v/e.log"]),
+        ),
+        (
+            "{ setting: datadir, section: mysqld, equals: /V/D }",
+            Ok(&["-/p /v/on.log"]),
+        ),
+    ];
+    let head = "os: linux\ninstalled: [file: /c/my.cnf]\nconfig: [file: /c/my.cnf]\nformat: ini\n";
+    for (each, want) in each {
+        let body = format!("{head}logs: [{{ part: p, each: {each} }}]");
+        check(each, run(&body, &host), want);
+    }
+    for (test, want) in when {
+        let body = format!("{head}logs: [{{ part: p, file: /v/on.log, when: [{test}] }}]");
+        check(test, run(&body, &host), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() {
+    let conf = "#  TAG: acc\n#Default:\n# acc daemon:/var/d.log squid\na: /v/colon.log\n\
+                b \"/v/q q.log\" extra\nblk {\n  a /v/inner.log\n}\nbase = /srv\n\
+                log = $base/x.log\nbad = $missing/x.log\n";
+    let host = Mem::default().file("/c/kv.conf", conf);
+    let cases: [(&str, Want<'_>); 7] = [
+        ("{ setting: a }", Ok(&["-/p /v/colon.log"])),
+        ("{ setting: b, word: 1 }", Ok(&["-/p /v/q q.log"])),
+        (
+            "{ setting: acc, word: 1, strip_prefix: ['daemon:'], documented: true }",
+            Ok(&["-/p /var/d.log"]),
+        ),
+        ("{ setting: acc, word: 1 }", Err(&["it names no log"])),
+        (
+            "{ setting: log, expand_settings: true }",
+            Ok(&["-/p /srv/x.log"]),
+        ),
+        (
+            "{ setting: bad, expand_settings: true }",
+            Err(&["`$missing/x.log` names a variable the config does not set"]),
+        ),
+        (
+            "{ setting: none, default: /v/dflt.log }",
+            Ok(&["-/p /v/dflt.log"]),
+        ),
+    ];
+    for (each, want) in cases {
+        let body = format!(
+            "os: linux\ninstalled: [file: /c/kv.conf]\nconfig: [file: /c/kv.conf]\n\
+             format: keyvalue\nlogs: [{{ part: p, each: {each} }}]"
+        );
+        check(each, run(&body, &host), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_value_chain_falls_back_through_other_values_and_each_reads_a_named_value() {
+    let rules = "[{ match: syslog, journal: true }, { match: '/*', file: '{value}' }]";
+    let cases: [(&str, Want<'_>); 3] = [
+        ("log_path = /v/a.log\n", Ok(&["-/p /v/a.log"])),
+        (
+            "info_path = /v/i.log\nlog_path = /v/a.log\n",
+            Ok(&["-/p /v/i.log"]),
+        ),
+        ("", Err(&["goes to the journal, but no systemd unit"])),
+    ];
+    for (conf, want) in cases {
+        let host = Mem::default().file("/c/d.conf", conf);
+        let body = format!(
+            "os: linux\ninstalled: [file: /c/d.conf]\nconfig: [file: /c/d.conf]\nformat: keyvalue\n\
+             values: {{ log: {{ setting: log_path, default: syslog }}, \
+             info: {{ setting: info_path, default: '{{log}}' }} }}\n\
+             logs: [{{ part: p, each: {{ value: info }}, rules: {rules} }}]"
+        );
+        check(conf, run(&body, &host), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_apache_config_follows_includes_defines_and_the_envvars_beside_it() {
+    let conf = "ServerRoot /c\nDefine D /v\nInclude inc\nIncludeOptional opt/*.conf\n<IfModule x>\n\
+                  errorlog ${D}/e.log\n  ErrorLog ${ENVDIR}/e2.log\n</IfModule>\n";
+    let host = Mem::default()
+        .file("/c/httpd.conf", conf)
+        .file("/c/inc/one.conf", "TransferLog /v/t.log\n")
+        .file("/c/envvars", "export ENVDIR=/v/env\nexport SH=$(date)\n");
+    let cases: [(&str, Want<'_>); 4] = [
+        (
+            "{ setting: ErrorLog, word: 1 }",
+            Ok(&["-/p /v/e.log,/v/env/e2.log"]),
+        ),
+        ("{ setting: transferlog }", Ok(&["-/p /v/t.log"])),
+        ("{ value: root }", Ok(&["-/p /c"])),
+        ("{ setting: SH }", Err(&["it names no log"])),
+    ];
+    for (each, want) in cases {
+        let body = format!(
+            "os: linux\ninstalled: [file: /c/httpd.conf]\nconfig: [file: /c/httpd.conf]\n\
+             format: apache\nvalues: {{ root: {{ setting: ServerRoot, word: 1 }} }}\n\
+             logs: [{{ part: p, each: {each} }}]"
+        );
+        check(each, run(&body, &host), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relative_path_is_read_against_one_base_or_the_first_of_several_with_its_folder() {
+    let host = Mem::default().file("/base/z", "").file("/c/n.conf", "");
+    let cases: [(&str, &str, Want<'_>); 6] = [
+        ("x.log", "'/gone'", Ok(&["-/p /gone/x.log"])),
+        ("x.log", "['/gone', '/base']", Ok(&["-/p /base/x.log"])),
+        ("x.log", "['{none}', '/base']", Ok(&["-/p /base/x.log"])),
+        ("/abs/x.log", "['/gone', '/gone2']", Ok(&["-/p /abs/x.log"])),
+        (
+            "x.log",
+            "['/gone', '/gone2']",
+            Err(&["is relative and none of /gone, /gone2 has its folder"]),
+        ),
+        (
+            "x.log",
+            "'{none}'",
+            Err(&["is relative and none is not set"]),
+        ),
+    ];
+    for (value, bases, want) in cases {
+        let body = format!(
+            "os: linux\ninstalled: [file: /c/n.conf]\nvalues: {{ none: {{ env: NONE }} }}\n\
+             logs: [{{ part: p, each: {{ const: '{value}' }}, \
+             rules: [{{ file: '{{value}}', relative_to: {bases} }}] }}]"
+        );
+        check(bases, run(&body, &host), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_log_is_read_when_any_of_its_conditions_holds() {
+    let host = Mem::default()
+        .file("/x", "")
+        .var("ON", "Yes")
+        .var("ZERO", "0");
+    let cases: [(&str, Want<'_>); 2] = [
+        (
+            "[{ env: NONE, is: set }, { env: ON, is: on }]",
+            Ok(&["-/p /v/p.log"]),
+        ),
+        (
+            "[{ env: NONE, is: set }, { env: ZERO, is: on }]",
+            Err(&["p log not read: NONE is unset and ZERO is 0"]),
+        ),
+    ];
+    for (any, want) in cases {
+        let body = format!(
+            "os: linux\ninstalled: [file: /x]\nlogs: [{{ part: p, file: /v/p.log, when_any: {any} }}]"
+        );
+        check(any, run(&body, &host), want);
+    }
+}
+
+/// Lists its own copies and configs, and reads the config's name with `.log` added.
+struct Listing;
+
+impl Handler for Listing {
+    fn installed(&self, probe: &dyn Probe) -> Option<Result<Vec<Installed>, String>> {
+        let listed = probe.exists(Path::new("/x"));
+        Some(Ok(vec![Installed {
+            instance: Some("one".into()),
+            detail: format!("lists {listed}"),
+        }]))
+    }
+
+    fn config_of(
+        &self,
+        _probe: &dyn Probe,
+        installed: &Installed,
+    ) -> Option<Result<PathBuf, String>> {
+        let name = installed.instance.as_deref().unwrap_or_default();
+        Some(Ok(PathBuf::from(format!("/{name}"))))
+    }
+
+    fn logs_from(
+        &self,
+        probe: &dyn Probe,
+        installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String> {
+        Fixed.logs_from(probe, installed, config)
+    }
+}
+
+#[test]
+fn a_handler_may_list_the_copies_and_find_their_configs_with_no_probe_of_the_definition() {
+    let host = Mem::default().file("/x", "");
+    let handlers: Handlers = BTreeMap::from([("listing", Arc::new(Listing) as Arc<dyn Handler>)]);
+    let listing = service("os: linux\nhandler: listing", &host, &handlers).unwrap();
+    let copies = listing.installed().unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].detail, "lists true");
+    let config = listing.config_of(&copies[0]).unwrap();
+    assert_eq!(config, Path::new("/one"));
+    let logs = listing.logs_from(&copies[0], &config).unwrap();
+    let SourceSection::File(file) = &logs.sources[0].section else {
+        panic!("the handler reads a file")
+    };
+    assert_eq!(file.paths, ["/one.log"]);
+}
+
 #[test]
 fn every_built_in_parses_names_its_file_and_is_compiled_in() {
     let catalogue = Catalogue::built_in().unwrap();
     let probe: Arc<dyn Probe> = Arc::new(Mem::default());
+    let held = ["bind", "iis", "postgresql"];
+    let handlers: Handlers = held
+        .into_iter()
+        .map(|name| (name, Arc::new(Fixed) as Arc<dyn Handler>))
+        .collect();
     for os in ["linux", "windows"] {
-        let services = catalogue.services(os, Vec::new(), &probe, &Handlers::new());
+        let services = catalogue.services(os, Vec::new(), &probe, &handlers);
         assert!(
             services.is_ok(),
-            "{os}: a built-in names a handler no build has"
+            "{os}: a built-in names a handler the OS crates do not hold: {held:?}"
         );
     }
     for (path, _) in BUILT_IN {

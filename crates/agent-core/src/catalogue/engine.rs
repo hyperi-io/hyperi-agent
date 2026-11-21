@@ -13,14 +13,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::Handler;
-use super::conf::{Item, Passed, Reader, dir_of, name_value, resolve, walk_blocks, words};
+use super::conf::{
+    Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, name_value,
+    resolve, substitute, walk_blocks, words,
+};
 use super::definition::{
-    ConfigFormat, ConfigLookup, Copies, Definition, EventLog, InstallCheck, Is, Log, Lookup, Os,
-    Paths, Selector, Skip, Variables,
+    ConfigFormat, ConfigLookup, Copies, Definition, EventLog, InstallCheck, Is, Log, Lookup,
+    OneOrMany, Os, Selector, Skip, Variables,
 };
 use super::found::{Found, dollar_variable, glob_pattern, percent_variable};
 use super::probe::Probe;
-use super::unit::Unit;
+use super::unit::{Unit, unit_file};
 use crate::config::{SourceSection, StartSection, WindowsEventLogSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};
 
@@ -53,8 +56,7 @@ impl DefinedService {
             InstallCheck::File(path) | InstallCheck::Dir(path) => probe
                 .exists(Path::new(path))
                 .then(|| format!("{path} exists")),
-            InstallCheck::Unit(name) => probe
-                .unit_file(name)
+            InstallCheck::Unit(name) => unit_file(probe, name)
                 .map(|path| format!("systemd unit {name} is at {}", path.display())),
             InstallCheck::Service(name) => {
                 let key = service_key(name);
@@ -150,14 +152,29 @@ impl DefinedService {
                     Step::Missed(format!("{} does not exist", path.display()))
                 }
             }
-            ConfigLookup::UnitArg { unit, flag } => {
-                let Some(read) = Unit::read(probe, &fill(unit)) else {
-                    return Step::Missed(format!("unit {unit} is not installed"));
-                };
-                read.path_after(&[flag.as_str()]).map_or_else(
-                    || Step::Missed(format!("unit {unit} names no {flag}")),
-                    |path| named(path, format!("unit {unit}")),
-                )
+            ConfigLookup::UnitArg { unit, flag, file } => {
+                let units: Vec<String> = unit.all().iter().map(|u| fill(u)).collect();
+                let flags: Vec<&str> = flag.all().iter().map(String::as_str).collect();
+                let mut installed = false;
+                for name in &units {
+                    let Some(read) = Unit::read(probe, name) else {
+                        continue;
+                    };
+                    installed = true;
+                    if let Some(path) = read.path_after(&flags) {
+                        let path = match file {
+                            Some(leaf) => path.join(fill(leaf)),
+                            None => path,
+                        };
+                        return named(path, format!("unit {name}"));
+                    }
+                }
+                let shown = units.join(", ");
+                Step::Missed(if installed {
+                    format!("unit {shown} names no {}", flags.join(" or "))
+                } else {
+                    format!("unit {shown} is not installed")
+                })
             }
             ConfigLookup::UnitEnv { unit, var, file } => {
                 let Some(dir) = Unit::read(probe, &fill(unit))
@@ -197,7 +214,7 @@ impl DefinedService {
             .installed
             .iter()
             .filter_map(|check| match check {
-                InstallCheck::Unit(name) if self.probe.unit_file(name).is_some() => {
+                InstallCheck::Unit(name) if unit_file(self.probe.as_ref(), name).is_some() => {
                     Some(name.clone())
                 }
                 _ => None,
@@ -219,6 +236,11 @@ impl Service for DefinedService {
     }
 
     fn installed(&self) -> Result<Vec<Installed>, String> {
+        if let Some(handler) = &self.handler
+            && let Some(found) = handler.installed(self.probe.as_ref())
+        {
+            return found;
+        }
         let def = &self.definition;
         let detail = if def.installed.is_empty() {
             None
@@ -254,6 +276,11 @@ impl Service for DefinedService {
     }
 
     fn config_of(&self, installed: &Installed) -> Result<PathBuf, String> {
+        if let Some(handler) = &self.handler
+            && let Some(found) = handler.config_of(self.probe.as_ref(), installed)
+        {
+            return found;
+        }
         let def = &self.definition;
         if def.config.is_empty() {
             return Ok(PathBuf::from(format!("the {} definition", def.id)));
@@ -290,8 +317,11 @@ impl Service for DefinedService {
         let mut found = Found::default();
         let mut work: Vec<(usize, usize, Option<Read>)> = Vec::new();
         for (i, log) in self.definition.logs.iter().enumerate() {
-            if let Some(why) = scope.unmet(&log.when) {
-                found.pass(format!("{} log not read: {why}", log.part));
+            if let Some(why) = scope
+                .unmet(&log.when)
+                .or_else(|| scope.none_hold(&log.when_any))
+            {
+                found.off(format!("{} log not read: {why}", log.part));
                 continue;
             }
             match &log.each {
@@ -324,6 +354,19 @@ fn wanted(check: &InstallCheck) -> String {
 /// The registry key of a Windows service, under `HKLM`.
 fn service_key(name: &str) -> String {
     format!(r"SYSTEM\CurrentControlSet\Services\{name}")
+}
+
+/// A setting of a flat config as an entry: its section is its context.
+fn entry_of(setting: Setting) -> Entry {
+    Entry {
+        name: setting.name,
+        args: vec![setting.value],
+        context: if setting.section.is_empty() {
+            Vec::new()
+        } else {
+            vec![setting.section]
+        },
+    }
 }
 
 /// One statement or setting of a parsed config.
@@ -362,7 +405,8 @@ impl Scope<'_> {
         if self.config.to_string_lossy().starts_with("HKLM\\") {
             return Passed::default();
         }
-        let (comments, ini) = match self.service.definition.format {
+        let mut reader = Reader::new(probe);
+        let settings = match self.service.definition.format {
             ConfigFormat::None => return Passed::default(),
             ConfigFormat::Nginx => {
                 let entries = &mut self.entries;
@@ -374,25 +418,21 @@ impl Scope<'_> {
                     });
                 });
             }
-            ConfigFormat::Keyvalue => ("#", false),
-            ConfigFormat::Ini => ("#;", true),
+            ConfigFormat::Apache => {
+                let mut apache = Apache::new(probe, self.config);
+                reader.settings(self.config, "#", &mut |_file, line| apache.classify(line))
+            }
+            ConfigFormat::Keyvalue => {
+                let mut depth = 0;
+                reader.settings(self.config, "#", &mut |file, line| {
+                    classify(dir_of(file), line, false, &mut depth)
+                })
+            }
+            ConfigFormat::Ini => reader.settings(self.config, "#;", &mut |file, line| {
+                classify(dir_of(file), line, true, &mut 0)
+            }),
         };
-        let mut reader = Reader::new(probe);
-        let settings = reader.settings(self.config, comments, &mut |file, line| {
-            classify(dir_of(file), line, ini)
-        });
-        self.entries = settings
-            .into_iter()
-            .map(|s| Entry {
-                name: s.name,
-                args: vec![s.value],
-                context: if s.section.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![s.section]
-                },
-            })
-            .collect();
+        self.entries = settings.into_iter().map(entry_of).collect();
         reader.passed
     }
 
@@ -401,9 +441,13 @@ impl Scope<'_> {
     fn read(&mut self, lookup: &Lookup) -> Result<Vec<(usize, Read)>, String> {
         let selector = lookup.selector()?;
         let mut raw: Vec<(usize, String)> = match selector {
-            Selector::Directive(name, parents) => self.matching(name, |c| c.starts_with(parents)),
-            Selector::Setting(name, section) => self.matching(name, |c| {
-                section.is_none_or(|s| c.first().is_some_and(|f| f == s))
+            Selector::Directive(name, parents) => {
+                self.matching(name, false, |c| c.starts_with(parents))
+            }
+            Selector::Setting(name, sections) => self.matching(name, true, |c| {
+                sections.is_empty()
+                    || c.first()
+                        .is_some_and(|f| sections.iter().any(|s| fold(s) == fold(f)))
             }),
             Selector::Registry(name) => {
                 let key = self.registry_key()?;
@@ -423,21 +467,49 @@ impl Scope<'_> {
             }
         };
         if raw.is_empty()
+            && lookup.documented
+            && let Selector::Directive(name, _) | Selector::Setting(name, _) = selector
+            && let Ok(text) = self.service.probe.read_text(self.config)
+            && let Some(value) = documented_default(&text, name)
+        {
+            raw.push((usize::MAX, value));
+        }
+        if raw.is_empty()
             && let Some(default) = &lookup.default
         {
-            raw.push((usize::MAX, default.text()));
+            let text = default.text();
+            let text = if text.contains('{') {
+                self.render(&text, Insert::Raw, None)?
+            } else {
+                text
+            };
+            raw.push((usize::MAX, text));
         }
         raw.into_iter()
             .map(|(at, text)| Ok((at, self.finish(lookup, &text)?)))
             .collect()
     }
 
-    /// The first argument of each entry named `name` whose context fits.
-    fn matching(&self, name: &str, fits: impl Fn(&[String]) -> bool) -> Vec<(usize, String)> {
+    /// The first argument of each entry named `name` whose context fits. A setting's name
+    /// matches in its folded form.
+    fn matching(
+        &self,
+        name: &str,
+        folded: bool,
+        fits: impl Fn(&[String]) -> bool,
+    ) -> Vec<(usize, String)> {
+        let wanted = if folded { fold(name) } else { name.to_owned() };
         self.entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.name == name && fits(&e.context))
+            .filter(|(_, e)| {
+                let same = if folded {
+                    fold(&e.name) == wanted
+                } else {
+                    e.name == wanted
+                };
+                same && fits(&e.context)
+            })
             .filter_map(|(at, e)| Some((at, e.args.first()?.clone())))
             .collect()
     }
@@ -447,6 +519,19 @@ impl Scope<'_> {
         let probe = self.service.probe.as_ref();
         let os = self.os();
         let mut text = text.trim().to_owned();
+        if let Some(n) = lookup.word {
+            text = words(&text)
+                .into_iter()
+                .nth(n.saturating_sub(1))
+                .unwrap_or_default();
+        }
+        if let Some(prefix) = lookup
+            .strip_prefix
+            .iter()
+            .find(|p| text.starts_with(p.as_str()))
+        {
+            text = text[prefix.len()..].to_owned();
+        }
         if lookup.expand_env {
             text = match os {
                 Os::Windows => expand_percent(&text, &|v| probe.var(v))?,
@@ -460,18 +545,72 @@ impl Scope<'_> {
                 }
             };
         }
-        if let Some(base) = &lookup.relative_to
-            && !absolute(os, &text)
-        {
-            let base = self.render(base, Insert::Raw, None)?;
-            text = match os {
-                Os::Linux => resolve(Path::new(&base), &text).display().to_string(),
-                Os::Windows => format!("{}\\{text}", base.trim_end_matches(['\\', '/'])),
-            };
+        if lookup.expand_settings {
+            text = self.expand_settings(&text)?;
+        }
+        if let Some(bases) = &lookup.relative_to {
+            text = self
+                .anchor(&text, bases)
+                .map_err(|why| format!("`{text}` {why}"))?;
         }
         Ok(Read {
             text,
             variables: lookup.variables,
+        })
+    }
+
+    /// `text` with each `$name` and `${name}` filled from the config's own settings, the last
+    /// one set winning.
+    fn expand_settings(&self, text: &str) -> Result<String, String> {
+        let setting = |name: &str| {
+            let wanted = fold(name);
+            let entry = self.entries.iter().rfind(|e| fold(&e.name) == wanted)?;
+            entry.args.first().cloned()
+        };
+        substitute(text, &setting, Unset::Fail)
+            .ok_or_else(|| format!("`{text}` names a variable the config does not set"))
+    }
+
+    /// `text` made absolute when it is relative: against the one base there is, else against the
+    /// first of the bases that has the folder the path sits in. Why it cannot be, as the rest of
+    /// a sentence about `text`.
+    fn anchor(&mut self, text: &str, bases: &OneOrMany) -> Result<String, String> {
+        let os = self.os();
+        if text.is_empty() || absolute(os, text) {
+            return Ok(text.to_owned());
+        }
+        let join = |base: &str| match os {
+            Os::Linux => resolve(Path::new(base), text).display().to_string(),
+            Os::Windows => format!("{}\\{text}", base.trim_end_matches(['\\', '/'])),
+        };
+        if let [only] = bases.all() {
+            let base = self
+                .render(only, Insert::Raw, None)
+                .map_err(|why| format!("is relative and {why}"))?;
+            return Ok(join(&base));
+        }
+        let mut tried: Vec<String> = Vec::new();
+        for template in bases.all() {
+            let Ok(base) = self.render(template, Insert::Raw, None) else {
+                continue;
+            };
+            let path = join(&base);
+            let folder = path.rsplit_once(['/', '\\']).map(|(dir, _)| dir);
+            if folder.is_some_and(|dir| self.service.probe.exists(Path::new(dir))) {
+                return Ok(path);
+            }
+            tried.push(match os {
+                Os::Linux => resolve(Path::new(&base), "").display().to_string(),
+                Os::Windows => base,
+            });
+        }
+        Err(if tried.is_empty() {
+            "is relative and none of its bases is set".to_owned()
+        } else {
+            format!(
+                "is relative and none of {} has its folder",
+                tried.join(", ")
+            )
         })
     }
 
@@ -512,43 +651,57 @@ impl Scope<'_> {
 
     /// Why a `when` list does not hold, or `None` when every condition does.
     fn unmet(&mut self, when: &[Lookup]) -> Option<String> {
-        for test in when {
-            let label = test
-                .selector()
-                .map_or_else(|_| String::new(), |s| s.label());
-            let value = match self.read(test) {
-                Ok(all) => all.into_iter().last().map(|(_, read)| read.text),
-                Err(why) => return Some(why),
-            };
-            let text = value.as_deref().unwrap_or_default();
-            let holds = match (&test.is, &test.equals, &test.contains, &test.not) {
-                (Some(Is::On), ..) => ["on", "yes", "true", "1"].contains(&lower(text).as_str()),
-                (Some(Is::Off), ..) => ["off", "no", "false", "0"].contains(&lower(text).as_str()),
-                (Some(Is::Set), ..) => !text.is_empty(),
-                (Some(Is::Unset), ..) => text.is_empty(),
-                (None, Some(want), ..) => value.as_ref().is_some_and(|v| *v == want.text()),
-                (None, None, Some(part), _) => text.contains(part.as_str()),
-                (None, None, None, Some(other)) => {
-                    value.as_ref().is_none_or(|v| *v != other.text())
-                }
-                (None, None, None, None) => true,
-            };
-            if !holds {
-                let shown = match value {
-                    None => "unset".to_owned(),
-                    Some(v) if v.is_empty() => "empty".to_owned(),
-                    Some(v) => v,
-                };
-                return Some(format!("{label} is {shown}"));
-            }
+        when.iter().find_map(|cond| self.fails(cond))
+    }
+
+    /// Why none of a `when_any` list holds, or `None` when one does or there are none.
+    fn none_hold(&mut self, any: &[Lookup]) -> Option<String> {
+        let mut reasons: Vec<String> = Vec::new();
+        for cond in any {
+            reasons.push(self.fails(cond)?);
         }
-        None
+        (!reasons.is_empty()).then(|| reasons.join(" and "))
+    }
+
+    /// Why the `when` condition `cond` does not hold, or `None` when it does.
+    fn fails(&mut self, cond: &Lookup) -> Option<String> {
+        let label = cond
+            .selector()
+            .map_or_else(|_| String::new(), |s| s.label());
+        let value = match self.read(cond) {
+            Ok(all) => all.into_iter().last().map(|(_, read)| read.text),
+            Err(why) => return Some(why),
+        };
+        let text = value.as_deref().unwrap_or_default();
+        let on = ["on", "yes", "true", "1"].contains(&lower(text).as_str());
+        let holds = match (&cond.is, &cond.equals, &cond.contains, &cond.not) {
+            (Some(Is::On), ..) => on,
+            (Some(Is::Off), ..) => ["off", "no", "false", "0"].contains(&lower(text).as_str()),
+            (Some(Is::Enabled), ..) => value.is_some() && (text.is_empty() || on),
+            (Some(Is::Set), ..) => !text.is_empty(),
+            (Some(Is::Unset), ..) => text.is_empty(),
+            (None, Some(want), ..) => value.as_ref().is_some_and(|v| same(v, &want.text())),
+            (None, None, Some(part), _) => lower(text).contains(&lower(part)),
+            (None, None, None, Some(other)) => {
+                value.as_ref().is_none_or(|v| !same(v, &other.text()))
+            }
+            (None, None, None, None) => true,
+        };
+        if holds {
+            return None;
+        }
+        let shown = match value {
+            None => "unset".to_owned(),
+            Some(v) if v.is_empty() => "empty".to_owned(),
+            Some(v) => v,
+        };
+        Some(format!("{label} is {shown}"))
     }
 
     /// Turns one log, or one value its `each` read, into sources.
     fn emit(&mut self, found: &mut Found, log: &Log, value: Option<Read>, units: &[String]) {
         let Some(value) = value else {
-            for template in log.file.iter().flat_map(Paths::all) {
+            for template in log.file.iter().flat_map(OneOrMany::all) {
                 self.file(found, log, template, None);
             }
             if log.journal {
@@ -568,7 +721,11 @@ impl Scope<'_> {
             .as_ref()
             .and_then(|each| each.selector().ok())
             .map_or_else(String::new, |s| s.label());
-        let shown = format!("{label} `{}`", value.text);
+        let shown = if value.text.is_empty() {
+            label
+        } else {
+            format!("{label} `{}`", value.text)
+        };
         if log.rules.is_empty() {
             let templates: Vec<String> = log
                 .file
@@ -582,16 +739,22 @@ impl Scope<'_> {
         let Some(rule) = log
             .rules
             .iter()
-            .find(|rule| fits(rule.pattern.as_deref(), &value.text))
+            .find(|rule| fits(rule.pattern.as_ref(), &value.text))
         else {
             found.pass(format!("{shown} fits no rule"));
             return;
         };
         if let Some(template) = &rule.file {
-            let read = Read {
+            let mut read = Read {
                 variables: rule.variables.or(value.variables),
                 ..value
             };
+            if let Some(bases) = &rule.relative_to {
+                match self.anchor(&read.text, bases) {
+                    Ok(text) => read.text = text,
+                    Err(why) => return found.pass(format!("{shown} {why}")),
+                }
+            }
             self.file(found, log, template, Some(&read));
         } else if rule.journal {
             found.journal(units, &format!("{shown} goes to the journal"));
@@ -690,14 +853,23 @@ fn lower(text: &str) -> String {
     text.to_ascii_lowercase()
 }
 
-/// Whether `value` fits a rule's glob. Every value fits a rule without one.
-fn fits(pattern: Option<&str>, value: &str) -> bool {
+/// Whether two values are the same without regard to case.
+const fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// Whether `value` fits one of a rule's globs. Every value fits a rule without one.
+fn fits(patterns: Option<&OneOrMany>, value: &str) -> bool {
     let options = glob::MatchOptions {
         case_sensitive: true,
         require_literal_separator: false,
         require_literal_leading_dot: false,
     };
-    pattern.is_none_or(|p| glob::Pattern::new(p).is_ok_and(|p| p.matches_with(value, options)))
+    patterns.is_none_or(|all| {
+        all.all()
+            .iter()
+            .any(|p| glob::Pattern::new(p).is_ok_and(|p| p.matches_with(value, options)))
+    })
 }
 
 fn eventlog(channel: &EventLog) -> SourceSection {
@@ -715,8 +887,9 @@ fn eventlog(channel: &EventLog) -> SourceSection {
     })
 }
 
-/// Reads one logical line of a `keyvalue` or `ini` config in the folder `dir`.
-fn classify(dir: &Path, line: &str, ini: bool) -> Item {
+/// Reads one logical line of a `keyvalue` or `ini` config in the folder `dir`. `depth` counts the
+/// `{ }` blocks a `keyvalue` line is inside, and what is inside one is not read.
+fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
     let include = |rest: &str, required: bool| Item::Include {
         patterns: vec![resolve(dir, rest.trim())],
         required,
@@ -731,6 +904,12 @@ fn classify(dir: &Path, line: &str, ini: bool) -> Item {
                 required: false,
             };
         }
+    } else if line.ends_with('{') {
+        *depth += 1;
+        return Item::Skip;
+    } else if line == "}" {
+        *depth = depth.saturating_sub(1);
+        return Item::Skip;
     }
     if let Some(rest) = line.strip_prefix("!include_try ") {
         return include(rest, false);
@@ -741,17 +920,37 @@ fn classify(dir: &Path, line: &str, ini: bool) -> Item {
     {
         return include(rest, true);
     }
+    if *depth > 0 {
+        return Item::Skip;
+    }
+    if ini {
+        return ini_setting(line);
+    }
     if let Some((name, value)) = name_value(line).filter(|(n, _)| !n.contains(char::is_whitespace))
     {
         return Item::Setting(name, value);
     }
-    if ini {
-        return Item::Setting(line.trim().to_owned(), String::new());
+    let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    match name.trim_end_matches(':') {
+        "" => Item::Skip,
+        name => Item::Setting(name.to_owned(), rest.trim().to_owned()),
     }
-    let mut all = words(line).into_iter();
-    all.next().map_or(Item::Skip, |name| {
-        Item::Setting(name, all.collect::<Vec<_>>().join(" "))
-    })
+}
+
+/// An `ini` setting: a trailing ` #` comment dropped, a `loose-` prefix dropped, and a name with
+/// no value a flag.
+fn ini_setting(line: &str) -> Item {
+    let line = [" #", "\t#"]
+        .iter()
+        .filter_map(|comment| line.find(comment))
+        .min()
+        .map_or(line, |at| &line[..at]);
+    let (name, value) = name_value(line).unwrap_or_else(|| (line.trim().to_owned(), String::new()));
+    let plain = ["loose-", "loose_"]
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .unwrap_or(&name);
+    Item::Setting(plain.to_owned(), value)
 }
 
 /// Whether `text` is an absolute path on `os`.

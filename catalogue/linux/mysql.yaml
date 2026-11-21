@@ -1,0 +1,48 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/mysql.yaml
+# Purpose:   MySQL and MariaDB: the error, general and slow query logs from the option files
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Only the server's groups are read, and a later setting replaces an earlier one. The server
+# counts as installed only when its unit is present, because mysql-common ships my.cnf to client
+# hosts. Unverified against a real install: that a systemd-run mysqld or mariadbd with no
+# log_error reaches the journal on every package, and the default file names, which are built from
+# the host name and so are reported as not found.
+
+id: mysql
+name: MySQL and MariaDB
+os: linux
+installed:
+  - unit: mysql.service
+  - unit: mysqld.service
+  - unit: mariadb.service
+config:
+  - unit_arg: { unit: [mysql.service, mysqld.service, mariadb.service], flag: --defaults-file }
+  - file: /etc/mysql/my.cnf
+  - file: /etc/my.cnf
+format: ini
+values:
+  datadir: { setting: datadir, section: &groups [mysqld, server, mariadb, mariadbd] }
+logs:
+  - part: error
+    each: { setting: log_error, section: *groups, default: stderr }
+    rules:
+      - { match: stderr, journal: true }
+      - { match: "", skip: "has no file name, so it is named from the host name" }
+      - { file: "{value}", relative_to: "{datadir}" }
+  - part: general
+    when:
+      - { setting: general_log, section: *groups, is: enabled }
+      - { setting: log_output, section: *groups, default: FILE, contains: FILE }
+    each: { setting: general_log_file, section: *groups, default: "" }
+    rules: &file
+      - { match: "", skip: "is not set, so the file is named from the host name" }
+      - { file: "{value}", relative_to: "{datadir}" }
+  - part: slow
+    when:
+      - { setting: slow_query_log, section: *groups, is: enabled }
+      - { setting: log_output, section: *groups, default: FILE, contains: FILE }
+    each: { setting: slow_query_log_file, section: *groups, default: "" }
+    rules: *file

@@ -31,7 +31,8 @@ pub struct Definition {
     pub name: String,
     /// The OS that runs it.
     pub os: Os,
-    /// Step 1: it is installed when any one of these holds. Left out, `copies` decides.
+    /// Step 1: it is installed when any one of these holds. Left out, `copies` or the handler
+    /// decides.
     #[serde(default)]
     pub installed: Vec<InstallCheck>,
     /// Several installs of one service, each read as its own source.
@@ -46,7 +47,8 @@ pub struct Definition {
     /// Values read once per copy, used as `{name}` in templates.
     #[serde(default)]
     pub values: BTreeMap<String, Lookup>,
-    /// Code this build holds that reads the logs in place of `logs`.
+    /// Code this build holds that reads the logs in place of `logs`, and may list the copies and
+    /// find their configs where `installed` and `config` cannot.
     #[serde(default)]
     pub handler: Option<String>,
     /// Step 3: the logs.
@@ -120,12 +122,16 @@ pub enum Copies {
 pub enum ConfigLookup {
     /// A file, when it exists.
     File(String),
-    /// The path after `flag` in a systemd unit's `ExecStart`.
+    /// The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
+    /// one, joined with `file` when given.
     UnitArg {
-        /// The unit.
-        unit: String,
-        /// Such as `-c`, `--config`.
-        flag: String,
+        /// The unit, or the units to try in order.
+        unit: OneOrMany,
+        /// Such as `-c`, `--config`, or several.
+        flag: OneOrMany,
+        /// A file name under the folder the flag names.
+        #[serde(default)]
+        file: Option<String>,
     },
     /// A variable a systemd unit's `Environment` sets, joined with `file` when given.
     UnitEnv {
@@ -158,18 +164,25 @@ pub enum ConfigFormat {
     None,
     /// Brace blocks and `include`, as nginx writes them. Read by `directive`.
     Nginx,
-    /// `name = value` or `name value` lines, `#` comments, and `include` or `!include` lines.
-    /// Read by `setting`.
+    /// `name = value`, `name: value` or `name value` lines, `#` comments, and `include`,
+    /// `!include` or `!include_try` lines. A line inside a `{ }` block is not read. Read by
+    /// `setting`.
     Keyvalue,
-    /// `[section]` headers, `name = value` lines, `#` and `;` comments, and `!include` and
-    /// `!includedir` (its `*.cnf` files). Read by `setting`.
+    /// `[section]` headers, `name = value` lines, `#` and `;` comments, a trailing ` #` comment,
+    /// a `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files). Read by
+    /// `setting`.
     Ini,
+    /// Apache httpd: `Include` and `IncludeOptional` with globs, read against `ServerRoot`,
+    /// `Define` and `${NAME}`, and the `export` lines of an `envvars` file beside the config.
+    /// `<Section>` lines are skipped and what is inside them is read. Read by `setting`.
+    Apache,
 }
 
 /// A selector, what is done with what it reads, and in a `when`, the test.
 ///
 /// Exactly one selector is given: `directive`, `setting`, `registry`, `registry_dword`, `env`,
-/// `const`, or in a `when`, `value`.
+/// `const`, or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,
+/// and a `section` name without regard to case.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Lookup {
@@ -178,10 +191,10 @@ pub struct Lookup {
     /// With `directive`: the blocks it must sit in, outermost first.
     #[serde(default)]
     pub parents: Vec<String>,
-    /// A `keyvalue` or `ini` setting.
+    /// A `keyvalue`, `ini` or `apache` setting.
     pub setting: Option<String>,
-    /// With `setting`: the `ini` section it must sit in.
-    pub section: Option<String>,
+    /// With `setting`: the `ini` section it must sit in, or the sections it may.
+    pub section: Option<OneOrMany>,
     /// A string value of the registry key step 2 found.
     pub registry: Option<String>,
     /// A `DWORD` value of the registry key step 2 found, in decimal.
@@ -191,24 +204,39 @@ pub struct Lookup {
     /// Fixed text.
     #[serde(rename = "const")]
     pub constant: Option<Scalar>,
-    /// In a `when`: a named value.
+    /// A named value.
     pub value: Option<String>,
-    /// Used when the selector reads nothing.
+    /// Used when the selector reads nothing. It may be a template.
     pub default: Option<Scalar>,
-    /// A template: a relative path is read against it.
-    pub relative_to: Option<String>,
+    /// With `directive` or `setting`: used when the config sets none, the default the config
+    /// documents in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the
+    /// name and its value, as `squid.conf` writes them.
+    #[serde(default)]
+    pub documented: bool,
+    /// Keep only this word of the value, counting from 1 and honouring quotes. A value with
+    /// fewer words becomes empty.
+    pub word: Option<usize>,
+    /// Prefixes the value may start with, the first that does is removed.
+    #[serde(default)]
+    pub strip_prefix: Vec<String>,
+    /// Template or templates: a relative path is read against the first one that sets a value.
+    /// With several, the first whose folder for the path exists on this host.
+    pub relative_to: Option<OneOrMany>,
     /// Fill in `%VAR%` on Windows and `$VAR` on Linux from the agent's environment.
     #[serde(default)]
     pub expand_env: bool,
+    /// Fill in `$name` and `${name}` from the config's own settings.
+    #[serde(default)]
+    pub expand_settings: bool,
     /// Variables the service fills in at run time, which become `*` where the value is used.
     pub variables: Option<Variables>,
-    /// In a `when`: the value is `on` (on, yes, true or 1), `off`, `set` or `unset`.
+    /// In a `when`: the value is `on` (on, yes, true or 1), `off`, `enabled`, `set` or `unset`.
     pub is: Option<Is>,
-    /// In a `when`: the value is this.
+    /// In a `when`: the value is this, without regard to case.
     pub equals: Option<Scalar>,
-    /// In a `when`: the value holds this.
+    /// In a `when`: the value holds this, without regard to case.
     pub contains: Option<String>,
-    /// In a `when`: the value is unset or not this.
+    /// In a `when`: the value is unset or not this, without regard to case.
     pub not: Option<Scalar>,
 }
 
@@ -220,6 +248,8 @@ pub enum Is {
     On,
     /// Off, no, false or 0.
     Off,
+    /// On, or set with no value, as a flag option is.
+    Enabled,
     /// Read and not empty.
     Set,
     /// Not read, or empty.
@@ -278,9 +308,12 @@ pub struct Log {
     /// The log is read only when every one of these holds.
     #[serde(default)]
     pub when: Vec<Lookup>,
+    /// The log is read only when at least one of these holds.
+    #[serde(default)]
+    pub when_any: Vec<Lookup>,
     /// File globs, as templates.
     #[serde(default)]
-    pub file: Option<Paths>,
+    pub file: Option<OneOrMany>,
     /// The journal of the service's units that `installed` names.
     #[serde(default)]
     pub journal: bool,
@@ -298,18 +331,18 @@ pub struct Log {
     pub fields: Option<FormatSection>,
 }
 
-/// One glob or several.
+/// One string or several.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
-pub enum Paths {
+pub enum OneOrMany {
     /// One.
     One(String),
     /// Several.
     Many(Vec<String>),
 }
 
-impl Paths {
-    /// Each glob.
+impl OneOrMany {
+    /// Each string.
     #[must_use]
     pub fn all(&self) -> &[String] {
         match self {
@@ -337,11 +370,13 @@ pub struct EventLog {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
-    /// A glob the whole value must fit. Left out, every value fits.
+    /// A glob the whole value must fit, or several of which one must. Left out, every value fits.
     #[serde(rename = "match")]
-    pub pattern: Option<String>,
+    pub pattern: Option<OneOrMany>,
     /// Read the files this template names.
     pub file: Option<String>,
+    /// With `file`: where a relative `{value}` is read from, as in a lookup.
+    pub relative_to: Option<OneOrMany>,
     /// Read the service's journal, as the `journal` log.
     #[serde(default)]
     pub journal: bool,
@@ -366,8 +401,8 @@ pub enum Skip {
 pub enum Selector<'a> {
     /// A brace statement and the blocks around it.
     Directive(&'a str, &'a [String]),
-    /// A setting and its section.
-    Setting(&'a str, Option<&'a str>),
+    /// A setting and the sections it may sit in, any when empty.
+    Setting(&'a str, &'a [String]),
     /// A registry string value.
     Registry(&'a str),
     /// A registry `DWORD`.
@@ -407,9 +442,10 @@ impl Lookup {
             self.directive
                 .as_deref()
                 .map(|d| Selector::Directive(d, &self.parents)),
-            self.setting
-                .as_deref()
-                .map(|s| Selector::Setting(s, self.section.as_deref())),
+            self.setting.as_deref().map(|s| {
+                let sections = self.section.as_ref().map_or(&[][..], OneOrMany::all);
+                Selector::Setting(s, sections)
+            }),
             self.registry.as_deref().map(Selector::Registry),
             self.registry_dword.as_deref().map(Selector::RegistryDword),
             self.env.as_deref().map(Selector::Env),
@@ -419,7 +455,7 @@ impl Lookup {
         let mut given = given.into_iter().flatten();
         match (given.next(), given.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_dword, env, const".into()),
+            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_dword, env, const, value".into()),
             (Some(_), Some(_)) => Err("names more than one selector".into()),
         }
     }

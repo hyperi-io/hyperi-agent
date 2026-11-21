@@ -1,0 +1,32 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/postfix.yaml
+# Purpose:   Postfix: maillog_file from main.cf, else the journal of its units
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Postfix 3.4 and later write the mail log to the file maillog_file names, and log to syslog when
+# it is empty. Unverified against a real install: that the daemons' entries carry the unit named
+# here on every distro, and the maillog_file_prefixes the other Postfix tools apply before writing
+# the file.
+
+id: postfix
+name: Postfix
+os: linux
+installed:
+  - unit: postfix.service
+  - unit: postfix@-.service
+  - file: /etc/postfix/main.cf
+config:
+  - file: /etc/postfix/main.cf
+format: keyvalue
+logs:
+  - part: mail
+    each: { setting: maillog_file, expand_settings: true }
+    rules:
+      - { match: "", skip: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: journal
+    when: [{ setting: maillog_file, is: unset }]
+    journal: true

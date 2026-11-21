@@ -347,8 +347,23 @@ fn site(root: &Path, id: &str) -> String {
 #[cfg(unix)]
 #[test]
 fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in() {
-    use agent_core::catalogue::{Handlers, Origin, Probe};
+    use agent_core::catalogue::{Handler, Handlers, Origin, Probe};
     use agent_core::config::AgentConfig;
+    use agent_core::discover::{Installed, Logs};
+
+    /// Stands in for the Linux handlers, which this test does not select.
+    struct Unselected;
+
+    impl Handler for Unselected {
+        fn logs_from(
+            &self,
+            _probe: &dyn Probe,
+            _installed: &Installed,
+            _config: &Path,
+        ) -> Result<Logs, String> {
+            Err("not selected".to_owned())
+        }
+    }
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -376,8 +391,12 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
     );
 
     let probe: Arc<dyn Probe> = Arc::new(Disk);
+    let handlers: Handlers = ["bind", "postgresql"]
+        .into_iter()
+        .map(|name| (name, Arc::new(Unselected) as Arc<dyn Handler>))
+        .collect();
     let services = catalogue
-        .services("linux", Vec::new(), &probe, &Handlers::new())
+        .services("linux", Vec::new(), &probe, &handlers)
         .unwrap();
     let report = discover(catalogue, &services, &loaded.discover);
     let mut found = names(&report);

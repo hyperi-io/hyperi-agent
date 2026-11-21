@@ -1,0 +1,35 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/squid.yaml
+# Purpose:   Squid: access_log and cache_log from squid.conf, or the default it documents
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A stock squid.conf sets neither and documents each default in a Default: comment under its TAG:
+# heading. Unverified against a real install: that every distro's squid.conf keeps those comments,
+# since a trimmed config has none and needs discover.overrides.squid.paths.
+
+id: squid
+name: Squid
+os: linux
+installed:
+  - unit: squid.service
+  - file: /etc/squid/squid.conf
+  - file: /usr/local/squid/etc/squid.conf
+config:
+  - unit_arg: { unit: squid.service, flag: -f }
+  - file: /etc/squid/squid.conf
+  - file: /usr/local/squid/etc/squid.conf
+format: keyvalue
+logs:
+  - part: access
+    each: { setting: access_log, word: 1, strip_prefix: ["daemon:", "stdio:"], documented: true, default: "" }
+    rules: &targets
+      - { match: none, skip: true }
+      - { match: "", skip: "is not set and the config documents no default for it" }
+      - { match: "syslog:*", journal: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not a file the agent can read" }
+  - part: cache
+    each: { setting: cache_log, word: 1, strip_prefix: ["daemon:", "stdio:"], documented: true, default: "" }
+    rules: *targets

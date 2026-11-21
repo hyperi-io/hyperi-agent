@@ -1,0 +1,37 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/haproxy.yaml
+# Purpose:   HAProxy: its syslog targets from haproxy.cfg, read from the journal where local
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# HAProxy writes no log file. Unverified against a real install: Debian's package sets chroot and
+# has rsyslog own /var/lib/haproxy/dev/log, so the entries then reach rsyslog's own file and not
+# the journal. The config does not name that file, so it needs discover.overrides.haproxy.paths.
+
+id: haproxy
+name: HAProxy
+os: linux
+installed:
+  - unit: haproxy.service
+  - file: /etc/haproxy/haproxy.cfg
+config:
+  - unit_arg: { unit: haproxy.service, flag: -f }
+  - file: /etc/haproxy/haproxy.cfg
+format: keyvalue
+logs:
+  - part: journal
+    each: { setting: log, word: 1 }
+    rules:
+      - { match: ["global", ""], skip: true }
+      - match:
+          - /dev/log
+          - unix@/dev/log
+          - /run/systemd/journal/dev-log
+          - unix@/run/systemd/journal/dev-log
+          - stdout
+          - stderr
+          - fd@1
+          - fd@2
+        journal: true
+      - { skip: "is not the local syslog socket, so the agent cannot read it" }

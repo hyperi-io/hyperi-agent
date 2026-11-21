@@ -1,0 +1,38 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/dovecot.yaml
+# Purpose:   Dovecot: log_path, info_log_path and debug_log_path from the config
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Only top-level settings are read. log_path is syslog when unset, info_log_path follows log_path
+# and debug_log_path follows info_log_path. Unverified against a real install: that every distro's
+# unit leaves /dev/stderr going to the journal.
+
+id: dovecot
+name: Dovecot
+os: linux
+installed:
+  - unit: dovecot.service
+  - file: /etc/dovecot/dovecot.conf
+config:
+  - file: /etc/dovecot/dovecot.conf
+format: keyvalue
+values:
+  log: { setting: log_path, default: syslog }
+  info: { setting: info_log_path, default: "{log}" }
+  debug: { setting: debug_log_path, default: "{info}" }
+logs:
+  - part: log
+    each: { value: log }
+    rules: &targets
+      - { match: [syslog, /dev/stderr, /dev/stdout], journal: true }
+      - { match: "", skip: "is empty" }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is relative, which Dovecot does not allow" }
+  - part: log
+    each: { value: info }
+    rules: *targets
+  - part: log
+    each: { value: debug }
+    rules: *targets

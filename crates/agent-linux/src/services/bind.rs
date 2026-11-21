@@ -17,19 +17,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use agent_core::discover::{Installed, Logs, Service, escape_glob};
+use agent_core::catalogue::Handler;
+use agent_core::catalogue::conf::{Node, walk_blocks};
+use agent_core::discover::{Installed, Logs, escape_glob};
 
-use super::conf::{Node, walk_blocks};
-use super::{Found, Host, Layout, absolute};
+use super::{Found, Host, absolute, present};
 
-const LAYOUT: Layout = Layout {
-    units: &["named.service", "bind9.service", "named-chroot.service"],
-    flags: &["-c"],
-    configs: &["/etc/bind/named.conf", "/etc/named.conf"],
-    unit_only: false,
-};
+/// The systemd units of BIND, whose journal holds its syslog and stderr channels.
+const UNITS: &[&str] = &["named.service", "bind9.service", "named-chroot.service"];
 
 /// Where a channel writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,33 +37,15 @@ enum Channel {
 }
 
 /// BIND.
-pub struct Bind {
-    host: Arc<dyn Host>,
-}
+pub struct Bind;
 
-impl Bind {
-    /// BIND as `host` has it.
-    #[must_use]
-    pub fn new(host: Arc<dyn Host>) -> Self {
-        Self { host }
-    }
-}
-
-impl Service for Bind {
-    fn id(&self) -> &'static str {
-        "bind"
-    }
-
-    fn installed(&self) -> Result<Vec<Installed>, String> {
-        LAYOUT.installed(self.host.as_ref())
-    }
-
-    fn config_of(&self, _installed: &Installed) -> Result<PathBuf, String> {
-        LAYOUT.config(self.host.as_ref())
-    }
-
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
-        let host = self.host.as_ref();
+impl Handler for Bind {
+    fn logs_from(
+        &self,
+        host: &dyn Host,
+        _installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String> {
         let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
         let mut categories: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut directory: Option<PathBuf> = None;
@@ -86,7 +64,7 @@ impl Service for Bind {
                 _ => {}
             }
         });
-        let units = LAYOUT.present_units(host);
+        let units = present(host, UNITS);
         let mut found = Found::default();
         route(
             &mut found,
@@ -172,8 +150,8 @@ fn route(
 #[cfg(test)]
 mod tests {
     use super::super::FsHost;
-    use super::super::conf::Passed;
     use super::*;
+    use agent_core::catalogue::conf::Passed;
 
     #[test]
     fn a_category_with_no_default_adds_the_journal_and_a_null_channel_adds_nothing() {

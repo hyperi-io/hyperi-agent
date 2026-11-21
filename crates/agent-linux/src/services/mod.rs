@@ -8,12 +8,10 @@
 
 //! The Linux services the catalogue finds.
 //!
-//! Each service answers the three discovery steps from the host: is it installed (its config or
-//! its systemd unit is present), where is its config (the path its unit names, else the file
-//! the distro puts it in), and which logs does that config name. What the host holds is read
-//! through [`Host`], so the parsing runs on any Unix against fixtures and only [`FsHost`] touches
-//! the real file system. A service with a definition in `catalogue/linux/` is found by the
-//! core's engine, and the rest here in Rust.
+//! The services are definitions in `catalogue/linux/`, run by the core's engine. Two keep code
+//! where data cannot say what they do, and name it as a handler: PostgreSQL and BIND. What the
+//! host holds is read through [`Host`], so the parsing runs on any Unix against fixtures and only
+//! [`FsHost`] touches the real file system.
 //!
 //! Every config file, include, unit file and `envvars` file is read only when nobody besides
 //! root and the agent's own user can change it, a folder above it or a link on the way, so a
@@ -34,33 +32,13 @@ use std::sync::Arc;
 
 use agent_core::catalogue::conf;
 use agent_core::catalogue::found::open_folder;
-use agent_core::catalogue::unit::{self, Unit};
-use agent_core::catalogue::{Catalogue, Handlers};
+use agent_core::catalogue::{Catalogue, Handler, Handlers};
 use agent_core::config::ConfigError;
-use agent_core::discover::{Installed, Service};
+use agent_core::discover::Service;
 use agent_core::secret::check_trusted_path;
 
 mod bind;
-mod dovecot;
-mod haproxy;
-mod httpd;
-mod mysql;
-mod postfix;
 mod postgresql;
-mod samba;
-mod slapd;
-mod squid;
-
-pub use bind::Bind;
-pub use dovecot::Dovecot;
-pub use haproxy::HaProxy;
-pub use httpd::Httpd;
-pub use mysql::MySql;
-pub use postfix::Postfix;
-pub use postgresql::PostgreSql;
-pub use samba::Samba;
-pub use slapd::Slapd;
-pub use squid::Squid;
 
 /// What a service's discovery reads from the host.
 pub use agent_core::catalogue::Probe as Host;
@@ -138,7 +116,7 @@ impl Host for FsHost {
     }
 }
 
-/// Every Linux service `catalogue` holds, coded or defined, in its order.
+/// Every Linux service `catalogue` holds, defined or coded, in its order.
 ///
 /// # Errors
 ///
@@ -147,96 +125,14 @@ pub fn catalogue(
     catalogue: &Catalogue,
     host: &Arc<dyn Host>,
 ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
-    let coded: Vec<Arc<dyn Service>> = vec![
-        Arc::new(Httpd::new(Arc::clone(host))),
-        Arc::new(PostgreSql::new(Arc::clone(host))),
-        Arc::new(MySql::new(Arc::clone(host))),
-        Arc::new(HaProxy::new(Arc::clone(host))),
-        Arc::new(Squid::new(Arc::clone(host))),
-        Arc::new(Bind::new(Arc::clone(host))),
-        Arc::new(Postfix::new(Arc::clone(host))),
-        Arc::new(Dovecot::new(Arc::clone(host))),
-        Arc::new(Slapd::new(Arc::clone(host))),
-        Arc::new(Samba::new(Arc::clone(host))),
-    ];
-    catalogue.services("linux", coded, host, &Handlers::new())
-}
-
-/// Where a service is installed and configured, by distro family.
-pub(crate) struct Layout {
-    /// The systemd units of the service, tried in order.
-    pub units: &'static [&'static str],
-    /// The command-line flags that name the config file.
-    pub flags: &'static [&'static str],
-    /// Config files the distros use, Debian family then RHEL family.
-    pub configs: &'static [&'static str],
-    /// Whether only a unit shows the service is installed, because a client package ships the
-    /// config too.
-    pub unit_only: bool,
-}
-
-impl Layout {
-    /// Step 1: the unit or the config is present.
-    pub fn installed(&self, host: &dyn Host) -> Result<Vec<Installed>, String> {
-        for name in self.units {
-            if let Some(path) = host.unit_file(name) {
-                return Ok(vec![Installed {
-                    instance: None,
-                    detail: format!("systemd unit {name} is at {}", path.display()),
-                }]);
-            }
-        }
-        for config in self.configs.iter().filter(|_| !self.unit_only) {
-            if host.exists(Path::new(config)) {
-                return Ok(vec![Installed {
-                    instance: None,
-                    detail: format!("{config} exists"),
-                }]);
-            }
-        }
-        let mut wanted: Vec<String> = self
-            .units
-            .iter()
-            .map(|u| format!("systemd unit {u}"))
-            .collect();
-        if !self.unit_only {
-            wanted.extend(self.configs.iter().map(|c| (*c).to_owned()));
-        }
-        Err(format!("none of {} is present", wanted.join(", ")))
-    }
-
-    /// Step 2: the config a unit starts the daemon with, else the first distro path present.
-    pub fn config(&self, host: &dyn Host) -> Result<PathBuf, String> {
-        for name in self.units {
-            let named = Unit::read(host, name).and_then(|unit| unit.path_after(self.flags));
-            if let Some(path) = named {
-                return if host.exists(&path) {
-                    Ok(path)
-                } else {
-                    Err(format!(
-                        "unit {name} names {}, which does not exist",
-                        path.display()
-                    ))
-                };
-            }
-        }
-        self.configs
-            .iter()
-            .map(Path::new)
-            .find(|path| host.exists(path))
-            .map(Path::to_path_buf)
-            .ok_or_else(|| {
-                format!(
-                    "no unit names one and none of {} exists: set discover.overrides.<id>.config",
-                    self.configs.join(", ")
-                )
-            })
-    }
-
-    /// The units of this service that exist, as names.
-    pub fn present_units(&self, host: &dyn Host) -> Vec<String> {
-        present(host, self.units)
-    }
+    let handlers: Handlers = Handlers::from([
+        (
+            "postgresql",
+            Arc::new(postgresql::PostgreSql) as Arc<dyn Handler>,
+        ),
+        ("bind", Arc::new(bind::Bind) as Arc<dyn Handler>),
+    ]);
+    catalogue.services("linux", Vec::new(), host, &handlers)
 }
 
 /// The names in `units` the host has a unit file for.

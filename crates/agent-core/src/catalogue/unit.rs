@@ -21,6 +21,17 @@ use super::probe::Probe;
 /// The folder of administrator drop-ins for a unit.
 const DROP_IN_ROOT: &str = "/etc/systemd/system";
 
+/// The file of the unit `name`: its own, or for an instance such as `postfix@-.service` the file
+/// of its template, `postfix@.service`.
+#[must_use]
+pub fn unit_file(host: &dyn Probe, name: &str) -> Option<PathBuf> {
+    host.unit_file(name).or_else(|| {
+        let (stem, rest) = name.split_once('@')?;
+        let (_, kind) = rest.rsplit_once('.')?;
+        host.unit_file(&format!("{stem}@.{kind}"))
+    })
+}
+
 /// A unit's start command and environment.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Unit {
@@ -34,7 +45,7 @@ impl Unit {
     /// The unit `name`, or `None` when the host has no such unit file.
     #[must_use]
     pub fn read(host: &dyn Probe, name: &str) -> Option<Self> {
-        let main = host.unit_file(name)?;
+        let main = unit_file(host, name)?;
         let mut unit = Self::default();
         if let Ok(text) = host.read_text(&main) {
             unit.apply(&text);

@@ -34,13 +34,55 @@ pub use probe::{Probe, Unread};
 use crate::config::ConfigError;
 use crate::discover::{CATALOGUE, Installed, Logs, Service, escape_glob};
 use crate::secret::{Readers, read_trusted_file};
-use definition::{ConfigFormat, ConfigLookup, Log, Lookup, Paths, Rule, Selector, Skip};
+use definition::{
+    ConfigFormat, ConfigLookup, Log, Lookup, OneOrMany, Rule, Scalar, Selector, Skip,
+};
 
 /// The definitions compiled in, by the path each is read from in the repository.
 const BUILT_IN: &[(&str, &str)] = &[
     (
         "catalogue/linux/nginx.yaml",
         include_str!("../../../../catalogue/linux/nginx.yaml"),
+    ),
+    (
+        "catalogue/linux/httpd.yaml",
+        include_str!("../../../../catalogue/linux/httpd.yaml"),
+    ),
+    (
+        "catalogue/linux/postgresql.yaml",
+        include_str!("../../../../catalogue/linux/postgresql.yaml"),
+    ),
+    (
+        "catalogue/linux/mysql.yaml",
+        include_str!("../../../../catalogue/linux/mysql.yaml"),
+    ),
+    (
+        "catalogue/linux/haproxy.yaml",
+        include_str!("../../../../catalogue/linux/haproxy.yaml"),
+    ),
+    (
+        "catalogue/linux/squid.yaml",
+        include_str!("../../../../catalogue/linux/squid.yaml"),
+    ),
+    (
+        "catalogue/linux/bind.yaml",
+        include_str!("../../../../catalogue/linux/bind.yaml"),
+    ),
+    (
+        "catalogue/linux/postfix.yaml",
+        include_str!("../../../../catalogue/linux/postfix.yaml"),
+    ),
+    (
+        "catalogue/linux/dovecot.yaml",
+        include_str!("../../../../catalogue/linux/dovecot.yaml"),
+    ),
+    (
+        "catalogue/linux/slapd.yaml",
+        include_str!("../../../../catalogue/linux/slapd.yaml"),
+    ),
+    (
+        "catalogue/linux/samba.yaml",
+        include_str!("../../../../catalogue/linux/samba.yaml"),
     ),
     (
         "catalogue/windows/dhcp.yaml",
@@ -50,6 +92,22 @@ const BUILT_IN: &[(&str, &str)] = &[
 
 /// Code a definition names, for a service whose logs data cannot describe.
 pub trait Handler: Send + Sync {
+    /// Step 1, for a service whose copies the definition's probes cannot list: `None` leaves it
+    /// to the definition.
+    fn installed(&self, _probe: &dyn Probe) -> Option<Result<Vec<Installed>, String>> {
+        None
+    }
+
+    /// Step 2, for a service whose config the definition's lookups cannot find: `None` leaves it
+    /// to the definition.
+    fn config_of(
+        &self,
+        _probe: &dyn Probe,
+        _installed: &Installed,
+    ) -> Option<Result<PathBuf, String>> {
+        None
+    }
+
     /// Step 3: the logs this copy writes, read out of its config.
     ///
     /// # Errors
@@ -323,10 +381,10 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             format!("`{}` is not lower case letters, digits and `-`", def.id),
         ));
     }
-    if def.installed.is_empty() && def.copies.is_none() {
+    if def.installed.is_empty() && def.copies.is_none() && def.handler.is_none() {
         return Err((
             "installed".into(),
-            "give at least one probe, or `copies`".into(),
+            "give at least one probe, `copies` or a handler".into(),
         ));
     }
     match (&def.handler, def.logs.is_empty()) {
@@ -349,8 +407,17 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
     for (i, lookup) in def.config.iter().enumerate() {
         let text = match lookup {
             ConfigLookup::File(t) | ConfigLookup::RegistryKey(t) => t,
-            ConfigLookup::UnitArg { unit, .. } | ConfigLookup::UnitEnv { unit, .. } => unit,
+            ConfigLookup::UnitEnv { unit, .. } => unit,
             ConfigLookup::Registry { key, .. } => key,
+            ConfigLookup::UnitArg { unit, flag, file } => {
+                for text in unit.all().iter().chain(file) {
+                    names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+                }
+                if flag.all().is_empty() {
+                    return Err((format!("config[{i}]"), "give a flag".into()));
+                }
+                continue;
+            }
         };
         names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
     }
@@ -386,7 +453,11 @@ fn check_lookup(
     let selector = lookup.selector()?;
     match (selector, format, used) {
         (Selector::Directive(..), ConfigFormat::Nginx, _)
-        | (Selector::Setting(..), ConfigFormat::Keyvalue | ConfigFormat::Ini, _)
+        | (
+            Selector::Setting(..),
+            ConfigFormat::Keyvalue | ConfigFormat::Ini | ConfigFormat::Apache,
+            _,
+        )
         | (
             Selector::Registry(_)
             | Selector::RegistryDword(_)
@@ -394,11 +465,13 @@ fn check_lookup(
             | Selector::Const(_),
             ..,
         )
-        | (Selector::Value(_), _, Use::When) => {}
-        (Selector::Value(_), ..) => return Err("`value` names a value only in a `when`".into()),
+        | (Selector::Value(_), _, Use::When | Use::Each) => {}
+        (Selector::Value(_), ..) => {
+            return Err("`value` names a value only in a `when` or an `each`".into());
+        }
         (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
         (Selector::Setting(..), ..) => {
-            return Err("`setting` reads `format: keyvalue` or `ini`".into());
+            return Err("`setting` reads `format: keyvalue`, `ini` or `apache`".into());
         }
     }
     if let Selector::Value(name) = selector
@@ -422,8 +495,20 @@ fn check_lookup(
     if tests.iter().filter(|t| **t).count() > 1 {
         return Err("give one test, not several".into());
     }
-    if let Some(base) = &lookup.relative_to {
+    for base in lookup.relative_to.iter().flat_map(OneOrMany::all) {
         names_only(base, known)?;
+    }
+    if let Some(Scalar::Text(text)) = &lookup.default {
+        names_only(text, known)?;
+    }
+    if lookup.documented && !matches!(selector, Selector::Directive(..) | Selector::Setting(..)) {
+        return Err("`documented` reads a `directive` or a `setting`".into());
+    }
+    if lookup.expand_settings && !matches!(format, ConfigFormat::Keyvalue | ConfigFormat::Ini) {
+        return Err("`expand_settings` reads `format: keyvalue` or `ini`".into());
+    }
+    if lookup.word == Some(0) {
+        return Err("`word` counts from 1".into());
     }
     Ok(())
 }
@@ -462,10 +547,13 @@ fn check_log(format: ConfigFormat, log: &Log, known: &[&str]) -> Result<(), (Str
             "give `each`, or exactly one of `file`, `journal` and `eventlog`".into(),
         ));
     }
-    for (j, test) in log.when.iter().enumerate() {
-        check_lookup(format, test, known, Use::When).map_err(|m| at(&format!(".when[{j}]"), m))?;
+    for (key, tests) in [(".when", &log.when), (".when_any", &log.when_any)] {
+        for (j, test) in tests.iter().enumerate() {
+            check_lookup(format, test, known, Use::When)
+                .map_err(|m| at(&format!("{key}[{j}]"), m))?;
+        }
     }
-    for template in log.file.iter().flat_map(Paths::all) {
+    for template in log.file.iter().flat_map(OneOrMany::all) {
         names_only(template, &with_value).map_err(|m| at(".file", m))?;
     }
     for (k, rule) in log.rules.iter().enumerate() {
@@ -494,11 +582,17 @@ fn check_rule(rule: &Rule, known: &[&str]) -> Result<(), (String, String)> {
             "give exactly one of `file`, `journal` and `skip`".into(),
         ));
     }
-    if let Some(pattern) = &rule.pattern {
+    for pattern in rule.pattern.iter().flat_map(OneOrMany::all) {
         glob::Pattern::new(pattern).map_err(|e| (".match".into(), e.to_string()))?;
     }
     if let Some(template) = &rule.file {
         names_only(template, known).map_err(|m| (".file".into(), m))?;
+    }
+    if rule.relative_to.is_some() && rule.file.is_none() {
+        return Err((".relative_to".into(), "belongs with `file`".into()));
+    }
+    for base in rule.relative_to.iter().flat_map(OneOrMany::all) {
+        names_only(base, known).map_err(|m| (".relative_to".into(), m))?;
     }
     Ok(())
 }

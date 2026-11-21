@@ -24,6 +24,7 @@ use crate::discover::{LogSource, Logs, escape_glob};
 pub struct Found {
     logs: Vec<LogSource>,
     passed: Vec<String>,
+    off: Vec<String>,
 }
 
 impl Found {
@@ -72,6 +73,15 @@ impl Found {
         }
     }
 
+    /// A log that is switched off, and why. Said only when no log is found at all, as the reason
+    /// the config names none.
+    pub fn off(&mut self, why: impl Into<String>) {
+        let why = why.into();
+        if !self.off.contains(&why) {
+            self.off.push(why);
+        }
+    }
+
     /// The journal of `units`, labelled `part`. With no unit to match, it passes over the
     /// journal instead of reading the whole of it.
     pub fn journal_as(&mut self, part: &str, units: &[String], reason: &str) {
@@ -101,7 +111,8 @@ impl Found {
     }
 
     /// The logs whose folders pass the log folder check, or the reasons there are none.
-    /// `read` is what reading the config passed over.
+    /// `read` is what reading the config passed over. Every target passed over is named in
+    /// `refused`, beside the logs that were found.
     ///
     /// # Errors
     ///
@@ -128,6 +139,7 @@ impl Found {
         );
         if self.logs.is_empty() {
             let mut why = self.passed;
+            why.extend(self.off);
             why.extend(refused);
             why.extend(notes);
             return Err(if why.is_empty() {
@@ -136,9 +148,11 @@ impl Found {
                 why.join("; ")
             });
         }
+        let mut named = self.passed;
+        named.extend(refused);
         Ok(Logs {
             sources: self.logs,
-            refused,
+            refused: named,
         })
     }
 }
@@ -310,6 +324,23 @@ mod tests {
         fn var(&self, _name: &str) -> Option<String> {
             None
         }
+    }
+
+    #[test]
+    fn a_target_passed_over_is_named_beside_the_logs_found_and_a_switched_off_log_is_not() {
+        let host = Folders(&["/v"]);
+        let mut found = Found::default();
+        found.file("access", "/v/a.log".to_owned());
+        found.pass("a log goes to a remote host");
+        found.off("the slow log is unset");
+        let logs = found.done(&host, Passed::default()).unwrap();
+        assert_eq!(logs.refused, ["a log goes to a remote host"]);
+
+        let mut found = Found::default();
+        found.pass("a log goes to a remote host");
+        found.off("the slow log is unset");
+        let why = found.done(&host, Passed::default()).unwrap_err();
+        assert_eq!(why, "a log goes to a remote host; the slow log is unset");
     }
 
     #[test]
