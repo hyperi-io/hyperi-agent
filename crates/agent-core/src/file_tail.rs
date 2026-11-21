@@ -10,9 +10,12 @@
 //!
 //! Each file is a stream named by its identity: device and inode (volume and file index on
 //! Windows), or a hash of its first 1024 bytes. A renamed file keeps its position. The cursor
-//! is the byte offset just past the last complete line handed to the pipeline.
+//! is the byte offset just past the last complete line handed to the pipeline, with the head
+//! of the file it was taken in, so a file replaced while the agent was stopped is read from
+//! its start.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -21,7 +24,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
 use file_id::FileId;
+use glob::Pattern;
 use regex::Regex;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
@@ -32,6 +37,18 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// Bytes hashed for a fingerprint identity, and re-read to spot a rewritten file.
 pub const FINGERPRINT_BYTES: usize = 1024;
+
+/// The most bytes read from one file in one go.
+const READ_CHUNK: u64 = 1 << 20;
+
+/// The longest byte order mark: a file shorter than this may still be growing into one.
+const MAX_BOM: usize = 3;
+
+/// How many folders below the fixed part of a pattern containing `**` are walked.
+const MAX_WALK_DEPTH: usize = 32;
+
+/// How many directory entries one listing of the patterns visits before it stops.
+const MAX_SCAN_ENTRIES: usize = 200_000;
 
 /// Where a file found at the first listing, with no stored position, starts. A file that
 /// appears later is read from its first byte.
@@ -196,7 +213,7 @@ impl Text {
         (fixed.unwrap_or(Self::Utf8), 0)
     }
 
-    /// Index of the first byte of the first newline, on a unit boundary.
+    /// Byte index of the first newline character, searched on character boundaries only.
     fn find_newline(self, bytes: &[u8]) -> Option<usize> {
         match self {
             Self::Utf8 => bytes.iter().position(|&b| b == b'\n'),
@@ -238,20 +255,63 @@ impl Text {
     }
 }
 
-/// A hash of a file's first bytes, re-checked at every scan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The length and a hash of a file's first bytes, re-checked at every scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Head {
-    len: usize,
-    hash: String,
+    len: u16,
+    hash: [u8; 16],
 }
 
 impl Head {
     fn of(bytes: &[u8]) -> Self {
+        let digest = Sha256::digest(bytes);
+        let mut hash = [0_u8; 16];
+        hash.copy_from_slice(&digest[..16]);
         Self {
-            len: bytes.len(),
-            hash: derive_id(&[bytes]),
+            len: u16::try_from(bytes.len()).unwrap_or(u16::MAX),
+            hash,
         }
     }
+
+    /// Whether `current`, a file's present head, starts with the bytes this was taken from.
+    fn matches(self, current: &[u8]) -> bool {
+        current
+            .get(..usize::from(self.len))
+            .is_some_and(|prefix| Self::of(prefix) == self)
+    }
+}
+
+/// A stored position: where reading resumes, and the head of the file it was taken in.
+/// A cursor of 8 bytes, written before heads were stored, is an offset alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Position {
+    offset: u64,
+    head: Option<Head>,
+}
+
+fn encode_position(offset: u64, head: Head) -> Cursor {
+    let mut bytes = Vec::with_capacity(26);
+    bytes.extend_from_slice(&offset.to_le_bytes());
+    bytes.extend_from_slice(&head.len.to_le_bytes());
+    bytes.extend_from_slice(&head.hash);
+    Cursor(Bytes::from(bytes))
+}
+
+fn decode_position(cursor: &Cursor) -> Option<Position> {
+    let (offset, rest) = cursor.0.as_ref().split_first_chunk::<8>()?;
+    let offset = u64::from_le_bytes(*offset);
+    if rest.is_empty() {
+        return Some(Position { offset, head: None });
+    }
+    let (len, hash) = rest.split_first_chunk::<2>()?;
+    let hash: [u8; 16] = hash.try_into().ok()?;
+    Some(Position {
+        offset,
+        head: Some(Head {
+            len: u16::from_le_bytes(*len),
+            hash,
+        }),
+    })
 }
 
 struct Tracked {
@@ -259,6 +319,8 @@ struct Tracked {
     file: File,
     text: Text,
     head: Head,
+    /// Bytes the head held when the layout was settled.
+    settled_len: usize,
     /// Offset of the next byte read from `file`.
     read_at: u64,
     /// Offset just past the last complete line consumed: the cursor.
@@ -276,6 +338,15 @@ enum HeadCheck {
     Rewritten,
 }
 
+/// How much one read of a stream took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Growth {
+    Idle,
+    Grew,
+    /// The read filled a whole chunk, so more is waiting.
+    Full,
+}
+
 struct Tail {
     config: Arc<FileTailConfig>,
     prefix: String,
@@ -285,6 +356,8 @@ struct Tail {
     seen: HashSet<StreamId>,
     /// Streams with a stored cursor that scans have not found, and since when.
     missing: HashMap<StreamId, Instant>,
+    /// The fixed part of each pattern, resolved through links when first found.
+    canonical: HashMap<PathBuf, PathBuf>,
     last_scan: Option<Instant>,
 }
 
@@ -300,6 +373,7 @@ impl Tail {
             tracked: HashMap::new(),
             seen: HashSet::new(),
             missing: HashMap::new(),
+            canonical: HashMap::new(),
             last_scan: None,
         }
     }
@@ -313,8 +387,11 @@ impl Tail {
             if scan_due && self.scan().is_err() {
                 return;
             }
-            if self.read_all().is_err() {
+            let Ok(more) = self.read_all() else {
                 return;
+            };
+            if more {
+                continue;
             }
             let shutdown = self.ctx.shutdown.clone();
             let poll = self.config.poll;
@@ -340,19 +417,19 @@ impl Tail {
 
         let network = network_mounts();
         let mut seen = HashSet::new();
-        for path in self.discover() {
+        for (path, real) in self.discover() {
             let fingerprint = match self.config.identity {
                 Identity::Native => false,
                 Identity::Fingerprint => true,
                 Identity::Auto => cfg!(windows) || network.covers(&path),
             };
-            let Some((stream, file)) = self.identify(&path, fingerprint) else {
+            let Some((stream, file)) = self.identify(&path, &real, fingerprint) else {
                 continue;
             };
             seen.insert(stream.clone());
             if let Some(tracked) = self.tracked.get_mut(&stream) {
                 tracked.path = path;
-            } else {
+            } else if let Some(file) = file {
                 self.track(stream, path, file, first)?;
             }
         }
@@ -360,75 +437,144 @@ impl Tail {
         self.clean_removed()
     }
 
-    fn read_all(&mut self) -> Result<(), Closed> {
+    /// Reads every tracked stream once. Returns whether one filled its chunk, so the caller
+    /// reads again at once instead of sleeping.
+    fn read_all(&mut self) -> Result<bool, Closed> {
+        let mut more = false;
         let streams: Vec<StreamId> = self.tracked.keys().cloned().collect();
         for stream in streams {
-            // A file rewritten and grown past the read position looks like an append until
-            // its head is compared, so the head is compared before any growth is read.
-            let has_grown = self
-                .tracked
-                .get(&stream)
-                .is_some_and(|t| t.file.metadata().is_ok_and(|m| m.len() > t.read_at));
-            if has_grown {
-                self.check_head(&stream)?;
-            }
-            let grew = self.read_stream(&stream)?;
+            let growth = self.read_stream(&stream)?;
+            more |= growth == Growth::Full;
             let Some(tracked) = self.tracked.get_mut(&stream) else {
                 continue;
             };
-            tracked.idle_polls = if grew { 0 } else { tracked.idle_polls + 1 };
+            tracked.idle_polls = if growth == Growth::Idle {
+                tracked.idle_polls + 1
+            } else {
+                0
+            };
             if !self.seen.contains(&stream)
                 && tracked.idle_polls >= self.config.release_after_idle_polls
             {
                 tracing::debug!(path = %tracked.path.display(), "file left the glob and went quiet; releasing it");
-                self.release(&stream);
+                self.release(&stream)?;
             }
         }
+        Ok(more)
+    }
+
+    /// Stops reading a stream, remembering where it got to for a later rediscovery. A last
+    /// line with no newline is sent first, because none is coming.
+    fn release(&mut self, stream: &StreamId) -> Result<(), Closed> {
+        let Some(mut tracked) = self.tracked.remove(stream) else {
+            return Ok(());
+        };
+        self.send_last_line(stream, &mut tracked)?;
+        self.ctx.cursors.insert(
+            stream.clone(),
+            encode_position(tracked.consumed, tracked.head),
+        );
         Ok(())
     }
 
-    /// Stops reading a stream, remembering where it got to for a later rediscovery.
-    fn release(&mut self, stream: &StreamId) {
-        if let Some(tracked) = self.tracked.remove(stream) {
-            self.ctx
-                .cursors
-                .insert(stream.clone(), offset_cursor(tracked.consumed));
+    fn send_last_line(&self, stream: &StreamId, tracked: &mut Tracked) -> Result<(), Closed> {
+        let unit = tracked.text.unit();
+        let whole = tracked.partial.len() / unit * unit;
+        if whole == 0 {
+            return Ok(());
         }
+        let limit = line_limit(self.config.max_line_bytes, unit);
+        let start = tracked.consumed;
+        let end = start + whole as u64;
+        let mut bytes = tracked.partial[..whole].to_vec();
+        tracked.text.strip_carriage_return(&mut bytes);
+        let truncated = bytes.len() > limit;
+        bytes.truncate(limit);
+        let line = Line {
+            start,
+            end,
+            bytes,
+            truncated,
+        };
+        let path = tracked.path.display().to_string();
+        let record = self.build_record(stream, &path, tracked.text, &line);
+        self.send(stream.clone(), record, end, tracked.head)?;
+        tracked.consumed = end;
+        tracked.partial.clear();
+        Ok(())
     }
 
-    /// Every file the patterns match, deduplicated, links skipped unless followed.
-    fn discover(&self) -> BTreeSet<PathBuf> {
-        let mut found = BTreeSet::new();
-        for pattern in &self.config.paths {
-            let paths = match glob::glob(pattern) {
-                Ok(paths) => paths,
+    /// Every file the patterns match, with the path each is expected to open as, links
+    /// skipped unless followed.
+    fn discover(&mut self) -> BTreeMap<PathBuf, PathBuf> {
+        let config = Arc::clone(&self.config);
+        let mut walk = Walk::new(config.links);
+        for pattern in &config.paths {
+            let (fixed, parts) = match split_pattern(pattern) {
+                Ok(split) => split,
                 Err(e) => {
                     tracing::error!(%pattern, error = %e, "bad glob pattern");
                     continue;
                 }
             };
-            let fixed = fixed_prefix(pattern);
-            for path in paths.filter_map(Result::ok) {
-                let readable = match self.config.links {
-                    Links::Follow => path.is_file(),
-                    Links::Skip => is_plain_file_below(&path, &fixed),
-                };
-                if readable {
-                    found.insert(path);
-                }
-            }
+            let real = self.canonical_prefix(&fixed);
+            walk.expand(&fixed, &real, &parts);
         }
-        found
+        if walk.capped {
+            tracing::warn!(
+                limit = MAX_SCAN_ENTRIES,
+                "listing stopped at the entry limit; some files may not be read until the patterns are narrowed"
+            );
+        }
+        walk.found
     }
 
-    /// The stream a file belongs to, with the file opened when that took opening it.
-    fn identify(&self, path: &Path, fingerprint: bool) -> Option<(StreamId, Option<File>)> {
-        if !fingerprint {
-            let id = file_id::get_file_id(path).ok()?;
-            let stream = StreamId(format!("{}{}", self.prefix, format_file_id(id)));
-            return Some((stream, None));
+    /// The fixed part of a pattern resolved through links and kept from the first time it
+    /// resolves, so a link swapped in under it later is caught at the open.
+    fn canonical_prefix(&mut self, fixed: &Path) -> PathBuf {
+        if let Some(real) = self.canonical.get(fixed) {
+            return real.clone();
         }
-        let mut file = open_file(path, self.config.links).ok()?;
+        match fs::canonicalize(readable(fixed)) {
+            Ok(real) => {
+                self.canonical.insert(fixed.to_path_buf(), real.clone());
+                real
+            }
+            Err(_) => fixed.to_path_buf(),
+        }
+    }
+
+    /// The stream a file belongs to, with the file opened when that took opening it. A native
+    /// identity is read from the open file, so it cannot name a different file than the one
+    /// read.
+    fn identify(
+        &self,
+        path: &Path,
+        real: &Path,
+        fingerprint: bool,
+    ) -> Option<(StreamId, Option<File>)> {
+        if !fingerprint {
+            // A tracked file is recognised from its path alone, which costs no open.
+            let by_path = file_id::get_file_id(path)
+                .ok()
+                .map(|id| StreamId(format!("{}{}", self.prefix, format_file_id(id))));
+            if let Some(stream) = by_path
+                && self.tracked.contains_key(&stream)
+            {
+                return Some((stream, None));
+            }
+        }
+        let mut file = match open_file(path, self.config.links, real) {
+            Ok(file) => file,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry");
+                return None;
+            }
+        };
+        if !fingerprint {
+            let stream = StreamId(format!("{}{}", self.prefix, native_id(&file, path)?));
+            return Some((stream, Some(file)));
+        }
         let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
         if head.len() < FINGERPRINT_BYTES {
             tracing::trace!(path = %path.display(), "file shorter than its fingerprint; waiting for it to grow");
@@ -438,36 +584,46 @@ impl Tail {
         Some((stream, Some(file)))
     }
 
+    fn is_fingerprinted(&self, stream: &StreamId) -> bool {
+        stream
+            .0
+            .strip_prefix(&self.prefix)
+            .is_some_and(|rest| rest.starts_with("fp-"))
+    }
+
     fn track(
         &mut self,
         stream: StreamId,
         path: PathBuf,
-        file: Option<File>,
+        mut file: File,
         first_scan: bool,
     ) -> Result<(), Closed> {
-        let opened = file.map_or_else(|| open_file(&path, self.config.links), Ok);
-        let mut file = match opened {
-            Ok(file) => file,
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry");
-                return Ok(());
-            }
-        };
         let Ok(meta) = file.metadata() else {
             return Ok(());
         };
         let size = meta.len();
-        let stored = self.ctx.cursors.get(&stream).and_then(decode_offset);
+        let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
         if stored.is_none() && self.is_too_old(&meta) {
             return Ok(());
         }
         let Ok(head_bytes) = read_head(&mut file, FINGERPRINT_BYTES) else {
             return Ok(());
         };
+        let head = Head::of(&head_bytes);
         let (text, bom) = Text::settle(self.config.encoding, &head_bytes);
         let offset = match stored {
-            Some(offset) if offset <= size => offset,
-            Some(offset) => {
+            Some(Position {
+                offset,
+                head: Some(was),
+            }) if !was.matches(&head_bytes) => {
+                tracing::warn!(path = %path.display(), "file was replaced since its cursor was stored; reading from the start");
+                let gap =
+                    self.gap_record(&stream, &path.display().to_string(), "rewritten", offset);
+                self.send(stream.clone(), Some(gap), bom, head)?;
+                bom
+            }
+            Some(Position { offset, .. }) if offset <= size => offset,
+            Some(Position { offset, .. }) => {
                 tracing::warn!(path = %path.display(), offset, size, "file is shorter than its cursor; reading from the start");
                 let gap = self.gap_record(
                     &stream,
@@ -475,7 +631,7 @@ impl Tail {
                     "shorter_than_cursor",
                     offset,
                 );
-                self.send(stream.clone(), Some(gap), bom)?;
+                self.send(stream.clone(), Some(gap), bom, head)?;
                 bom
             }
             None if first_scan && self.config.start == Start::Now => {
@@ -487,7 +643,7 @@ impl Tail {
             return Ok(());
         }
         if stored.is_none() {
-            self.send(stream.clone(), None, offset)?;
+            self.send(stream.clone(), None, offset, head)?;
         }
         self.missing.remove(&stream);
         self.tracked.insert(
@@ -496,7 +652,8 @@ impl Tail {
                 path,
                 file,
                 text,
-                head: Head::of(&head_bytes),
+                head,
+                settled_len: head_bytes.len(),
                 read_at: offset,
                 consumed: offset,
                 partial: Vec::new(),
@@ -523,23 +680,30 @@ impl Tail {
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
-        let check = match head_check(tracked) {
-            Ok(check) => check,
+        match head_check(tracked) {
+            Ok(HeadCheck::Same) => Ok(()),
+            Ok(HeadCheck::Rewritten) => self.rewrite(stream, "rewritten"),
             Err(e) => {
                 tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; will retry");
-                return Ok(());
+                Ok(())
             }
-        };
-        if matches!(check, HeadCheck::Same) {
-            return Ok(());
         }
+    }
+
+    /// Reads a rewritten or truncated file again from its start. An in-place file restarts
+    /// under its own stream. A fingerprinted file is a new stream by its new head, so it is
+    /// let go and the next scan finds it, which reads it once.
+    fn rewrite(&mut self, stream: &StreamId, reason: &str) -> Result<(), Closed> {
+        let Some(tracked) = self.tracked.get(stream) else {
+            return Ok(());
+        };
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
-        tracing::warn!(%path, "file was rewritten; reading from the start");
-        let gap = self.gap_record(stream, &path, "rewritten", lost_after);
-        if stream.0.starts_with(&format!("{}fp-", self.prefix)) {
-            // A rewritten file has a new fingerprint, so the scan finds it as a new stream.
-            self.send(stream.clone(), Some(gap), lost_after)?;
+        let head = tracked.head;
+        tracing::warn!(%path, reason, "file was rewritten; reading from the start");
+        let gap = self.gap_record(stream, &path, reason, lost_after);
+        if self.is_fingerprinted(stream) {
+            self.send(stream.clone(), Some(gap), lost_after, head)?;
             self.tracked.remove(stream);
             return Ok(());
         }
@@ -547,8 +711,8 @@ impl Tail {
             return Ok(());
         };
         if restart(tracked, self.config.encoding).is_ok() {
-            let from = tracked.read_at;
-            self.send(stream.clone(), Some(gap), from)?;
+            let (from, head) = (tracked.read_at, tracked.head);
+            self.send(stream.clone(), Some(gap), from, head)?;
         }
         Ok(())
     }
@@ -576,30 +740,43 @@ impl Tail {
         Ok(())
     }
 
-    /// Reads what a stream has grown by. Returns whether it grew.
-    fn read_stream(&mut self, stream: &StreamId) -> Result<bool, Closed> {
+    /// Reads what a stream has grown by, up to one chunk.
+    fn read_stream(&mut self, stream: &StreamId) -> Result<Growth, Closed> {
         let Some(tracked) = self.tracked.get_mut(stream) else {
-            return Ok(false);
+            return Ok(Growth::Idle);
         };
         let size = tracked.file.metadata().map_or(tracked.read_at, |m| m.len());
-        let mut truncated_after = None;
         if size < tracked.read_at {
             tracing::warn!(path = %tracked.path.display(), "file was truncated; reading from the start");
-            truncated_after = Some(tracked.consumed);
-            if restart(tracked, self.config.encoding).is_err() {
-                return Ok(false);
+            self.rewrite(stream, "truncated")?;
+            return Ok(Growth::Grew);
+        }
+        resettle(tracked, self.config.encoding);
+
+        let chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                tracing::warn!(path = %tracked.path.display(), error = %e, "read failed; will retry");
+                return Ok(Growth::Idle);
+            }
+        };
+        if chunk.is_empty() {
+            return Ok(Growth::Idle);
+        }
+        // A file replaced between the last head check and this read must not be read from the
+        // old offset, so what was read is dropped.
+        match head_check(tracked) {
+            Ok(HeadCheck::Same) => {}
+            Ok(HeadCheck::Rewritten) => {
+                self.rewrite(stream, "rewritten")?;
+                return Ok(Growth::Grew);
+            }
+            Err(e) => {
+                tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; reading on");
             }
         }
-
-        let mut chunk = Vec::new();
-        if let Err(e) = (&mut tracked.file).take(1 << 20).read_to_end(&mut chunk) {
-            tracing::warn!(path = %tracked.path.display(), error = %e, "read failed; will retry");
-            return Ok(false);
-        }
+        let full = chunk.len() as u64 >= READ_CHUNK;
         let before = tracked.consumed;
-        if chunk.is_empty() && truncated_after.is_none() {
-            return Ok(false);
-        }
         tracked.read_at += chunk.len() as u64;
         tracked.partial.extend_from_slice(&chunk);
 
@@ -607,35 +784,26 @@ impl Tail {
         let path = tracked.path.display().to_string();
         let text = tracked.text;
         let consumed = tracked.consumed;
-        if let Some(offset) = truncated_after {
-            let gap = self.gap_record(stream, &path, "truncated", offset);
-            self.send(stream.clone(), Some(gap), before)?;
-        }
+        let head = tracked.head;
         let mut sent_up_to = before;
         for line in lines {
             if let Some(record) = self.build_record(stream, &path, text, &line) {
-                self.send(stream.clone(), Some(record), line.end)?;
+                self.send(stream.clone(), Some(record), line.end, head)?;
                 sent_up_to = line.end;
             }
         }
         // Lines the patterns dropped still move the cursor, or a restart rereads them.
         if consumed > sent_up_to {
-            self.send(stream.clone(), None, consumed)?;
+            self.send(stream.clone(), None, consumed, head)?;
         }
-        Ok(true)
+        Ok(if full { Growth::Full } else { Growth::Grew })
     }
 
     /// A record saying lines may have been lost from a stream after `offset`.
     fn gap_record(&self, stream: &StreamId, path: &str, reason: &str, offset: u64) -> Record {
         let now = OffsetDateTime::now_utc();
-        let nanos = now.unix_timestamp_nanos().to_le_bytes();
         Record {
-            id: derive_id(&[
-                self.config.host.name.as_bytes(),
-                stream.0.as_bytes(),
-                b"gap",
-                &nanos,
-            ]),
+            id: gap_id(&self.config.host.name, stream, reason, offset),
             time: Some(now),
             collected: now,
             host: self.config.host.clone(),
@@ -682,6 +850,7 @@ impl Tail {
                 self.config.host.name.as_bytes(),
                 stream.0.as_bytes(),
                 &start,
+                &line.bytes,
             ]),
             time: None,
             collected: OffsetDateTime::now_utc(),
@@ -696,8 +865,14 @@ impl Tail {
         })
     }
 
-    fn send(&self, stream: StreamId, record: Option<Record>, offset: u64) -> Result<(), Closed> {
-        self.send_cursor(stream, record, offset_cursor(offset))
+    fn send(
+        &self,
+        stream: StreamId,
+        record: Option<Record>,
+        offset: u64,
+        head: Head,
+    ) -> Result<(), Closed> {
+        self.send_cursor(stream, record, encode_position(offset, head))
     }
 
     fn send_cursor(
@@ -716,6 +891,18 @@ impl Tail {
     }
 }
 
+/// The id of a gap record: the same gap in the same stream is the same id, so a replay does
+/// not count it twice.
+fn gap_id(host: &str, stream: &StreamId, reason: &str, offset: u64) -> String {
+    derive_id(&[
+        host.as_bytes(),
+        stream.0.as_bytes(),
+        b"gap",
+        reason.as_bytes(),
+        &offset.to_le_bytes(),
+    ])
+}
+
 struct Line {
     start: u64,
     end: u64,
@@ -723,17 +910,23 @@ struct Line {
     truncated: bool,
 }
 
+/// The longest line kept, in bytes, on a character boundary.
+fn line_limit(max_line_bytes: usize, unit: usize) -> usize {
+    (max_line_bytes / unit).max(1) * unit
+}
+
 /// Splits complete lines off `tracked.partial` and advances `consumed` past them.
 fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     let text = tracked.text;
     let unit = text.unit();
-    let limit = (max_line_bytes / unit).max(1) * unit;
+    let limit = line_limit(max_line_bytes, unit);
     let mut lines = Vec::new();
-    while let Some(newline) = text.find_newline(&tracked.partial) {
+    let mut at = 0;
+    while let Some(newline) = text.find_newline(&tracked.partial[at..]) {
         let start = tracked.consumed;
         let end = start + (newline + unit) as u64;
-        let mut bytes: Vec<u8> = tracked.partial.drain(..newline + unit).collect();
-        bytes.truncate(newline);
+        let mut bytes = tracked.partial[at..at + newline].to_vec();
+        at += newline + unit;
         text.strip_carriage_return(&mut bytes);
         tracked.consumed = end;
         if tracked.skipping {
@@ -749,6 +942,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
             truncated,
         });
     }
+    tracked.partial.drain(..at);
     if tracked.partial.len() > limit && !tracked.skipping {
         let start = tracked.consumed;
         let bytes = tracked.partial[..limit].to_vec();
@@ -768,39 +962,93 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     lines
 }
 
-/// Opens a file for reading. With [`Links::Skip`] a symbolic link as the file is refused
-/// at the open itself, so a swap between the listing and the open is caught too.
-fn open_file(path: &Path, links: Links) -> io::Result<File> {
+/// Up to one chunk from `reader`. After an error the reader is put back at `at`, so the bytes
+/// read before it are read again and none is skipped.
+fn read_chunk<R: Read + Seek>(reader: &mut R, at: u64) -> io::Result<Vec<u8>> {
+    let mut chunk = Vec::new();
+    match reader.by_ref().take(READ_CHUNK).read_to_end(&mut chunk) {
+        Ok(_) => Ok(chunk),
+        Err(e) => {
+            reader.seek(SeekFrom::Start(at))?;
+            Err(e)
+        }
+    }
+}
+
+/// Opens a regular file for reading. The open never blocks, so a pipe swapped in for the file
+/// does not hold the source. With [`Links::Skip`] a symbolic link as the file is refused at
+/// the open itself, and on Linux the open file must be the one the listing named, so a
+/// folder swapped for a link in between is caught too.
+fn open_file(path: &Path, links: Links, expected: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
-    if links == Links::Skip {
-        no_follow(&mut options);
-    }
+    open_flags(&mut options, links);
     let file = options.open(path)?;
-    if links == Links::Skip && file.metadata()?.file_type().is_symlink() {
+    let file_type = file.metadata()?.file_type();
+    if links == Links::Skip && file_type.is_symlink() {
         return Err(io::Error::other(
             "a symbolic link, and links are not followed",
+        ));
+    }
+    if !file_type.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    if links == Links::Skip && !opened_as(&file, expected)? {
+        return Err(io::Error::other(
+            "the open file is not the one listed: a folder on its path was swapped for a link",
         ));
     }
     Ok(file)
 }
 
 #[cfg(unix)]
-fn no_follow(options: &mut OpenOptions) {
+fn open_flags(options: &mut OpenOptions, links: Links) {
     use std::os::unix::fs::OpenOptionsExt;
-    options.custom_flags(libc::O_NOFOLLOW);
+    let mut flags = libc::O_NONBLOCK;
+    if links == Links::Skip {
+        flags |= libc::O_NOFOLLOW;
+    }
+    options.custom_flags(flags);
 }
 
 #[cfg(windows)]
-fn no_follow(options: &mut OpenOptions) {
+fn open_flags(options: &mut OpenOptions, links: Links) {
     use std::os::windows::fs::OpenOptionsExt;
     /// Win32 `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not its target.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    if links == Links::Skip {
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
-const fn no_follow(_options: &mut OpenOptions) {}
+const fn open_flags(_options: &mut OpenOptions, _links: Links) {}
+
+/// Whether the kernel's own path for the open file is `expected`. Only Linux can say.
+#[cfg(target_os = "linux")]
+fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let real = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+    Ok(real == expected)
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn opened_as(_file: &File, _expected: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
+/// The identity of an open file, as `device-inode`.
+#[cfg(unix)]
+fn native_id(file: &File, _path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().ok()?;
+    Some(format!("{}-{}", meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn native_id(_file: &File, path: &Path) -> Option<String> {
+    file_id::get_file_id(path).ok().map(format_file_id)
+}
 
 /// Up to `max` bytes from the start of `file`, leaving its position where it was.
 fn read_head(file: &mut File, max: usize) -> io::Result<Vec<u8>> {
@@ -815,11 +1063,11 @@ fn read_head(file: &mut File, max: usize) -> io::Result<Vec<u8>> {
 
 fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     let size = tracked.file.metadata()?.len();
-    if size < tracked.head.len as u64 {
+    if size < u64::from(tracked.head.len) {
         return Ok(HeadCheck::Rewritten);
     }
     let head = read_head(&mut tracked.file, FINGERPRINT_BYTES)?;
-    if head.len() < tracked.head.len || Head::of(&head[..tracked.head.len]) != tracked.head {
+    if !tracked.head.matches(&head) {
         return Ok(HeadCheck::Rewritten);
     }
     tracked.head = Head::of(&head);
@@ -833,11 +1081,25 @@ fn restart(tracked: &mut Tracked, encoding: Encoding) -> io::Result<()> {
     tracked.file.seek(SeekFrom::Start(bom))?;
     tracked.text = text;
     tracked.head = Head::of(&head);
+    tracked.settled_len = head.len();
     tracked.read_at = bom;
     tracked.consumed = bom;
     tracked.partial.clear();
     tracked.skipping = false;
     Ok(())
+}
+
+/// A file settled on fewer bytes than a byte order mark may be growing into one, so while
+/// nothing has been consumed it is settled again once it has grown.
+fn resettle(tracked: &mut Tracked, encoding: Encoding) {
+    if tracked.settled_len >= MAX_BOM || tracked.consumed != 0 {
+        return;
+    }
+    let grown = read_head(&mut tracked.file, FINGERPRINT_BYTES)
+        .is_ok_and(|head| head.len() > tracked.settled_len);
+    if grown && let Err(e) = restart(tracked, encoding) {
+        tracing::debug!(path = %tracked.path.display(), error = %e, "cannot settle the encoding yet; will retry");
+    }
 }
 
 /// `offset` moved down to a character boundary.
@@ -846,42 +1108,288 @@ const fn align(offset: u64, bom: u64, text: Text) -> u64 {
     bom + (offset - bom) / unit * unit
 }
 
-/// The part of a glob pattern before its first wildcard: links there were chosen by
-/// whoever wrote the config.
-fn fixed_prefix(pattern: &str) -> PathBuf {
-    let mut fixed = PathBuf::new();
-    for component in Path::new(pattern).components() {
-        if let Component::Normal(part) = component
-            && part.to_string_lossy().contains(['*', '?', '['])
-        {
-            break;
-        }
-        fixed.push(component);
-    }
-    fixed
+/// One part of a glob pattern below its fixed prefix.
+enum Part {
+    Literal(OsString),
+    Glob(Pattern),
+    /// `**`: any number of folders, none included.
+    AnyDepth,
 }
 
-/// Whether `path` is a regular file with no symbolic link between `fixed` and itself.
-fn is_plain_file_below(path: &Path, fixed: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        if meta.file_type().is_symlink() {
-            tracing::debug!(path = %path.display(), "skipping a symbolic link");
-        }
-        return false;
-    }
-    for dir in path.ancestors().skip(1) {
-        if dir == fixed || !dir.starts_with(fixed) {
-            break;
-        }
-        if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
-            tracing::debug!(path = %path.display(), link = %dir.display(), "skipping a file reached through a symbolic link");
-            return false;
+impl Part {
+    fn matches(&self, name: &OsStr) -> bool {
+        match self {
+            Self::Literal(literal) => literal == name,
+            Self::Glob(pattern) => pattern.matches(&name.to_string_lossy()),
+            Self::AnyDepth => false,
         }
     }
-    true
+}
+
+fn has_wildcard(component: Component<'_>) -> bool {
+    matches!(component, Component::Normal(part) if part.to_string_lossy().contains(['*', '?', '[']))
+}
+
+/// A pattern split into its fixed prefix, the part before its first wildcard where links were
+/// chosen by whoever wrote the config, and the parts below it.
+fn split_pattern(pattern: &str) -> Result<(PathBuf, Vec<Part>), glob::PatternError> {
+    let mut fixed = PathBuf::new();
+    let mut parts: Vec<Part> = Vec::new();
+    for component in Path::new(pattern).components() {
+        if parts.is_empty() && !has_wildcard(component) {
+            fixed.push(component);
+            continue;
+        }
+        match component {
+            Component::Normal(name) => {
+                let text = name.to_string_lossy();
+                if text == "**" {
+                    if !matches!(parts.last(), Some(Part::AnyDepth)) {
+                        parts.push(Part::AnyDepth);
+                    }
+                } else if has_wildcard(component) {
+                    parts.push(Part::Glob(Pattern::new(&text)?));
+                } else {
+                    parts.push(Part::Literal(name.to_os_string()));
+                }
+            }
+            Component::CurDir => {}
+            other => parts.push(Part::Literal(other.as_os_str().to_os_string())),
+        }
+    }
+    if matches!(parts.last(), Some(Part::AnyDepth)) {
+        parts.push(Part::Glob(Pattern::new("*")?));
+    }
+    Ok((fixed, parts))
+}
+
+/// A path that can be handed to the file system: an empty one is the working folder.
+fn readable(path: &Path) -> &Path {
+    if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    File,
+    Dir,
+    Other,
+}
+
+fn kind_of(file_type: fs::FileType) -> Kind {
+    if file_type.is_file() {
+        Kind::File
+    } else if file_type.is_dir() {
+        Kind::Dir
+    } else {
+        Kind::Other
+    }
+}
+
+struct Entry {
+    name: OsString,
+    kind: Kind,
+}
+
+/// The folder being walked, as listed and as the kernel names it.
+#[derive(Clone, Copy)]
+struct Here<'a> {
+    listed: &'a Path,
+    real: &'a Path,
+}
+
+/// Expands patterns by listing folders itself, so it decides which links to cross. The glob
+/// crate follows every link it meets, and a loop of links stalls it.
+struct Walk {
+    links: Links,
+    max_depth: usize,
+    entries: usize,
+    capped: bool,
+    /// Folders already entered, as device and inode, when links are followed.
+    visited: HashSet<(u64, u64)>,
+    /// Each file found, mapped to the path it is expected to open as.
+    found: BTreeMap<PathBuf, PathBuf>,
+}
+
+impl Walk {
+    fn new(links: Links) -> Self {
+        Self {
+            links,
+            max_depth: 0,
+            entries: 0,
+            capped: false,
+            visited: HashSet::new(),
+            found: BTreeMap::new(),
+        }
+    }
+
+    /// Adds the files `parts` match below `fixed`, which resolves to `real`.
+    fn expand(&mut self, fixed: &Path, real: &Path, parts: &[Part]) {
+        if parts.is_empty() {
+            if self.stat(fixed) == Some(Kind::File) {
+                self.found
+                    .entry(fixed.to_path_buf())
+                    .or_insert_with(|| real.to_path_buf());
+            }
+            return;
+        }
+        self.max_depth = if parts.iter().any(|p| matches!(p, Part::AnyDepth)) {
+            MAX_WALK_DEPTH
+        } else {
+            parts.len()
+        };
+        self.visited.clear();
+        if self.links == Links::Follow {
+            self.first_visit(readable(fixed));
+        }
+        self.walk(
+            Here {
+                listed: fixed,
+                real,
+            },
+            parts,
+            0,
+        );
+    }
+
+    fn walk(&mut self, here: Here<'_>, parts: &[Part], depth: usize) {
+        let Some((part, rest)) = parts.split_first() else {
+            return;
+        };
+        if self.capped {
+            return;
+        }
+        match part {
+            Part::AnyDepth => {
+                let entries = self.list(here.listed);
+                if let Some((next, after)) = rest.split_first() {
+                    self.visit(here, &entries, next, after, depth);
+                }
+                if depth < self.max_depth {
+                    for entry in entries.iter().filter(|e| e.kind == Kind::Dir) {
+                        self.descend(here, entry, parts, depth);
+                    }
+                }
+            }
+            Part::Literal(name) => {
+                let entries: Vec<Entry> = self.stat_entry(here.listed, name).into_iter().collect();
+                self.visit(here, &entries, part, rest, depth);
+            }
+            Part::Glob(_) => {
+                let entries = self.list(here.listed);
+                self.visit(here, &entries, part, rest, depth);
+            }
+        }
+    }
+
+    /// Takes the entries `part` matches: files are found when `rest` is empty, folders are
+    /// walked on with `rest`.
+    fn visit(
+        &mut self,
+        here: Here<'_>,
+        entries: &[Entry],
+        part: &Part,
+        rest: &[Part],
+        depth: usize,
+    ) {
+        for entry in entries.iter().filter(|e| part.matches(&e.name)) {
+            if rest.is_empty() {
+                if entry.kind == Kind::File {
+                    self.found
+                        .entry(here.listed.join(&entry.name))
+                        .or_insert_with(|| here.real.join(&entry.name));
+                }
+            } else if entry.kind == Kind::Dir {
+                self.descend(here, entry, rest, depth);
+            }
+        }
+    }
+
+    fn descend(&mut self, here: Here<'_>, entry: &Entry, parts: &[Part], depth: usize) {
+        let listed = here.listed.join(&entry.name);
+        if self.links == Links::Follow && !self.first_visit(readable(&listed)) {
+            return;
+        }
+        let real = here.real.join(&entry.name);
+        self.walk(
+            Here {
+                listed: &listed,
+                real: &real,
+            },
+            parts,
+            depth + 1,
+        );
+    }
+
+    /// The entries of a folder. A link is a plain entry unless links are followed.
+    fn list(&mut self, dir: &Path) -> Vec<Entry> {
+        let Ok(read) = fs::read_dir(readable(dir)) else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        for item in read.filter_map(Result::ok) {
+            if !self.count() {
+                break;
+            }
+            let kind = match item.file_type() {
+                Ok(file_type) if file_type.is_symlink() && self.links == Links::Follow => {
+                    self.stat(&item.path()).unwrap_or(Kind::Other)
+                }
+                Ok(file_type) => kind_of(file_type),
+                Err(_) => Kind::Other,
+            };
+            entries.push(Entry {
+                name: item.file_name(),
+                kind,
+            });
+        }
+        entries
+    }
+
+    fn stat_entry(&mut self, dir: &Path, name: &OsStr) -> Option<Entry> {
+        if !self.count() {
+            return None;
+        }
+        let kind = self.stat(&dir.join(name))?;
+        Some(Entry {
+            name: name.to_os_string(),
+            kind,
+        })
+    }
+
+    /// What a path is, following links only when links are followed.
+    fn stat(&self, path: &Path) -> Option<Kind> {
+        let meta = match self.links {
+            Links::Skip => fs::symlink_metadata(readable(path)),
+            Links::Follow => fs::metadata(readable(path)),
+        };
+        meta.ok().map(|m| kind_of(m.file_type()))
+    }
+
+    /// Counts one directory entry against the limit. False once it is spent.
+    const fn count(&mut self) -> bool {
+        self.entries += 1;
+        if self.entries > MAX_SCAN_ENTRIES {
+            self.capped = true;
+        }
+        !self.capped
+    }
+
+    /// Whether a folder is entered for the first time in this expansion. Where a folder has
+    /// no inode to tell it by, only the depth and entry limits stop a loop.
+    #[cfg(unix)]
+    fn first_visit(&mut self, dir: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(dir).is_ok_and(|m| self.visited.insert((m.dev(), m.ino())))
+    }
+
+    #[cfg(not(unix))]
+    fn first_visit(&mut self, _dir: &Path) -> bool {
+        true
+    }
 }
 
 /// Mount points of network file systems, where file ids are not stable.
@@ -958,14 +1466,6 @@ fn unescape_mountinfo(field: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn offset_cursor(offset: u64) -> Cursor {
-    Cursor(Bytes::copy_from_slice(&offset.to_le_bytes()))
-}
-
-fn decode_offset(cursor: &Cursor) -> Option<u64> {
-    Some(u64::from_le_bytes(cursor.0.as_ref().try_into().ok()?))
-}
-
 fn format_file_id(id: FileId) -> String {
     match id {
         FileId::Inode {
@@ -1032,10 +1532,159 @@ mod tests {
             ("/var/log/**/app?.log", "/var/log"),
             ("/srv/a[bc]/x.log", "/srv"),
             ("/var/log/syslog", "/var/log/syslog"),
+            ("*.log", ""),
         ];
         for (pattern, fixed) in cases {
-            assert_eq!(fixed_prefix(pattern), PathBuf::from(fixed), "{pattern}");
+            let (prefix, _) = split_pattern(pattern).unwrap();
+            assert_eq!(prefix, PathBuf::from(fixed), "{pattern}");
         }
+    }
+
+    #[test]
+    fn a_pattern_below_its_prefix_splits_into_parts_and_a_bad_one_is_refused() {
+        let (_, parts) = split_pattern("/var/log/**/**/sub/a?.log").unwrap();
+        let shape: Vec<&str> = parts
+            .iter()
+            .map(|p| match p {
+                Part::Literal(_) => "literal",
+                Part::Glob(_) => "glob",
+                Part::AnyDepth => "any",
+            })
+            .collect();
+        assert_eq!(shape, ["any", "literal", "glob"]);
+        // A trailing `**` also takes the files it holds.
+        let (_, parts) = split_pattern("/var/log/**").unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(split_pattern("/var/log/[ab").is_err());
+        assert!(split_pattern("/var/log/a**b/x.log").is_err());
+    }
+
+    #[test]
+    fn a_cursor_with_a_head_round_trips_and_an_offset_alone_still_loads() {
+        let head = Head::of(b"first line\n");
+        let with_head = encode_position(42, head);
+        assert_eq!(
+            decode_position(&with_head),
+            Some(Position {
+                offset: 42,
+                head: Some(head)
+            })
+        );
+        let legacy = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
+        assert_eq!(
+            decode_position(&legacy),
+            Some(Position {
+                offset: 7,
+                head: None
+            })
+        );
+        for bad in [&b""[..], &[1, 2, 3], &[0; 9], &[0; 10], &[0; 27]] {
+            assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
+        }
+    }
+
+    #[test]
+    fn a_head_matches_a_file_that_grew_and_not_one_that_changed() {
+        let head = Head::of(b"abcdef");
+        assert!(head.matches(b"abcdef"));
+        assert!(head.matches(b"abcdefghi"));
+        assert!(!head.matches(b"abcxef"));
+        assert!(!head.matches(b"abc"));
+        assert!(Head::of(b"").matches(b"anything"));
+    }
+
+    #[test]
+    fn a_gap_has_one_id_for_one_stream_reason_and_offset() {
+        let stream = StreamId("file:logs:1-2".into());
+        let id = gap_id("host", &stream, "truncated", 100);
+        assert_eq!(id, gap_id("host", &stream, "truncated", 100));
+        assert_ne!(id, gap_id("host", &stream, "rewritten", 100));
+        assert_ne!(id, gap_id("host", &stream, "truncated", 101));
+        assert_ne!(
+            id,
+            gap_id("host", &StreamId("file:logs:1-3".into()), "truncated", 100)
+        );
+    }
+
+    /// Gives five bytes, then fails.
+    struct Flaky {
+        at: u64,
+        reads: u32,
+    }
+
+    impl Read for Flaky {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads += 1;
+            if self.reads > 1 {
+                return Err(io::Error::other("the disk went away"));
+            }
+            let n = buf.len().min(5);
+            buf[..n].fill(b'x');
+            self.at += n as u64;
+            Ok(n)
+        }
+    }
+
+    impl Seek for Flaky {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            let SeekFrom::Start(at) = to else {
+                return Err(io::Error::other("only absolute seeks"));
+            };
+            self.at = at;
+            Ok(at)
+        }
+    }
+
+    #[test]
+    fn a_failed_read_leaves_the_reader_where_it_started() {
+        let mut reader = Flaky { at: 7, reads: 0 };
+        assert!(read_chunk(&mut reader, 7).is_err());
+        assert_eq!(reader.at, 7, "bytes read before the error were skipped");
+    }
+
+    fn tracked_with(partial: &[u8], text: Text) -> (tempfile::NamedTempFile, Tracked) {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let tracked = Tracked {
+            path: temp.path().to_path_buf(),
+            file: temp.reopen().unwrap(),
+            text,
+            head: Head::of(b""),
+            settled_len: 0,
+            read_at: partial.len() as u64,
+            consumed: 0,
+            partial: partial.to_vec(),
+            skipping: false,
+            idle_polls: 0,
+        };
+        (temp, tracked)
+    }
+
+    #[test]
+    fn lines_are_split_with_their_offsets_and_the_unterminated_tail_is_kept() {
+        let (_temp, mut tracked) = tracked_with(b"one\r\ntwo\nthree", Text::Utf8);
+        let lines = take_lines(&mut tracked, 1024);
+        let got: Vec<(u64, u64, &[u8])> = lines
+            .iter()
+            .map(|l| (l.start, l.end, l.bytes.as_slice()))
+            .collect();
+        assert_eq!(got, [(0, 5, &b"one"[..]), (5, 9, &b"two"[..])]);
+        assert_eq!(tracked.consumed, 9);
+        assert_eq!(tracked.partial, b"three");
+    }
+
+    #[test]
+    fn a_line_past_the_limit_is_cut_once_and_its_rest_skipped() {
+        let (_temp, mut tracked) = tracked_with(b"abcdefghij", Text::Utf8);
+        let lines = take_lines(&mut tracked, 4);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].bytes, b"abcd");
+        assert!(lines[0].truncated);
+        assert!(tracked.skipping);
+        assert_eq!(tracked.consumed, 10);
+        tracked.partial.extend_from_slice(b"klm\nnext\n");
+        let lines = take_lines(&mut tracked, 4);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].bytes, b"next");
     }
 
     #[cfg(target_os = "linux")]
@@ -1044,5 +1693,54 @@ mod tests {
         assert_eq!(unescape_mountinfo(r"/mnt/my\040share"), "/mnt/my share");
         assert_eq!(unescape_mountinfo(r"/mnt/a\134b"), r"/mnt/a\b");
         assert_eq!(unescape_mountinfo(r"/mnt/odd\04"), r"/mnt/odd\04");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_a_file_is_refused_and_does_not_block_the_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("app.log");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo;
+        std::thread::spawn(move || {
+            let _ = tx.send(open_file(&path, Links::Skip, &path).is_err());
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(true),
+            "the open of a pipe blocked or succeeded"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_listing_is_not_opened() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(logs.join("sub")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(logs.join("sub").join("app.log"), "inside\n").unwrap();
+        fs::write(outside.join("app.log"), "outside\n").unwrap();
+
+        let path = logs.join("sub").join("app.log");
+        let expected = fs::canonicalize(&logs).unwrap().join("sub").join("app.log");
+        assert!(open_file(&path, Links::Skip, &expected).is_ok());
+
+        fs::remove_dir_all(logs.join("sub")).unwrap();
+        symlink(&outside, logs.join("sub")).unwrap();
+        assert!(open_file(&path, Links::Skip, &expected).is_err());
+        assert!(
+            open_file(&path, Links::Follow, &expected).is_ok(),
+            "followed links are the config's choice"
+        );
     }
 }
