@@ -13,10 +13,13 @@
 //! is a source or a destination silently left out.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use regex::Regex;
+use reqwest::{Certificate, Url};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -28,6 +31,25 @@ use crate::record::{AgentInfo, Host, Labels};
 use crate::secret::read_secret_file;
 use crate::syslog_sink::SyslogSinkConfig;
 
+/// Fewest events a batch may hold.
+const MIN_EVENTS: usize = 1;
+/// Fewest bytes a batch may hold.
+const MIN_BYTES: usize = 1;
+/// Shortest delivery attempt, in milliseconds.
+const MIN_ATTEMPT_TIMEOUT_MS: u64 = 1;
+/// Shortest cap on the wait between attempts, in seconds.
+const MIN_BACKOFF_MAX_SECS: u64 = 1;
+/// Shortest wait between reads of a file, in milliseconds.
+const MIN_POLL_MS: u64 = 10;
+/// Shortest wait between listings of a file source's paths, in milliseconds.
+const MIN_SCAN_MS: u64 = 10;
+/// Shortest line cut a file source may ask for, in bytes.
+const MIN_LINE_BYTES: usize = 2;
+/// Shortest syslog message every RFC 5424 receiver takes.
+const MIN_MESSAGE_BYTES: usize = 480;
+/// Highest syslog facility.
+const MAX_FACILITY: u8 = 23;
+
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +57,7 @@ pub struct AgentConfig {
     /// How the agent names itself in records.
     #[serde(default)]
     pub agent: AgentSection,
-    /// Cursors and the reject file live here. Defaults to the platform's state directory.
+    /// Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory.
     #[serde(default)]
     pub state_dir: Option<PathBuf>,
     /// Batching and retry tuning.
@@ -69,15 +91,19 @@ pub struct AgentSection {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PipelineSection {
-    /// Records per batch, at most.
+    /// Records per batch, at most. At least 1.
+    #[schemars(range(min = MIN_EVENTS))]
     pub max_events: usize,
-    /// Bytes per batch, at most (estimated).
+    /// Bytes per batch, at most (estimated). At least 1.
+    #[schemars(range(min = MIN_BYTES))]
     pub max_bytes: usize,
     /// Milliseconds a batch waits to fill.
     pub max_wait_ms: u64,
-    /// Milliseconds one delivery attempt may take.
+    /// Milliseconds one delivery attempt may take. At least 1.
+    #[schemars(range(min = MIN_ATTEMPT_TIMEOUT_MS))]
     pub attempt_timeout_ms: u64,
-    /// Longest wait between attempts, in seconds.
+    /// Longest wait between attempts, in seconds. At least 1.
+    #[schemars(range(min = MIN_BACKOFF_MAX_SECS))]
     pub backoff_max_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
@@ -131,6 +157,15 @@ impl SourceSection {
         match self {
             Self::File(_) => "file",
             Self::WindowsEventLog(_) => "windows_event_log",
+        }
+    }
+
+    /// The OS this type needs, where it needs one.
+    #[must_use]
+    pub const fn needs_os(&self) -> Option<&'static str> {
+        match self {
+            Self::File(_) => None,
+            Self::WindowsEventLog(_) => Some("windows"),
         }
     }
 }
@@ -222,7 +257,7 @@ pub enum SelectionKeyword {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOverride {
-    /// The service's config file, in place of the one its registration names.
+    /// The service's config file, in place of the one its registration names. An absolute path.
     pub config: Option<PathBuf>,
     /// Log globs, in place of the ones its config names.
     pub paths: Vec<String>,
@@ -257,14 +292,17 @@ pub struct FileSection {
     /// that appears later is read from its first byte.
     #[serde(default)]
     pub start: StartSection,
-    /// Milliseconds between reads of the files already found.
+    /// Milliseconds between reads of the files already found. At least 10.
     #[serde(default = "default_poll_ms")]
+    #[schemars(range(min = MIN_POLL_MS))]
     pub poll_ms: u64,
-    /// Milliseconds between listings of `paths` for new files.
+    /// Milliseconds between listings of `paths` for new files. At least 10 and `poll_ms`.
     #[serde(default = "default_scan_ms")]
+    #[schemars(range(min = MIN_SCAN_MS))]
     pub scan_ms: u64,
-    /// Longer lines are cut to this many bytes.
+    /// Longer lines are cut to this many bytes. At least 2.
     #[serde(default = "default_max_line_bytes")]
+    #[schemars(range(min = MIN_LINE_BYTES))]
     pub max_line_bytes: usize,
     /// Read through symbolic links. Off, so a user who can write a log directory cannot
     /// point the agent at a file only the service account can read.
@@ -326,7 +364,7 @@ pub struct WindowsEventLogSection {
     pub channel: Option<String>,
     /// `XPath` filter for `channel`.
     pub query: Option<String>,
-    /// A WEF-format `QueryList` file, in place of `channel`.
+    /// A WEF-format `QueryList` file, in place of `channel`. An absolute path.
     pub query_list: Option<PathBuf>,
     /// Channels a host may lack without it being an error.
     #[serde(default)]
@@ -363,9 +401,11 @@ pub struct SyslogSection {
     pub tls: TlsSection,
     /// Syslog facility, 0 to 23. Defaults to 16, local0.
     #[serde(default = "default_facility")]
+    #[schemars(range(max = MAX_FACILITY))]
     pub facility: u8,
-    /// A longer message is rejected rather than cut.
+    /// A longer message is rejected rather than cut. At least 480.
     #[serde(default = "default_max_message_bytes")]
+    #[schemars(range(min = MIN_MESSAGE_BYTES))]
     pub max_message_bytes: usize,
 }
 
@@ -411,7 +451,7 @@ impl TlsSection {
 }
 
 /// An HTTPS intake.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// Tried in order.
@@ -422,7 +462,7 @@ pub struct HttpSection {
     /// Compress request bodies.
     #[serde(default = "default_true")]
     pub gzip: bool,
-    /// Statuses that mean stored.
+    /// Statuses that mean stored, each 200 to 599.
     #[serde(default = "default_delivered_status")]
     pub delivered_status: Vec<u16>,
     /// Sent on every request.
@@ -436,20 +476,52 @@ pub struct HttpSection {
     pub proxy: String,
 }
 
+impl fmt::Debug for HttpSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: BTreeMap<&str, &str> = self
+            .headers
+            .keys()
+            .map(|name| (name.as_str(), "<redacted>"))
+            .collect();
+        let proxy = match self.proxy.as_str() {
+            "none" | "system" => self.proxy.clone(),
+            url => redact_url(url),
+        };
+        f.debug_struct("HttpSection")
+            .field("endpoints", &self.endpoints)
+            .field("body", &self.body)
+            .field("gzip", &self.gzip)
+            .field("delivered_status", &self.delivered_status)
+            .field("headers", &headers)
+            .field("tls", &self.tls)
+            .field("proxy", &proxy)
+            .finish()
+    }
+}
+
 /// One intake address.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EndpointSection {
-    /// Full URL.
+    /// Full URL. Plain `http://` is accepted for a loopback address only.
     pub url: String,
     /// Credentials.
     #[serde(default)]
     pub auth: AuthSection,
 }
 
+impl fmt::Debug for EndpointSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EndpointSection")
+            .field("url", &redact_url(&self.url))
+            .field("auth", &self.auth)
+            .finish()
+    }
+}
+
 /// Credentials.
 #[derive(Clone, Default, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuthSection {
     /// None.
     #[default]
@@ -461,7 +533,7 @@ pub enum AuthSection {
         /// Password. Give this or `password_file`.
         #[serde(default)]
         password: Option<String>,
-        /// A file holding the password, read at load under the trust check.
+        /// An absolute path to a file holding the password, read at load under the trust check.
         #[serde(default)]
         password_file: Option<PathBuf>,
     },
@@ -470,38 +542,60 @@ pub enum AuthSection {
         /// The token. Give this or `token_file`.
         #[serde(default)]
         token: Option<String>,
-        /// A file holding the token, read at load under the trust check.
+        /// An absolute path to a file holding the token, read at load under the trust check.
         #[serde(default)]
         token_file: Option<PathBuf>,
     },
 }
 
 impl AuthSection {
-    /// Reads a credential named by file into the field beside it.
-    fn resolve(&mut self) -> Result<(), String> {
-        let (value, file, names) = match self {
+    /// Reads a credential named by file into the field beside it, and refuses an empty one.
+    /// The error is the key below `auth` where one applies, and the message.
+    fn resolve(&mut self) -> Result<(), (&'static str, String)> {
+        let (value, file, names, field) = match self {
             Self::None => return Ok(()),
             Self::Basic {
+                user,
                 password,
                 password_file,
-                ..
-            } => (password, password_file, "`password` and `password_file`"),
-            Self::Bearer { token, token_file } => (token, token_file, "`token` and `token_file`"),
-        };
-        match (value.is_some(), file.take()) {
-            (true, None) => Ok(()),
-            (false, Some(path)) => {
-                let secret = read_secret_file(&path).map_err(|e| e.to_string())?;
-                *value = Some(secret);
-                Ok(())
+            } => {
+                if user.is_empty() {
+                    return Err(("user", "`user` is empty".into()));
+                }
+                (
+                    password,
+                    password_file,
+                    "`password` and `password_file`",
+                    "password",
+                )
             }
-            _ => Err(format!("give exactly one of {names}")),
+            Self::Bearer { token, token_file } => {
+                (token, token_file, "`token` and `token_file`", "token")
+            }
+        };
+        let from_file = file.is_some();
+        match (value.is_some(), file.take()) {
+            (true, None) => {}
+            (false, Some(path)) => {
+                let secret = read_secret_file(&path).map_err(|e| ("", e.to_string()))?;
+                *value = Some(secret);
+            }
+            _ => return Err(("", format!("give exactly one of {names}"))),
         }
+        if value.as_deref().is_none_or(str::is_empty) {
+            let message = if from_file {
+                format!("`{field}_file` holds no {field}")
+            } else {
+                format!("`{field}` is empty")
+            };
+            return Err((field, message));
+        }
+        Ok(())
     }
 }
 
-impl std::fmt::Debug for AuthSection {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for AuthSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::None => "None",
             Self::Basic { .. } => "Basic(<redacted>)",
@@ -527,13 +621,13 @@ pub enum BodySection {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TlsSection {
-    /// PEM roots added to the OS's.
+    /// Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
     #[serde(default)]
     pub extra_ca: Vec<PathBuf>,
-    /// Trust only `extra_ca`.
+    /// Trust only `extra_ca`, which then needs at least one file.
     #[serde(default)]
     pub exclusive: bool,
-    /// PEM file with a client certificate chain and key.
+    /// Absolute path of a PEM file with a client certificate chain and key.
     pub client_identity: Option<PathBuf>,
 }
 
@@ -541,7 +635,7 @@ pub struct TlsSection {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileSinkSection {
-    /// Live file.
+    /// Live file, an absolute path.
     pub path: PathBuf,
     /// Rotate past this size.
     #[serde(default = "default_rotate_bytes")]
@@ -577,6 +671,120 @@ pub enum ConfigError {
     },
 }
 
+/// Builds the errors of one file's checks.
+struct Checker<'a> {
+    file: &'a str,
+}
+
+impl Checker<'_> {
+    fn invalid(&self, key: impl Into<String>, message: impl Into<String>) -> ConfigError {
+        ConfigError::Invalid {
+            file: self.file.to_owned(),
+            key: key.into(),
+            message: message.into(),
+        }
+    }
+
+    fn absolute(&self, key: &str, path: &Path) -> Result<(), ConfigError> {
+        if is_absolute(path) {
+            return Ok(());
+        }
+        Err(self.invalid(
+            key,
+            format!(
+                "`{}` is relative: nothing resolves a path against the working directory",
+                path.display()
+            ),
+        ))
+    }
+
+    fn at_least(&self, key: &str, value: u64, min: u64) -> Result<(), ConfigError> {
+        if value >= min {
+            return Ok(());
+        }
+        Err(self.invalid(key, format!("{value} is below the minimum, {min}")))
+    }
+
+    /// Trust and identity files: present, absolute, and holding what they should.
+    fn tls(&self, key: &str, tls: &TlsSection) -> Result<(), ConfigError> {
+        if tls.exclusive && tls.extra_ca.is_empty() {
+            return Err(self.invalid(
+                format!("{key}.exclusive"),
+                "trusts nothing without at least one `extra_ca` file",
+            ));
+        }
+        for (j, path) in tls.extra_ca.iter().enumerate() {
+            let key = format!("{key}.extra_ca[{j}]");
+            self.absolute(&key, path)?;
+            let pem = std::fs::read(path)
+                .map_err(|e| self.invalid(&key, format!("`{}`: {e}", path.display())))?;
+            match Certificate::from_pem_bundle(&pem) {
+                Ok(found) if !found.is_empty() => {}
+                Ok(_) => {
+                    return Err(self.invalid(
+                        &key,
+                        format!("`{}` holds no PEM certificate", path.display()),
+                    ));
+                }
+                Err(e) => {
+                    return Err(
+                        self.invalid(&key, format!("`{}` is not valid PEM: {e}", path.display()))
+                    );
+                }
+            }
+        }
+        if let Some(identity) = &tls.client_identity {
+            self.absolute(&format!("{key}.client_identity"), identity)?;
+        }
+        Ok(())
+    }
+}
+
+/// Absolute on any OS, so a config checks the same wherever it is read: a leading `/`, a UNC
+/// `\\`, or a drive letter.
+fn is_absolute(path: &Path) -> bool {
+    if path.is_absolute() {
+        return true;
+    }
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    let mut chars = text.chars();
+    let drive = matches!(
+        (chars.next(), chars.next(), chars.next()),
+        (Some(letter), Some(':'), Some('/' | '\\')) if letter.is_ascii_alphabetic()
+    );
+    drive || text.starts_with('/') || text.starts_with("\\\\")
+}
+
+fn wide(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// Whether the URL's host is this machine: `localhost`, or a loopback address.
+fn is_loopback(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip.to_canonical().is_loopback())
+    })
+}
+
+/// The URL without its user name and password, for anything that prints it.
+fn redact_url(raw: &str) -> String {
+    let Ok(mut url) = Url::parse(raw) else {
+        return raw
+            .rsplit_once('@')
+            .map_or(raw, |(_, rest)| rest)
+            .to_owned();
+    };
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.to_string()
+}
+
 impl AgentConfig {
     /// Reads and checks the config file at `path`.
     ///
@@ -600,112 +808,107 @@ impl AgentConfig {
 
     /// Checks what parsing cannot.
     fn validate(&self, file: &str) -> Result<(), ConfigError> {
-        let invalid = |key: String, message: String| ConfigError::Invalid {
-            file: file.to_owned(),
-            key,
-            message,
-        };
+        let check = Checker { file };
+        if let Some(dir) = &self.state_dir {
+            check.absolute("state_dir", dir)?;
+        }
+        self.validate_pipeline(&check)?;
+        self.validate_sources(&check)?;
+        self.validate_discover(&check)?;
+        self.validate_sink(&check)
+    }
+
+    fn validate_pipeline(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
+        let p = &self.pipeline;
+        check.at_least("pipeline.max_events", wide(p.max_events), wide(MIN_EVENTS))?;
+        check.at_least("pipeline.max_bytes", wide(p.max_bytes), wide(MIN_BYTES))?;
+        check.at_least(
+            "pipeline.attempt_timeout_ms",
+            p.attempt_timeout_ms,
+            MIN_ATTEMPT_TIMEOUT_MS,
+        )?;
+        check.at_least(
+            "pipeline.backoff_max_secs",
+            p.backoff_max_secs,
+            MIN_BACKOFF_MAX_SECS,
+        )
+    }
+
+    fn validate_sources(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
         let sources = self.sources.as_deref().unwrap_or_default();
         if self.sources.is_some() && sources.is_empty() {
-            return Err(invalid(
-                "sources".into(),
-                "an empty list collects nothing: leave `sources` out to detect them".into(),
+            return Err(check.invalid(
+                "sources",
+                "an empty list collects nothing: leave `sources` out to detect them",
             ));
         }
         let mut names = HashSet::new();
         for (i, source) in sources.iter().enumerate() {
             let key = format!("sources[{i}]");
-            if source.name().is_empty() || !names.insert(source.name()) {
-                return Err(invalid(
+            let name = source.name();
+            if name.is_empty() || !names.insert(name) {
+                return Err(check.invalid(
                     format!("{key}.name"),
-                    format!("`{}` is empty or used twice", source.name()),
+                    format!("`{name}` is empty or used twice"),
+                ));
+            }
+            if name.contains(':') {
+                return Err(check.invalid(
+                    format!("{key}.name"),
+                    format!("`{name}` has a `:`, which would let it take another source's cursors"),
                 ));
             }
             match source {
-                SourceSection::File(f) => {
-                    if f.paths.is_empty() {
-                        return Err(invalid(
-                            format!("{key}.paths"),
-                            "at least one path is needed".into(),
-                        ));
-                    }
-                    for (j, pattern) in f.include.iter().chain(&f.exclude).enumerate() {
-                        Regex::new(pattern).map_err(|e| {
-                            invalid(format!("{key}.include/exclude[{j}]"), e.to_string())
-                        })?;
-                    }
-                    for (j, pattern) in f.paths.iter().enumerate() {
-                        glob::Pattern::new(pattern)
-                            .map_err(|e| invalid(format!("{key}.paths[{j}]"), e.to_string()))?;
-                    }
-                }
+                SourceSection::File(f) => Self::validate_file_source(check, &key, f)?,
                 SourceSection::WindowsEventLog(w) => {
                     if w.channel.is_some() == w.query_list.is_some() {
-                        return Err(invalid(
-                            key,
-                            "give exactly one of `channel` and `query_list`".into(),
-                        ));
+                        return Err(
+                            check.invalid(key, "give exactly one of `channel` and `query_list`")
+                        );
+                    }
+                    if let Some(list) = &w.query_list {
+                        check.absolute(&format!("{key}.query_list"), list)?;
                     }
                 }
             }
-        }
-        self.validate_discover(&invalid)?;
-        match &self.sink {
-            SinkSection::Http(h) => {
-                if h.endpoints.is_empty() {
-                    return Err(invalid(
-                        "sink.endpoints".into(),
-                        "at least one endpoint is needed".into(),
-                    ));
-                }
-                for (i, e) in h.endpoints.iter().enumerate() {
-                    if !(e.url.starts_with("https://") || e.url.starts_with("http://")) {
-                        return Err(invalid(
-                            format!("sink.endpoints[{i}].url"),
-                            format!("`{}` is not an http(s) URL", e.url),
-                        ));
-                    }
-                }
-            }
-            SinkSection::Syslog(s) => {
-                let ok_address = s
-                    .address
-                    .rsplit_once(':')
-                    .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
-                if !ok_address {
-                    return Err(invalid(
-                        "sink.address".into(),
-                        format!("`{}` is not host:port", s.address),
-                    ));
-                }
-                if s.facility > 23 {
-                    return Err(invalid(
-                        "sink.facility".into(),
-                        format!("{} is not a facility: 0 to 23", s.facility),
-                    ));
-                }
-                if s.max_message_bytes < 480 {
-                    return Err(invalid(
-                        "sink.max_message_bytes".into(),
-                        "RFC 5424 receivers take 480 bytes at least".into(),
-                    ));
-                }
-                if s.transport == SyslogTransport::Tcp && !s.tls.is_default() {
-                    return Err(invalid(
-                        "sink.tls".into(),
-                        "TLS settings need `transport: tls`".into(),
-                    ));
-                }
-            }
-            SinkSection::File(_) => {}
         }
         Ok(())
     }
 
-    fn validate_discover(
-        &self,
-        invalid: &dyn Fn(String, String) -> ConfigError,
+    fn validate_file_source(
+        check: &Checker<'_>,
+        key: &str,
+        f: &FileSection,
     ) -> Result<(), ConfigError> {
+        if f.paths.is_empty() {
+            return Err(check.invalid(format!("{key}.paths"), "at least one path is needed"));
+        }
+        for (name, patterns) in [("include", &f.include), ("exclude", &f.exclude)] {
+            for (j, pattern) in patterns.iter().enumerate() {
+                Regex::new(pattern)
+                    .map_err(|e| check.invalid(format!("{key}.{name}[{j}]"), e.to_string()))?;
+            }
+        }
+        for (j, pattern) in f.paths.iter().enumerate() {
+            glob::Pattern::new(pattern)
+                .map_err(|e| check.invalid(format!("{key}.paths[{j}]"), e.to_string()))?;
+        }
+        check.at_least(&format!("{key}.poll_ms"), f.poll_ms, MIN_POLL_MS)?;
+        check.at_least(&format!("{key}.scan_ms"), f.scan_ms, MIN_SCAN_MS)?;
+        if f.scan_ms < f.poll_ms {
+            return Err(check.invalid(
+                format!("{key}.scan_ms"),
+                format!("{} is below `poll_ms`, {}", f.scan_ms, f.poll_ms),
+            ));
+        }
+        check.at_least(
+            &format!("{key}.max_line_bytes"),
+            wide(f.max_line_bytes),
+            wide(MIN_LINE_BYTES),
+        )
+    }
+
+    fn validate_discover(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
         let d = &self.discover;
         let known = |id: &str| crate::discover::catalogue_entry(id).is_some();
         let listed = match &d.services {
@@ -717,32 +920,117 @@ impl AgentConfig {
             ("discover.exclude", &d.exclude),
         ] {
             if let Some(id) = ids.iter().find(|id| !known(id)) {
-                return Err(invalid(
-                    key.into(),
-                    format!("`{id}` is not in the service catalogue"),
-                ));
+                return Err(check.invalid(key, format!("`{id}` is not in the service catalogue")));
             }
         }
         for (id, fixed) in &d.overrides {
             if !known(id) {
-                return Err(invalid(
+                return Err(check.invalid(
                     format!("discover.overrides.{id}"),
                     format!("`{id}` is not in the service catalogue"),
                 ));
             }
+            if let Some(config) = &fixed.config {
+                check.absolute(&format!("discover.overrides.{id}.config"), config)?;
+            }
             for (j, pattern) in fixed.paths.iter().enumerate() {
                 glob::Pattern::new(pattern).map_err(|e| {
-                    invalid(format!("discover.overrides.{id}.paths[{j}]"), e.to_string())
+                    check.invalid(format!("discover.overrides.{id}.paths[{j}]"), e.to_string())
                 })?;
             }
         }
         if d.is_on() && d.rescan_secs < 10 {
-            return Err(invalid(
-                "discover.rescan_secs".into(),
-                "rescan at most every 10 seconds".into(),
-            ));
+            return Err(check.invalid("discover.rescan_secs", "rescan at most every 10 seconds"));
         }
         Ok(())
+    }
+
+    fn validate_sink(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
+        match &self.sink {
+            SinkSection::Http(h) => Self::validate_http(check, h),
+            SinkSection::Syslog(s) => Self::validate_syslog(check, s),
+            SinkSection::File(f) => check.absolute("sink.path", &f.path),
+        }
+    }
+
+    fn validate_http(check: &Checker<'_>, h: &HttpSection) -> Result<(), ConfigError> {
+        if h.endpoints.is_empty() {
+            return Err(check.invalid("sink.endpoints", "at least one endpoint is needed"));
+        }
+        for (i, e) in h.endpoints.iter().enumerate() {
+            let key = format!("sink.endpoints[{i}].url");
+            let shown = redact_url(&e.url);
+            match Url::parse(&e.url) {
+                Ok(url) if url.scheme() == "https" => {}
+                Ok(url) if url.scheme() == "http" && is_loopback(&url) => {}
+                Ok(url) if url.scheme() == "http" => {
+                    return Err(check.invalid(
+                        key,
+                        format!("`{shown}` sends the credentials in clear: use https, or a loopback address"),
+                    ));
+                }
+                _ => {
+                    return Err(check.invalid(key, format!("`{shown}` is not an http(s) URL")));
+                }
+            }
+            let file = match &e.auth {
+                AuthSection::Basic {
+                    password_file: Some(file),
+                    ..
+                } => Some(("password_file", file)),
+                AuthSection::Bearer {
+                    token_file: Some(file),
+                    ..
+                } => Some(("token_file", file)),
+                _ => None,
+            };
+            if let Some((name, file)) = file {
+                check.absolute(&format!("sink.endpoints[{i}].auth.{name}"), file)?;
+            }
+        }
+        if h.delivered_status.is_empty() {
+            return Err(check.invalid(
+                "sink.delivered_status",
+                "an empty list never counts a delivery",
+            ));
+        }
+        if let Some(code) = h
+            .delivered_status
+            .iter()
+            .find(|c| !(200..=599).contains(*c))
+        {
+            return Err(check.invalid(
+                "sink.delivered_status",
+                format!("{code} is not an HTTP status: 200 to 599"),
+            ));
+        }
+        check.tls("sink.tls", &h.tls)
+    }
+
+    fn validate_syslog(check: &Checker<'_>, s: &SyslogSection) -> Result<(), ConfigError> {
+        let ok_address = s
+            .address
+            .rsplit_once(':')
+            .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
+        if !ok_address {
+            return Err(check.invalid("sink.address", format!("`{}` is not host:port", s.address)));
+        }
+        if s.facility > MAX_FACILITY {
+            return Err(check.invalid(
+                "sink.facility",
+                format!("{} is not a facility: 0 to {MAX_FACILITY}", s.facility),
+            ));
+        }
+        if s.max_message_bytes < MIN_MESSAGE_BYTES {
+            return Err(check.invalid(
+                "sink.max_message_bytes",
+                format!("RFC 5424 receivers take {MIN_MESSAGE_BYTES} bytes at least"),
+            ));
+        }
+        if s.transport == SyslogTransport::Tcp && !s.tls.is_default() {
+            return Err(check.invalid("sink.tls", "TLS settings need `transport: tls`"));
+        }
+        check.tls("sink.tls", &s.tls)
     }
 
     /// Reads each credential the config names by file.
@@ -754,9 +1042,13 @@ impl AgentConfig {
             endpoint
                 .auth
                 .resolve()
-                .map_err(|message| ConfigError::Invalid {
+                .map_err(|(field, message)| ConfigError::Invalid {
                     file: file.to_owned(),
-                    key: format!("sink.endpoints[{i}].auth"),
+                    key: if field.is_empty() {
+                        format!("sink.endpoints[{i}].auth")
+                    } else {
+                        format!("sink.endpoints[{i}].auth.{field}")
+                    },
                     message,
                 })?;
         }
@@ -768,11 +1060,13 @@ impl AgentConfig {
     pub fn pipeline_config(&self) -> PipelineConfig {
         let p = &self.pipeline;
         PipelineConfig {
-            max_events: p.max_events.max(1),
-            max_bytes: p.max_bytes.max(1),
+            max_events: p.max_events.max(MIN_EVENTS),
+            max_bytes: p.max_bytes.max(MIN_BYTES),
             max_wait: Duration::from_millis(p.max_wait_ms),
-            attempt_timeout: Duration::from_millis(p.attempt_timeout_ms.max(1)),
-            backoff_max: Duration::from_secs(p.backoff_max_secs.max(1)),
+            attempt_timeout: Duration::from_millis(
+                p.attempt_timeout_ms.max(MIN_ATTEMPT_TIMEOUT_MS),
+            ),
+            backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
             labels: Labels {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
@@ -835,13 +1129,13 @@ impl FileSection {
             paths: self.paths.clone(),
             include: self.include.iter().map(compile).collect(),
             exclude: self.exclude.iter().map(compile).collect(),
-            poll: Duration::from_millis(self.poll_ms.max(10)),
-            scan: Duration::from_millis(self.scan_ms.max(self.poll_ms).max(10)),
+            poll: Duration::from_millis(self.poll_ms.max(MIN_POLL_MS)),
+            scan: Duration::from_millis(self.scan_ms.max(self.poll_ms).max(MIN_SCAN_MS)),
             start: match self.start {
                 StartSection::Now => Start::Now,
                 StartSection::Oldest => Start::Oldest,
             },
-            max_line_bytes: self.max_line_bytes.max(2),
+            max_line_bytes: self.max_line_bytes.max(MIN_LINE_BYTES),
             release_after_idle_polls: 30,
             links: if self.follow_symlinks {
                 Links::Follow
@@ -1032,7 +1326,114 @@ sink:
             (&GOOD.replace("type: file", "type: journald"), "journald"),
             (
                 &GOOD.replace("'^debug'", "'(unclosed'"),
-                "sources[0].include/exclude[0]",
+                "sources[0].exclude[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "    exclude: ['^debug']",
+                    "    include: ['ok', '(unclosed']\n    exclude: ['^debug']",
+                ),
+                "sources[0].include[1]",
+            ),
+            (
+                &GOOD.replace(
+                    "    exclude: ['^debug']",
+                    "    include: ['ok']\n    exclude: ['(unclosed']",
+                ),
+                "sources[0].exclude[0]",
+            ),
+            (&GOOD.replace("name: syslog", "name: 'sys:log'"), "sources[0].name"),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    poll_ms: 1"),
+                "sources[0].poll_ms: 1 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    scan_ms: 5"),
+                "sources[0].scan_ms: 5 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    poll_ms: 5000\n    scan_ms: 2000"),
+                "sources[0].scan_ms: 2000 is below `poll_ms`, 5000",
+            ),
+            (
+                &GOOD.replace("'^debug']", "'^debug']\n    max_line_bytes: 1"),
+                "sources[0].max_line_bytes: 1 is below the minimum, 2",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { max_events: 0 }\nstate_dir:"),
+                "pipeline.max_events: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { max_bytes: 0 }\nstate_dir:"),
+                "pipeline.max_bytes: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { attempt_timeout_ms: 0 }\nstate_dir:"),
+                "pipeline.attempt_timeout_ms: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { backoff_max_secs: 0 }\nstate_dir:"),
+                "pipeline.backoff_max_secs: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace(
+                    "type: bearer, token: abc",
+                    "type: basic, user: u, password_fle: /x",
+                ),
+                "password_fle",
+            ),
+            (
+                &GOOD.replace("token: abc", "token: ''"),
+                "sink.endpoints[0].auth.token: `token` is empty",
+            ),
+            (
+                &GOOD.replace("type: bearer, token: abc", "type: basic, user: '', password: p"),
+                "sink.endpoints[0].auth.user",
+            ),
+            (
+                &GOOD.replace("  endpoints:\n", "  tls: { exclusive: true }\n  endpoints:\n"),
+                "sink.tls.exclusive",
+            ),
+            (
+                &GOOD.replace(
+                    "  endpoints:\n",
+                    "  delivered_status: [200, 700]\n  endpoints:\n",
+                ),
+                "sink.delivered_status: 700 is not an HTTP status",
+            ),
+            (
+                &GOOD.replace("  endpoints:\n", "  delivered_status: []\n  endpoints:\n"),
+                "sink.delivered_status",
+            ),
+            (
+                &GOOD.replace("state_dir: /var/lib/hyperi-agent", "state_dir: rel/state"),
+                "state_dir: `rel/state` is relative",
+            ),
+            (
+                &GOOD.replace("'C:\\ProgramData\\HyperI\\Agent\\queries.xml'", "queries.xml"),
+                "sources[1].query_list",
+            ),
+            (
+                &GOOD.replace("token: abc", "token_file: rel/token"),
+                "sink.endpoints[0].auth.token_file",
+            ),
+            (
+                &GOOD.replace(
+                    "type: bearer, token: abc",
+                    "type: basic, user: u, password_file: pw",
+                ),
+                "sink.endpoints[0].auth.password_file",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "discover: { services: all, overrides: { iis: { config: 'x.ini' } } }\nstate_dir:",
+                ),
+                "discover.overrides.iis.config",
+            ),
+            (
+                "state_dir: /x\nsources:\n  - { type: file, name: a, paths: ['/x/*.log'] }\nsink: { type: file, path: out.ndjson }\n",
+                "sink.path",
             ),
             (
                 &GOOD.replace("name: default", "name: syslog"),
@@ -1045,6 +1446,10 @@ sink:
             (
                 &GOOD.replace("https://hub.example", "ftp://hub.example"),
                 "sink.endpoints[0].url",
+            ),
+            (
+                &GOOD.replace("https://hub.example", "http://hub.example"),
+                "sink.endpoints[0].url: `http://hub.example/ingest` sends the credentials in clear",
             ),
             (
                 &GOOD.replace("token: abc", "token: abc, token_file: /x"),
@@ -1147,13 +1552,108 @@ sink:
         std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
         let err = load(&text).unwrap_err().to_string();
         assert!(err.contains("sink.endpoints[0].auth"), "{err}");
+
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(&token, "\n").unwrap();
+        let err = load(&text).unwrap_err().to_string();
+        assert!(
+            err.contains("sink.endpoints[0].auth.token: `token_file` holds no token"),
+            "{err}"
+        );
     }
 
     #[test]
     fn credentials_never_reach_debug_output() {
-        let config = load(GOOD).unwrap();
-        let text = format!("{config:?}");
-        assert!(!text.contains("abc"), "token in Debug output: {text}");
+        let text = GOOD
+            .replace("https://hub.example/ingest", "https://hubuser:hubpass@hub.example/ingest")
+            .replace(
+                "  endpoints:\n",
+                "  headers: { X-Api-Key: headerval }\n  proxy: 'http://pxuser:pxpass@proxy.example:3128'\n  endpoints:\n",
+            );
+        let config = load(&text).unwrap();
+        let shown = format!("{config:?}");
+        for secret in ["abc", "hubuser", "hubpass", "headerval", "pxuser", "pxpass"] {
+            assert!(
+                !shown.contains(secret),
+                "`{secret}` in Debug output: {shown}"
+            );
+        }
+        assert!(
+            shown.contains("X-Api-Key") && shown.contains("hub.example"),
+            "redaction removed what a reader needs: {shown}"
+        );
+    }
+
+    #[test]
+    fn plain_http_is_accepted_for_this_machine_only() {
+        let with_url = |url: &str| GOOD.replace("https://hub.example/ingest", url);
+        for url in [
+            "https://hub.example/ingest",
+            "http://127.0.0.1:8080/ingest",
+            "http://127.8.9.1/ingest",
+            "http://localhost:8080/ingest",
+            "http://LOCALHOST/ingest",
+            "http://[::1]:8080/ingest",
+        ] {
+            load(&with_url(url)).unwrap_or_else(|e| panic!("{url} refused: {e}"));
+        }
+        for url in [
+            "http://hub.example/ingest",
+            "http://10.0.0.5/ingest",
+            "http://localhost.example.com/ingest",
+            "http://s3cretpw@hub.example/ingest",
+        ] {
+            let err = load(&with_url(url)).expect_err(url).to_string();
+            assert!(err.contains("sink.endpoints[0].url"), "{url}: {err}");
+            assert!(!err.contains("s3cretpw"), "userinfo in the error: {err}");
+        }
+    }
+
+    #[test]
+    fn tls_files_are_present_absolute_and_hold_a_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        let issued = rcgen::generate_simple_self_signed(vec!["hub.example".to_owned()]).unwrap();
+        std::fs::write(&ca, issued.cert.pem()).unwrap();
+        let junk = dir.path().join("junk.pem");
+        std::fs::write(&junk, "not a certificate\n").unwrap();
+        let tls = |files: &[&Path], exclusive: bool| {
+            let list: Vec<String> = files.iter().map(|f| format!("'{}'", f.display())).collect();
+            GOOD.replace(
+                "  endpoints:\n",
+                &format!(
+                    "  tls: {{ extra_ca: [{}], exclusive: {exclusive} }}\n  endpoints:\n",
+                    list.join(", ")
+                ),
+            )
+        };
+
+        load(&tls(&[&ca], true)).unwrap();
+        let missing = dir.path().join("missing.pem");
+        let cases = [
+            (tls(&[&junk], false), "sink.tls.extra_ca[0]"),
+            (tls(&[&ca, &junk], false), "sink.tls.extra_ca[1]"),
+            (tls(&[&missing], false), "sink.tls.extra_ca[0]"),
+            (tls(&[], true), "sink.tls.exclusive"),
+            (
+                GOOD.replace(
+                    "  endpoints:\n",
+                    "  tls: { extra_ca: ['ca.pem'] }\n  endpoints:\n",
+                ),
+                "sink.tls.extra_ca[0]: `ca.pem` is relative",
+            ),
+            (
+                GOOD.replace(
+                    "  endpoints:\n",
+                    "  tls: { client_identity: id.pem }\n  endpoints:\n",
+                ),
+                "sink.tls.client_identity",
+            ),
+        ];
+        for (text, needle) in cases {
+            let err = load(&text).expect_err(needle).to_string();
+            assert!(err.contains(needle), "wanted `{needle}` in: {err}");
+        }
     }
 
     /// `HYPERI_AGENT_WRITE_SCHEMA=1` rewrites the committed schema from these types.

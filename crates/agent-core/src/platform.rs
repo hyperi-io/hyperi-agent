@@ -66,16 +66,40 @@ pub struct Detected {
 }
 
 /// A source type this OS cannot build.
-#[derive(Debug, thiserror::Error)]
-#[error("source `{name}` is {kind}, which this build for {os} does not have")]
+#[derive(Debug)]
 pub struct UnsupportedSource {
     /// The configured name.
     pub name: String,
     /// The configured type.
     pub kind: String,
+    /// The OS the type needs, where it needs one.
+    pub needs: Option<&'static str>,
     /// This OS.
     pub os: String,
 }
+
+impl std::fmt::Display for UnsupportedSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            name,
+            kind,
+            needs,
+            os,
+        } = self;
+        match needs {
+            Some(needs) => write!(
+                f,
+                "source `{name}` is {kind}, which needs {needs}: this build for {os} does not have it"
+            ),
+            None => write!(
+                f,
+                "source `{name}` is {kind}, which this build for {os} does not have"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UnsupportedSource {}
 
 /// Why this OS could not build a source.
 #[derive(Debug, thiserror::Error)]
@@ -136,6 +160,7 @@ impl UnsupportedSource {
         Self {
             name: section.name().to_owned(),
             kind: section.kind().to_owned(),
+            needs: section.needs_os(),
             os: std::env::consts::OS.to_owned(),
         }
     }

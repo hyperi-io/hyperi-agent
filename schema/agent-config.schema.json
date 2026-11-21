@@ -31,7 +31,7 @@
       }
     },
     "state_dir": {
-      "description": "Cursors and the reject file live here. Defaults to the platform's state directory.",
+      "description": "Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory.",
       "type": [
         "string",
         "null"
@@ -84,6 +84,7 @@
               "const": "none"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
@@ -101,7 +102,7 @@
               "default": null
             },
             "password_file": {
-              "description": "A file holding the password, read at load under the trust check.",
+              "description": "An absolute path to a file holding the password, read at load under the trust check.",
               "type": [
                 "string",
                 "null"
@@ -117,6 +118,7 @@
               "type": "string"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type",
             "user"
@@ -135,7 +137,7 @@
               "default": null
             },
             "token_file": {
-              "description": "A file holding the token, read at load under the trust check.",
+              "description": "An absolute path to a file holding the token, read at load under the trust check.",
               "type": [
                 "string",
                 "null"
@@ -147,6 +149,7 @@
               "const": "bearer"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
@@ -240,7 +243,7 @@
           "$ref": "#/$defs/AuthSection"
         },
         "url": {
-          "description": "Full URL.",
+          "description": "Full URL. Plain `http://` is accepted for a loopback address only.",
           "type": "string"
         }
       },
@@ -274,18 +277,18 @@
       "type": "object",
       "properties": {
         "attempt_timeout_ms": {
-          "description": "Milliseconds one delivery attempt may take.",
+          "description": "Milliseconds one delivery attempt may take. At least 1.",
           "type": "integer",
           "format": "uint64",
           "default": 30000,
-          "minimum": 0
+          "minimum": 1
         },
         "backoff_max_secs": {
-          "description": "Longest wait between attempts, in seconds.",
+          "description": "Longest wait between attempts, in seconds. At least 1.",
           "type": "integer",
           "format": "uint64",
           "default": 300,
-          "minimum": 0
+          "minimum": 1
         },
         "heartbeat_secs": {
           "description": "Seconds between heartbeat records. 0 turns them off.",
@@ -295,18 +298,18 @@
           "minimum": 0
         },
         "max_bytes": {
-          "description": "Bytes per batch, at most (estimated).",
+          "description": "Bytes per batch, at most (estimated). At least 1.",
           "type": "integer",
           "format": "uint",
           "default": 1048576,
-          "minimum": 0
+          "minimum": 1
         },
         "max_events": {
-          "description": "Records per batch, at most.",
+          "description": "Records per batch, at most. At least 1.",
           "type": "integer",
           "format": "uint",
           "default": 500,
-          "minimum": 0
+          "minimum": 1
         },
         "max_wait_ms": {
           "description": "Milliseconds a batch waits to fill.",
@@ -338,7 +341,7 @@
       "type": "object",
       "properties": {
         "config": {
-          "description": "The service's config file, in place of the one its registration names.",
+          "description": "The service's config file, in place of the one its registration names. An absolute path.",
           "type": [
             "string",
             "null"
@@ -384,7 +387,7 @@
               "$ref": "#/$defs/BodySection"
             },
             "delivered_status": {
-              "description": "Statuses that mean stored.",
+              "description": "Statuses that mean stored, each 200 to 599.",
               "type": "array",
               "default": [
                 200,
@@ -451,15 +454,15 @@
               "type": "integer",
               "format": "uint8",
               "default": 16,
-              "maximum": 255,
+              "maximum": 23,
               "minimum": 0
             },
             "max_message_bytes": {
-              "description": "A longer message is rejected rather than cut.",
+              "description": "A longer message is rejected rather than cut. At least 480.",
               "type": "integer",
               "format": "uint",
               "default": 65536,
-              "minimum": 0
+              "minimum": 480
             },
             "tls": {
               "description": "Trust and identity, for `tls`.",
@@ -499,7 +502,7 @@
               "minimum": 0
             },
             "path": {
-              "description": "Live file.",
+              "description": "Live file, an absolute path.",
               "type": "string"
             },
             "type": {
@@ -569,11 +572,11 @@
               }
             },
             "max_line_bytes": {
-              "description": "Longer lines are cut to this many bytes.",
+              "description": "Longer lines are cut to this many bytes. At least 2.",
               "type": "integer",
               "format": "uint",
               "default": 1048576,
-              "minimum": 0
+              "minimum": 2
             },
             "name": {
               "description": "Unique among sources.",
@@ -587,18 +590,18 @@
               }
             },
             "poll_ms": {
-              "description": "Milliseconds between reads of the files already found.",
+              "description": "Milliseconds between reads of the files already found. At least 10.",
               "type": "integer",
               "format": "uint64",
               "default": 1000,
-              "minimum": 0
+              "minimum": 10
             },
             "scan_ms": {
-              "description": "Milliseconds between listings of `paths` for new files.",
+              "description": "Milliseconds between listings of `paths` for new files. At least 10 and `poll_ms`.",
               "type": "integer",
               "format": "uint64",
               "default": 10000,
-              "minimum": 0
+              "minimum": 10
             },
             "start": {
               "description": "Where a file found at the first listing, with no stored position, starts. A file\nthat appears later is read from its first byte.",
@@ -647,7 +650,7 @@
               ]
             },
             "query_list": {
-              "description": "A WEF-format `QueryList` file, in place of `channel`.",
+              "description": "A WEF-format `QueryList` file, in place of `channel`. An absolute path.",
               "type": [
                 "string",
                 "null"
@@ -705,19 +708,19 @@
       "type": "object",
       "properties": {
         "client_identity": {
-          "description": "PEM file with a client certificate chain and key.",
+          "description": "Absolute path of a PEM file with a client certificate chain and key.",
           "type": [
             "string",
             "null"
           ]
         },
         "exclusive": {
-          "description": "Trust only `extra_ca`.",
+          "description": "Trust only `extra_ca`, which then needs at least one file.",
           "type": "boolean",
           "default": false
         },
         "extra_ca": {
-          "description": "PEM roots added to the OS's.",
+          "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.",
           "type": "array",
           "default": [],
           "items": {
