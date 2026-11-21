@@ -33,7 +33,8 @@ const OLDEST: &[u8] = b"oldest";
 const WAIT: Duration = Duration::from_millis(500);
 /// How often a missing optional channel, or one that refused the agent, is tried again.
 const RETRY: Duration = Duration::from_secs(60);
-const BATCH: usize = 64;
+/// Events taken per `EvtNext`. Above 31 the call can fail with error 1734.
+const BATCH: usize = 31;
 
 /// What one Event Log source reads.
 #[derive(Debug)]
