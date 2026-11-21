@@ -64,6 +64,10 @@ sink:
 & icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
 
 Msiexec 'i' $First 'install.log'
+# What the agent itself says of the installed config, for a failure below.
+$ErrorActionPreference = 'Continue'
+& $Bin validate --config (Join-Path $Data 'agent.yaml') 2>&1 | ForEach-Object { Write-Host "validate: $_" }
+$ErrorActionPreference = 'Stop'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the install'
 $svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
 Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName))"

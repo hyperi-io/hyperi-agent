@@ -424,9 +424,9 @@ fn wait_until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
     done()
 }
 
-/// A test service, stopped and deleted when dropped.
+/// A test service and its config, stopped and deleted when dropped.
 #[cfg(windows)]
-struct ScService(String);
+struct ScService(String, String);
 
 #[cfg(windows)]
 impl ScService {
@@ -438,7 +438,7 @@ impl ScService {
             "\"{}\" run --service --config \"{config}\"",
             env!("CARGO_BIN_EXE_hyperi-agent")
         );
-        let service = Self(name);
+        let service = Self(name, config.to_owned());
         let created = sc_exe(&[
             "create", &service.0, "binPath=", &bin_path, "start=", "demand",
         ]);
@@ -460,9 +460,10 @@ impl ScService {
         });
         assert!(
             reached,
-            "{} never reached {state}: {text}\nits last error: {}",
+            "{} never reached {state}: {text}\nits last error: {}\nvalidate says: {}",
             self.0,
-            last_service_error()
+            last_service_error(),
+            validate(&self.1)
         );
         text
     }
@@ -474,6 +475,17 @@ impl Drop for ScService {
         self.sc("stop");
         self.sc("delete");
     }
+}
+
+/// What `validate` says of `config`, run as the test's account.
+#[cfg(windows)]
+fn validate(config: &str) -> String {
+    let output = agent(&["validate", "--config", config]);
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
 }
 
 /// The newest error the service wrote to the Application log.

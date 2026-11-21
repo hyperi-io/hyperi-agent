@@ -58,7 +58,6 @@ pub fn run_as_service(run: Run) -> Result<(), String> {
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(e) = serve() {
         tracing::error!(error = %e, "the service stopped with an error");
-        report_to_event_log(&format!("the service stopped with an error: {e}"));
     }
 }
 
@@ -123,6 +122,10 @@ fn serve() -> Result<(), String> {
         .set_service_status(status(ServiceState::Running, 0))
         .map_err(|e| e.to_string())?;
     let result = run(token);
+    // Before STOPPED, as the process may end as soon as it is reported.
+    if let Err(e) = &result {
+        report_to_event_log(&format!("the service stopped with an error: {e}"));
+    }
     handle
         .set_service_status(status(ServiceState::Stopped, u32::from(result.is_err())))
         .map_err(|e| e.to_string())?;
