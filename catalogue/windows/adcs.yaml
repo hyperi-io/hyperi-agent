@@ -1,0 +1,23 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/adcs.yaml
+# Purpose:   AD Certificate Services: the CA's events in the Application log
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The CA writes no log file. Its audit events, 4868 to 4898 in the Security log, are selected in
+# the shared QueryList. The Configuration key is absent when the role is installed and no CA is
+# set up.
+
+id: adcs
+name: AD Certificate Services
+os: windows
+installed:
+  - service: CertSvc
+config:
+  - registry_key: 'SYSTEM\CurrentControlSet\Services\CertSvc\Configuration'
+logs:
+  - part: service
+    eventlog:
+      channel: Application
+      query: "*[System[Provider[@Name='Microsoft-Windows-CertificationAuthority']]]"

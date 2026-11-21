@@ -88,6 +88,18 @@ const BUILT_IN: &[(&str, &str)] = &[
         "catalogue/windows/dhcp.yaml",
         include_str!("../../../../catalogue/windows/dhcp.yaml"),
     ),
+    (
+        "catalogue/windows/iis.yaml",
+        include_str!("../../../../catalogue/windows/iis.yaml"),
+    ),
+    (
+        "catalogue/windows/adcs.yaml",
+        include_str!("../../../../catalogue/windows/adcs.yaml"),
+    ),
+    (
+        "catalogue/windows/adfs.yaml",
+        include_str!("../../../../catalogue/windows/adfs.yaml"),
+    ),
 ];
 
 /// Code a definition names, for a service whose logs data cannot describe.

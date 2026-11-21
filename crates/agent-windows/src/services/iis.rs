@@ -8,76 +8,45 @@
 
 //! IIS: site logs from `applicationHost.config`, and the HTTP.sys error log.
 //!
-//! The install key names the IIS folder, its `config\applicationHost.config` names each site's
-//! log directory, and HTTP.sys's own registry key names where `HTTPERR` goes.
+//! The definition's install key names the IIS folder, its `config\applicationHost.config` names
+//! each site's log directory, and HTTP.sys's own registry key names where `HTTPERR` goes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
+use agent_core::catalogue::{Handler, Probe};
 use agent_core::config::{FormatSection, SourceSection};
-use agent_core::discover::{Installed, LogSource, Logs, Service, escape_glob};
+use agent_core::discover::{Installed, LogSource, Logs, escape_glob};
 use roxmltree::{Document, Node};
 
-use super::{Machine, absolute_dir, expand, file_log, join};
+use super::{absolute_dir, expand, file_log, join};
 
-const INSTALL_KEY: &str = r"SOFTWARE\Microsoft\InetStp";
 const HTTP_KEY: &str = r"SYSTEM\CurrentControlSet\Services\HTTP\Parameters";
 const HTTPERR_DEFAULT: &str = r"%SystemRoot%\System32\LogFiles";
 
-/// IIS.
-pub struct Iis {
-    machine: Arc<dyn Machine>,
-}
+/// IIS's logs, read from the install folder step 2 found.
+pub struct IisLogs;
 
-impl Iis {
-    /// IIS as `machine` has it.
-    #[must_use]
-    pub fn new(machine: Arc<dyn Machine>) -> Self {
-        Self { machine }
-    }
-
-    fn install_path(&self) -> Result<String, String> {
-        if !self.machine.key_exists(INSTALL_KEY) {
-            return Err(format!("HKLM\\{INSTALL_KEY} is absent"));
+impl Handler for IisLogs {
+    fn logs_from(
+        &self,
+        probe: &dyn Probe,
+        _installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String> {
+        let env = |name: &str| probe.var(name);
+        let file = PathBuf::from(join(
+            &config.to_string_lossy(),
+            r"config\applicationHost.config",
+        ));
+        if !probe.exists(&file) {
+            return Err(format!("{} does not exist", file.display()));
         }
-        self.machine
-            .string(INSTALL_KEY, "InstallPath")
-            .ok_or_else(|| format!("HKLM\\{INSTALL_KEY} has no InstallPath value"))
-    }
-}
-
-impl Service for Iis {
-    fn id(&self) -> &'static str {
-        "iis"
-    }
-
-    fn installed(&self) -> Result<Vec<Installed>, String> {
-        let path = self.install_path()?;
-        Ok(vec![Installed {
-            instance: None,
-            detail: format!("HKLM\\{INSTALL_KEY} InstallPath is {path}"),
-        }])
-    }
-
-    fn config_of(&self, _installed: &Installed) -> Result<PathBuf, String> {
-        let env = |name: &str| self.machine.var(name);
-        let root = absolute_dir(&self.install_path()?, &env)?;
-        let config = PathBuf::from(join(&root, r"config\applicationHost.config"));
-        if self.machine.exists(&config) {
-            Ok(config)
-        } else {
-            Err(format!("{} does not exist", config.display()))
-        }
-    }
-
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
-        let env = |name: &str| self.machine.var(name);
-        let xml = self.machine.read_text(config)?;
+        let xml = probe.read_text(&file)?;
         let mut logs = logs_from_application_host(&xml, &env)?;
         if let Some(dir) = httperr_dir(
-            self.machine.dword(HTTP_KEY, "EnableErrorLogging"),
-            self.machine.string(HTTP_KEY, "ErrorLoggingDir").as_deref(),
+            probe.dword(HTTP_KEY, "EnableErrorLogging"),
+            probe.string(HTTP_KEY, "ErrorLoggingDir").as_deref(),
             &env,
         )? {
             logs.push(file_log(

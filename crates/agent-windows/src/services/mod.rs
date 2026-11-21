@@ -12,19 +12,16 @@
 //! config, and which logs does that config name. What the host holds is read through
 //! [`Machine`], so the parsing and the choices between logs run on any OS against fixtures,
 //! and only the registry reader touches Windows. A service with a definition in
-//! `catalogue/windows/` is found by the core's engine, and the rest here in Rust.
+//! `catalogue/windows/` is found by the core's engine, with the handler its definition names
+//! where data cannot read the logs, and the rest here in Rust.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::catalogue::{Catalogue, Handlers};
-use agent_core::config::{
-    ConfigError, FileSection, SourceSection, StartSection, WindowsEventLogSection,
-};
+use agent_core::catalogue::{Catalogue, Handler, Handlers};
+use agent_core::config::{ConfigError, FileSection, SourceSection};
 use agent_core::discover::{Installed, LogSource, Service};
 
-pub mod adcs;
-pub mod adfs;
 pub mod exchange;
 pub mod iis;
 pub mod mssql;
@@ -50,14 +47,12 @@ pub fn catalogue(
     machine: &Arc<dyn Machine>,
 ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
     let coded: Vec<Arc<dyn Service>> = vec![
-        Arc::new(iis::Iis::new(Arc::clone(machine))),
         Arc::new(mssql::SqlServer::new(Arc::clone(machine))),
-        Arc::new(adcs::AdCs::new(Arc::clone(machine))),
-        Arc::new(adfs::AdFs::new(Arc::clone(machine))),
         Arc::new(nps::Nps::new(Arc::clone(machine))),
         Arc::new(exchange::Exchange::new(Arc::clone(machine))),
     ];
-    catalogue.services("windows", coded, machine, &Handlers::new())
+    let handlers: Handlers = [("iis", Arc::new(iis::IisLogs) as Arc<dyn Handler>)].into();
+    catalogue.services("windows", coded, machine, &handlers)
 }
 
 /// A drive path or a UNC path.
@@ -137,30 +132,6 @@ pub(crate) fn file_log(part: &str, patterns: Vec<String>) -> LogSource {
     LogSource {
         part: part.to_owned(),
         section: SourceSection::File(FileSection::new("", patterns)),
-    }
-}
-
-/// A source reading one Event Log channel, narrowed by `xpath`.
-pub(crate) fn channel_log(
-    part: &str,
-    channel: &str,
-    xpath: Option<&str>,
-    optional: bool,
-) -> LogSource {
-    LogSource {
-        part: part.to_owned(),
-        section: SourceSection::WindowsEventLog(WindowsEventLogSection {
-            name: String::new(),
-            channel: Some(channel.to_owned()),
-            query: xpath.map(str::to_owned),
-            query_list: None,
-            optional_channels: if optional {
-                vec![channel.to_owned()]
-            } else {
-                Vec::new()
-            },
-            start: StartSection::default(),
-        }),
     }
 }
 

@@ -39,24 +39,9 @@ pub struct CatalogueEntry {
 /// [`Catalogue`] holds both.
 pub const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
-        id: "iis",
-        os: "windows",
-        name: "IIS",
-    },
-    CatalogueEntry {
         id: "mssql",
         os: "windows",
         name: "SQL Server",
-    },
-    CatalogueEntry {
-        id: "adcs",
-        os: "windows",
-        name: "AD Certificate Services",
-    },
-    CatalogueEntry {
-        id: "adfs",
-        os: "windows",
-        name: "AD FS",
     },
     CatalogueEntry {
         id: "nps",

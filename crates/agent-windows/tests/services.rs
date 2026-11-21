@@ -8,7 +8,7 @@
 
 //! The Windows catalogue services against a host held in memory: the registry, environment
 //! and files each service reads are set up per test, so the three discovery steps run on any
-//! OS.
+//! OS. A service a definition describes is found through the catalogue, and the rest directly.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,9 +20,8 @@ use agent_core::config::{
     SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Service, discover};
-use agent_windows::services::iis::{self, Iis};
 use agent_windows::services::nps::{self, Nps};
-use agent_windows::services::{Machine, adcs::AdCs, adfs::AdFs, catalogue};
+use agent_windows::services::{Machine, catalogue, iis};
 use agent_windows::services::{exchange::Exchange, mssql, mssql::SqlServer};
 
 const APPLICATION_HOST: &str = include_str!("fixtures/applicationHost.config");
@@ -170,9 +169,14 @@ fn all(machine: &Arc<dyn Machine>) -> Vec<Arc<dyn Service>> {
     catalogue(&built_in(), machine).unwrap()
 }
 
-/// DHCP Server, which a definition describes.
+/// The service `id`, which a definition describes.
+fn defined(id: &str, machine: &Arc<dyn Machine>) -> Arc<dyn Service> {
+    all(machine).into_iter().find(|s| s.id() == id).unwrap()
+}
+
+/// DHCP Server.
 fn dhcp(machine: &Arc<dyn Machine>) -> Arc<dyn Service> {
-    all(machine).into_iter().find(|s| s.id() == "dhcp").unwrap()
+    defined("dhcp", machine)
 }
 
 /// Runs the three steps by hand, returning the first step's error.
@@ -206,6 +210,7 @@ fn env(name: &str) -> Option<String> {
 fn iis_host() -> Host {
     Host::new()
         .text(INET_STP, "InstallPath", r"%windir%\system32\inetsrv")
+        .folder(r"C:\Windows\system32\inetsrv")
         .file(
             r"C:\Windows\system32\inetsrv\config\applicationHost.config",
             APPLICATION_HOST,
@@ -341,64 +346,65 @@ fn iis_application_host_config_cases() {
 
 #[test]
 fn iis_is_found_from_its_install_key_and_adds_the_http_sys_error_log() {
-    let service = Iis::new(iis_host().machine());
-    let found = resolve(&service).unwrap();
+    let service = defined("iis", &iis_host().machine());
+    let found = resolve(service.as_ref()).unwrap();
     let (copy, config, logs) = &found[0];
     assert!(copy.detail.contains(INET_STP), "{}", copy.detail);
-    assert_eq!(
-        config.to_str(),
-        Some(r"C:\Windows\system32\inetsrv\config\applicationHost.config")
-    );
+    assert_eq!(config.to_str(), Some(r"C:\Windows\system32\inetsrv"));
     assert_eq!(parts(logs), ["w3c", "ncsa", "httperr"]);
     assert_eq!(
         files_of(&logs[2]).paths,
         [r"C:\Windows\System32\LogFiles\HTTPERR\httperr*.log"]
     );
 
-    let moved = Iis::new(
-        iis_host()
+    let moved = defined(
+        "iis",
+        &iis_host()
             .text(HTTP, "ErrorLoggingDir", r"E:\http")
             .machine(),
     );
-    let logs = resolve(&moved).unwrap().remove(0).2;
+    let logs = resolve(moved.as_ref()).unwrap().remove(0).2;
     assert_eq!(files_of(&logs[2]).paths, [r"E:\http\HTTPERR\httperr*.log"]);
 
-    let off = Iis::new(iis_host().number(HTTP, "EnableErrorLogging", 0).machine());
-    assert_eq!(parts(&resolve(&off).unwrap().remove(0).2), ["w3c", "ncsa"]);
+    let off = defined(
+        "iis",
+        &iis_host().number(HTTP, "EnableErrorLogging", 0).machine(),
+    );
+    assert_eq!(
+        parts(&resolve(off.as_ref()).unwrap().remove(0).2),
+        ["w3c", "ncsa"]
+    );
 }
 
 #[test]
 fn iis_skip_reasons_name_the_step_that_failed() {
-    let none = Iis::new(Host::new().machine());
+    let none = defined("iis", &Host::new().machine());
     assert!(none.installed().unwrap_err().contains(INET_STP));
 
-    let no_path = Iis::new(Host::new().key(INET_STP).machine());
+    let no_path = defined("iis", &Host::new().key(INET_STP).machine());
     assert!(no_path.installed().unwrap_err().contains("InstallPath"));
 
-    let no_config = Iis::new(
-        Host::new()
+    let no_config = defined(
+        "iis",
+        &Host::new()
             .text(INET_STP, "InstallPath", r"D:\inetsrv")
+            .folder(r"D:\inetsrv")
             .machine(),
     );
-    let copy = no_config.installed().unwrap().remove(0);
-    let why = no_config.config_of(&copy).unwrap_err();
+    let why = resolve(no_config.as_ref()).unwrap_err();
     assert!(
         why.contains(r"D:\inetsrv\config\applicationHost.config does not exist"),
         "{why}"
     );
 
-    let relative = Iis::new(
-        Host::new()
+    let gone = defined(
+        "iis",
+        &Host::new()
             .text(INET_STP, "InstallPath", "inetsrv")
             .machine(),
     );
-    let copy = relative.installed().unwrap().remove(0);
-    assert!(
-        relative
-            .config_of(&copy)
-            .unwrap_err()
-            .contains("not an absolute path")
-    );
+    let why = resolve(gone.as_ref()).unwrap_err();
+    assert!(why.contains("inetsrv, which does not exist"), "{why}");
 }
 
 #[test]
@@ -768,7 +774,8 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     let cs = Host::new()
         .key(r"SYSTEM\CurrentControlSet\Services\CertSvc")
         .key(r"SYSTEM\CurrentControlSet\Services\CertSvc\Configuration");
-    let logs = resolve(&AdCs::new(cs.machine())).unwrap().remove(0).2;
+    let adcs = defined("adcs", &cs.machine());
+    let logs = resolve(adcs.as_ref()).unwrap().remove(0).2;
     let got: Vec<(&str, &str, bool)> = logs
         .iter()
         .map(|log| {
@@ -790,29 +797,24 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     assert_eq!(got, [("service", "Application", true)]);
 
     let unconfigured = Host::new().key(r"SYSTEM\CurrentControlSet\Services\CertSvc");
-    let why = resolve(&AdCs::new(unconfigured.machine())).unwrap_err();
-    assert!(why.contains("no CA is set up"), "{why}");
-    assert!(
-        AdCs::new(Host::new().machine())
-            .installed()
-            .unwrap_err()
-            .contains("CertSvc")
-    );
+    let why = resolve(defined("adcs", &unconfigured.machine()).as_ref()).unwrap_err();
+    assert!(why.contains(r"CertSvc\Configuration is absent"), "{why}");
+    let absent = defined("adcs", &Host::new().machine());
+    assert!(absent.installed().unwrap_err().contains("CertSvc"));
 
     let fs = Host::new().key(r"SYSTEM\CurrentControlSet\Services\adfssrv");
-    let logs = resolve(&AdFs::new(fs.machine())).unwrap().remove(0).2;
+    let logs = resolve(defined("adfs", &fs.machine()).as_ref())
+        .unwrap()
+        .remove(0)
+        .2;
     let SourceSection::WindowsEventLog(admin) = &logs[0].section else {
         panic!("not Event Log")
     };
     assert_eq!(admin.channel.as_deref(), Some("AD FS/Admin"));
     assert_eq!(admin.optional_channels, ["AD FS/Admin"]);
     assert_eq!(logs.len(), 1, "no Security selection");
-    assert!(
-        AdFs::new(Host::new().machine())
-            .installed()
-            .unwrap_err()
-            .contains("adfssrv")
-    );
+    let absent = defined("adfs", &Host::new().machine());
+    assert!(absent.installed().unwrap_err().contains("adfssrv"));
 }
 
 #[test]
@@ -846,8 +848,8 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     );
     let skipped = report.skipped.join("\n");
     for needle in [
-        "adcs: not installed: no service CertSvc",
-        "adfs: not installed: no service adfssrv",
+        "adcs: not installed: none of service CertSvc is present",
+        "adfs: not installed: none of service adfssrv is present",
         r"exchange: not installed: neither MsiInstallPath",
         r"mssql-SQLEXPRESS: installed, but its config was not found: HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQLServer\Parameters is absent",
     ] {
