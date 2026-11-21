@@ -349,7 +349,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
     }
     // Under a full test run the journal can lag well behind `logger`, so it must show every
     // entry before the source is judged.
-    for _ in 0..300 {
+    for _ in 0..1200 {
         if visible(&tag) >= total {
             break;
         }
@@ -358,7 +358,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
     let shown = visible(&tag);
     assert_eq!(
         shown, total,
-        "the journal showed {shown} of {total} entries after 30 s"
+        "the journal showed {shown} of {total} entries after 120 s"
     );
 
     let (out, mut receiver) = mpsc::channel(2);
