@@ -423,6 +423,7 @@ async fn a_hung_receiver_does_not_hold_up_shutdown() {
         Arc::new(sink(vec![endpoint(&receiver.url)])),
         PipelineConfig {
             attempt_timeout: Duration::from_secs(30),
+            stop_grace: Duration::from_secs(1),
             ..http_pipeline_config()
         },
     );

@@ -502,7 +502,9 @@ impl<'p> Batcher<'p> {
         self.receiving(deliver_once(sink, limit, batch), None).await
     }
 
-    /// Awaits `work` until shutdown, taking envelopes from `rx` while the batch has room.
+    /// Awaits `work`, taking envelopes from `rx` while the batch has room. At shutdown it
+    /// takes no more and gives `work` up to `stop_grace` to finish, so a delivery already
+    /// made still has its cursors stored, and a hung sink still stops in time.
     async fn receiving<T>(
         &mut self,
         work: impl Future<Output = T>,
@@ -514,7 +516,11 @@ impl<'p> Batcher<'p> {
             let room = self.has_room();
             tokio::select! {
                 biased;
-                () = shutdown.cancelled() => return Err(Stopped),
+                () = shutdown.cancelled() => {
+                    return tokio::time::timeout(self.config.stop_grace, work)
+                        .await
+                        .map_err(|_| Stopped);
+                }
                 done = &mut work => return Ok(done),
                 received = next_envelope(rx.as_deref_mut(), room) => match received {
                     Some(envelope) => self.accept(envelope).await,
