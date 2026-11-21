@@ -109,9 +109,10 @@
     <Property Id="UPDATEKEY" Value="$(UpdateKey)" Secure="yes" />
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
-         is not. An upgrade finds the account a member already. -->
+         is not. An upgrade finds the account a member already. A domain controller has no local
+         groups, and a service account cannot join an AD group, so there the join is skipped. -->
     <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if (-not (Get-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue)) { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if ((Get-LocalGroup -SID $(EventLogReaders) -ErrorAction SilentlyContinue) -and -not (Get-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue)) { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop }&quot;" />
     <CustomAction Id="JoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="LeaveEventLogReaders" Sequence="execute" Before="LeaveEventLogReaders"
