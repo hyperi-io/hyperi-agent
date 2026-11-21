@@ -73,6 +73,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "windows-registry",
  "windows-service",
  "windows-sys 0.61.2",
 ]

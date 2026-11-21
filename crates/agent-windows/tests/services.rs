@@ -166,7 +166,9 @@ fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSour
 fn files_of(log: &LogSource) -> &agent_core::config::FileSection {
     match &log.section {
         SourceSection::File(file) => file,
-        SourceSection::WindowsEventLog(_) => panic!("{} is an Event Log source", log.part),
+        other @ (SourceSection::WindowsEventLog(_) | SourceSection::Journald(_)) => {
+            panic!("{} is a {} source", log.part, other.kind())
+        }
     }
 }
 
@@ -754,17 +756,12 @@ fn ad_cs_and_ad_fs_read_event_channels() {
                     .query
                     .as_deref()
                     .unwrap_or_default()
-                    .contains("EventID >= 4868"),
+                    .contains("Microsoft-Windows-CertificationAuthority"),
             )
         })
         .collect();
-    assert_eq!(
-        got,
-        [
-            ("service", "Application", false),
-            ("audit", "Security", true)
-        ]
-    );
+    // Security selections stay in the shared QueryList.
+    assert_eq!(got, [("service", "Application", true)]);
 
     let unconfigured = Host::new().key(r"SYSTEM\CurrentControlSet\Services\CertSvc");
     let why = resolve(&AdCs::new(unconfigured.machine())).unwrap_err();
@@ -783,16 +780,7 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     };
     assert_eq!(admin.channel.as_deref(), Some("AD FS/Admin"));
     assert_eq!(admin.optional_channels, ["AD FS/Admin"]);
-    let SourceSection::WindowsEventLog(audit) = &logs[1].section else {
-        panic!("not Event Log")
-    };
-    assert_eq!(audit.channel.as_deref(), Some("Security"));
-    assert!(
-        audit
-            .query
-            .as_deref()
-            .is_some_and(|q| q.contains("AD FS Auditing"))
-    );
+    assert_eq!(logs.len(), 1, "no Security selection");
     assert!(
         AdFs::new(Host::new().machine())
             .installed()

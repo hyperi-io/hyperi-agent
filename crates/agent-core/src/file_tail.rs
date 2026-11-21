@@ -28,7 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
 use file_id::FileId;
-use glob::Pattern;
+use glob::{MatchOptions, Pattern};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -1441,11 +1441,23 @@ enum Part {
     AnyDepth,
 }
 
+/// Windows file systems ignore case in names, so its patterns do too.
+const CASE_SENSITIVE: bool = !cfg!(windows);
+
 impl Part {
     fn matches(&self, name: &OsStr) -> bool {
         match self {
-            Self::Literal(literal) => literal == name,
-            Self::Glob(pattern) => pattern.matches(&name.to_string_lossy()),
+            Self::Literal(literal) if CASE_SENSITIVE => literal == name,
+            Self::Literal(literal) => {
+                literal.to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase()
+            }
+            Self::Glob(pattern) => pattern.matches_with(
+                &name.to_string_lossy(),
+                MatchOptions {
+                    case_sensitive: CASE_SENSITIVE,
+                    ..MatchOptions::new()
+                },
+            ),
             Self::AnyDepth => false,
         }
     }
@@ -1888,6 +1900,16 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert!(split_pattern("/var/log/[ab").is_err());
         assert!(split_pattern("/var/log/a**b/x.log").is_err());
+
+        // A name in another case matches on Windows alone.
+        let (_, parts) = split_pattern("/logs/*/W3SVC1/u_ex*.log").unwrap();
+        for (part, same, other) in [
+            (&parts[1], "W3SVC1", "w3svc1"),
+            (&parts[2], "u_ex261121.log", "U_EX261121.LOG"),
+        ] {
+            assert!(part.matches(OsStr::new(same)), "{same}");
+            assert_eq!(part.matches(OsStr::new(other)), cfg!(windows), "{other}");
+        }
     }
 
     #[test]

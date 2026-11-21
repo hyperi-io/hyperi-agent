@@ -254,7 +254,7 @@ impl ServicesSource {
         let prefixes: Vec<String> = services
             .iter()
             .filter(|s| section.selects(s.id()))
-            .map(|s| format!("file:{}-", s.id()))
+            .map(|s| format!("{}-", s.id()))
             .collect();
         Self {
             services: Arc::new(services),
@@ -272,8 +272,12 @@ impl Source for ServicesSource {
         "discover"
     }
 
+    /// A stream id is `<source type>:<source name>...`, and a child's name starts `<id>-`.
     fn owns(&self, stream: &StreamId) -> bool {
-        self.prefixes.iter().any(|p| stream.0.starts_with(p))
+        stream
+            .0
+            .split_once(':')
+            .is_some_and(|(_, name)| self.prefixes.iter().any(|p| name.starts_with(p)))
     }
 
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {

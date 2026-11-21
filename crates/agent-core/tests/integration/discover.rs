@@ -230,6 +230,21 @@ async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
         build,
         HashSet::new(),
     );
+    // A child of any source type keeps its cursors, and another source's do not come with it.
+    for (stream, owned) in [
+        ("file:testsvc-app:fp-1", true),
+        ("windows_event_log:testsvc-admin:AD FS/Admin", true),
+        ("journald:testsvc-unit", true),
+        ("file:other-app:fp-1", false),
+        ("file:testsvcx-app:fp-1", false),
+        ("testsvc-app", false),
+    ] {
+        assert_eq!(
+            discovered.owns(&agent_core::cursor::StreamId(stream.into())),
+            owned,
+            "{stream}"
+        );
+    }
     let sink = FileSink::new(NdjsonFile::new(
         fixture.out(),
         Rotation {
