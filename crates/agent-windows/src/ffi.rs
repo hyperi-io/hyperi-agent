@@ -259,8 +259,8 @@ pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
     // SAFETY: the channel type property is returned as an EvtVarTypeUInt32.
     let kind = unsafe { value.Anonymous.UInt32Val };
     Ok(match i32::try_from(kind) {
-        Ok(EvtChannelTypeAnalytic) => Some("Analytic"),
-        Ok(EvtChannelTypeDebug) => Some("Debug"),
+        Ok(k) if k == EvtChannelTypeAnalytic => Some("Analytic"),
+        Ok(k) if k == EvtChannelTypeDebug => Some("Debug"),
         _ => None,
     })
 }
