@@ -191,7 +191,7 @@
 
 | Property                                  | Pattern | Type   | Deprecated | Definition | Title/Description |
 | ----------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
-| - [](#agent_fields_additionalProperties ) | No      | object | No         | -          | -                 |
+| - additionalProperties | No      | object | No         | -          | -                 |
 
 ### <a name="agent_id"></a>1.2. Property `AgentConfig > agent > id`
 
