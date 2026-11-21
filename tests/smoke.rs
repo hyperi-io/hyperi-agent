@@ -258,27 +258,13 @@ fn the_service_control_manager_starts_and_stops_the_agent() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.log"), "hello from the service\n").unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
-    let service = ScService::create(
-        &format!("HyperIAgentTest{}", std::process::id()),
-        &format!(
-            "\"{}\" run --service --config \"{config}\"",
-            env!("CARGO_BIN_EXE_hyperi-agent")
-        ),
-    );
+    let service = ScService::install("Stop", &config);
     service.sc("start");
     service.wait_for("RUNNING");
-
-    let out = dir.path().join("out.ndjson");
-    let shipped = || {
-        fs::read_to_string(&out)
-            .unwrap_or_default()
-            .contains("hello from the service")
-    };
-    let until = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < until && !shipped() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(shipped(), "the service shipped nothing");
+    assert!(
+        wait_until(15, || shipped(dir.path(), "hello from the service")),
+        "the service shipped nothing"
+    );
 
     service.sc("stop");
     let stopped = service.wait_for("STOPPED");
@@ -289,46 +275,161 @@ fn the_service_control_manager_starts_and_stops_the_agent() {
     );
 }
 
+/// A13: a killed agent is started again by the service control manager's recovery action and
+/// reads on from its stored position.
+#[cfg(windows)]
+#[test]
+fn the_service_control_manager_restarts_the_agent_after_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("app.log");
+    fs::write(&log, "before the crash\n").unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let service = ScService::install("Crash", &config);
+    sc_exe(&[
+        "failure",
+        &service.0,
+        "reset=",
+        "0",
+        "actions=",
+        "restart/1000",
+    ]);
+    service.sc("start");
+    let first = service.wait_for("RUNNING");
+    assert!(wait_until(15, || shipped(dir.path(), "before the crash")));
+
+    let pid = sc_word(&first, "PID", 0).unwrap().to_owned();
+    let killed = Command::new("taskkill")
+        .args(["/F", "/PID", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success(), "taskkill: {killed}");
+    assert!(
+        wait_until(30, || {
+            let text = service.sc("queryex");
+            sc_word(&text, "STATE", 1) == Some("RUNNING")
+                && sc_word(&text, "PID", 0).is_some_and(|p| p != pid)
+        }),
+        "the agent was not restarted: {}",
+        service.sc("queryex")
+    );
+
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    std::io::Write::write_all(&mut file, b"after the crash\n").unwrap();
+    assert!(
+        wait_until(15, || shipped(dir.path(), "after the crash")),
+        "the restarted agent did not read on"
+    );
+}
+
+/// A13: with the sink holding a batch unanswered, a stop still ends inside the 20 s the
+/// service tells the service control manager to wait, and reports no failure.
+#[cfg(windows)]
+#[test]
+fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let accepted = std::sync::Arc::clone(&accepted);
+        // Holds every connection open and never answers.
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                held.push(stream);
+                accepted.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.log"), "held by the sink\n").unwrap();
+    let config = dir.path().join("agent.yaml");
+    fs::write(
+        &config,
+        format!(
+            "state_dir: '{state}'\nsources:\n{sources}sink:\n  type: http\n  endpoints:\n    \
+             - url: http://127.0.0.1:{port}/ingest\n",
+            state = dir.path().join("state").display(),
+            sources = file_source(dir.path()),
+        ),
+    )
+    .unwrap();
+    let service = ScService::install("Hung", &config.display().to_string());
+    service.sc("start");
+    service.wait_for("RUNNING");
+    assert!(
+        wait_until(15, || accepted.load(std::sync::atomic::Ordering::SeqCst)),
+        "the agent never reached the sink"
+    );
+
+    let stopping = Instant::now();
+    service.sc("stop");
+    let stopped = service.wait_for("STOPPED");
+    let took = stopping.elapsed();
+    assert!(took < Duration::from_secs(20), "the stop took {took:?}");
+    assert_eq!(
+        sc_word(&stopped, "WIN32_EXIT_CODE", 0),
+        Some("0"),
+        "{stopped}"
+    );
+}
+
+/// Whether the file sink in `dir` holds `text`.
+#[cfg(windows)]
+fn shipped(dir: &Path, text: &str) -> bool {
+    fs::read_to_string(dir.join("out.ndjson"))
+        .unwrap_or_default()
+        .contains(text)
+}
+
+/// Polls `done` for up to `secs` seconds.
+#[cfg(windows)]
+fn wait_until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < until {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    done()
+}
+
 /// A test service, stopped and deleted when dropped.
 #[cfg(windows)]
 struct ScService(String);
 
 #[cfg(windows)]
 impl ScService {
-    fn create(name: &str, bin_path: &str) -> Self {
-        let output = Command::new("sc.exe")
-            .args(["create", name, "binPath=", bin_path, "start=", "demand"])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "sc.exe create: {}",
-            String::from_utf8_lossy(&output.stdout)
+    /// The built binary as a demand-start service running `config`, named for this test.
+    fn install(label: &str, config: &str) -> Self {
+        let name = format!("HyperIAgentTest{label}{}", std::process::id());
+        let bin_path = format!(
+            "\"{}\" run --service --config \"{config}\"",
+            env!("CARGO_BIN_EXE_hyperi-agent")
         );
-        Self(name.to_owned())
+        let service = Self(name);
+        let created = sc_exe(&[
+            "create", &service.0, "binPath=", &bin_path, "start=", "demand",
+        ]);
+        assert!(created.contains("SUCCESS"), "sc.exe create: {created}");
+        service
     }
 
     fn sc(&self, verb: &str) -> String {
-        let output = Command::new("sc.exe")
-            .args([verb, &self.0])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        sc_exe(&[verb, &self.0])
     }
 
-    /// The `sc.exe query` text once the service reaches `state`.
+    /// The `sc.exe queryex` text once the service reaches `state`.
     fn wait_for(&self, state: &str) -> String {
-        let until = Instant::now() + Duration::from_secs(30);
-        let mut text = self.sc("query");
-        while Instant::now() < until {
-            // `STATE : 4  RUNNING`: the second word is the state's name.
-            if sc_word(&text, "STATE", 1) == Some(state) {
-                return text;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-            text = self.sc("query");
-        }
-        panic!("{} never reached {state}: {text}", self.0);
+        let mut text = String::new();
+        // `STATE : 4  RUNNING`: the second word is the state's name.
+        let reached = wait_until(30, || {
+            text = self.sc("queryex");
+            sc_word(&text, "STATE", 1) == Some(state)
+        });
+        assert!(reached, "{} never reached {state}: {text}", self.0);
+        text
     }
 }
 
@@ -338,6 +439,13 @@ impl Drop for ScService {
         self.sc("stop");
         self.sc("delete");
     }
+}
+
+/// What `sc.exe` printed to stdout, where it reports failures too.
+#[cfg(windows)]
+fn sc_exe(args: &[&str]) -> String {
+    let output = Command::new("sc.exe").args(args).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// Word `n` after `name :` in `sc.exe query` output.

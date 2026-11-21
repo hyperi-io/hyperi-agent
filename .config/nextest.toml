@@ -1,0 +1,15 @@
+# Project:   hyperi-agent
+# File:      .config/nextest.toml
+# Purpose:   cargo-nextest test groups
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# The Event Log tests share the host's Application log, and one clears it.
+[test-groups]
+application-log = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'package(agent-windows) & binary(eventlog)'
+test-group = 'application-log'

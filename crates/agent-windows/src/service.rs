@@ -14,18 +14,24 @@
 #![allow(unsafe_code)]
 
 use std::ffi::OsString;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
 };
-use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
+use windows_service::service_control_handler::{
+    self, ServiceControlHandlerResult, ServiceStatusHandle,
+};
 use windows_service::{define_windows_service, service_dispatcher};
 
 /// The name the MSI registers the service under.
 pub const SERVICE_NAME: &str = "HyperIAgent";
+
+/// How long a stop may take: the pipeline gives the batch in hand and then its sources a
+/// `stop_grace` (5 s) each.
+const STOP_WAIT: Duration = Duration::from_secs(20);
 
 /// The agent, run until the token is cancelled. An error is reported to the service control
 /// manager as a failure, so its recovery actions restart the service.
@@ -62,36 +68,51 @@ fn serve() -> Result<(), String> {
         .ok_or("the service started with no agent to run")?;
     let token = CancellationToken::new();
     let stop = token.clone();
-    let handler = move |control| match control {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
-            stop.cancel();
-            ServiceControlHandlerResult::NoError
+    let registered: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
+    let handler = {
+        let registered = Arc::clone(&registered);
+        move |control| match control {
+            ServiceControl::Stop | ServiceControl::Shutdown => {
+                if let Some(handle) = registered.get() {
+                    let _ = handle.set_service_status(status(ServiceState::StopPending, 0));
+                }
+                stop.cancel();
+                ServiceControlHandlerResult::NoError
+            }
+            ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+            _ => ServiceControlHandlerResult::NotImplemented,
         }
-        ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
-        _ => ServiceControlHandlerResult::NotImplemented,
     };
-    let status =
+    let handle =
         service_control_handler::register(SERVICE_NAME, handler).map_err(|e| e.to_string())?;
-    let report = |state, accepted, exit: u32| {
-        status.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state: state,
-            controls_accepted: accepted,
-            exit_code: ServiceExitCode::Win32(exit),
-            checkpoint: 0,
-            wait_hint: Duration::ZERO,
-            process_id: None,
-        })
-    };
-    report(
-        ServiceState::Running,
-        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
-        0,
-    )
-    .map_err(|e| e.to_string())?;
+    let _ = registered.set(handle);
+    handle
+        .set_service_status(status(ServiceState::Running, 0))
+        .map_err(|e| e.to_string())?;
     let result = run(token);
-    let exit = u32::from(result.is_err());
-    report(ServiceState::Stopped, ServiceControlAccept::empty(), exit)
+    handle
+        .set_service_status(status(ServiceState::Stopped, u32::from(result.is_err())))
         .map_err(|e| e.to_string())?;
     result
+}
+
+fn status(state: ServiceState, exit: u32) -> ServiceStatus {
+    let (controls_accepted, checkpoint, wait_hint) = match state {
+        ServiceState::Running => (
+            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            0,
+            Duration::ZERO,
+        ),
+        ServiceState::StopPending => (ServiceControlAccept::empty(), 1, STOP_WAIT),
+        _ => (ServiceControlAccept::empty(), 0, Duration::ZERO),
+    };
+    ServiceStatus {
+        service_type: ServiceType::OWN_PROCESS,
+        current_state: state,
+        controls_accepted,
+        exit_code: ServiceExitCode::Win32(exit),
+        checkpoint,
+        wait_hint,
+        process_id: None,
+    }
 }
