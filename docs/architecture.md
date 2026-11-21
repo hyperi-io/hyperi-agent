@@ -34,7 +34,7 @@ TLS trust comes from the OS certificate store, so an enterprise's roots and inte
 
 ## Deployment variants
 
-One binary per OS, built from a shared core and one crate per OS. All three builds run the same pipeline and sinks. With no `sources` in the config, the Linux build reads `auth.log` or `secure`. The Windows build reads the Event Log selection the MSI installs as `queries.xml`, the same queries WEF uses in edge-integration-windows, with every channel but Security, System and Application optional. The macOS build detects nothing, so its config lists its sources.
+One binary per OS, built from a shared core and one crate per OS. All three builds run the same pipeline and sinks. With no `sources` in the config, the Linux build reads `auth.log` or `secure`, else the journal's auth and authpriv entries through `journalctl`. The Windows build reads the Event Log selection the MSI installs as `queries.xml`, the same queries WEF uses in edge-integration-windows, with every channel but Security, System and Application optional. The macOS build detects nothing, so its config lists its sources.
 
 On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is not read until it grows past that.
 
