@@ -60,7 +60,7 @@ fn build(section: &SourceSection) -> Result<Arc<dyn Source>, BuildError> {
 
 /// Writes one Application event from the test provider, its description `text`.
 fn write_event(text: &str) {
-    let status = Command::new("eventcreate")
+    let output = Command::new("eventcreate")
         .args([
             "/L",
             "APPLICATION",
@@ -73,9 +73,21 @@ fn write_event(text: &str) {
             "/D",
             text,
         ])
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "eventcreate failed: {status}");
+    if !output.status.success() {
+        let access = Command::new("wevtutil")
+            .args(["gl", "Application"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        panic!(
+            "eventcreate failed: {}\nstdout: {}\nstderr: {}\nApplication: {access}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn token(label: &str) -> String {

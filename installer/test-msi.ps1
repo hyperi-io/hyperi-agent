@@ -146,7 +146,8 @@ Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site co
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
 foreach ($name in $Channels) {
-    Check ((ChannelAccess $name) -eq $OriginalAccess[$name]) "the uninstall restored the access on $name"
+    $now = ChannelAccess $name
+    Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"
 }
 
 # The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a

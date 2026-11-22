@@ -62,7 +62,8 @@ function SetAccess($log, [string] $sddl) {
 if ($Grant -eq $Revoke) { throw 'give one of -Grant or -Revoke' }
 
 if ($Grant) {
-    New-Item -Path $Saved -Force | Out-Null
+    # New-Item -Force on a registry key that exists empties it, which would lose the originals.
+    if (-not (Test-Path $Saved)) { New-Item -Path $Saved -Force | Out-Null }
     foreach ($name in Channels) {
         $log = Log $name
         if (-not $log) { continue }
