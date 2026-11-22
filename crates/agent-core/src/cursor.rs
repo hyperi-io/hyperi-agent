@@ -65,10 +65,21 @@ pub struct CursorError {
 struct StoredCursor {
     stream: StreamId,
     cursor_hex: String,
+    /// Absent before formats were written, which is format 1.
+    #[serde(default = "first_format")]
+    format: u8,
 }
 
 /// The one file that holds every stream's cursor.
 const FILE: &str = "cursors.json";
+
+/// The cursor layout this build writes. A layout change raises it, and a build refuses a
+/// file with a higher one rather than overwrite positions it can't read.
+const FORMAT: u8 = 1;
+
+const fn first_format() -> u8 {
+    1
+}
 
 /// Every stream's cursor in one file, replaced atomically at most once a commit, so the disk
 /// work per flush is one write and two syncs however many streams moved.
@@ -192,7 +203,19 @@ impl CursorStore {
             }
             if path.file_name().is_some_and(|name| name == FILE) {
                 match read_file(&path) {
-                    Some(all) => state.cursors.extend(all),
+                    Some(Err(newer)) => {
+                        return Err(CursorError {
+                            path,
+                            source: io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!(
+                                    "written by a newer agent (cursor format {newer}). This build \
+                                     reads format {FORMAT} and leaves the file as it is"
+                                ),
+                            ),
+                        });
+                    }
+                    Some(Ok(all)) => state.cursors.extend(all),
                     None => {
                         tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
                     }
@@ -221,6 +244,7 @@ impl CursorStore {
             .map(|(stream, cursor)| StoredCursor {
                 stream: stream.clone(),
                 cursor_hex: to_hex(&cursor.0),
+                format: FORMAT,
             })
             .collect();
         let body = serde_json::to_vec(&stored).map_err(|e| CursorError {
@@ -242,12 +266,23 @@ impl CursorStore {
     }
 }
 
-fn read_file(path: &Path) -> Option<Vec<(StreamId, Cursor)>> {
+/// The file's cursors, or the newest format in it when that is newer than [`FORMAT`].
+/// `None` for a file that doesn't parse.
+fn read_file(path: &Path) -> Option<Result<Vec<(StreamId, Cursor)>, u8>> {
     let stored: Vec<StoredCursor> = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    if let Some(newer) = stored
+        .iter()
+        .map(|s| s.format)
+        .filter(|f| *f > FORMAT)
+        .max()
+    {
+        return Some(Err(newer));
+    }
     stored
         .into_iter()
         .map(|s| Some((s.stream, Cursor(Bytes::from(from_hex(&s.cursor_hex)?)))))
-        .collect()
+        .collect::<Option<_>>()
+        .map(Ok)
 }
 
 fn read_stored(path: &Path) -> Option<(StreamId, Cursor)> {
@@ -367,11 +402,70 @@ mod tests {
     }
 
     #[test]
+    fn the_store_reads_formats_up_to_its_own_and_refuses_a_newer_one_untouched() {
+        let cases = [
+            (
+                "before formats",
+                r#"[{"stream":"s","cursor_hex":"07"}]"#,
+                true,
+            ),
+            (
+                "format 1",
+                r#"[{"stream":"s","cursor_hex":"07","format":1}]"#,
+                true,
+            ),
+            (
+                "format 2",
+                r#"[{"stream":"s","cursor_hex":"07","format":2}]"#,
+                false,
+            ),
+        ];
+        for (name, body, readable) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(FILE);
+            fs::write(&path, body).unwrap();
+            let store = CursorStore::open(dir.path()).unwrap();
+            if readable {
+                assert_eq!(
+                    store.load().unwrap()[&stream("s")].0,
+                    Bytes::from_static(b"\x07"),
+                    "{name}"
+                );
+                store
+                    .save(&stream("s"), &Cursor(Bytes::from_static(b"\x08")))
+                    .unwrap();
+                assert!(
+                    fs::read_to_string(&path).unwrap().contains(r#""format":1"#),
+                    "{name}: written with its format"
+                );
+            } else {
+                let error = store.load().unwrap_err().to_string();
+                assert!(
+                    error.contains("newer agent (cursor format 2)"),
+                    "{name}: {error}"
+                );
+                assert!(
+                    store
+                        .save(&stream("s"), &Cursor(Bytes::from_static(b"\x08")))
+                        .is_err(),
+                    "{name}: no commit over it"
+                );
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    body,
+                    "{name}: left as it was"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn many_streams_are_one_file_written_once_and_an_older_layout_is_folded_in() {
         let dir = tempfile::tempdir().unwrap();
         let older = StoredCursor {
             stream: stream("old"),
             cursor_hex: "01".into(),
+            format: FORMAT,
         };
         fs::write(
             dir.path().join("abc.json"),
