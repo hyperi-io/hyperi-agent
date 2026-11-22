@@ -13,6 +13,7 @@
 id: slapd
 name: OpenLDAP slapd
 os: linux
+config_owners: [openldap, ldap]
 installed:
   - unit: slapd.service
   - dir: /etc/ldap/slapd.d

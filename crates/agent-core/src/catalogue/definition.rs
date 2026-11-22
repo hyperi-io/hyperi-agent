@@ -41,6 +41,11 @@ pub struct Definition {
     /// Step 2: the first of these that resolves is the config. Left out, there is none.
     #[serde(default)]
     pub config: Vec<ConfigLookup>,
+    /// Linux accounts besides root and the agent's own that may own the config and the folders
+    /// above it, such as the account the service runs as. A file the strict check refuses is
+    /// tried once for each, in order, and an account the host does not have is passed over.
+    #[serde(default)]
+    pub config_owners: Vec<String>,
     /// Which shared parser reads the config.
     #[serde(default)]
     pub format: ConfigFormat,

@@ -63,7 +63,16 @@ sink:
 # A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
 & icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
 
+$Channels = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational')
+$ChannelEntry = "(A;;0x1;;;$ServiceSid)"
+function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityDescriptor }
+$OriginalAccess = @{}
+foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
+
 Msiexec 'i' $First 'install.log'
+foreach ($name in $Channels) {
+    Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
+}
 # What the agent itself says of the installed config, for a failure below.
 $ErrorActionPreference = 'Continue'
 & $Bin validate --config (Join-Path $Data 'agent.yaml') 2>&1 | ForEach-Object { Write-Host "validate: $_" }
@@ -124,6 +133,10 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the upgrade kept the cursors'
 Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
+foreach ($name in $Channels) {
+    $count = ([regex]::Matches((ChannelAccess $name), [regex]::Escape($ChannelEntry))).Count
+    Check ($count -eq 1) "the upgrade kept one read entry on $name (found $count)"
+}
 
 Msiexec 'x' $Second 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
@@ -132,6 +145,10 @@ Check (-not (Test-Path (Join-Path $Data 'queries.xml'))) 'the uninstall removed 
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
+foreach ($name in $Channels) {
+    $now = ChannelAccess $name
+    Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"
+}
 
 # The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
 # downgrade, a path as the MSI name, another channel and an expired feed, each with its reason in

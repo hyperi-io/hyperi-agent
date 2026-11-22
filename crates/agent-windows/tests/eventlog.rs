@@ -60,7 +60,7 @@ fn build(section: &SourceSection) -> Result<Arc<dyn Source>, BuildError> {
 
 /// Writes one Application event from the test provider, its description `text`.
 fn write_event(text: &str) {
-    let status = Command::new("eventcreate")
+    let output = Command::new("eventcreate")
         .args([
             "/L",
             "APPLICATION",
@@ -73,9 +73,21 @@ fn write_event(text: &str) {
             "/D",
             text,
         ])
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "eventcreate failed: {status}");
+    if !output.status.success() {
+        let access = Command::new("wevtutil")
+            .args(["gl", "Application"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        panic!(
+            "eventcreate failed: {}\nstdout: {}\nstderr: {}\nApplication: {access}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn token(label: &str) -> String {
@@ -344,10 +356,29 @@ async fn an_optional_channel_installed_after_start_is_read_at_the_next_retry() {
     );
 }
 
+/// A log that denies everyone cannot be removed, so the ACL goes back to the default first.
+fn remove_denied_log(log: &str) {
+    let _ = Command::new("wevtutil")
+        .args(["sl", log, "/ca:O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)"])
+        .output();
+    powershell(&format!("Remove-EventLog -LogName {log}"), true);
+}
+
+/// Removes the denied log however the test ends.
+struct DeniedLog(&'static str);
+
+impl Drop for DeniedLog {
+    fn drop(&mut self) {
+        remove_denied_log(self.0);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
     let denied = "HyperDeniedTest";
+    remove_denied_log(denied);
     new_log(denied);
+    let _cleanup = DeniedLog(denied);
     // Everyone, administrators included, is denied every right on the channel.
     let acl = Command::new("wevtutil")
         .args(["sl", denied, "/ca:O:BAG:SYD:(D;;0xffffffff;;;WD)"])
@@ -388,7 +419,6 @@ async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
         Ok(source) => read_until(source, Cursors::new(), &marker).await,
         Err(_) => Vec::new(),
     };
-    powershell(&format!("Remove-EventLog -LogName {denied}"), true);
     let _ = fs::remove_file(&list);
     if let Err(e) = &source {
         panic!("a denied channel failed the build: {e}");

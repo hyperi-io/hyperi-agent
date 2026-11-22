@@ -72,6 +72,10 @@
         </RegistryValue>
       </Component>
 
+      <Component Id="ChannelAccessScript" Directory="INSTALLFOLDER">
+        <File Id="ChannelAccessScript" Source="installer\Set-ChannelAccess.ps1" KeyPath="yes" />
+      </Component>
+
       <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT"
                  Guid="6EF29FB7-2E81-4C49-9500-6B12FD4D7EF6">
         <CreateFolder />
@@ -123,6 +127,19 @@
     <CustomAction Id="LeaveEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
+    <!-- CAPI2, SMBClient and, on a domain controller, Security deny Event Log Readers. The
+         script adds the account's read entry and keeps each original, which a full uninstall
+         puts back. A failure leaves the agent warning at start for that channel, not a failed
+         install. -->
+    <SetProperty Id="GrantChannelAccess" Sequence="execute" Before="GrantChannelAccess"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Grant -Sid $(ServiceSid)" />
+    <CustomAction Id="GrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+    <SetProperty Id="RevokeChannelAccess" Sequence="execute" Before="RevokeChannelAccess"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Revoke -Sid $(ServiceSid)" />
+    <CustomAction Id="RevokeChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
     <!-- The script registers and removes its own task and its settings file. Every install and
          upgrade rewrites the settings, so a key this package ships reaches a task that is
          running the upgrade. The old product's removal in an upgrade keeps both. -->
@@ -138,6 +155,9 @@
     <InstallExecuteSequence>
       <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="GrantChannelAccess" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="RevokeChannelAccess" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="RegisterUpdateTask" After="InstallFiles" Condition="&amp;UpdateTask=3" />
       <Custom Action="UnregisterUpdateTask" Before="RemoveFiles"
