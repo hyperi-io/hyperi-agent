@@ -896,9 +896,11 @@ mod tests {
     use super::*;
 
     /// A host of files held in memory, every one of them trusted.
+    #[cfg(unix)]
     #[derive(Default)]
     struct Files(BTreeMap<String, String>);
 
+    #[cfg(unix)]
     impl Files {
         fn with(mut self, path: &str, text: &str) -> Self {
             self.0.insert(path.to_owned(), text.to_owned());
@@ -906,6 +908,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Probe for Files {
         fn exists(&self, path: &Path) -> bool {
             let path = path.to_string_lossy();
@@ -942,6 +945,7 @@ mod tests {
     }
 
     /// Reads `root` as lines of `name value`, where `include <path>` reads that file in place.
+    #[cfg(unix)]
     fn read(host: &Files, root: &str) -> (Vec<String>, Passed) {
         let mut reader = Reader::new(host);
         let settings = reader.settings(Path::new(root), "#", &mut |_file, line| match line
@@ -958,6 +962,8 @@ mod tests {
         (values, reader.passed)
     }
 
+    // Unix paths: the parser reads only Linux service configs.
+    #[cfg(unix)]
     #[test]
     fn a_glob_names_the_entries_of_each_segment_like_a_shell_and_stops_at_the_cap() {
         let host = Files::default()
@@ -993,6 +999,7 @@ mod tests {
         assert_eq!(expand(&many, Path::new("/m/*")).len(), MAX_MATCHES);
     }
 
+    #[cfg(unix)]
     #[test]
     fn includes_stop_at_each_cap_and_a_loop_reads_each_file_once() {
         let chain = |links: usize| {
@@ -1154,6 +1161,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_path_is_resolved_against_a_base_without_dots() {
         let base = Path::new("/etc/nginx");
