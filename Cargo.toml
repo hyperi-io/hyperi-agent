@@ -48,7 +48,7 @@ sha2 = { version = ">=0.11.1, <0.12" }
 tempfile = { version = ">=3.27.0, <4" }
 thiserror = { version = ">=2.0.21, <3" }
 tikv-jemallocator = { version = ">=0.7.0, <0.8" }
-time = { version = ">=0.3.55, <0.4", features = ["formatting", "parsing", "serde"] }
+time = { version = ">=0.3.55, <0.4", features = ["formatting", "local-offset", "parsing", "serde"] }
 tokio = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
 tokio-rustls = { version = ">=0.26.6, <0.27", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 tokio-util = { version = ">=0.7.20, <0.8" }

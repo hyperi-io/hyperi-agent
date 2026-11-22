@@ -26,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::catalogue::Catalogue;
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
-    DEFAULT_MAX_WAIT_MS, Encoding, FileTailConfig, Format, Identity, Links, MAX_NAMES_BYTES,
-    Multiline, Start,
+    DEFAULT_MAX_WAIT_MS, DateOrder, Encoding, FileTailConfig, Format, Identity, Links,
+    MAX_NAMES_BYTES, Multiline, Start,
 };
 use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
@@ -354,6 +354,8 @@ pub struct FileSection {
     /// message. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180
     /// lines. Those three add `event.fields` and keep the line as `event.message`. `cri` and
     /// `docker-json` unwrap container logs, and join the pieces of a long line first.
+    /// `windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`
+    /// line.
     #[serde(default)]
     pub format: FormatSection,
 }
@@ -398,6 +400,39 @@ pub enum FormatSection {
     /// Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.
     #[serde(rename = "docker-json")]
     DockerJson,
+    /// Windows DNS Server debug log (`dns.log`): each `PACKET` line is a record, with ECS
+    /// fields under `event` (`dns.question.name`, `dns.question.type`, `dns.response_code`,
+    /// `dns.type`, `dns.id`, `dns.op_code`, `dns.header_flags`, `dns.thread_id`,
+    /// `dns.packet_id`, `network.transport`, `network.direction`) and the remote peer as
+    /// `source.ip` on a received packet or `destination.ip` on a sent one. The record's time
+    /// is the line's, host-local. A line that is not a `PACKET` line is dropped, and one that
+    /// is but does not parse keeps its message with `event.parse_error`.
+    #[serde(rename = "windows-dns-debug")]
+    WindowsDnsDebug(DnsDebugSection),
+}
+
+/// Windows DNS Server debug log settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DnsDebugSection {
+    /// The order of day, month and year in the date the server writes, which is the short date
+    /// format of the host (`sShortDate`). Read it wrong and a day of 12 or less is read as the
+    /// other of month and day, with no error. A day over 12 in the month place is an error.
+    #[serde(default)]
+    pub date_order: DateOrderSection,
+}
+
+/// The order of day, month and year in a date.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DateOrderSection {
+    /// Month, day, year: `4/11/2026` is 11 April.
+    #[default]
+    Mdy,
+    /// Day, month, year: `11/04/2026` and `11.04.2026` are 11 April.
+    Dmy,
+    /// Year, month, day: `2026-04-11` is 11 April.
+    Ymd,
 }
 
 /// CSV settings.
@@ -1485,6 +1520,13 @@ impl FileSection {
                 },
                 FormatSection::Cri => Format::Cri,
                 FormatSection::DockerJson => Format::DockerJson,
+                FormatSection::WindowsDnsDebug(dns) => Format::WindowsDnsDebug {
+                    date_order: match dns.date_order {
+                        DateOrderSection::Mdy => DateOrder::Mdy,
+                        DateOrderSection::Dmy => DateOrder::Dmy,
+                        DateOrderSection::Ymd => DateOrder::Ymd,
+                    },
+                },
             },
             host: host.clone(),
             agent: agent.clone(),
@@ -1658,6 +1700,24 @@ sink:
             ("format: plain", Format::Plain),
             ("format: cri", Format::Cri),
             ("format: docker-json", Format::DockerJson),
+            (
+                "format: { windows-dns-debug: {} }",
+                Format::WindowsDnsDebug {
+                    date_order: DateOrder::Mdy,
+                },
+            ),
+            (
+                "format: { windows-dns-debug: { date_order: dmy } }",
+                Format::WindowsDnsDebug {
+                    date_order: DateOrder::Dmy,
+                },
+            ),
+            (
+                "format: { windows-dns-debug: { date_order: ymd } }",
+                Format::WindowsDnsDebug {
+                    date_order: DateOrder::Ymd,
+                },
+            ),
             ("format: { csv: {} }", Format::Csv { columns: None }),
             (
                 "format: { csv: { header: false, columns: [a, b] } }",
