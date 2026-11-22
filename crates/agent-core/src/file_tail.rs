@@ -18,7 +18,8 @@
 //! cursor at its first line, so a restart replays it whole. With a `format` set, a record's
 //! fields are split out, and the field names in force are kept in the cursor. A container
 //! format (`cri`, `docker-json`) unwraps each line first and joins the partial pieces of a
-//! long line, holding the cursor at the first piece the same way.
+//! long line, holding the cursor at the first piece the same way. The `windows-dns-debug`
+//! format makes a record of each `PACKET` line of a DNS Server debug log and drops the rest.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -45,9 +46,11 @@ use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 mod container;
+mod dns;
 mod format;
 
 use container::{Origin, Piece, Stream};
+pub use dns::DateOrder;
 use format::Names;
 pub use format::{Format, MAX_NAMES_BYTES};
 
@@ -1409,6 +1412,13 @@ impl Shaper<'_> {
                 return Ok(None);
             }
         }
+        let mut packet = None;
+        if let Format::WindowsDnsDebug { date_order } = format {
+            match dns::parse(&message, *date_order, dns::host_offset) {
+                None => return Ok(None),
+                parsed => packet = parsed,
+            }
+        }
         if self.config.exclude.iter().any(|re| re.is_match(&message)) {
             return Ok(None);
         }
@@ -1428,6 +1438,17 @@ impl Shaper<'_> {
             }
         }
         let mut time = None;
+        match packet {
+            Some(Ok(packet)) => {
+                packet.add_to(&mut event);
+                match packet.at {
+                    Ok(at) => time = Some(at),
+                    Err(reason) => event["parse_error"] = Value::String(reason.to_owned()),
+                }
+            }
+            Some(Err(reason)) => event["parse_error"] = Value::String(reason),
+            None => {}
+        }
         if format.is_container() {
             let mut fields = Map::new();
             match &line.origin {

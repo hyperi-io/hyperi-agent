@@ -6,7 +6,8 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! W3C extended, CSV and container log lines: which fields a line holds and how it splits.
+//! W3C extended, CSV, container and Windows DNS debug log lines: which fields a line holds and
+//! how it splits.
 //!
 //! The field names a stream has seen are part of its cursor, so a file resumed past its
 //! header still knows them.
@@ -17,6 +18,7 @@ use bytes::Bytes;
 use serde_json::{Map, Value};
 
 use super::container::{self, Piece};
+use super::dns::DateOrder;
 
 /// The most bytes of field names kept in one stream's cursor. Names past it are not kept, and
 /// the lines they would have named go out with a `parse_error`.
@@ -38,6 +40,12 @@ pub enum Format {
     Cri,
     /// Docker json-file lines.
     DockerJson,
+    /// Windows DNS Server debug log: each `PACKET` line is a record and every other line is
+    /// dropped.
+    WindowsDnsDebug {
+        /// The order of day, month and year in the date the server writes.
+        date_order: DateOrder,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +147,7 @@ impl Format {
 
     const fn kind(&self) -> Option<Kind> {
         match self {
-            Self::Plain | Self::Cri | Self::DockerJson => None,
+            Self::Plain | Self::Cri | Self::DockerJson | Self::WindowsDnsDebug { .. } => None,
             Self::W3c => Some(Kind::W3c),
             Self::Csv { .. } => Some(Kind::Csv),
         }
@@ -178,7 +186,11 @@ impl Format {
         first_line: bool,
     ) -> bool {
         match self {
-            Self::Plain | Self::Cri | Self::DockerJson | Self::Csv { columns: Some(_) } => false,
+            Self::Plain
+            | Self::Cri
+            | Self::DockerJson
+            | Self::WindowsDnsDebug { .. }
+            | Self::Csv { columns: Some(_) } => false,
             Self::W3c => {
                 let Some(directive) = text.strip_prefix('#') else {
                     return false;
@@ -214,7 +226,7 @@ impl Format {
             });
         };
         let values: Vec<String> = match self {
-            Self::Plain | Self::Cri | Self::DockerJson => {
+            Self::Plain | Self::Cri | Self::DockerJson | Self::WindowsDnsDebug { .. } => {
                 return Err("the format splits nothing".to_owned());
             }
             Self::W3c => text

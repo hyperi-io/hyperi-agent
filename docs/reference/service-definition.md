@@ -148,6 +148,12 @@
             - [8.1.5.1.3.1.2. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 2 > csv > header`](#logs_items_fields_anyOf_i0_oneOf_i2_csv_header)
         - [8.1.5.1.4. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 3`](#logs_items_fields_anyOf_i0_oneOf_i3)
         - [8.1.5.1.5. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 4`](#logs_items_fields_anyOf_i0_oneOf_i4)
+        - [8.1.5.1.6. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5`](#logs_items_fields_anyOf_i0_oneOf_i5)
+          - [8.1.5.1.6.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug`](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug)
+            - [8.1.5.1.6.1.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order`](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order)
+              - [8.1.5.1.6.1.1.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i0)
+              - [8.1.5.1.6.1.1.2. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i1)
+              - [8.1.5.1.6.1.1.3. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i2)
       - [8.1.5.2. Property `Definition > logs > logs items > fields > anyOf > item 1`](#logs_items_fields_anyOf_i1)
     - [8.1.6. Property `Definition > logs > logs items > file`](#logs_items_file)
       - [8.1.6.1. Property `Definition > logs > logs items > file > anyOf > OneOrMany`](#logs_items_file_anyOf_i0)
@@ -1921,6 +1927,7 @@ Specific value: `"utf-16be"`
 | [item 2](#logs_items_fields_anyOf_i0_oneOf_i2) |
 | [item 3](#logs_items_fields_anyOf_i0_oneOf_i3) |
 | [item 4](#logs_items_fields_anyOf_i0_oneOf_i4) |
+| [item 5](#logs_items_fields_anyOf_i0_oneOf_i5) |
 
 ###### <a name="logs_items_fields_anyOf_i0_oneOf_i0"></a>8.1.5.1.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 0`
 
@@ -2038,6 +2045,94 @@ Specific value: `"cri"`
 **Description:** Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.
 
 Specific value: `"docker-json"`
+
+###### <a name="logs_items_fields_anyOf_i0_oneOf_i5"></a>8.1.5.1.6. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** Windows DNS Server debug log (`dns.log`): each `PACKET` line is a record, with ECS
+fields under `event` (`dns.question.name`, `dns.question.type`, `dns.response_code`,
+`dns.type`, `dns.id`, `dns.op_code`, `dns.header_flags`, `dns.thread_id`,
+`dns.packet_id`, `network.transport`, `network.direction`) and the remote peer as
+`source.ip` on a received packet or `destination.ip` on a sent one. The record's time
+is the line's, host-local. A line that is not a `PACKET` line is dropped, and one that
+is but does not parse keeps its message with `event.parse_error`.
+
+| Property                                                                       | Pattern | Type   | Deprecated | Definition                 | Title/Description                      |
+| ------------------------------------------------------------------------------ | ------- | ------ | ---------- | -------------------------- | -------------------------------------- |
+| + [windows-dns-debug](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug ) | No      | object | No         | In #/$defs/DnsDebugSection | Windows DNS Server debug log settings. |
+
+###### <a name="logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug"></a>8.1.5.1.6.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug`
+
+|                           |                         |
+| ------------------------- | ----------------------- |
+| **Type**                  | `object`                |
+| **Required**              | Yes                     |
+| **Additional properties** | Not allowed             |
+| **Defined in**            | #/$defs/DnsDebugSection |
+
+**Description:** Windows DNS Server debug log settings.
+
+| Property                                                                           | Pattern | Type   | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------- | ------- | ------ | ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [date_order](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order ) | No      | object | No         | In #/$defs/DateOrderSection | The order of day, month and year in the date the server writes, which is the short date<br />format of the host (\`sShortDate\`). Read it wrong and a day of 12 or less is read as the<br />other of month and day, with no error. A day over 12 in the month place is an error. |
+
+###### <a name="logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order"></a>8.1.5.1.6.1.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order`
+
+|                           |                          |
+| ------------------------- | ------------------------ |
+| **Type**                  | `combining`              |
+| **Required**              | No                       |
+| **Additional properties** | Any type allowed         |
+| **Default**               | `"mdy"`                  |
+| **Defined in**            | #/$defs/DateOrderSection |
+
+**Description:** The order of day, month and year in the date the server writes, which is the short date
+format of the host (`sShortDate`). Read it wrong and a day of 12 or less is read as the
+other of month and day, with no error. A day over 12 in the month place is an error.
+
+| One of(Option)                                                                       |
+| ------------------------------------------------------------------------------------ |
+| [item 0](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i0) |
+| [item 1](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i1) |
+| [item 2](#logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i2) |
+
+###### <a name="logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i0"></a>8.1.5.1.6.1.1.1. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Month, day, year: `4/11/2026` is 11 April.
+
+Specific value: `"mdy"`
+
+###### <a name="logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i1"></a>8.1.5.1.6.1.1.2. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Day, month, year: `11/04/2026` and `11.04.2026` are 11 April.
+
+Specific value: `"dmy"`
+
+###### <a name="logs_items_fields_anyOf_i0_oneOf_i5_windows-dns-debug_date_order_oneOf_i2"></a>8.1.5.1.6.1.1.3. Property `Definition > logs > logs items > fields > anyOf > item 0 > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Year, month, day: `2026-04-11` is 11 April.
+
+Specific value: `"ymd"`
 
 ##### <a name="logs_items_fields_anyOf_i1"></a>8.1.5.2. Property `Definition > logs > logs items > fields > anyOf > item 1`
 

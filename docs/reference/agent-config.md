@@ -113,6 +113,12 @@
             - [5.1.1.5.3.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > header`](#sources_items_oneOf_i0_format_oneOf_i2_csv_header)
         - [5.1.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 3`](#sources_items_oneOf_i0_format_oneOf_i3)
         - [5.1.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 4`](#sources_items_oneOf_i0_format_oneOf_i4)
+        - [5.1.1.5.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5`](#sources_items_oneOf_i0_format_oneOf_i5)
+          - [5.1.1.5.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug)
+            - [5.1.1.5.6.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order)
+              - [5.1.1.5.6.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0)
+              - [5.1.1.5.6.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1)
+              - [5.1.1.5.6.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2)
       - [5.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity`](#sources_items_oneOf_i0_identity)
         - [5.1.1.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 0`](#sources_items_oneOf_i0_identity_oneOf_i0)
         - [5.1.1.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 1`](#sources_items_oneOf_i0_identity_oneOf_i1)
@@ -1440,24 +1446,24 @@ Specific value: `"file"`
 
 **Description:** Tail files.
 
-| Property                                                            | Pattern | Type            | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------------------------------------- | ------- | --------------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [clean_removed_secs](#sources_items_oneOf_i0_clean_removed_secs ) | No      | integer         | No         | -                          | The stored position of a file missing for this many seconds is dropped.                                                                                                                                                                                                                                                                                                |
-| - [encoding](#sources_items_oneOf_i0_encoding )                     | No      | object          | No         | In #/$defs/EncodingSection | How file contents are decoded.                                                                                                                                                                                                                                                                                                                                         |
-| - [exclude](#sources_items_oneOf_i0_exclude )                       | No      | array of string | No         | -                          | Drop lines matching any of these.                                                                                                                                                                                                                                                                                                                                      |
-| - [follow_symlinks](#sources_items_oneOf_i0_follow_symlinks )       | No      | boolean         | No         | -                          | Read through symbolic links. Off, so a user who can write a log directory cannot<br />point the agent at a file only the service account can read.                                                                                                                                                                                                                     |
-| - [format](#sources_items_oneOf_i0_format )                         | No      | object          | No         | In #/$defs/FormatSection   | How a record is split into fields. \`plain\` (the default) leaves the line as the<br />message. \`w3c\` reads the \`#Fields:\` lines of IIS style logs. \`csv\` splits RFC 4180<br />lines. Those three add \`event.fields\` and keep the line as \`event.message\`. \`cri\` and<br />\`docker-json\` unwrap container logs, and join the pieces of a long line first. |
-| - [identity](#sources_items_oneOf_i0_identity )                     | No      | object          | No         | In #/$defs/IdentitySection | How a file is told apart from others across renames.                                                                                                                                                                                                                                                                                                                   |
-| - [ignore_older_secs](#sources_items_oneOf_i0_ignore_older_secs )   | No      | integer or null | No         | -                          | A file with no stored position, unmodified for this many seconds, is not read.                                                                                                                                                                                                                                                                                         |
-| - [include](#sources_items_oneOf_i0_include )                       | No      | array of string | No         | -                          | Keep only lines matching one of these, when any are given.                                                                                                                                                                                                                                                                                                             |
-| - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes. At least 2.                                                                                                                                                                                                                                                                                                                   |
-| - [multiline](#sources_items_oneOf_i0_multiline )                   | No      | Combination     | No         | -                          | Joins lines into records, for stack traces and other entries that span lines. Left<br />out, every line is a record.                                                                                                                                                                                                                                                   |
-| + [name](#sources_items_oneOf_i0_name )                             | No      | string          | No         | -                          | Unique among sources.                                                                                                                                                                                                                                                                                                                                                  |
-| + [paths](#sources_items_oneOf_i0_paths )                           | No      | array of string | No         | -                          | Glob patterns.                                                                                                                                                                                                                                                                                                                                                         |
-| - [poll_ms](#sources_items_oneOf_i0_poll_ms )                       | No      | integer         | No         | -                          | Milliseconds between reads of the files already found. At least 10.                                                                                                                                                                                                                                                                                                    |
-| - [scan_ms](#sources_items_oneOf_i0_scan_ms )                       | No      | integer         | No         | -                          | Milliseconds between listings of \`paths\` for new files. At least 10 and \`poll_ms\`.                                                                                                                                                                                                                                                                                 |
-| - [start](#sources_items_oneOf_i0_start )                           | No      | object          | No         | In #/$defs/StartSection    | Where a file found at the first listing, with no stored position, starts. A file<br />that appears later is read from its first byte.                                                                                                                                                                                                                                  |
-| + [type](#sources_items_oneOf_i0_type )                             | No      | const           | No         | -                          | -                                                                                                                                                                                                                                                                                                                                                                      |
+| Property                                                            | Pattern | Type            | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------- | ------- | --------------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [clean_removed_secs](#sources_items_oneOf_i0_clean_removed_secs ) | No      | integer         | No         | -                          | The stored position of a file missing for this many seconds is dropped.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| - [encoding](#sources_items_oneOf_i0_encoding )                     | No      | object          | No         | In #/$defs/EncodingSection | How file contents are decoded.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| - [exclude](#sources_items_oneOf_i0_exclude )                       | No      | array of string | No         | -                          | Drop lines matching any of these.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| - [follow_symlinks](#sources_items_oneOf_i0_follow_symlinks )       | No      | boolean         | No         | -                          | Read through symbolic links. Off, so a user who can write a log directory cannot<br />point the agent at a file only the service account can read.                                                                                                                                                                                                                                                                                                                           |
+| - [format](#sources_items_oneOf_i0_format )                         | No      | object          | No         | In #/$defs/FormatSection   | How a record is split into fields. \`plain\` (the default) leaves the line as the<br />message. \`w3c\` reads the \`#Fields:\` lines of IIS style logs. \`csv\` splits RFC 4180<br />lines. Those three add \`event.fields\` and keep the line as \`event.message\`. \`cri\` and<br />\`docker-json\` unwrap container logs, and join the pieces of a long line first.<br />\`windows-dns-debug\` reads a Windows DNS Server debug log, one record per \`PACKET\`<br />line. |
+| - [identity](#sources_items_oneOf_i0_identity )                     | No      | object          | No         | In #/$defs/IdentitySection | How a file is told apart from others across renames.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| - [ignore_older_secs](#sources_items_oneOf_i0_ignore_older_secs )   | No      | integer or null | No         | -                          | A file with no stored position, unmodified for this many seconds, is not read.                                                                                                                                                                                                                                                                                                                                                                                               |
+| - [include](#sources_items_oneOf_i0_include )                       | No      | array of string | No         | -                          | Keep only lines matching one of these, when any are given.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes. At least 2.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| - [multiline](#sources_items_oneOf_i0_multiline )                   | No      | Combination     | No         | -                          | Joins lines into records, for stack traces and other entries that span lines. Left<br />out, every line is a record.                                                                                                                                                                                                                                                                                                                                                         |
+| + [name](#sources_items_oneOf_i0_name )                             | No      | string          | No         | -                          | Unique among sources.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| + [paths](#sources_items_oneOf_i0_paths )                           | No      | array of string | No         | -                          | Glob patterns.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| - [poll_ms](#sources_items_oneOf_i0_poll_ms )                       | No      | integer         | No         | -                          | Milliseconds between reads of the files already found. At least 10.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| - [scan_ms](#sources_items_oneOf_i0_scan_ms )                       | No      | integer         | No         | -                          | Milliseconds between listings of \`paths\` for new files. At least 10 and \`poll_ms\`.                                                                                                                                                                                                                                                                                                                                                                                       |
+| - [start](#sources_items_oneOf_i0_start )                           | No      | object          | No         | In #/$defs/StartSection    | Where a file found at the first listing, with no stored position, starts. A file<br />that appears later is read from its first byte.                                                                                                                                                                                                                                                                                                                                        |
+| + [type](#sources_items_oneOf_i0_type )                             | No      | const           | No         | -                          | -                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ##### <a name="sources_items_oneOf_i0_clean_removed_secs"></a>5.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > clean_removed_secs`
 
@@ -1591,6 +1597,8 @@ point the agent at a file only the service account can read.
 message. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180
 lines. Those three add `event.fields` and keep the line as `event.message`. `cri` and
 `docker-json` unwrap container logs, and join the pieces of a long line first.
+`windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`
+line.
 
 | One of(Option)                                    |
 | ------------------------------------------------- |
@@ -1599,6 +1607,7 @@ lines. Those three add `event.fields` and keep the line as `event.message`. `cri
 | [item 2](#sources_items_oneOf_i0_format_oneOf_i2) |
 | [item 3](#sources_items_oneOf_i0_format_oneOf_i3) |
 | [item 4](#sources_items_oneOf_i0_format_oneOf_i4) |
+| [item 5](#sources_items_oneOf_i0_format_oneOf_i5) |
 
 ###### <a name="sources_items_oneOf_i0_format_oneOf_i0"></a>5.1.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 0`
 
@@ -1716,6 +1725,94 @@ Specific value: `"cri"`
 **Description:** Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.
 
 Specific value: `"docker-json"`
+
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5"></a>5.1.1.5.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** Windows DNS Server debug log (`dns.log`): each `PACKET` line is a record, with ECS
+fields under `event` (`dns.question.name`, `dns.question.type`, `dns.response_code`,
+`dns.type`, `dns.id`, `dns.op_code`, `dns.header_flags`, `dns.thread_id`,
+`dns.packet_id`, `network.transport`, `network.direction`) and the remote peer as
+`source.ip` on a received packet or `destination.ip` on a sent one. The record's time
+is the line's, host-local. A line that is not a `PACKET` line is dropped, and one that
+is but does not parse keeps its message with `event.parse_error`.
+
+| Property                                                                          | Pattern | Type   | Deprecated | Definition                 | Title/Description                      |
+| --------------------------------------------------------------------------------- | ------- | ------ | ---------- | -------------------------- | -------------------------------------- |
+| + [windows-dns-debug](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug ) | No      | object | No         | In #/$defs/DnsDebugSection | Windows DNS Server debug log settings. |
+
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug"></a>5.1.1.5.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug`
+
+|                           |                         |
+| ------------------------- | ----------------------- |
+| **Type**                  | `object`                |
+| **Required**              | Yes                     |
+| **Additional properties** | Not allowed             |
+| **Defined in**            | #/$defs/DnsDebugSection |
+
+**Description:** Windows DNS Server debug log settings.
+
+| Property                                                                              | Pattern | Type   | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------- | ------- | ------ | ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [date_order](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order ) | No      | object | No         | In #/$defs/DateOrderSection | The order of day, month and year in the date the server writes, which is the short date<br />format of the host (\`sShortDate\`). Read it wrong and a day of 12 or less is read as the<br />other of month and day, with no error. A day over 12 in the month place is an error. |
+
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order"></a>5.1.1.5.6.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order`
+
+|                           |                          |
+| ------------------------- | ------------------------ |
+| **Type**                  | `combining`              |
+| **Required**              | No                       |
+| **Additional properties** | Any type allowed         |
+| **Default**               | `"mdy"`                  |
+| **Defined in**            | #/$defs/DateOrderSection |
+
+**Description:** The order of day, month and year in the date the server writes, which is the short date
+format of the host (`sShortDate`). Read it wrong and a day of 12 or less is read as the
+other of month and day, with no error. A day over 12 in the month place is an error.
+
+| One of(Option)                                                                          |
+| --------------------------------------------------------------------------------------- |
+| [item 0](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0) |
+| [item 1](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1) |
+| [item 2](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2) |
+
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0"></a>5.1.1.5.6.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Month, day, year: `4/11/2026` is 11 April.
+
+Specific value: `"mdy"`
+
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1"></a>5.1.1.5.6.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Day, month, year: `11/04/2026` and `11.04.2026` are 11 April.
+
+Specific value: `"dmy"`
+
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2"></a>5.1.1.5.6.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Year, month, day: `2026-04-11` is 11 April.
+
+Specific value: `"ymd"`
 
 ##### <a name="sources_items_oneOf_i0_identity"></a>5.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity`
 

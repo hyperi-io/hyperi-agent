@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
 use agent_core::file_tail::Links;
-use agent_core::file_tail::{Format, Identity, Multiline, Start};
+use agent_core::file_tail::{DateOrder, Format, Identity, Multiline, Start};
 
 use crate::common::{Fixture, append, eventually, lines, read_records, regex};
 
@@ -1269,4 +1269,81 @@ async fn docker_json_lines_are_unwrapped_and_pieces_end_at_a_newline() {
         events[4]["parse_error"],
         "the stream is neither stdout nor stderr"
     );
+}
+
+const DNS_HEADER: [&str; 12] = [
+    "DNS Server log file creation at 4/11/2026 8:30:00 AM",
+    "Log file wrap at 4/11/2026 8:31:00 AM",
+    "",
+    "Message logging key (for packets - other items use a subset of these fields):",
+    "\tField #  Information         Values",
+    "\t-------  -----------         ------",
+    "\t   1     Protocol            UDP",
+    "4/11/2026 8:33:36 AM 0518 EVENT   The DNS server has started.",
+    "4/11/2026 8:33:36 AM 09B8 PACKET  0000022041EED460 UDP Rcv 192.168.56.1    edaa   Q [2001   D   NOERROR] A      (7)example(3)com(0)",
+    "UDP question info at 0000022041EED460",
+    "Socket = 680",
+    "Remote addr 192.168.56.1, port 48210",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_windows_dns_debug_log_makes_a_record_of_each_packet_line_and_drops_the_rest() {
+    let fixture = Fixture::new();
+    let log = fixture.log("dns.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::WindowsDnsDebug {
+        date_order: DateOrder::Mdy,
+    };
+    let response = "4/11/2026 8:33:36 AM 09B8 PACKET  0000022041EED460 UDP Snd 192.168.56.1    edaa R Q [8081   DR  NOERROR] A      (7)example(3)com(0)";
+    let unreadable = "4/11/2026 8:33:37 AM 09B8 PACKET  Response packet 0000022041EED460 does not match any outstanding query";
+    let mut written = strings(&DNS_HEADER);
+    written.push(response.to_owned());
+    written.push(unreadable.to_owned());
+    append(&log, &written);
+
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 3).await);
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        [DNS_HEADER[8], response, unreadable],
+        "the header, the event and the Details dump are not records"
+    );
+    let events = file_events(&fixture);
+    assert_eq!(
+        events[0]["dns"]["question"],
+        serde_json::json!({"name": "example.com", "type": "A"})
+    );
+    assert_eq!(events[0]["source"]["ip"], "192.168.56.1");
+    assert_eq!(events[0]["network"]["direction"], "inbound");
+    assert_eq!(events[1]["dns"]["type"], "answer");
+    assert_eq!(events[1]["destination"]["ip"], "192.168.56.1");
+    assert!(events[1].get("source").is_none());
+    assert_eq!(
+        events[2]["parse_error"],
+        "PACKET is not followed by a packet id"
+    );
+    assert!(events[2].get("dns").is_none());
+    // The line's own wall-clock time, in the host's offset.
+    let times: Vec<_> = read_records(&fixture.out())
+        .into_iter()
+        .filter(|r| r.source.kind == "file")
+        .map(|r| r.time)
+        .collect();
+    for time in &times[..2] {
+        let time = time.expect("a packet line has a time");
+        assert_eq!(
+            (time.month() as u8, time.day(), time.hour(), time.minute()),
+            (4, 11, 8, 33)
+        );
+        assert_eq!(time.second(), 36);
+    }
+    assert_eq!(times[2], None, "a line that does not parse has no time");
+
+    // The dropped lines moved the cursor, so a restart does not read them again.
+    append(&log, &strings(&["Message:", DNS_HEADER[8]]));
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 4).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered().len(), 4);
 }
