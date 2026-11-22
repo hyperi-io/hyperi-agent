@@ -62,9 +62,11 @@ const SYSTEM: &str = "S-1-5-18";
 const ADMINISTRATORS: &str = "S-1-5-32-544";
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
-/// Checks `path` and every folder above it. A key or credential (`OwnerOnly`) must also be
-/// unreadable by others. A symbolic link or junction as the file is refused, as the call that
-/// reads the ACL would follow it to another file's.
+/// Checks `path` and every folder above it.
+///
+/// A key or credential (`OwnerOnly`) must also be unreadable by others. A symbolic link or
+/// junction as the file is refused, as the call that reads the ACL would follow it to another
+/// file's.
 ///
 /// # Errors
 ///

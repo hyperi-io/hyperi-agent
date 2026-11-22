@@ -48,6 +48,7 @@ impl Mem {
         self.file(&format!("/units/{name}"), text)
     }
 
+    #[cfg(unix)]
     fn distrust(mut self, path: &str) -> Self {
         self.distrusted.push(path.into());
         self
