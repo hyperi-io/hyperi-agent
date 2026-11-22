@@ -15,60 +15,109 @@ Installs a newer HyperI Agent from the release feed when the feed's signature an
 check out.
 
 .DESCRIPTION
-Fetches feed.json (version, msi, sha256) and feed.json.sig into a folder only SYSTEM and
-Administrators can write, holds them open against change, and checks the signature against the
-pinned update keys before reading the feed. When the feed names a newer version than the one
-installed, it fetches and holds the MSI, checks its SHA-256 against the feed, then hands it to
-Windows Installer. Exits non-zero on any refusal.
+Reads the feed and the pinned update keys from update-settings.json beside this script, which
+only SYSTEM and Administrators can write. Fetches feed.json and feed.json.sig into a staging
+folder only they can write, holds them open against change, and checks the signature against the
+pinned keys before reading the feed. The feed must name this install's channel and not have
+expired. When it names a newer version than the one installed, the script fetches and holds the
+MSI, checks its SHA-256 against the feed, then hands it to Windows Installer. A feed older than
+the installed version is refused. Exits non-zero on any refusal, after writing the reason to the
+Application log.
 
--Register and -Unregister add and remove the daily scheduled task that runs it as SYSTEM.
+-Register writes the settings and adds the daily scheduled task that runs this script as
+SYSTEM. -Unregister removes both. Every install and upgrade runs -Register, so the settings
+follow the installed package.
 
 .PARAMETER Feed
-An https:// URL, or a folder, holding feed.json and the MSI it names.
+Register: an https:// URL, or a folder, holding feed.json and the MSI it names. Empty keeps the
+site's earlier feed, else the package's default.
 
 .PARAMETER UpdateKey
-The RSA public keys a feed's signature may verify against, each the base64 of its modulus with
-exponent 65537, comma separated. `none` stands for no key.
+Register: the RSA public keys a feed's signature may verify against, each the base64 of its
+modulus with exponent 65537, comma separated. Empty keeps the site's earlier keys, else the
+package's defaults. `none` stands for no key.
+
+.PARAMETER DefaultFeed
+Register: the feed this package was built for, used while the site has set none.
+
+.PARAMETER DefaultUpdateKey
+Register: the keys this package was built with, used while the site has set none.
+
+.PARAMETER Channel
+Register: the release channel this package was built on. A feed for another channel is refused.
 #>
-[CmdletBinding(DefaultParameterSetName = 'Update')]
+[CmdletBinding()]
 param(
-    [Parameter(Mandatory, ParameterSetName = 'Update')]
-    [Parameter(Mandatory, ParameterSetName = 'Register')]
-    [string] $Feed,
-
-    [Parameter(Mandatory, ParameterSetName = 'Update')]
-    [Parameter(ParameterSetName = 'Register')]
-    [AllowEmptyString()] [AllowEmptyCollection()]
-    [string[]] $UpdateKey = @(),
-
-    [Parameter(Mandatory, ParameterSetName = 'Register')] [switch] $Register,
-    [Parameter(Mandatory, ParameterSetName = 'Unregister')] [switch] $Unregister
+    [switch] $Register,
+    [switch] $Unregister,
+    [AllowEmptyString()] [string] $Feed = '',
+    [AllowEmptyString()] [AllowEmptyCollection()] [string[]] $UpdateKey = @(),
+    [AllowEmptyString()] [string] $DefaultFeed = '',
+    [AllowEmptyString()] [AllowEmptyCollection()] [string[]] $DefaultUpdateKey = @(),
+    [string] $Channel = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$ProgressPreference = 'SilentlyContinue'
 
 $TaskPath = '\HyperI\'
 $TaskName = 'Agent update'
 $ProductName = 'HyperI Agent'
+$SettingsFile = Join-Path $PSScriptRoot 'update-settings.json'
+
+function ConvertTo-KeyList([string[]] $Keys) {
+    return @($Keys | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'none' })
+}
+
+# The site's values from an earlier registration stand until new ones are given, and the
+# package's own defaults are rewritten each time, so an upgrade that ships a new key takes effect.
+function Save-UpdateSettings {
+    if (-not $Channel) { throw 'No channel given, so no feed could be matched to this install.' }
+    $previous = $null
+    if (Test-Path -LiteralPath $SettingsFile) {
+        $previous = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
+    }
+    $siteFeed = $Feed
+    if (-not $siteFeed -and $previous) { $siteFeed = [string]$previous.feed }
+    $siteKeys = ConvertTo-KeyList $UpdateKey
+    if (-not $siteKeys -and $previous) { $siteKeys = @($previous.keys) }
+    $defaultKeys = ConvertTo-KeyList $DefaultUpdateKey
+    if (-not ($siteFeed -or $DefaultFeed)) { throw 'No update feed given (UPDATEFEED).' }
+    if (-not ($siteKeys -or $defaultKeys)) { throw 'No update key given (UPDATEKEY), so no feed could pass the signature check.' }
+    $settings = [ordered]@{
+        channel = $Channel
+        feed = $siteFeed
+        keys = @($siteKeys)
+        defaultFeed = $DefaultFeed
+        defaultKeys = @($defaultKeys)
+    }
+    $pending = "$SettingsFile.new"
+    [IO.File]::WriteAllText($pending, (ConvertTo-Json -InputObject $settings), (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $pending -Destination $SettingsFile -Force
+}
+
+function Get-UpdateSettings {
+    $settings = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
+    $feed = if ($settings.feed) { [string]$settings.feed } else { [string]$settings.defaultFeed }
+    $keys = if (@($settings.keys).Count) { @($settings.keys) } else { @($settings.defaultKeys) }
+    if (-not $feed) { throw "$SettingsFile names no feed." }
+    if (-not $keys) { throw "$SettingsFile names no update key, so no feed could pass the signature check." }
+    return @{ Feed = $feed; Keys = $keys; Channel = [string]$settings.channel }
+}
 
 function Register-UpdateTask {
-    $keys = Get-UpdateKeys
+    Save-UpdateSettings
+    # The task carries nothing a site or a release sets, so a running one, which is an update
+    # installing this package, is left as it is.
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
     $existing = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
-    # A running task is the update installing this package, and an upgrade given no key keeps
-    # the task it finds: either way its definition stays as it is.
-    if ($existing -and ($existing.State -eq 'Running' -or -not $keys)) { return }
-    if (-not $keys) { throw 'No update key given (UPDATEKEY), so no feed could pass the signature check.' }
-    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Feed "{1}" -UpdateKey "{2}"' -f $PSCommandPath, $Feed, ($keys -join ',')
+    if ($existing -and ($existing.State -eq 'Running' -or $existing.Actions[0].Arguments -eq $arguments)) { return }
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Daily -At '03:00' -RandomDelay (New-TimeSpan -Hours 2)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-}
-
-function Get-UpdateKeys {
-    return @($UpdateKey | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'none' })
 }
 
 function New-StagingDirectory {
@@ -127,8 +176,15 @@ function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Key
     return $false
 }
 
+function Get-FeedField($Release, [string] $Name) {
+    $property = $Release.PSObject.Properties[$Name]
+    if (-not $property -or -not $property.Value) { throw "feed.json has no $Name." }
+    return [string]$property.Value
+}
+
 if ($Unregister) {
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile -Force -ErrorAction SilentlyContinue
     exit 0
 }
 if ($Register) {
@@ -136,11 +192,12 @@ if ($Register) {
     exit 0
 }
 
-$keys = Get-UpdateKeys
-$staging = New-StagingDirectory
+$staging = $null
 $locks = @()
 try {
-    if (-not $keys) { throw 'No update key given, so no feed could pass the signature check.' }
+    $settings = Get-UpdateSettings
+    $Feed = $settings.Feed
+    $staging = New-StagingDirectory
     $feedFile = Join-Path $staging 'feed.json'
     $signatureFile = Join-Path $staging 'feed.json.sig'
     Get-FeedFile 'feed.json' $feedFile
@@ -150,27 +207,46 @@ try {
     # The bytes checked are the bytes read, so nothing can change the feed between the two.
     $feedBytes = [IO.File]::ReadAllBytes($feedFile)
     $signature = [Convert]::FromBase64String(([IO.File]::ReadAllText($signatureFile)).Trim())
-    if (-not (Test-FeedSignature $feedBytes $signature $keys)) {
+    if (-not (Test-FeedSignature $feedBytes $signature $settings.Keys)) {
         throw 'feed.json is not signed by a pinned update key.'
     }
     $release = [Text.Encoding]::UTF8.GetString($feedBytes) | ConvertFrom-Json
-    $wanted = [version]$release.version
+    $channel = Get-FeedField $release 'channel'
+    if ($channel -ne $settings.Channel) {
+        throw "feed.json is for the $channel channel, and this install follows $($settings.Channel)."
+    }
+    $expires = [DateTimeOffset]::MinValue
+    $expiresText = Get-FeedField $release 'expires'
+    if (-not [DateTimeOffset]::TryParseExact($expiresText, "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $expires)) {
+        throw "feed.json expires at $expiresText, which is not a UTC time such as 2026-01-31T00:00:00Z."
+    }
+    if ($expires -le [DateTimeOffset]::UtcNow) {
+        throw "feed.json expired at $($expires.ToString('u'))."
+    }
+    $wanted = [version](Get-FeedField $release 'version')
     $installed = Get-InstalledVersion
-    if ($installed -and $wanted -le $installed) {
+    if ($installed -and $wanted -lt $installed) {
+        throw "feed.json offers $wanted, which is older than the installed $installed."
+    }
+    if ($installed -and $wanted -eq $installed) {
         Write-Output "Up to date: $installed installed, the feed has $wanted."
         exit 0
     }
-    if ($release.msi -notmatch '^[A-Za-z0-9._-]+\.msi$') {
-        throw "The feed names $($release.msi), which is not a plain MSI file name."
+    $msiName = Get-FeedField $release 'msi'
+    if ($msiName -notmatch '^[A-Za-z0-9._-]+\.msi$') {
+        throw "The feed names $msiName, which is not a plain MSI file name."
     }
-    $msi = Join-Path $staging $release.msi
-    Get-FeedFile $release.msi $msi
+    $msi = Join-Path $staging $msiName
+    Get-FeedFile $msiName $msi
     $locks += Lock-File $msi
     $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
-    if ($hash -ne ([string]$release.sha256).ToUpperInvariant()) {
-        throw "$($release.msi) has SHA-256 $hash, and the feed says $($release.sha256)."
+    $feedHash = Get-FeedField $release 'sha256'
+    if ($hash -ne $feedHash.ToUpperInvariant()) {
+        throw "$msiName has SHA-256 $hash, and the feed says $feedHash."
     }
-    $log = Join-Path $env:ProgramData 'HyperI\Agent\state\update.log'
+    # In the staging folder, which only SYSTEM and Administrators can write.
+    $log = Join-Path $staging 'msiexec.log'
     # 1618: another installation is running. It is waited out for up to 10 minutes.
     $until = (Get-Date).AddMinutes(10)
     do {
@@ -179,7 +255,8 @@ try {
         Start-Sleep -Seconds 15
     } while ((Get-Date) -lt $until)
     if ($process.ExitCode -notin 0, 3010) {
-        throw "Windows Installer exited $($process.ExitCode) installing $wanted. Its log: $log"
+        $tail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 20) -join "`n" } else { 'It wrote no log.' }
+        throw "Windows Installer exited $($process.ExitCode) installing $wanted. The end of its log:`n$tail"
     }
     Write-Output "Installed $wanted over $installed."
 } catch {
@@ -189,5 +266,5 @@ try {
     throw
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }
-    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -14,7 +14,9 @@
 #![allow(unsafe_code)]
 
 use std::ffi::OsString;
+use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -65,22 +67,70 @@ pub fn run_as_service(log: PathBuf, run: Run) -> Result<(), String> {
     service_dispatcher::start(SERVICE_NAME, ffi_service_main).map_err(|e| e.to_string())
 }
 
-/// The pipe stderr is copied through, and the thread writing it to the log file.
+/// The pipe stderr is copied through, and the thread writing it to the log file. Dropping it
+/// detaches stderr and waits for the thread to write every line it was given, so the last
+/// lines before the process exits reach the file.
 struct ServiceLog {
-    writer: std::io::PipeWriter,
-    thread: std::thread::JoinHandle<()>,
+    writer: Option<std::io::PipeWriter>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
-impl ServiceLog {
-    /// Detaches stderr and waits for the thread to write every line it was given, so the last
-    /// lines before the process exits reach the file.
-    fn finish(self) {
+impl Drop for ServiceLog {
+    fn drop(&mut self) {
         use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
         // SAFETY: a null stderr makes later writes fail quietly instead of reaching the closed pipe.
         unsafe { SetStdHandle(STD_ERROR_HANDLE, std::ptr::null_mut()) };
-        drop(self.writer);
-        let _ = self.thread.join();
+        drop(self.writer.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
+}
+
+/// Sends what the log writer itself traces straight to the Application log, because stderr is
+/// the pipe the writer drains and a line traced there would be written back through the file
+/// that just failed. Reports once, as the writer does.
+struct ToEventLog {
+    reported: Arc<AtomicBool>,
+}
+
+struct Fields<'a>(&'a mut String);
+
+impl tracing::field::Visit for Fields<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        let separator = if self.0.is_empty() { "" } else { " " };
+        if field.name() == "message" {
+            let _ = write!(self.0, "{separator}{value:?}");
+        } else {
+            let _ = write!(self.0, "{separator}{}={value:?}", field.name());
+        }
+    }
+}
+
+impl tracing::Subscriber for ToEventLog {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() <= tracing::Level::WARN
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        if !self.reported.swap(true, Ordering::SeqCst) {
+            let mut text = String::new();
+            event.record(&mut Fields(&mut text));
+            report_to_event_log(&text);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
 }
 
 /// Copies what is written to stderr from now on, which is where the logger writes, into
@@ -91,7 +141,7 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
     use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
 
     let (reader, writer) = std::io::pipe()?;
-    // SAFETY: the handle stays open while `writer` lives, and `finish` detaches it before closing.
+    // SAFETY: the handle stays open while `writer` lives, and dropping the log detaches it first.
     if unsafe { SetStdHandle(STD_ERROR_HANDLE, writer.as_raw_handle()) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -99,25 +149,37 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
     let thread = std::thread::Builder::new()
         .name("service-log".into())
         .spawn(move || {
-            let mut reader = std::io::BufReader::new(reader);
-            let mut line = Vec::new();
-            let mut reported = false;
-            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-                if let Err(e) = file.append_raw_blocking(&line)
-                    && !reported
-                {
-                    reported = true;
-                    report_to_event_log(&format!("cannot write {}: {e}", file.path().display()));
+            let reported = Arc::new(AtomicBool::new(false));
+            let to_event_log = tracing::Dispatch::new(ToEventLog {
+                reported: Arc::clone(&reported),
+            });
+            tracing::dispatcher::with_default(&to_event_log, || {
+                let mut reader = std::io::BufReader::new(reader);
+                let mut line = Vec::new();
+                while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                    if let Err(e) = file.append_raw_blocking(&line)
+                        && !reported.swap(true, Ordering::SeqCst)
+                    {
+                        report_to_event_log(&format!(
+                            "cannot write {}: {e}",
+                            file.path().display()
+                        ));
+                    }
+                    line.clear();
                 }
-                line.clear();
-            }
+            });
         })?;
-    Ok(ServiceLog { writer, thread })
+    Ok(ServiceLog {
+        writer: Some(writer),
+        thread: Some(thread),
+    })
 }
 
+/// Reports what stopped the service before it could run, to the Application log as stderr
+/// may already be detached.
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(e) = serve() {
-        tracing::error!(error = %e, "the service stopped with an error");
+        report_to_event_log(&format!("the service could not run: {e}"));
     }
 }
 
@@ -153,6 +215,8 @@ fn report_to_event_log(message: &str) {
     }
 }
 
+/// Runs the agent under the control manager. An error from the agent itself is reported here
+/// and in the exit code, and an `Err` is a failure to start or to report the state.
 fn serve() -> Result<(), String> {
     let run = RUN
         .get()
@@ -187,18 +251,15 @@ fn serve() -> Result<(), String> {
         .set_service_status(status(ServiceState::Running, 0))
         .map_err(|e| e.to_string())?;
     let result = run(token);
-    // Before STOPPED, as the process may end as soon as it is reported.
     if let Err(e) = &result {
         tracing::error!(error = %e, "the service stopped with an error");
         report_to_event_log(&format!("the service stopped with an error: {e}"));
     }
-    if let Some(log) = log {
-        log.finish();
-    }
+    // Before STOPPED, as the process may end as soon as it is reported.
+    drop(log);
     handle
         .set_service_status(status(ServiceState::Stopped, u32::from(result.is_err())))
-        .map_err(|e| e.to_string())?;
-    result
+        .map_err(|e| e.to_string())
 }
 
 fn status(state: ServiceState, exit: u32) -> ServiceStatus {

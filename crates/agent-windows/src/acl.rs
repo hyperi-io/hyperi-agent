@@ -9,9 +9,10 @@
 //! Refuses a file the config names when anyone but SYSTEM, Administrators, `TrustedInstaller`
 //! and the agent's own account can change it, or a folder above it.
 //!
-//! The Windows half of `agent_core::secret`'s trust check. A file nobody else can change, in folders nobody
-//! else can empty, cannot be swapped between the check and the read.
+//! The Windows half of `agent_core::secret`'s trust check. A file nobody else can change, in
+//! folders nobody else can empty, cannot be swapped between the check and the read.
 
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
@@ -52,6 +53,9 @@ const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
 
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 9;
+/// The compound, object and callback-object allow entries, whose layout this check does not
+/// read, so a DACL holding one is refused.
+const UNREADABLE_ALLOW_ACE_TYPES: [u8; 3] = [4, 5, 11];
 const INHERIT_ONLY_ACE: u8 = 0x8;
 
 const SYSTEM: &str = "S-1-5-18";
@@ -59,12 +63,18 @@ const ADMINISTRATORS: &str = "S-1-5-32-544";
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
 /// Checks `path` and every folder above it. A key or credential (`OwnerOnly`) must also be
-/// unreadable by others.
+/// unreadable by others. A symbolic link or junction as the file is refused, as the call that
+/// reads the ACL would follow it to another file's.
 ///
 /// # Errors
 ///
 /// Names the account and the right that fail the check, or the call that could not be made.
 pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
+    let named = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
+    if named.file_type().is_symlink() {
+        return Err(format!("{}: is a link", path.display()));
+    }
     let own = process_user()?;
     let trusted =
         |sid: &str| [SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER, own.as_str()].contains(&sid);
@@ -94,12 +104,7 @@ struct Descriptor {
 
 impl Descriptor {
     fn of(path: &Path) -> Result<Self, String> {
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut owner: PSID = ptr::null_mut();
         let mut dacl: *mut ACL = ptr::null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
@@ -194,6 +199,12 @@ fn allowed_entries(dacl: *mut ACL) -> Result<Vec<(String, u32)>, String> {
         // SAFETY: every ACE starts with an ACE_HEADER.
         let header = unsafe { *ace.cast::<ACE_HEADER>() };
         let applies = header.AceFlags & INHERIT_ONLY_ACE == 0;
+        if applies && UNREADABLE_ALLOW_ACE_TYPES.contains(&header.AceType) {
+            return Err(format!(
+                "ACL entry {index} is an allow entry of type {}, which this check cannot read",
+                header.AceType
+            ));
+        }
         let allows = matches!(
             header.AceType,
             ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE

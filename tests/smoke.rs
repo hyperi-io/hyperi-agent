@@ -59,7 +59,10 @@ fn binary_reports_its_version() {
 
 #[test]
 fn binary_refuses_an_unknown_argument() {
-    assert!(!agent(&["--no-such-flag"]).status.success());
+    let output = agent(&["--no-such-flag"]);
+    assert_eq!(output.status.code(), Some(2), "{}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--no-such-flag"), "{stderr}");
 }
 
 #[test]
@@ -162,10 +165,12 @@ fn explain_says_why_each_listed_service_is_not_read() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains("no service catalogue for") || stdout.contains("skipped: iis"),
-        "{stdout}"
-    );
+    let expected = if cfg!(target_os = "macos") {
+        "no service catalogue for"
+    } else {
+        "skipped: iis"
+    };
+    assert!(stdout.contains(expected), "{stdout}");
 }
 
 #[cfg(not(windows))]
@@ -340,6 +345,8 @@ fn a_service_start_through_a_junction_is_refused_and_says_why() {
     let dir = service_dir().unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let service = ScService::install("Junction", &config);
+    let log = service_log();
+    let logged = fs::metadata(&log).map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
     let elsewhere = service_dir().unwrap();
     let state = dir.path().join("state");
     fs::create_dir_all(&state).unwrap();
@@ -357,10 +364,16 @@ fn a_service_start_through_a_junction_is_refused_and_says_why() {
 
     service.sc("start");
     service.wait_for("STOPPED");
-    let error = last_service_error();
+    let error = last_service_error(service.2);
     assert!(
         error.contains("cursors"),
         "the reason names the folder: {error}"
+    );
+    let written = fs::read(&log).unwrap_or_default();
+    let written = String::from_utf8_lossy(written.get(logged..).unwrap_or_default());
+    assert!(
+        written.contains("cursors"),
+        "agent.log lacks the reason: {written}"
     );
     assert!(
         fs::read_dir(elsewhere.path()).unwrap().next().is_none(),
@@ -530,9 +543,9 @@ fn wait_until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
     done()
 }
 
-/// A test service and its config, stopped and deleted when dropped.
+/// A test service, its config and when it was created, stopped and deleted when dropped.
 #[cfg(windows)]
-struct ScService(String, String);
+struct ScService(String, String, Instant);
 
 #[cfg(windows)]
 impl ScService {
@@ -544,7 +557,7 @@ impl ScService {
             "\"{}\" run --service --config \"{config}\"",
             env!("CARGO_BIN_EXE_hyperi-agent")
         );
-        let service = Self(name, config.to_owned());
+        let service = Self(name, config.to_owned(), Instant::now());
         let created = sc_exe(&[
             "create", &service.0, "binPath=", &bin_path, "start=", "demand",
         ]);
@@ -568,7 +581,7 @@ impl ScService {
             reached,
             "{} never reached {state}: {text}\nits last error: {}\nvalidate says: {}",
             self.0,
-            last_service_error(),
+            last_service_error(self.2),
             validate(&self.1)
         );
         text
@@ -594,21 +607,26 @@ fn validate(config: &str) -> String {
     )
 }
 
-/// The newest error the service wrote to the Application log.
+/// The newest event the agent wrote to the Application log since `since`. Every test service
+/// reports under the one source name, so the time keeps another test's event out.
 #[cfg(windows)]
-fn last_service_error() -> String {
+fn last_service_error(since: Instant) -> String {
+    let query = format!(
+        "*[System[Provider[@Name='HyperIAgent'] and TimeCreated[timediff(@SystemTime) <= {}]]]",
+        since.elapsed().as_millis() + 1000
+    );
     let output = Command::new("wevtutil")
-        .args([
-            "qe",
-            "Application",
-            "/c:1",
-            "/rd:true",
-            "/f:xml",
-            "/q:*[System[Provider[@Name='HyperIAgent']]]",
-        ])
+        .args(["qe", "Application", "/c:1", "/rd:true", "/f:xml"])
+        .arg(format!("/q:{query}"))
         .output()
         .unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The log a service writes, in the default state folder whatever its config says.
+#[cfg(windows)]
+fn service_log() -> std::path::PathBuf {
+    Path::new(&std::env::var_os("ProgramData").unwrap()).join(r"HyperI\Agent\state\agent.log")
 }
 
 /// What `sc.exe` printed to stdout, where it reports failures too.

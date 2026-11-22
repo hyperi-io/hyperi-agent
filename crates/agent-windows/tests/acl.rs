@@ -77,3 +77,39 @@ fn a_token_file_is_read_under_the_acl_check_and_refused_once_others_can_read_it(
     let why = read_secret_file(&file).unwrap_err().to_string();
     assert!(why.contains("may read it"), "{why}");
 }
+
+#[test]
+fn a_link_as_the_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("agent.yaml");
+    std::fs::write(&target, "sink: {}\n").unwrap();
+    let link = dir.path().join("link.yaml");
+    std::os::windows::fs::symlink_file(&target, &link).unwrap();
+    let why = check(&link, Readers::Anyone).unwrap_err();
+    assert!(why.contains("is a link"), "{why}");
+}
+
+#[test]
+fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
+    use agent_core::catalogue::Unread;
+    use agent_windows::services::{Machine, RegistryMachine};
+
+    set_file_check(check);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("service.conf");
+    std::fs::write(&file, "log = x\n").unwrap();
+    assert_eq!(RegistryMachine.read_text(&file).unwrap(), "log = x\n");
+
+    std::fs::write(&file, vec![b'a'; (4 << 20) + 1]).unwrap();
+    assert!(matches!(
+        RegistryMachine.read_text(&file),
+        Err(Unread::Failed(why)) if why.contains("larger than")
+    ));
+
+    std::fs::write(&file, "log = x\n").unwrap();
+    icacls(&file, &["/grant", &format!("{USERS}:(W)")]);
+    assert!(matches!(
+        RegistryMachine.read_text(&file),
+        Err(Unread::Untrusted(why)) if why.contains("may change it")
+    ));
+}

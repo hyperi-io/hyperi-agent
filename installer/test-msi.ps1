@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      installer/test-msi.ps1
-# Purpose:   Installs, upgrades and uninstalls the MSI, checking each step (A14)
+# Purpose:   Installs, upgrades and uninstalls the MSI, checking each step
 # Language:  PowerShell
 #
 # License:   Apache-2.0
@@ -133,8 +133,10 @@ Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site co
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
 
-# The update task refuses a wrong hash, a feed signed by another key and an unsigned feed, and
-# installs a newer release from a feed signed by the key it was given. The keys are throwaway.
+# The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
+# downgrade, a path as the MSI name, another channel and an expired feed, each with its reason in
+# the Application log, and installs a newer release from a feed signed by the key it was given.
+# The keys are throwaway.
 $SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
 $feedDir = Join-Path $env:SystemDrive 'hyperi-agent-feed'
 New-Item -ItemType Directory -Force $feedDir | Out-Null
@@ -142,12 +144,20 @@ $updateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $otherKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $release = Join-Path $feedDir 'hyperi-agent-next.msi'
 Copy-Item $Second $release
+$releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+$UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
+$SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
 
-function Write-Feed([string] $sha256, $signer) {
+# A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
+function Write-Feed($signer, [hashtable] $change = @{}) {
     $feed = Join-Path $feedDir 'feed.json'
     $signatureFile = "$feed.sig"
-    @{ version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $sha256 } | ConvertTo-Json |
-        Set-Content -Encoding ascii $feed
+    $fields = @{
+        version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $releaseHash
+        channel = $channel; expires = [DateTime]::UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+    }
+    foreach ($name in $change.Keys) { $fields[$name] = $change[$name] }
+    $fields | ConvertTo-Json | Set-Content -Encoding ascii $feed
     Remove-Item -LiteralPath $signatureFile -ErrorAction SilentlyContinue
     if ($signer) {
         $signature = $signer.SignData([IO.File]::ReadAllBytes($feed), 'SHA256')
@@ -173,41 +183,66 @@ function Invoke-UpdateTask {
     return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult
 }
 
+# What the agent wrote to the Application log since `$since`, its strings and its message.
+function Get-AgentEventText([datetime] $since) {
+    $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'HyperIAgent'; StartTime = $since } -ErrorAction SilentlyContinue
+    return (@($events | ForEach-Object { $_.Message; $_.Properties | ForEach-Object { $_.Value } }) -join "`n")
+}
+
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
 Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEKEY=$modulus")
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
 Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
+Check ($task.Actions[0].Arguments -notmatch 'Feed|UpdateKey') 'the task carries neither the feed nor the keys'
+$settings = Get-Content -Raw $SettingsFile | ConvertFrom-Json
+$channel = $settings.channel
+Check ($channel -and (@($settings.keys) -contains $modulus) -and $settings.feed -eq $feedDir) 'the settings hold the site''s feed and key and the build''s channel'
 $firstVersion = Get-AgentVersion
 
-$releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+# A registration given no feed or key keeps the site's, and takes the package's new defaults,
+# as an upgrade that ships a new key does.
+$defaultKeys = if (@($settings.defaultKeys).Count) { @($settings.defaultKeys) -join ',' } else { 'none' }
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UpdateScript -Register -DefaultFeed 'https://example.invalid/latest' -DefaultUpdateKey 'AAAA' -Channel $channel
+Check ($LASTEXITCODE -eq 0) 'a registration with new defaults succeeds'
+$after = Get-Content -Raw $SettingsFile | ConvertFrom-Json
+Check ((@($after.keys) -contains $modulus) -and $after.feed -eq $feedDir) 'a registration given no feed or key keeps the site''s'
+Check ((@($after.defaultKeys) -contains 'AAAA') -and $after.defaultFeed -eq 'https://example.invalid/latest') 'it takes the package''s new defaults'
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UpdateScript -Register -DefaultFeed $settings.defaultFeed -DefaultUpdateKey $defaultKeys -Channel $channel
+Check ($LASTEXITCODE -eq 0) 'the original defaults are restored'
+
 foreach ($case in @(
-        @{ hash = ('0' * 64); signer = $updateKey; what = 'a wrong hash' },
-        @{ hash = $releaseHash; signer = $otherKey; what = 'a feed signed by another key' },
-        @{ hash = $releaseHash; signer = $null; what = 'an unsigned feed' })) {
-    Write-Feed $case.hash $case.signer
+        @{ change = @{ sha256 = ('0' * 64) }; signer = $updateKey; reason = 'has SHA-256'; what = 'a wrong hash' },
+        @{ change = @{}; signer = $otherKey; reason = 'not signed by a pinned update key'; what = 'a feed signed by another key' },
+        @{ change = @{}; signer = $null; reason = 'feed.json.sig'; what = 'an unsigned feed' },
+        @{ change = @{ version = '0.0.1' }; signer = $updateKey; reason = 'older than the installed'; what = 'a downgrade' },
+        @{ change = @{ msi = '..\hyperi-agent-next.msi' }; signer = $updateKey; reason = 'not a plain MSI file name'; what = 'an MSI named by a path' },
+        @{ change = @{ channel = 'other' }; signer = $updateKey; reason = 'is for the other channel'; what = 'a feed for another channel' },
+        @{ change = @{ expires = '2020-01-01T00:00:00Z' }; signer = $updateKey; reason = 'expired at'; what = 'an expired feed' })) {
+    Write-Feed $case.signer $case.change
+    $started = Get-Date
     $result = Invoke-UpdateTask
     Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "$($case.what) is refused (task result $result)"
+    $said = Get-AgentEventText $started
+    Check ($said -like "*$($case.reason)*") "$($case.what) is refused for its reason, '$($case.reason)': $said"
 }
 
-Write-Feed $releaseHash $updateKey
+Write-Feed $updateKey
+$started = Get-Date
 $result = Invoke-UpdateTask
-if ($result -ne 0) {
-    Write-Host 'the update task said:'
-    & wevtutil.exe qe Application /c:3 /rd:true /f:text "/q:*[System[Provider[@Name='HyperIAgent']]]" | Select-String 'update task' | ForEach-Object { Write-Host "  $_" }
-    $updateLog = Join-Path $Data 'state\update.log'
-    if (Test-Path $updateLog) { Get-Content $updateLog -Tail 40 | ForEach-Object { Write-Host "  $_" } }
-}
+if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
 Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
 Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the update kept its task'
+Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $modulus)) 'the update kept the site''s key'
 
 Msiexec 'x' $release 'uninstall-task.log'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
+Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
 Write-Host 'MSI install, upgrade, uninstall and the update task all checked.'
 
 # Every check above throws on failure, so reaching here passes, whatever the last native

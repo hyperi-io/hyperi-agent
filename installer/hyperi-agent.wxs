@@ -9,8 +9,9 @@
   Copyright: (c) 2026 HYPERI PTY LIMITED
 
   Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext
-         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -d FeedUrl=<feed URL> -o hyperi-agent.msi
-         installer\hyperi-agent.wxs
+         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -d FeedUrl=<feed URL>
+         -d UpdateKey=<base64 public keys, or none> -d Channel=<release channel>
+         -o hyperi-agent.msi installer\hyperi-agent.wxs
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
@@ -99,14 +100,16 @@
       </Component>
     </Feature>
 
-    <!-- Off unless selected: ADDLOCAL=Agent,UpdateTask. UPDATEKEY overrides the built-in update key. -->
+    <!-- Off unless selected: ADDLOCAL=Agent,UpdateTask. UPDATEFEED and UPDATEKEY, when given, set
+         the site's feed and update keys, which an install or upgrade that omits them keeps. With
+         none set, the task uses the feed and keys this package was built with. -->
     <Feature Id="UpdateTask" Level="1000" Title="Daily update from the release feed">
       <Component Id="UpdateScript" Directory="INSTALLFOLDER">
         <File Id="UpdateScript" Source="installer\Update-HyperIAgent.ps1" KeyPath="yes" />
       </Component>
     </Feature>
-    <Property Id="UPDATEFEED" Value="$(FeedUrl)" />
-    <Property Id="UPDATEKEY" Value="$(UpdateKey)" Secure="yes" />
+    <Property Id="UPDATEFEED" Secure="yes" />
+    <Property Id="UPDATEKEY" Secure="yes" />
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
          is not. An upgrade finds the account a member already. A domain controller has no local
@@ -120,10 +123,11 @@
     <CustomAction Id="LeaveEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
-    <!-- The script registers and removes its own task. The old product's removal in an
-         upgrade keeps it, as the upgrade may be the task's own run. -->
+    <!-- The script registers and removes its own task and its settings file. Every install and
+         upgrade rewrites the settings, so a key this package ships reaches a task that is
+         running the upgrade. The old product's removal in an upgrade keeps both. -->
     <SetProperty Id="RegisterUpdateTask" Sequence="execute" Before="RegisterUpdateTask"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -UpdateKey &quot;[UPDATEKEY]&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot;" />
     <CustomAction Id="RegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="UnregisterUpdateTask" Sequence="execute" Before="UnregisterUpdateTask"

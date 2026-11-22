@@ -852,3 +852,32 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         assert!(skipped.contains(needle), "{needle}\n{skipped}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn the_registry_machine_reads_the_real_registry() {
+    use agent_windows::services::RegistryMachine;
+
+    const VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let machine = RegistryMachine;
+    assert!(machine.key_exists(VERSION));
+    assert!(!machine.key_exists(r"SOFTWARE\HyperI\NoSuchKey"));
+    assert!(
+        machine
+            .string(VERSION, "ProductName")
+            .is_some_and(|name| name.contains("Windows"))
+    );
+    assert!(
+        machine
+            .dword(VERSION, "CurrentMajorVersionNumber")
+            .is_some_and(|major| major >= 10)
+    );
+    assert_eq!(machine.string(VERSION, "NoSuchValue"), None);
+    assert_eq!(
+        machine.string(r"SOFTWARE\HyperI\NoSuchKey", "ProductName"),
+        None
+    );
+    let values = machine.string_values(VERSION).unwrap();
+    assert!(values.iter().any(|(name, _)| name == "ProductName"));
+    assert_eq!(machine.string_values(r"SOFTWARE\HyperI\NoSuchKey"), None);
+}

@@ -89,15 +89,18 @@ jobs:
       CONTAINER_MGT_APP_PRIVATE_KEY: ${{ secrets.CONTAINER_MGT_APP_PRIVATE_KEY }}
       GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
-  # Outside hyperi-ci: the Windows installer, built and installed on a runner (A14).
+  # Outside hyperi-ci: the Windows installer, built and installed on a runner.
   msi:
     uses: ./.github/workflows/msi.yml
 
-  # A run that released builds the MSI from its tag and publishes it with the update feed (A17).
+  # A run that released builds the MSI from its tag and publishes it with the update feed.
   msi-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
     uses: ./.github/workflows/msi.yml
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
-    secrets: inherit
+    secrets:
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
