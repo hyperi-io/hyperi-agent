@@ -235,6 +235,9 @@ async fn supervise(
                 "source stopped on its own; restarting"
             ),
             Ok(Err(e)) => tracing::error!(error = %e, "source failed; restarting"),
+            Err(e) if e.is_panic() => {
+                tracing::error!(source = source.name(), error = %e, "source panicked; restarting");
+            }
             Err(e) => {
                 tracing::error!(source = source.name(), error = %e, "source task ended abnormally; restarting");
             }
@@ -661,6 +664,64 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::SourceError;
+    use tokio::task::JoinHandle;
+
+    /// Panics on its first start, then runs until shutdown.
+    struct PanicsOnce {
+        starts: AtomicU32,
+    }
+
+    impl Source for PanicsOnce {
+        fn name(&self) -> &'static str {
+            "panics-once"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            true
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            let first = self.starts.fetch_add(1, Ordering::Relaxed) == 0;
+            tokio::spawn(async move {
+                assert!(!first, "a record that panics its parser");
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_that_panics_is_restarted_and_the_agent_keeps_running() {
+        let source = Arc::new(PanicsOnce {
+            starts: AtomicU32::new(0),
+        });
+        let stats = Arc::new(PipelineStats::default());
+        let shutdown = CancellationToken::new();
+        let config = PipelineConfig {
+            backoff_min: Duration::from_millis(1),
+            ..PipelineConfig::default()
+        };
+        let supervisor = tokio::spawn(supervise(
+            source.clone(),
+            Arc::new(Mutex::new(Cursors::default())),
+            mpsc::channel(1).0,
+            shutdown.clone(),
+            Arc::new(AtomicU32::new(0)),
+            config,
+            stats.clone(),
+        ));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while source.starts.load(Ordering::Relaxed) < 2 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        shutdown.cancel();
+        supervisor
+            .await
+            .expect("the supervisor itself never panics");
+        assert_eq!(source.starts.load(Ordering::Relaxed), 2, "restarted once");
+        assert_eq!(stats.restarts.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn backoff_doubles_to_its_ceiling_honours_the_receiver_and_resets() {

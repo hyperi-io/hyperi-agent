@@ -178,7 +178,7 @@ pub fn to_record(
 #[must_use]
 pub fn unparsed_record(
     xml: &str,
-    error: &EventError,
+    error: &str,
     subscribed: &str,
     local: &Host,
     agent: &AgentInfo,
@@ -193,7 +193,7 @@ pub fn unparsed_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
-        event: json!({ "xml": xml, "parse_error": error.to_string(), "channel": subscribed }),
+        event: json!({ "xml": xml, "parse_error": error, "channel": subscribed }),
     }
 }
 
