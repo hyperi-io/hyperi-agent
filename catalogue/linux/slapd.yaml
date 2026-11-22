@@ -7,8 +7,8 @@
 #
 # The config is the unit's -F folder or -f file, else the distro's. slapd always logs to syslog
 # unless olcLogFileOnly (logfile-only) is on, so the journal is read as well as a named log file.
-# Unverified against a real install: that the unit's syslog entries carry its unit name on every
-# distro, and a cn=config.ldif line wrapped over several lines, which is read as it stands.
+# The journal is read through the slapd unit. A cn=config.ldif line wrapped over several lines is
+# read as it stands.
 
 id: slapd
 name: OpenLDAP slapd

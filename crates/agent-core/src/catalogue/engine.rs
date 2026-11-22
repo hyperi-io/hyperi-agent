@@ -15,13 +15,13 @@ use std::sync::Arc;
 use super::Handler;
 use super::conf::{
     Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, name_value,
-    natural_key, resolve, substitute, walk_blocks, wildcard, words, xml_settings,
+    natural_key, resolve, substitute, walk_blocks, words, xml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, Definition, EventLog, InstallCheck, Is, Log, Lookup,
     OneOrMany, Os, Selector, Skip, Variables,
 };
-use super::found::{Found, dollar_variable, glob_pattern, percent_variable};
+use super::found::{Found, dollar_variable, glob_pattern, percent_variable, whole_segment};
 use super::probe::Probe;
 use super::unit::{Unit, unit_file};
 use crate::config::{SourceSection, StartSection, WindowsEventLogSection};
@@ -127,12 +127,8 @@ impl DefinedService {
     }
 
     /// One step 2 lookup: found, missed so the next is tried, or a stop naming what is wrong.
-    #[expect(
-        clippy::literal_string_with_formatting_args,
-        reason = "`{copy}` is the template's placeholder"
-    )]
     fn lookup(&self, lookup: &ConfigLookup, copy: Option<&str>) -> Step {
-        let fill = |text: &str| text.replace("{copy}", copy.unwrap_or_default());
+        let fill = |text: &str| fill_copy(text, copy);
         let probe = self.probe.as_ref();
         let filled = |text: &str| match self.definition.os {
             Os::Windows => expand_percent(&fill(text), &|v| probe.var(v)),
@@ -164,11 +160,13 @@ impl DefinedService {
                 let units: Vec<String> = unit.all().iter().map(|u| fill(u)).collect();
                 let flags: Vec<&str> = flag.all().iter().map(String::as_str).collect();
                 let mut installed = false;
+                let mut refused: Vec<String> = Vec::new();
                 for name in &units {
                     let Some(read) = Unit::read(probe, name) else {
                         continue;
                     };
                     installed = true;
+                    refused.extend(read.refused.iter().cloned());
                     if let Some(path) = read.path_after(&flags) {
                         let path = match file {
                             Some(leaf) => path.join(fill(leaf)),
@@ -179,16 +177,25 @@ impl DefinedService {
                 }
                 let shown = units.join(", ");
                 Step::Missed(if installed {
-                    format!("unit {shown} names no {}", flags.join(" or "))
+                    with_refused(
+                        format!("unit {shown} names no {}", flags.join(" or ")),
+                        &refused,
+                    )
                 } else {
                     format!("unit {shown} is not installed")
                 })
             }
             ConfigLookup::UnitEnv { unit, var, file } => {
-                let Some(dir) = Unit::read(probe, &fill(unit))
+                let read = Unit::read(probe, &fill(unit));
+                let Some(dir) = read
+                    .as_ref()
                     .and_then(|read| read.var(var).map(str::to_owned))
                 else {
-                    return Step::Missed(format!("unit {unit} sets no {var}"));
+                    let refused = read.map(|read| read.refused).unwrap_or_default();
+                    return Step::Missed(with_refused(
+                        format!("unit {unit} sets no {var}"),
+                        &refused,
+                    ));
                 };
                 let path = file
                     .as_ref()
@@ -221,6 +228,28 @@ impl DefinedService {
                 }
             }
         }
+    }
+
+    /// Each unit file or drop-in a step 2 lookup reads that fails the file trust check.
+    fn unit_refusals(&self, copy: Option<&str>) -> Vec<String> {
+        let fill = |name: &String| fill_copy(name, copy);
+        let mut refused: Vec<String> = Vec::new();
+        for lookup in &self.definition.config {
+            let names: Vec<String> = match lookup {
+                ConfigLookup::UnitArg { unit, .. } => unit.all().iter().map(fill).collect(),
+                ConfigLookup::UnitEnv { unit, .. } => vec![fill(unit)],
+                _ => continue,
+            };
+            for name in names {
+                let read = Unit::read(self.probe.as_ref(), &name);
+                for why in read.into_iter().flat_map(|read| read.refused) {
+                    if !refused.contains(&why) {
+                        refused.push(why);
+                    }
+                }
+            }
+        }
+        refused
     }
 
     /// The systemd units step 1 names that this host has.
@@ -328,7 +357,10 @@ impl Service for DefinedService {
             broken: None,
             values: BTreeMap::new(),
         };
-        let passed = scope.parse();
+        let mut passed = scope.parse();
+        passed
+            .refused
+            .extend(self.unit_refusals(scope.copy.as_deref()));
         let units = self.units();
         let mut found = Found::default();
         let mut work: Vec<(usize, usize, Option<Read>)> = Vec::new();
@@ -376,6 +408,24 @@ fn trim_path(path: &str, suffixes: &[String]) -> String {
             || path.clone(),
             |suffix| trim(&path[..path.len() - suffix.len()]),
         )
+}
+
+/// `text` with `{copy}` filled in.
+#[expect(
+    clippy::literal_string_with_formatting_args,
+    reason = "`{copy}` is the template's placeholder"
+)]
+fn fill_copy(text: &str, copy: Option<&str>) -> String {
+    text.replace("{copy}", copy.unwrap_or_default())
+}
+
+/// `why` followed by each file a unit lookup refused.
+fn with_refused(why: String, refused: &[String]) -> String {
+    if refused.is_empty() {
+        why
+    } else {
+        format!("{why}: {}", refused.join("; "))
+    }
 }
 
 /// How a step 1 probe is named when none holds.
@@ -460,7 +510,10 @@ impl Scope<'_> {
             }
             ConfigFormat::Apache => {
                 let mut apache = Apache::new(probe, self.config);
-                reader.settings(self.config, "#", &mut |_file, line| apache.classify(line))
+                let settings =
+                    reader.settings(self.config, "#", &mut |_file, line| apache.classify(line));
+                reader.passed.refused.extend(apache.refused);
+                settings
             }
             ConfigFormat::Xml => {
                 if !probe.exists(self.config) {
@@ -522,13 +575,19 @@ impl Scope<'_> {
             }
             Selector::RegistryMatching(pattern) => {
                 let key = self.registry_key()?;
+                let options = glob::MatchOptions {
+                    case_sensitive: false,
+                    require_literal_separator: false,
+                    require_literal_leading_dot: false,
+                };
+                let wanted = glob::Pattern::new(pattern).map_err(|e| e.to_string())?;
                 let mut found: Vec<(String, String)> = self
                     .service
                     .probe
                     .string_values(&key)
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|(name, _)| wildcard(&pattern.to_lowercase(), &name.to_lowercase()))
+                    .filter(|(name, _)| wanted.matches_with(name, options))
                     .collect();
                 found.sort_by_key(|(name, _)| natural_key(name));
                 found
@@ -907,17 +966,28 @@ impl Scope<'_> {
                 _ => self.value(name)?,
             };
             let read = read.ok_or_else(|| format!("{name} is not set"))?;
-            let mut text = match (insert, read.variables) {
+            let after = &rest[close + 1..];
+            let variable: Option<fn(&str) -> usize> = match (insert, read.variables) {
+                (Insert::Glob, Some(Variables::Dollar)) => Some(dollar_variable),
+                (Insert::Glob, Some(Variables::Percent)) => Some(percent_variable),
+                _ => None,
+            };
+            if let Some(variable) = variable {
+                let starts = out.is_empty() || out.ends_with(['/', '\\']);
+                let ends = after.is_empty() || after.starts_with(['/', '\\']);
+                if whole_segment(&read.text, variable, starts, ends) {
+                    return Err(format!(
+                        "`{}` has a variable for a whole path segment, which would match any name",
+                        read.text
+                    ));
+                }
+            }
+            let mut text = match (insert, variable) {
                 (Insert::Raw, _) => read.text,
                 (Insert::Glob, None) => escape_glob(&read.text),
-                (Insert::Glob, Some(Variables::Dollar)) => {
-                    glob_pattern(&read.text, dollar_variable)
-                }
-                (Insert::Glob, Some(Variables::Percent)) => {
-                    glob_pattern(&read.text, percent_variable)
-                }
+                (Insert::Glob, Some(variable)) => glob_pattern(&read.text, variable),
             };
-            rest = &rest[close + 1..];
+            rest = after;
             if rest.starts_with(['\\', '/']) {
                 text.truncate(text.trim_end_matches(['\\', '/']).len());
             }

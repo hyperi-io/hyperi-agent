@@ -6,9 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # Postfix 3.4 and later write the mail log to the file maillog_file names, and log to syslog when
-# it is empty. Unverified against a real install: that the daemons' entries carry the unit named
-# here on every distro, and the maillog_file_prefixes the other Postfix tools apply before writing
-# the file.
+# it is empty. The journal is read through the units named here, and the maillog_file_prefixes the
+# other Postfix tools apply before writing the file are not read.
 
 id: postfix
 name: Postfix

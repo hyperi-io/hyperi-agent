@@ -12,10 +12,10 @@
 //! each is its own source. A RHEL host has a `postgresql*.service` unit per version, whose
 //! `PGDATA` holds the config. With `logging_collector` on, `log_directory` and `log_filename`
 //! name the files, one set per `stderr`, `csvlog` and `jsonlog` destination. With it off, a
-//! `stderr` or `syslog` destination is the unit's journal. Unverified against a real install:
-//! Debian's `pg_ctlcluster` may send stderr to a file under `/var/log/postgresql` that no
-//! setting names, so the journal then holds little, and a `log_line_prefix` that does not open
-//! with a timestamp is not joined across the lines of one `stderr` record.
+//! `stderr` or `syslog` destination is the unit's journal, and on Debian `pg_ctlcluster` also
+//! sends stderr to `/var/log/postgresql/postgresql-<version>-<cluster>.log`, which no setting
+//! names. A `log_line_prefix` that does not open with a timestamp is not joined across the lines
+//! of one `stderr` record.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,9 +26,13 @@ use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
 use agent_core::discover::{Installed, Logs, escape_glob};
 
-use super::{Found, Host, UNIT_DIRS, absolute, glob_pattern, percent_variable, present};
+use super::{
+    Found, Host, UNIT_DIRS, absolute, glob_pattern, percent_variable, present, whole_segment,
+};
 
 const CLUSTERS: &str = "/etc/postgresql";
+/// Where Debian's `pg_ctlcluster` writes a cluster's stderr when `logging_collector` is off.
+const DEBIAN_LOGS: &str = "/var/log/postgresql";
 const TEMPLATE_UNIT: &str = "postgresql@.service";
 /// What `log_filename` is when the config does not set it.
 const DEFAULT_FILENAME: &str = "postgresql-%Y-%m-%d_%H%M%S.log";
@@ -166,7 +170,8 @@ impl Handler for PostgreSql {
         }
         let mut found = Found::default();
         let units = units_of(host, installed);
-        resolve_logs(&mut found, &values, config, &units);
+        let debian = installed.instance.as_deref().and_then(cluster_of);
+        resolve_logs(&mut found, &values, config, &units, debian);
         found.done(host, reader.passed)
     }
 }
@@ -242,6 +247,7 @@ fn resolve_logs(
     values: &BTreeMap<String, String>,
     config: &Path,
     units: &[String],
+    debian: Option<(&str, &str)>,
 ) {
     let destinations: Vec<String> = values
         .get("log_destination")
@@ -256,6 +262,12 @@ fn resolve_logs(
                 units,
                 "logging_collector is off and the log goes to stderr or syslog",
             );
+        }
+        if wants("stderr")
+            && let Some((version, cluster)) = debian
+        {
+            let name = escape_glob(&format!("postgresql-{version}-{cluster}.log"));
+            found.file("stderr", format!("{DEBIAN_LOGS}/{name}"));
         }
         for kind in ["csvlog", "jsonlog"].into_iter().filter(|k| wants(k)) {
             found.pass(format!("{kind} is written only with logging_collector on"));
@@ -279,6 +291,12 @@ fn resolve_logs(
         .get("log_filename")
         .map_or(DEFAULT_FILENAME, String::as_str);
     let dir = escape_glob(&dir.display().to_string());
+    if whole_segment(filename, percent_variable, true, true) {
+        found.pass(format!(
+            "log_filename `{filename}` has a variable for a whole path segment, which would match any name"
+        ));
+        return;
+    }
     if wants("stderr") {
         found.file(
             "stderr",
@@ -288,7 +306,7 @@ fn resolve_logs(
     let stem = filename.strip_suffix(".log").unwrap_or(filename);
     if wants("csvlog") {
         let name = glob_pattern(&format!("{stem}.csv"), percent_variable);
-        found.file_with("csvlog", format!("{dir}/{name}"), csv_records);
+        found.tuned("csvlog", format!("{dir}/{name}"), csv_records);
     }
     if wants("jsonlog") {
         let name = glob_pattern(&format!("{stem}.json"), percent_variable);

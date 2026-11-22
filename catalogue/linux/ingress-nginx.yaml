@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+# RKE2 runs it as the rke2-ingress-nginx-controller pods in kube-system.
 
 id: ingress-nginx
 name: ingress-nginx
@@ -18,5 +19,7 @@ installed:
   - unit: rke2-agent.service
 logs:
   - part: controller
-    file: /var/log/pods/ingress-nginx_ingress-nginx-controller-*_*/controller/*.log
+    file:
+      - /var/log/pods/ingress-nginx_ingress-nginx-controller-*_*/controller/*.log
+      - /var/log/pods/kube-system_rke2-ingress-nginx-controller-*_*/rke2-ingress-nginx-controller/*.log
     fields: cri

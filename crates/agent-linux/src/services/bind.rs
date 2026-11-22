@@ -11,9 +11,9 @@
 //! A channel is read only when a `category` sends to it. A `file` channel is a file source, and a
 //! `syslog` or `stderr` channel is the journal of the unit. With no `category default`, BIND
 //! logs that category to its built-in `default_syslog`, so the journal is read too. A relative
-//! `file` is read against the `directory` option. Unverified against a real install: the
-//! `named.run` file the built-in `default_debug` channel writes at a debug level, which is not
-//! read, and a chroot'd `named`, whose files sit under the chroot.
+//! `file` is read against the `directory` option. The `named.run` file the built-in
+//! `default_debug` channel writes at a debug level is not read, and neither are the files of a
+//! chroot'd `named`, which sit under the chroot.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

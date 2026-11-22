@@ -44,7 +44,9 @@ mod postgresql;
 pub use agent_core::catalogue::Probe as Host;
 pub use agent_core::catalogue::Unread;
 
-pub(crate) use agent_core::catalogue::found::{Found, glob_pattern, percent_variable};
+pub(crate) use agent_core::catalogue::found::{
+    Found, glob_pattern, percent_variable, whole_segment,
+};
 
 /// The folders systemd reads unit files from, highest precedence first.
 const UNIT_DIRS: &[&str] = &[

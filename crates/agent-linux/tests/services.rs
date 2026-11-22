@@ -174,33 +174,71 @@ fn logs_of(service: &dyn Service) -> Vec<LogSource> {
     found.remove(0).2
 }
 
+/// Every Linux built-in, in catalogue order.
+const LINUX_IDS: [&str; 28] = [
+    "nginx",
+    "httpd",
+    "postgresql",
+    "mysql",
+    "haproxy",
+    "squid",
+    "bind",
+    "postfix",
+    "dovecot",
+    "slapd",
+    "samba",
+    "kubelet",
+    "containerd",
+    "crio",
+    "etcd",
+    "keepalived",
+    "k3s",
+    "rke2",
+    "docker",
+    "coredns",
+    "rancher",
+    "kube-control-plane",
+    "kube-proxy",
+    "calico",
+    "cilium",
+    "flannel",
+    "ingress-nginx",
+    "traefik",
+];
+
 #[test]
 fn the_catalogue_has_every_linux_entry_in_order() {
     let services = all(&Fs::default().host());
     let ids: Vec<&str> = services.iter().map(|s| s.id()).collect();
+    assert_eq!(ids, LINUX_IDS);
     let catalogue = built_in();
-    let want: Vec<&str> = catalogue
+    let entries: Vec<&str> = catalogue
         .entries()
         .iter()
         .filter(|entry| entry.os == "linux")
         .map(|entry| entry.id.as_str())
         .collect();
-    assert_eq!(ids, want);
-    assert_eq!(ids.len(), 28);
+    assert_eq!(entries, LINUX_IDS);
 }
 
 /// Each log's part and what it reads, as `shape` gives them.
 type Shape<'a> = Vec<(&'a str, Vec<String>)>;
 
 #[test]
-fn kubernetes_node_services_read_their_journal_files_and_pod_logs() {
+fn node_services_read_their_journal_files_and_pod_logs() {
     let host = Fs::default()
         .unit("kubelet.service", "")
         .unit("k3s.service", "")
         .unit("rke2-server.service", "")
         .unit("docker.service", "")
+        .unit("crio.service", "")
+        .unit("etcd.service", "")
+        .unit("keepalived.service", "")
         .host();
-    let pod_logs = |part: &'static str, glob: &str| (part, vec![format!("/var/log/pods/{glob}")]);
+    let pod_logs = |part: &'static str, globs: &[&str]| {
+        let paths = globs.iter().map(|glob| format!("/var/log/pods/{glob}"));
+        (part, paths.collect::<Vec<String>>())
+    };
     let cases: Vec<(&str, Shape)> = vec![
         ("kubelet", vec![("journal", strings(&["kubelet.service"]))]),
         ("containerd", vec![]),
@@ -240,17 +278,93 @@ fn kubernetes_node_services_read_their_journal_files_and_pod_logs() {
         ),
         (
             "coredns",
-            vec![pod_logs("pods", "kube-system_*coredns*_*/coredns/*.log")],
+            vec![pod_logs("pods", &["kube-system_*coredns*_*/coredns/*.log"])],
         ),
         (
             "calico",
             vec![
                 pod_logs(
                     "operator",
-                    "calico-system_calico-node-*_*/calico-node/*.log",
+                    &["calico-system_calico-node-*_*/calico-node/*.log"],
                 ),
-                pod_logs("manifest", "kube-system_calico-node-*_*/calico-node/*.log"),
+                pod_logs(
+                    "manifest",
+                    &["kube-system_calico-node-*_*/calico-node/*.log"],
+                ),
             ],
+        ),
+        (
+            "cilium",
+            vec![
+                pod_logs("agent", &["kube-system_cilium-*_*/cilium-agent/*.log"]),
+                pod_logs(
+                    "operator",
+                    &["kube-system_cilium-operator-*_*/cilium-operator/*.log"],
+                ),
+            ],
+        ),
+        ("crio", vec![("journal", strings(&["crio.service"]))]),
+        ("etcd", vec![("journal", strings(&["etcd.service"]))]),
+        (
+            "keepalived",
+            vec![("journal", strings(&["keepalived.service"]))],
+        ),
+        (
+            "flannel",
+            vec![pod_logs(
+                "pods",
+                &[
+                    "kube-flannel_kube-flannel-ds-*_*/kube-flannel/*.log",
+                    "kube-system_kube-flannel-ds-*_*/kube-flannel/*.log",
+                    "kube-system_canal-*_*/kube-flannel/*.log",
+                ],
+            )],
+        ),
+        (
+            "ingress-nginx",
+            vec![pod_logs(
+                "controller",
+                &[
+                    "ingress-nginx_ingress-nginx-controller-*_*/controller/*.log",
+                    "kube-system_rke2-ingress-nginx-controller-*_*/rke2-ingress-nginx-controller/*.log",
+                ],
+            )],
+        ),
+        (
+            "kube-control-plane",
+            vec![
+                pod_logs(
+                    "apiserver",
+                    &["kube-system_kube-apiserver-*_*/kube-apiserver/*.log"],
+                ),
+                pod_logs(
+                    "controller-manager",
+                    &["kube-system_kube-controller-manager-*_*/kube-controller-manager/*.log"],
+                ),
+                pod_logs(
+                    "scheduler",
+                    &["kube-system_kube-scheduler-*_*/kube-scheduler/*.log"],
+                ),
+                pod_logs("etcd", &["kube-system_etcd-*_*/etcd/*.log"]),
+            ],
+        ),
+        (
+            "kube-proxy",
+            vec![pod_logs(
+                "pods",
+                &["kube-system_kube-proxy-*_*/kube-proxy/*.log"],
+            )],
+        ),
+        (
+            "rancher",
+            vec![pod_logs(
+                "pods",
+                &["cattle-system_rancher-*_*/rancher/*.log"],
+            )],
+        ),
+        (
+            "traefik",
+            vec![pod_logs("pods", &["kube-system_traefik-*_*/traefik/*.log"])],
         ),
     ];
     for (id, want) in cases {
@@ -281,23 +395,49 @@ fn kubernetes_node_services_read_their_journal_files_and_pod_logs() {
 
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
+    let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
+    let rows: [(&str, &[&str]); 28] = [
+        ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
+        ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
+        ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
+        ("mysql", &["mysql.service", "mariadb.service"]),
+        ("haproxy", &["haproxy.service", "/etc/haproxy/haproxy.cfg"]),
+        ("squid", &["squid.service", "/etc/squid/squid.conf"]),
+        ("bind", &["named.service", "/etc/bind/named.conf"]),
+        ("postfix", &["postfix.service", "/etc/postfix/main.cf"]),
+        ("dovecot", &["dovecot.service", "/etc/dovecot/dovecot.conf"]),
+        ("slapd", &["slapd.service", "/etc/ldap/slapd.conf"]),
+        ("samba", &["smbd.service", "samba.service"]),
+        ("kubelet", &["kubelet.service"]),
+        ("containerd", &["containerd.service"]),
+        ("crio", &["crio.service"]),
+        ("etcd", &["etcd.service"]),
+        ("keepalived", &["keepalived.service"]),
+        ("k3s", &["k3s.service", "k3s-agent.service"]),
+        ("rke2", &["rke2-server.service", "rke2-agent.service"]),
+        ("docker", &["docker.service"]),
+        ("coredns", kubernetes),
+        ("rancher", kubernetes),
+        ("kube-control-plane", kubernetes),
+        ("kube-proxy", kubernetes),
+        ("calico", kubernetes),
+        ("cilium", kubernetes),
+        ("flannel", kubernetes),
+        ("ingress-nginx", kubernetes),
+        ("traefik", kubernetes),
+    ];
     let empty = Fs::default().host();
-    let services: Vec<Arc<dyn Service>> = all(&empty);
-    for (service, needle) in services.iter().zip([
-        "nginx.service",
-        "apache2.service",
-        "/etc/postgresql",
-        "mysql.service",
-        "haproxy.service",
-        "squid.service",
-        "named.service",
-        "postfix.service",
-        "dovecot.service",
-        "slapd.service",
-        "smbd.service",
-    ]) {
-        let why = service.installed().unwrap_err();
-        assert!(why.contains(needle), "{}: {why}", service.id());
+    let listed: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+    let mut sorted = listed.clone();
+    sorted.sort_unstable();
+    let mut wanted = LINUX_IDS.to_vec();
+    wanted.sort_unstable();
+    assert_eq!(sorted, wanted, "a row for every Linux service");
+    for (id, needles) in rows {
+        let why = svc(&empty, id).installed().unwrap_err();
+        for needle in needles {
+            assert!(why.contains(needle), "{id}: `{needle}` not in: {why}");
+        }
     }
 }
 
@@ -492,6 +632,47 @@ fn postgresql_debian_clusters_are_each_a_source_with_collector_or_journal() {
 }
 
 #[test]
+fn postgresql_debian_with_no_collector_reads_the_file_pg_ctlcluster_writes() {
+    let host = Fs::default()
+        .unit("postgresql@.service", "")
+        .file(
+            "/etc/postgresql/16/main/postgresql.conf",
+            "logging_collector = off\n",
+        )
+        .file(
+            "/etc/postgresql/16/syslogged/postgresql.conf",
+            "logging_collector = off\nlog_destination = 'syslog'\n",
+        )
+        .host();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    assert_eq!(
+        shape(&found[0].2),
+        [
+            ("journal", strings(&["postgresql@16-main.service"])),
+            (
+                "stderr",
+                strings(&["/var/log/postgresql/postgresql-16-main.log"])
+            ),
+        ]
+    );
+    assert_eq!(
+        shape(&found[1].2),
+        [("journal", strings(&["postgresql@16-syslogged.service"]))]
+    );
+}
+
+#[test]
+fn postgresql_filename_with_a_variable_for_a_whole_folder_is_passed_over() {
+    let conf =
+        "logging_collector = on\nlog_directory = '/var/log/pg'\nlog_filename = '%Y/pg.log'\n";
+    let host = Fs::default()
+        .file("/etc/postgresql/16/main/postgresql.conf", conf)
+        .host();
+    let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
+    assert!(why.contains("a variable for a whole path segment"), "{why}");
+}
+
+#[test]
 fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
     let unit = "[Service]\nEnvironment=PGDATA=/var/lib/pgsql/16/data/\nExecStart=/usr/pgsql-16/bin/postgres -D ${PGDATA}\n";
     let host = Fs::default()
@@ -623,14 +804,17 @@ fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() 
 }
 
 #[test]
-fn squid_with_a_trimmed_config_names_the_missing_default() {
+fn squid_with_a_trimmed_config_falls_back_to_the_stock_files() {
     let host = Fs::default()
         .file("/etc/squid/squid.conf", "http_port 3128\n")
         .host();
-    let why = resolve(svc(&host, "squid").as_ref()).unwrap_err();
-    assert!(
-        why.contains("access_log is not set and the config documents no default"),
-        "{why}"
+    let logs = logs_of(svc(&host, "squid").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("access", strings(&["/var/log/squid/access.log"])),
+            ("cache", strings(&["/var/log/squid/cache.log"])),
+        ]
     );
 }
 

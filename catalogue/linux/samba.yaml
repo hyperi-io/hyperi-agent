@@ -8,8 +8,8 @@
 # A % substitution in log file is read as a pattern. A logging target of syslog or systemd, or
 # syslog only, is read from the journal by the unit, and so is a config that names no log file. The
 # server counts as installed only when one of its units is present, because samba-common ships
-# smb.conf to client hosts. Unverified against a real install: which unit's journal holds smbd
-# output when no log file is set, and the default log file a daemon started with -l writes.
+# smb.conf to client hosts. The log directory a daemon is given with -l on its command line is
+# not read.
 
 id: samba
 name: Samba

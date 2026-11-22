@@ -425,32 +425,56 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
     let config = root.join("agent.yaml");
     let defs = root.join("services.d");
     fs::create_dir_all(&defs).unwrap();
+    fs::create_dir_all(root.join("more")).unwrap();
+    fs::write(root.join("more/nginx.yaml"), site(root, "nginx")).unwrap();
+    let (cfg, more) = (config.display(), root.join("more"));
     let listed = |pattern: &str| vec![pattern.to_owned()];
-    let cases: [(&str, &str, Vec<String>, &str); 5] = [
-        ("a.yaml", "id: a\n", Vec::new(), "a.yaml"),
+    // (file written to services.d, its text, discover.definitions, the whole error)
+    let cases: [(&str, String, Vec<String>, String); 5] = [
         (
-            "b.yaml",
-            "",
-            listed("relative/*.yaml"),
-            "discover.definitions[0]: `relative/*.yaml` is relative",
+            "a.yaml",
+            "id: a\n".to_owned(),
+            Vec::new(),
+            format!(
+                "{}: missing field `name` at line 1, column 1",
+                defs.join("a.yaml").display()
+            ),
         ),
         (
             "b.yaml",
-            "",
+            String::new(),
+            listed("relative/*.yaml"),
+            format!(
+                "{cfg}: discover.definitions[0]: `relative/*.yaml` is relative: nothing resolves a path against the working directory"
+            ),
+        ),
+        (
+            "b.yaml",
+            String::new(),
             listed("/no/such/def.yaml"),
-            "/no/such/def.yaml does not exist",
+            format!("{cfg}: discover.definitions[0]: /no/such/def.yaml does not exist"),
         ),
         (
             "c.yaml",
-            &site(root, "nginx"),
-            listed(&format!("{}/*.yaml", root.join("more").display())),
-            "`nginx` is defined in",
+            site(root, "nginx"),
+            listed(&format!("{}/*.yaml", more.display())),
+            format!(
+                "{}: id: `nginx` is defined in {} too",
+                more.join("nginx.yaml").display(),
+                defs.join("c.yaml").display()
+            ),
         ),
-        ("open.yaml", &site(root, "open"), Vec::new(), "open.yaml"),
+        (
+            "open.yaml",
+            site(root, "open"),
+            Vec::new(),
+            format!(
+                "{}: Incorrect permissions: \"{0}\" is u=rw,g=rw,o=rw; must be o-w",
+                defs.join("open.yaml").display()
+            ),
+        ),
     ];
-    fs::create_dir_all(root.join("more")).unwrap();
-    fs::write(root.join("more/nginx.yaml"), site(root, "nginx")).unwrap();
-    for (name, text, definitions, needle) in cases {
+    for (name, text, definitions, want) in cases {
         for stale in fs::read_dir(&defs).unwrap() {
             fs::remove_file(stale.unwrap().path()).unwrap();
         }
@@ -463,6 +487,30 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
         let why = Catalogue::load(&config, &definitions)
             .unwrap_err()
             .to_string();
-        assert!(why.contains(needle), "{name}: `{needle}` not in: {why}");
+        assert_eq!(why, want, "{name}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_catalogue_of_a_config_is_read_without_the_rest_of_it() {
+    use agent_core::catalogue::Origin;
+    use agent_core::config::AgentConfig;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("extra")).unwrap();
+    fs::write(root.join("extra/acme.yaml"), site(root, "acme-billing")).unwrap();
+    let config = root.join("agent.yaml");
+    let text = format!(
+        "discover: {{ definitions: ['{}/*.yaml'] }}\npipeline: {{ max_events: 0 }}\n",
+        root.join("extra").display()
+    );
+    fs::write(&config, text).unwrap();
+
+    let refused = AgentConfig::load(&config).unwrap_err().to_string();
+    assert!(refused.contains("sink"), "{refused}");
+    let catalogue = Catalogue::from_config(&config).unwrap();
+    let acme = catalogue.entry("acme-billing").unwrap();
+    assert_eq!(acme.origin, Origin::Site(root.join("extra/acme.yaml")));
 }

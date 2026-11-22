@@ -27,15 +27,17 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Deserialize;
+
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread};
 
-use crate::config::ConfigError;
+use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};
 use crate::secret::{Readers, read_trusted_file};
 use definition::{
-    ConfigFormat, ConfigLookup, Log, Lookup, OneOrMany, Rule, Scalar, Selector, Skip,
+    ConfigFormat, ConfigLookup, Copies, Log, Lookup, OneOrMany, Os, Rule, Scalar, Selector, Skip,
 };
 
 /// The definitions compiled in, by the path each is read from in the repository.
@@ -253,6 +255,19 @@ pub struct Entry {
     pub source: Arc<str>,
 }
 
+/// The one part of a config [`Catalogue::from_config`] reads.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    discover: NamedDiscover,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NamedDiscover {
+    definitions: Vec<String>,
+}
+
 /// Every service the agent can find, on any OS. Empty until loaded.
 #[derive(Debug, Clone, Default)]
 pub struct Catalogue {
@@ -272,6 +287,26 @@ impl Catalogue {
             catalogue.add(definition, Origin::BuiltIn(path), Arc::from(*text))?;
         }
         Ok(catalogue)
+    }
+
+    /// The built-ins, then the site's own that the config file at `path` names, without
+    /// reading the rest of that config: its `discover.definitions`, then `services.d/*.yaml`
+    /// beside it. Environment overrides of `definitions` are not applied.
+    ///
+    /// # Errors
+    ///
+    /// The file fails the trust check or does not parse, or [`Catalogue::load`] fails.
+    pub fn from_config(path: &Path) -> Result<Self, ConfigError> {
+        let file = path.display().to_string();
+        let bytes = read_trusted_file(path, Readers::Anyone)?;
+        let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
+            file: file.clone(),
+            key: String::new(),
+            message: "not UTF-8".into(),
+        })?;
+        let named =
+            scalo::yaml::from_str_reporting::<Named>(&text, &file, scalo::yaml::Profile::Config)?;
+        Self::load(path, &named.value.discover.definitions)
     }
 
     /// The built-ins, then the site's own: `services.d/*.yaml` beside `config`, then each path
@@ -474,6 +509,21 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         (None, true) => return Err(("logs".into(), "names no log".into())),
         _ => {}
     }
+    if def.os == Os::Windows {
+        if !matches!(def.format, ConfigFormat::None | ConfigFormat::Xml) {
+            return Err((
+                "format".into(),
+                "follows includes by paths that start at `/`, which a Windows path does not: use `xml` or `none`".into(),
+            ));
+        }
+        if matches!(def.copies, Some(Copies::Glob { .. })) {
+            return Err((
+                "copies".into(),
+                "`glob` lists paths from `/`, which a Windows path does not: use `registry_values`"
+                    .into(),
+            ));
+        }
+    }
     if def.config.is_empty() && def.format != ConfigFormat::None {
         return Err((
             "format".into(),
@@ -563,6 +613,9 @@ fn check_lookup(
     if let Selector::Path(template) = selector {
         names_only(template, known)?;
     }
+    if let Selector::RegistryMatching(pattern) = selector {
+        glob::Pattern::new(pattern).map_err(|e| format!("`{pattern}` is not a glob: {e}"))?;
+    }
     if lookup.tests() != (used == Use::When) {
         return Err(if used == Use::When {
             "give one test: is, equals, contains or not".into()
@@ -648,10 +701,22 @@ fn check_log(format: ConfigFormat, log: &Log, known: &[&str]) -> Result<(), (Str
             regex::Regex::new(pattern).map_err(|e| at(&format!("{key}[{j}]"), e.to_string()))?;
         }
     }
+    let checker = Checker { file: "" };
     if let Some(multiline) = &log.multiline {
-        regex::Regex::new(&multiline.start).map_err(|e| at(".multiline.start", e.to_string()))?;
+        AgentConfig::validate_multiline(&checker, ".multiline", multiline).map_err(located)?;
+    }
+    if let Some(FormatSection::Csv(csv)) = &log.fields {
+        AgentConfig::validate_csv(&checker, ".fields.csv", csv).map_err(located)?;
     }
     Ok(())
+}
+
+/// The key and message of a config check's error.
+fn located(error: ConfigError) -> (String, String) {
+    match error {
+        ConfigError::Invalid { key, message, .. } => (key, message),
+        other => (String::new(), other.to_string()),
+    }
 }
 
 fn check_rule(rule: &Rule, known: &[&str]) -> Result<(), (String, String)> {

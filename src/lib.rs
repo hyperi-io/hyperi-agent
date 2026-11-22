@@ -328,8 +328,8 @@ fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
     Ok(())
 }
 
-/// The catalogue a config sees: the built-ins and its site definitions, or the built-ins alone
-/// when no config is given and none is at this OS's path.
+/// The catalogue a config sees: the built-ins and its site definitions, read without the rest of
+/// the config, or the built-ins alone when no config is given and none is at this OS's path.
 fn catalogue_for(platform: &dyn Platform, config: Option<PathBuf>) -> Result<Catalogue> {
     let default = || {
         let path = platform.paths().config;
@@ -338,7 +338,7 @@ fn catalogue_for(platform: &dyn Platform, config: Option<PathBuf>) -> Result<Cat
     let Some(path) = config.or_else(default) else {
         return Ok(Catalogue::built_in()?);
     };
-    Ok(AgentConfig::load(&path)?.catalogue)
+    Ok(Catalogue::from_config(&path)?)
 }
 
 /// Hands the process to the service control manager, which stops the agent through `run`'s

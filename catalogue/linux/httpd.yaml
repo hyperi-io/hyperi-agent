@@ -5,8 +5,8 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Unverified against a real install: the ServerRoot a build compiles in when the config leaves it
-# unset, and the log level that decides whether ErrorLog is written at all.
+# With no ServerRoot in the config, a relative path is read against the config's folder or the one
+# above it. LogLevel, which decides whether ErrorLog is written at all, is not read.
 
 id: httpd
 name: Apache httpd

@@ -32,6 +32,8 @@ enum Reg {
 #[derive(Default, Clone)]
 struct Mem {
     files: BTreeMap<String, String>,
+    /// Paths among `files` that fail the file trust check.
+    distrusted: Vec<String>,
     keys: BTreeMap<String, BTreeMap<String, Reg>>,
     vars: BTreeMap<String, String>,
 }
@@ -44,6 +46,11 @@ impl Mem {
 
     fn unit(self, name: &str, text: &str) -> Self {
         self.file(&format!("/units/{name}"), text)
+    }
+
+    fn distrust(mut self, path: &str) -> Self {
+        self.distrusted.push(path.into());
+        self
     }
 
     fn reg(mut self, key: &str, name: &str, value: Reg) -> Self {
@@ -72,6 +79,9 @@ impl Probe for Mem {
     }
 
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        if self.distrusted.iter().any(|p| Path::new(p) == path) {
+            return Err(Unread::Untrusted("others can write it".into()));
+        }
         self.files
             .get(path.to_string_lossy().as_ref())
             .cloned()
@@ -553,7 +563,7 @@ fn the_first_rule_that_fits_a_value_decides_and_a_skip_says_why() {
     ]"#;
     let journal =
         "log `stderr` goes to the journal, but no systemd unit of this service is installed";
-    let cases: [(&str, bool, Want<'_>); 6] = [
+    let cases: [(&str, bool, Want<'_>); 7] = [
         (
             "log away:2;",
             true,
@@ -575,6 +585,11 @@ fn the_first_rule_that_fits_a_value_decides_and_a_skip_says_why() {
         ),
         ("log stderr;", false, Err(&[journal])),
         ("log /v/[x].log;", true, Ok(&["-/p /v/[[]x].log"])),
+        (
+            "log /v/$site/a.log;",
+            true,
+            Err(&["`/v/$site/a.log` has a variable for a whole path segment"]),
+        ),
     ];
     for (conf, unit, want) in cases {
         let mut host = Mem::default().file("/c/n.conf", conf);
@@ -591,10 +606,14 @@ fn the_first_rule_that_fits_a_value_decides_and_a_skip_says_why() {
 logs: [{ part: p, each: { directive: log }, file: '{value}/*.log' }]";
     let host = Mem::default().file("/c/n.conf", "log relative;");
     let relative = "p log `relative/*.log` is not an absolute path";
-    check("each without rules", run(body, &host), Err(&[relative]));
+    check(
+        "each without rules, a relative value",
+        run(body, &host),
+        Err(&[relative]),
+    );
     let host = Mem::default().file("/c/n.conf", "log /v/one;");
     check(
-        "each without rules",
+        "each without rules, an absolute value",
         run(body, &host),
         Ok(&["-/p /v/one/*.log"]),
     );
@@ -731,6 +750,7 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
     let nginx = format!(
         "{ok}config: [file: /x]\nformat: nginx\nlogs: [{{ part: p, each: {{ directive: d }}, rules: "
     );
+    let windows = "os: windows\ninstalled: [file: 'C:/x']\n";
     let cases = [
         (format!("{ok}{LOG}\nbogus: 1"), "bogus"),
         (
@@ -833,6 +853,28 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
         (
             format!("{ok}config: [{{ unit_arg: {{ unit: '{{nope}}', flag: -c }} }}]\n{LOG}"),
             "config[0]",
+        ),
+        (
+            format!("{windows}config: [file: 'C:/x']\nformat: ini\n{LOG}"),
+            "format: follows includes by paths that start at `/`",
+        ),
+        (
+            format!("{windows}copies: {{ glob: {{ pattern: 'C:/*', instance: '{{1}}' }} }}\n{LOG}"),
+            "copies: `glob` lists paths from `/`",
+        ),
+        (
+            format!(
+                "{ok}logs: [{{ part: p, file: /a, multiline: {{ start: '^x', max_lines: 0 }} }}]"
+            ),
+            "logs[0].multiline.max_lines: 0 is below the minimum",
+        ),
+        (
+            format!("{ok}logs: [{{ part: p, file: /a, fields: {{ csv: {{ header: false }} }} }}]"),
+            "logs[0].fields.csv.columns: needed when `header` is false",
+        ),
+        (
+            format!("{ok}values: {{ a: {{ registry_matching: '[' }} }}\n{LOG}"),
+            "values.a: `[` is not a glob",
         ),
     ];
     for (body, needle) in cases {
@@ -1124,6 +1166,42 @@ logs:
             (got, want) => panic!("{conf}: got {got:?}, want {want:?}"),
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_fails_the_trust_check_is_named_in_the_refusals_beside_the_logs_found() {
+    let body = "os: linux\ninstalled: [file: /c/httpd.conf]\n\
+                config: [{ unit_arg: { unit: a.service, flag: -c } }, file: /c/httpd.conf]\n\
+                format: apache\nlogs: [{ part: p, each: { setting: ErrorLog, word: 1 } }]";
+    let host = Mem::default()
+        .file("/c/httpd.conf", "ErrorLog /v/e.log\n")
+        .file("/c/envvars", "export ENVDIR=/v/env\n")
+        .unit("a.service", "ExecStart=/a --other\n")
+        .file(
+            "/etc/systemd/system/a.service.d/x.conf",
+            "[Service]\nExecStart=/a -c /c\n",
+        )
+        .distrust("/c/envvars")
+        .distrust("/etc/systemd/system/a.service.d/x.conf");
+    let service = service(body, &host, &Handlers::new()).unwrap();
+    let copy = service.installed().unwrap().remove(0);
+    let config = service.config_of(&copy).unwrap();
+    let logs = service.logs_from(&copy, &config).unwrap();
+    let refusal = |path: &str| {
+        format!("config file {path} not read: it fails the file trust check: others can write it")
+    };
+    assert_eq!(
+        logs.refused,
+        [
+            refusal("/c/envvars"),
+            refusal("/etc/systemd/system/a.service.d/x.conf")
+        ]
+    );
+    let SourceSection::File(file) = &logs.sources[0].section else {
+        panic!("a file log")
+    };
+    assert_eq!(file.paths, ["/v/e.log"]);
 }
 
 #[cfg(unix)]

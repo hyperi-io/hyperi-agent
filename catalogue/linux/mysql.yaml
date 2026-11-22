@@ -7,9 +7,8 @@
 #
 # Only the server's groups are read, and a later setting replaces an earlier one. The server
 # counts as installed only when its unit is present, because mysql-common ships my.cnf to client
-# hosts. Unverified against a real install: that a systemd-run mysqld or mariadbd with no
-# log_error reaches the journal on every package, and the default file names, which are built from
-# the host name and so are reported as not found.
+# hosts. A systemd-run mysqld or mariadbd with no log_error is read from the journal. The default
+# file names are built from the host name and so are reported as not found.
 
 id: mysql
 name: MySQL and MariaDB

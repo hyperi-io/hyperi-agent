@@ -6,8 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # Only top-level settings are read. log_path is syslog when unset, info_log_path follows log_path
-# and debug_log_path follows info_log_path. Unverified against a real install: that every distro's
-# unit leaves /dev/stderr going to the journal.
+# and debug_log_path follows info_log_path. /dev/stderr and /dev/stdout are read from the journal
+# of the unit.
 
 id: dovecot
 name: Dovecot

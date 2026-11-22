@@ -15,8 +15,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::conf::{Unset, has_extension, logical_lines, substitute, words};
-use super::probe::Probe;
+use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, words};
+use super::probe::{Probe, Unread};
 
 /// The folder of administrator drop-ins for a unit.
 const DROP_IN_ROOT: &str = "/etc/systemd/system";
@@ -39,6 +39,8 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
+    /// Each unit file or drop-in not read because it fails the file trust check, and why.
+    pub refused: Vec<String>,
 }
 
 impl Unit {
@@ -47,18 +49,22 @@ impl Unit {
     pub fn read(host: &dyn Probe, name: &str) -> Option<Self> {
         let main = unit_file(host, name)?;
         let mut unit = Self::default();
-        if let Ok(text) = host.read_text(&main) {
-            unit.apply(&text);
-        }
+        unit.apply_file(host, &main);
         let drop_in = Path::new(DROP_IN_ROOT).join(format!("{name}.d"));
         for file in host.list_dir(&drop_in).unwrap_or_default() {
-            if has_extension(&file, "conf")
-                && let Ok(text) = host.read_text(&drop_in.join(file))
-            {
-                unit.apply(&text);
+            if has_extension(&file, "conf") {
+                unit.apply_file(host, &drop_in.join(file));
             }
         }
         Some(unit)
+    }
+
+    fn apply_file(&mut self, host: &dyn Probe, path: &Path) {
+        match host.read_text(path) {
+            Ok(text) => self.apply(&text),
+            Err(Unread::Untrusted(why)) => self.refused.push(refusal(path, &why)),
+            Err(Unread::Failed(_)) => {}
+        }
     }
 
     fn apply(&mut self, text: &str) {
@@ -88,15 +94,16 @@ impl Unit {
     /// `--config path` or `--config=path`. A `$VAR` is filled from the unit's environment.
     #[must_use]
     pub fn path_after(&self, flags: &[&str]) -> Option<PathBuf> {
-        let args: Vec<String> = self
+        let args: Vec<Option<String>> = self
             .exec_start
             .iter()
-            .filter_map(|w| substitute(w, &|name| self.env.get(name).cloned(), Unset::Fail))
+            .map(|w| substitute(w, &|name| self.env.get(name).cloned(), Unset::Fail))
             .collect();
         let found = args.iter().enumerate().find_map(|(i, word)| {
+            let word = word.as_deref()?;
             flags.iter().find_map(|flag| {
-                if word == flag {
-                    args.get(i + 1).cloned()
+                if word == *flag {
+                    args.get(i + 1).cloned().flatten()
                 } else {
                     word.strip_prefix(&format!("{flag}=")).map(str::to_owned)
                 }
@@ -124,7 +131,7 @@ mod tests {
 
     #[test]
     fn the_config_flag_is_found_in_each_shape_the_unit_may_use() {
-        let cases: [(&str, Option<&str>); 7] = [
+        let cases: [(&str, Option<&str>); 9] = [
             (
                 "[Service]\nExecStart=/usr/sbin/nginx -c /etc/nginx/n.conf -g 'daemon on;'\n",
                 Some("/etc/nginx/n.conf"),
@@ -142,6 +149,11 @@ mod tests {
                 Some("/etc/haproxy/haproxy.cfg"),
             ),
             ("ExecStart=/usr/sbin/haproxy -f ${CONFIG}\n", None),
+            (
+                "ExecStart=/usr/sbin/x -c $NOPE -f /etc/x.conf\n",
+                Some("/etc/x.conf"),
+            ),
+            ("ExecStart=/usr/sbin/x -c $NOPE /etc/other.conf\n", None),
             ("ExecStart=/usr/sbin/x -c relative.conf\n", None),
             ("ExecStart=/usr/sbin/x\n", None),
         ];

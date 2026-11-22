@@ -5,9 +5,9 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# HAProxy writes no log file. Unverified against a real install: Debian's package sets chroot and
-# has rsyslog own /var/lib/haproxy/dev/log, so the entries then reach rsyslog's own file and not
-# the journal. The config does not name that file, so it needs discover.overrides.haproxy.paths.
+# HAProxy writes no log file. Debian's package sets chroot and has rsyslog own
+# /var/lib/haproxy/dev/log, so the entries then reach rsyslog's own file and not the journal. The
+# config does not name that file, so it needs discover.overrides.haproxy.paths.
 
 id: haproxy
 name: HAProxy

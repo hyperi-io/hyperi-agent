@@ -184,10 +184,7 @@ impl<'a> Reader<'a> {
                 Some(text)
             }
             Err(Unread::Untrusted(why)) => {
-                self.passed.refused.push(format!(
-                    "config file {} not read: it fails the file trust check: {why}",
-                    path.display()
-                ));
+                self.passed.refused.push(refusal(path, &why));
                 None
             }
             Err(why @ Unread::Failed(_)) => {
@@ -196,6 +193,15 @@ impl<'a> Reader<'a> {
             }
         }
     }
+}
+
+/// How a report names a config file that failed the file trust check.
+#[must_use]
+pub fn refusal(path: &Path, why: &str) -> String {
+    format!(
+        "config file {} not read: it fails the file trust check: {why}",
+        path.display()
+    )
 }
 
 /// The lines of `text`, comment lines dropped and a trailing backslash joining the next line.
@@ -285,65 +291,12 @@ pub fn unquote(text: &str) -> String {
     text.to_owned()
 }
 
-/// Whether `name` fits `pattern`, where `*` is any run, `?` is one character and `[abc]`,
-/// `[a-z]` and `[!a]` are classes. A leading `.` in `name` needs a leading `.` in `pattern`.
-#[must_use]
-pub fn wildcard(pattern: &str, name: &str) -> bool {
-    if name.starts_with('.') && !pattern.starts_with('.') {
-        return false;
-    }
-    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
-    let (mut pi, mut ni) = (0, 0);
-    let mut backtrack: Option<(usize, usize)> = None;
-    while ni < n.len() {
-        let step = match p.get(pi) {
-            Some('*') => {
-                backtrack = Some((pi, ni));
-                pi += 1;
-                continue;
-            }
-            Some('?') => Some(1),
-            Some('[') => class_len(&p[pi..], n[ni]),
-            Some(c) if *c == n[ni] => Some(1),
-            _ => None,
-        };
-        match (step, backtrack) {
-            (Some(len), _) => {
-                pi += len;
-                ni += 1;
-            }
-            (None, Some((star, at))) => {
-                pi = star + 1;
-                ni = at + 1;
-                backtrack = Some((star, at + 1));
-            }
-            (None, None) => return false,
-        }
-    }
-    p[pi..].iter().all(|c| *c == '*')
-}
-
-/// How many pattern characters a `[...]` class at the start of `p` takes when it matches `c`.
-fn class_len(p: &[char], c: char) -> Option<usize> {
-    let close = p.iter().skip(2).position(|x| *x == ']')? + 2;
-    let body = &p[1..close];
-    let (negated, body) = match body.first() {
-        Some('!' | '^') => (true, &body[1..]),
-        _ => (false, body),
-    };
-    let mut hit = false;
-    let mut i = 0;
-    while i < body.len() {
-        if body.get(i + 1) == Some(&'-') && i + 2 < body.len() {
-            hit |= (body[i]..=body[i + 2]).contains(&c);
-            i += 3;
-        } else {
-            hit |= body[i] == c;
-            i += 1;
-        }
-    }
-    (hit != negated).then_some(close + 1)
-}
+/// How a name is matched against a glob: a leading `.` needs a leading `.` in the glob.
+const SEGMENT: glob::MatchOptions = glob::MatchOptions {
+    case_sensitive: true,
+    require_literal_separator: true,
+    require_literal_leading_dot: true,
+};
 
 /// Whether a path segment holds a wildcard.
 fn has_wildcard(segment: &str) -> bool {
@@ -363,16 +316,19 @@ pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
             continue;
         };
         let segment = segment.to_string_lossy();
+        let matcher = has_wildcard(&segment).then(|| glob::Pattern::new(&segment));
         let mut next = Vec::new();
         for dir in &current {
-            if has_wildcard(&segment) {
-                for name in host.list_dir(dir).unwrap_or_default() {
-                    if wildcard(&segment, &name) {
-                        next.push(dir.join(name));
+            match &matcher {
+                None => next.push(dir.join(segment.as_ref())),
+                Some(Ok(wanted)) => {
+                    for name in host.list_dir(dir).unwrap_or_default() {
+                        if wanted.matches_with(&name, SEGMENT) {
+                            next.push(dir.join(name));
+                        }
                     }
                 }
-            } else {
-                next.push(dir.join(segment.as_ref()));
+                Some(Err(_)) => {}
             }
         }
         next.truncate(MAX_MATCHES);
@@ -831,6 +787,8 @@ pub struct Apache<'a> {
     dir: &'a Path,
     defines: BTreeMap<String, String>,
     server_root: Option<PathBuf>,
+    /// The `envvars` file, when it fails the file trust check, and why.
+    pub refused: Option<String>,
 }
 
 impl<'a> Apache<'a> {
@@ -838,11 +796,13 @@ impl<'a> Apache<'a> {
     #[must_use]
     pub fn new(host: &'a dyn Probe, config: &'a Path) -> Self {
         let dir = dir_of(config);
+        let (defines, refused) = envvars(host, &dir.join("envvars"));
         Self {
             host,
             dir,
-            defines: envvars(host, &dir.join("envvars")),
+            defines,
             server_root: None,
+            refused,
         }
     }
 
@@ -908,11 +868,14 @@ fn fill(text: &str, defines: &BTreeMap<String, String>, unset: Unset) -> String 
 }
 
 /// The `export NAME=value` lines of Debian's `envvars`, with `$NAME` filled from the ones
-/// above. A line that needs the shell to evaluate it is left out.
-fn envvars(host: &dyn Probe, path: &Path) -> BTreeMap<String, String> {
+/// above, and why the file was refused when it fails the file trust check. A line that needs
+/// the shell to evaluate it is left out.
+fn envvars(host: &dyn Probe, path: &Path) -> (BTreeMap<String, String>, Option<String>) {
     let mut defines = BTreeMap::new();
-    let Ok(text) = host.read_text(path) else {
-        return defines;
+    let text = match host.read_text(path) {
+        Ok(text) => text,
+        Err(Unread::Untrusted(why)) => return (defines, Some(refusal(path, &why))),
+        Err(Unread::Failed(_)) => return (defines, None),
     };
     for line in logical_lines(&text, "#") {
         let Some((name, value)) = line.strip_prefix("export ").and_then(name_value) else {
@@ -925,35 +888,168 @@ fn envvars(host: &dyn Probe, path: &Path) -> BTreeMap<String, String> {
         let value = fill(&value, &defines, Unset::Empty);
         defines.insert(name, value);
     }
-    defines
+    (defines, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn wildcards_match_like_a_shell_glob() {
-        let cases = [
-            ("*.conf", "a.conf", true),
-            ("*.conf", "a.conf.bak", false),
-            ("*.conf", ".hidden.conf", false),
-            (".*.conf", ".hidden.conf", true),
-            ("a?c", "abc", true),
-            ("a?c", "ac", false),
-            ("[ab]*", "bz", true),
-            ("[!ab]*", "bz", false),
-            ("[a-c]x", "bx", true),
-            ("[a-c]x", "dx", false),
-            ("*a*b", "xxaxxb", true),
-            ("*a*b", "xxaxxc", false),
-            ("", "", true),
-            ("", "a", false),
-            ("[", "[", false),
-        ];
-        for (pattern, name, want) in cases {
-            assert_eq!(wildcard(pattern, name), want, "{pattern} on {name}");
+    /// A host of files held in memory, every one of them trusted.
+    #[derive(Default)]
+    struct Files(BTreeMap<String, String>);
+
+    impl Files {
+        fn with(mut self, path: &str, text: &str) -> Self {
+            self.0.insert(path.to_owned(), text.to_owned());
+            self
         }
+    }
+
+    impl Probe for Files {
+        fn exists(&self, path: &Path) -> bool {
+            let path = path.to_string_lossy();
+            let folder = format!("{}/", path.trim_end_matches('/'));
+            self.0.contains_key(path.as_ref()) || self.0.keys().any(|k| k.starts_with(&folder))
+        }
+
+        fn read_text(&self, path: &Path) -> Result<String, Unread> {
+            self.0
+                .get(path.to_string_lossy().as_ref())
+                .cloned()
+                .ok_or_else(|| Unread::Failed("cannot be read".to_owned()))
+        }
+
+        fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+            let folder = format!("{}/", path.to_string_lossy().trim_end_matches('/'));
+            let mut names: Vec<String> = self
+                .0
+                .keys()
+                .filter_map(|k| k.strip_prefix(&folder)?.split('/').next())
+                .map(str::to_owned)
+                .collect();
+            names.dedup();
+            Ok(names)
+        }
+
+        fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn var(&self, _name: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Reads `root` as lines of `name value`, where `include <path>` reads that file in place.
+    fn read(host: &Files, root: &str) -> (Vec<String>, Passed) {
+        let mut reader = Reader::new(host);
+        let settings = reader.settings(Path::new(root), "#", &mut |_file, line| match line
+            .split_once(' ')
+        {
+            Some(("include", path)) => Item::Include {
+                patterns: vec![PathBuf::from(path)],
+                required: true,
+            },
+            Some((name, value)) => Item::Setting(name.to_owned(), value.to_owned()),
+            None => Item::Skip,
+        });
+        let values = settings.into_iter().map(|s| s.value).collect();
+        (values, reader.passed)
+    }
+
+    #[test]
+    fn a_glob_names_the_entries_of_each_segment_like_a_shell_and_stops_at_the_cap() {
+        let host = Files::default()
+            .with("/c/a.conf", "")
+            .with("/c/a.conf.bak", "")
+            .with("/c/.hidden.conf", "")
+            .with("/c/bz", "")
+            .with("/c/cx", "")
+            .with("/c/d1/x.conf", "")
+            .with("/c/d2/x.conf", "")
+            .with("/c/d2/y.txt", "");
+        let cases = [
+            ("/c/*.conf", vec!["/c/a.conf"]),
+            ("/c/.*.conf", vec!["/c/.hidden.conf"]),
+            ("/c/[ab]*", vec!["/c/a.conf", "/c/a.conf.bak", "/c/bz"]),
+            ("/c/[!ab]x", vec!["/c/cx"]),
+            ("/c/b?", vec!["/c/bz"]),
+            ("/c/d?/x.conf", vec!["/c/d1/x.conf", "/c/d2/x.conf"]),
+            ("/c/d*/*.txt", vec!["/c/d2/y.txt"]),
+            ("/c/[", vec![]),
+            ("c/*.conf", vec![]),
+        ];
+        for (pattern, want) in cases {
+            let got = expand(&host, Path::new(pattern));
+            let got: Vec<&str> = got.iter().filter_map(|p| p.to_str()).collect();
+            assert_eq!(got, want, "{pattern}");
+        }
+
+        let mut many = Files::default();
+        for i in 0..MAX_MATCHES + 100 {
+            many = many.with(&format!("/m/f{i:04}"), "");
+        }
+        assert_eq!(expand(&many, Path::new("/m/*")).len(), MAX_MATCHES);
+    }
+
+    #[test]
+    fn includes_stop_at_each_cap_and_a_loop_reads_each_file_once() {
+        let chain = |links: usize| {
+            let mut host = Files::default();
+            for i in 0..links {
+                host = host.with(
+                    &format!("/c/f{i}"),
+                    &format!("v{i} x\ninclude /c/f{}", i + 1),
+                );
+            }
+            host
+        };
+        let (values, passed) = read(&chain(MAX_DEPTH + 3), "/c/f0");
+        assert_eq!(values.len(), MAX_DEPTH + 1, "root and {MAX_DEPTH} includes");
+        assert_eq!(passed.notes.len(), 1, "{:?}", passed.notes);
+        assert!(
+            passed.notes[0].contains("nest deeper"),
+            "{:?}",
+            passed.notes
+        );
+
+        let looped = Files::default()
+            .with("/c/a", "a 1\ninclude /c/b")
+            .with("/c/b", "b 2\ninclude /c/a");
+        let (values, passed) = read(&looped, "/c/a");
+        assert_eq!(values, ["1", "2"]);
+        assert!(passed.notes.is_empty(), "{:?}", passed.notes);
+
+        let wide = (0..MAX_FILES + 5).fold(Files::default(), |host, i| {
+            host.with(&format!("/w/f{i:04}"), &format!("n {i}"))
+        });
+        let root = (0..MAX_FILES + 5).fold(String::new(), |text, i| {
+            format!("{text}include /w/f{i:04}\n")
+        });
+        let (values, passed) = read(&wide.with("/w/root", &root), "/w/root");
+        assert_eq!(values.len(), MAX_FILES - 1, "the root takes one of the cap");
+        assert!(
+            passed
+                .notes
+                .iter()
+                .any(|n| n.contains("more than 300 files")),
+            "{:?}",
+            passed.notes
+        );
+
+        let big = "a".repeat(MAX_TOTAL_BYTES / 2 + 1);
+        let heavy = Files::default()
+            .with("/b/root", "include /b/one\ninclude /b/two")
+            .with("/b/one", &format!("x {big}"))
+            .with("/b/two", &format!("y {big}"));
+        let (values, passed) = read(&heavy, "/b/root");
+        assert_eq!(values.len(), 1, "the second file passes the total");
+        assert!(
+            passed.notes.iter().any(|n| n.contains("bytes of config")),
+            "{:?}",
+            passed.notes
+        );
     }
 
     #[test]

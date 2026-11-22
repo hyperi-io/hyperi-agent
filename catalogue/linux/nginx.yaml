@@ -6,8 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # The compiled-in default log paths are not read: a config naming no error_log has no error
-# source. Unverified against a real install: the journal path for syslog:server=unix:/dev/log,
-# and how an if= condition on access_log changes what a file holds.
+# source. A syslog target on unix:/dev/log or the journal's dev-log socket is read from the
+# journal. An if= condition on access_log is not evaluated.
 
 id: nginx
 name: nginx

@@ -837,8 +837,8 @@ pub enum ConfigError {
 }
 
 /// Builds the errors of one file's checks.
-struct Checker<'a> {
-    file: &'a str,
+pub(crate) struct Checker<'a> {
+    pub(crate) file: &'a str,
 }
 
 impl Checker<'_> {
@@ -1135,7 +1135,7 @@ impl AgentConfig {
         Ok(())
     }
 
-    fn validate_multiline(
+    pub(crate) fn validate_multiline(
         check: &Checker<'_>,
         key: &str,
         m: &MultilineSection,
@@ -1162,7 +1162,11 @@ impl AgentConfig {
         )
     }
 
-    fn validate_csv(check: &Checker<'_>, key: &str, csv: &CsvSection) -> Result<(), ConfigError> {
+    pub(crate) fn validate_csv(
+        check: &Checker<'_>,
+        key: &str,
+        csv: &CsvSection,
+    ) -> Result<(), ConfigError> {
         if csv.header && !csv.columns.is_empty() {
             return Err(check.invalid(
                 format!("{key}.columns"),

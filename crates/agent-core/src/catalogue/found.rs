@@ -50,13 +50,6 @@ impl Found {
         self.log(part, SourceSection::File(section));
     }
 
-    /// A file log with its own settings, such as a multi-line record.
-    pub fn file_with(&mut self, part: &str, pattern: String, tune: fn(&mut FileSection)) {
-        let mut section = FileSection::new("", vec![pattern]);
-        tune(&mut section);
-        self.log(part, SourceSection::File(section));
-    }
-
     /// A log of any type, as it is.
     pub fn log(&mut self, part: &str, section: SourceSection) {
         self.logs.push(LogSource {
@@ -243,6 +236,34 @@ pub fn glob_pattern(raw: &str, variable: fn(&str) -> usize) -> String {
     out
 }
 
+/// Whether a `/` or `\` separated segment of `raw` is nothing but variables.
+///
+/// `variable` finds them. The first segment is whole only when `starts` says nothing precedes it
+/// in its path, and the last only when `ends` says nothing follows it.
+#[must_use]
+pub fn whole_segment(raw: &str, variable: fn(&str) -> usize, starts: bool, ends: bool) -> bool {
+    let segments: Vec<&str> = raw.split(['/', '\\']).collect();
+    let last = segments.len() - 1;
+    segments.iter().enumerate().any(|(i, segment)| {
+        (i > 0 || starts) && (i < last || ends) && only_variables(segment, variable)
+    })
+}
+
+/// Whether `text` is one or more variables and nothing else.
+fn only_variables(mut text: &str, variable: fn(&str) -> usize) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    while !text.is_empty() {
+        let len = variable(text);
+        if len == 0 {
+            return false;
+        }
+        text = &text[len..];
+    }
+    true
+}
+
 /// The length of a `$name` or `${name}` at the start of `rest`, or 0.
 #[must_use]
 pub fn dollar_variable(rest: &str) -> usize {
@@ -291,6 +312,30 @@ mod tests {
         for (raw, want) in percent {
             assert_eq!(glob_pattern(raw, percent_variable), want, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_variable_filling_a_whole_segment_is_found_and_one_inside_a_name_is_not() {
+        // (raw, starts, ends, whole)
+        let cases = [
+            ("/v/log/$host/a.log", true, true, true),
+            ("/v/log/${host}/a.log", true, true, true),
+            ("/v/log/$a$b/a.log", true, true, true),
+            ("/v/log/$host.access.log", true, true, false),
+            ("/v/log/a-$host/x.log", true, true, false),
+            ("/v/log/$host", true, true, true),
+            ("/v/log/$host", true, false, false),
+            ("$host/a.log", true, true, true),
+            ("$host/a.log", false, true, false),
+            ("/v/log/a.log", true, true, false),
+            ("/v//$ /a.log", true, true, false),
+        ];
+        for (raw, starts, ends, want) in cases {
+            let got = whole_segment(raw, dollar_variable, starts, ends);
+            assert_eq!(got, want, "{raw} starts {starts} ends {ends}");
+        }
+        assert!(whole_segment("/v/%Y/a.log", percent_variable, true, true));
+        assert!(!whole_segment("/v/a-%Y.log", percent_variable, true, true));
     }
 
     /// A host where only the folders listed exist, and a folder fails the trust check when its
