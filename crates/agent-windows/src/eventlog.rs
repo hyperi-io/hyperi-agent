@@ -33,8 +33,18 @@ const OLDEST: &[u8] = b"oldest";
 const WAIT: Duration = Duration::from_millis(500);
 /// How often a missing optional channel, or one that refused the agent, is tried again.
 const RETRY: Duration = Duration::from_secs(60);
-/// Events taken per `EvtNext`. Above 31 the call can fail with error 1734.
+/// Events taken per `EvtNext`, at most. Above 31 the call can fail with error 1734, and large
+/// events can make it fail below that, so a stream halves its batch on 1734.
 const BATCH: usize = 31;
+
+/// The batch after a read: halved on a 1734, doubled back towards [`BATCH`] after a good read.
+fn next_batch(batch: usize, too_many: bool) -> usize {
+    if too_many {
+        (batch / 2).max(1)
+    } else {
+        batch.saturating_mul(2).min(BATCH)
+    }
+}
 
 /// What one Event Log source reads.
 #[derive(Debug)]
@@ -193,6 +203,8 @@ struct Stream {
     query: ChannelQuery,
     /// The last read found nothing, so a 4317 means no new event rather than a gap.
     drained: bool,
+    /// Events asked for per read.
+    batch: usize,
 }
 
 struct Reader {
@@ -302,6 +314,7 @@ impl Reader {
             id,
             query,
             drained: false,
+            batch: BATCH,
         });
         Ok(())
     }
@@ -393,8 +406,15 @@ impl Reader {
         let Some(stream) = self.streams.get_mut(i) else {
             return Ok(false);
         };
-        let events = match ffi::next(&stream.subscription, BATCH) {
-            Ok(events) => events,
+        let events = match ffi::next(&stream.subscription, stream.batch) {
+            Ok(events) => {
+                stream.batch = next_batch(stream.batch, false);
+                events
+            }
+            Err(code) if code.is_too_many() && stream.batch > 1 => {
+                self.read_fewer(i, code)?;
+                return Ok(true);
+            }
             Err(code) if stream.drained && code.is_caught_up() => Vec::new(),
             Err(code) if code.is_gap() => {
                 self.restart_at_oldest(i, code)?;
@@ -414,6 +434,39 @@ impl Reader {
             self.send_event(i, &event)?;
         }
         Ok(true)
+    }
+
+    /// Halves the stream's batch and, once it has read an event, resubscribes after its
+    /// bookmark, since a failed read may leave the subscription unusable.
+    fn read_fewer(&mut self, i: usize, code: Code) -> Result<(), Stop> {
+        let Some(stream) = self.streams.get_mut(i) else {
+            return Ok(());
+        };
+        stream.batch = next_batch(stream.batch, true);
+        let positioned = ffi::render_bookmark(&stream.bookmark, &mut self.buffer)
+            .is_ok_and(|xml| xml.contains("RecordId"));
+        if positioned {
+            stream.subscription = ffi::subscribe(
+                &stream.signal,
+                &stream.query.xml,
+                StartAt::After(&stream.bookmark),
+            )
+            .map_err(|c| {
+                Stop::Failed(error(
+                    &self.config.name,
+                    &format!("channel {}: resubscribe: {c}", stream.query.channel),
+                ))
+            })?;
+            stream.drained = false;
+        }
+        tracing::warn!(
+            source = %self.config.name,
+            channel = %stream.query.channel,
+            batch = stream.batch,
+            error = %code,
+            "events too large for one read; reading fewer at a time"
+        );
+        Ok(())
     }
 
     /// The log was cleared or wrapped under the reader: report it and start again at the
@@ -544,4 +597,26 @@ fn resume(signal: &Signal, query: &ChannelQuery, xml: &str) -> (Opened, Option<S
 fn oldest(signal: &Signal, query: &ChannelQuery) -> Opened {
     let subscription = ffi::subscribe(signal, &query.xml, StartAt::Oldest)?;
     Ok((subscription, ffi::bookmark(None)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_1734_halves_the_batch_to_one_and_good_reads_double_it_back() {
+        let cases = [
+            (31, true, 15),
+            (15, true, 7),
+            (2, true, 1),
+            (1, true, 1),
+            (1, false, 2),
+            (15, false, 30),
+            (30, false, 31),
+            (31, false, 31),
+        ];
+        for (batch, too_many, want) in cases {
+            assert_eq!(next_batch(batch, too_many), want, "{batch} {too_many}");
+        }
+    }
 }
