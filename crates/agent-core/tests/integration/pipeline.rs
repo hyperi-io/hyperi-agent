@@ -488,3 +488,104 @@ async fn a_replay_after_a_kill_numbers_each_record_as_it_was_before() {
         "every line has its own number and none is skipped"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn filtered_records_are_not_sent_and_a_restart_does_not_read_them_again() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use agent_core::config::{FilterActionSection, FilterSection};
+    use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+    use agent_core::file_tail::FileTailSource;
+    use agent_core::filter::{FilteredSource, RecordFilter};
+    use agent_core::pipeline::PipelineConfig;
+    use agent_core::source::Source;
+
+    let rule = |prefix: &str| {
+        vec![FilterSection {
+            expression: format!(r#"event.message.startsWith("{prefix}")"#),
+            action: FilterActionSection::Drop,
+        }]
+    };
+    let counting = |drops: &Arc<AtomicU64>| -> agent_core::filter::OnDrop {
+        let drops = Arc::clone(drops);
+        Arc::new(move || {
+            drops.fetch_add(1, Ordering::Relaxed);
+        })
+    };
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let start = |source_drops: &Arc<AtomicU64>, sink_drops: &Arc<AtomicU64>| {
+        let tail = Arc::new(FileTailSource::new(fixture.tail_config("*.log")));
+        let filter = RecordFilter::new(&rule("drop-src"), false, counting(source_drops))
+            .unwrap()
+            .unwrap();
+        let source: Arc<dyn Source> = Arc::new(FilteredSource::new(tail, filter));
+        let sink = FileSink::new(NdjsonFile::new(
+            fixture.out(),
+            Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        ));
+        let config = PipelineConfig {
+            sink_filter: RecordFilter::new(&rule("drop-sink"), false, counting(sink_drops))
+                .unwrap(),
+            ..crate::common::pipeline_config()
+        };
+        fixture.start_sources(vec![source], Arc::new(sink), config)
+    };
+    let round = |tag: &str| -> (Vec<String>, Vec<String>) {
+        let mut all = Vec::new();
+        let mut kept = Vec::new();
+        for i in 0..30 {
+            let prefix = ["keep", "drop-src", "drop-sink"][i % 3];
+            let line = format!("{prefix}-{tag}-{i:03}");
+            if prefix == "keep" {
+                kept.push(line.clone());
+            }
+            all.push(line);
+        }
+        (all, kept)
+    };
+
+    let (first, mut kept) = round("a");
+    append(&log, &first);
+    let (source_drops, sink_drops) = (Arc::default(), Arc::default());
+    let running = start(&source_drops, &sink_drops);
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.delivered().len()
+            >= kept.len())
+        .await
+    );
+    running.stop().await;
+
+    let (second, kept_second) = round("b");
+    append(&log, &second);
+    kept.extend(kept_second);
+    let (source_drops, sink_drops) = (Arc::default(), Arc::default());
+    let running = start(&source_drops, &sink_drops);
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.delivered().len()
+            >= kept.len())
+        .await
+    );
+    running.stop().await;
+    // A restart that read round a again would drop its 20 filtered lines a second time.
+    assert_eq!(
+        source_drops.load(Ordering::Relaxed),
+        10,
+        "source drops in round b"
+    );
+    assert_eq!(
+        sink_drops.load(Ordering::Relaxed),
+        10,
+        "sink drops in round b"
+    );
+
+    assert_eq!(
+        fixture.delivered(),
+        kept,
+        "only kept lines are sent, and a restart reads none again"
+    );
+}

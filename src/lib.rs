@@ -25,6 +25,7 @@ use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
+use agent_core::filter::{FilteredSource, RecordFilter};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
@@ -141,7 +142,11 @@ pub async fn dispatch(args: Args) -> Result<()> {
     match args.command {
         Command::Validate { config, explain } => {
             let setup = Setup::load(platform.as_ref(), config)?;
-            let sources = setup.sources(&platform)?;
+            let filtering = Filtering {
+                stats: Arc::default(),
+                allow_complex: setup.config.pipeline.allow_complex_filters,
+            };
+            let sources = setup.sources(&platform, &filtering)?;
             build_sink(&setup.config.sink, &platform.net(), None)?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
@@ -236,21 +241,44 @@ pub async fn dispatch(args: Args) -> Result<()> {
     }
 }
 
-/// Builds the source for one section: the core's own types, or this OS's.
+/// What a source's filter rules need: where they count their drops, and whether complex
+/// rules are allowed.
+#[derive(Clone)]
+struct Filtering {
+    stats: Arc<PipelineStats>,
+    allow_complex: bool,
+}
+
+/// Builds the source for one section: the core's own types, or this OS's, behind its
+/// filter rules when it has any.
 fn build_source(
     platform: &dyn Platform,
     section: &SourceSection,
     host: &Host,
     agent: &AgentInfo,
+    filtering: &Filtering,
 ) -> Result<Arc<dyn Source>, String> {
-    match section {
-        SourceSection::File(file) => Ok(Arc::new(FileTailSource::new(
-            file.to_tail_config(host, agent),
-        ))),
+    let source: Arc<dyn Source> = match section {
+        SourceSection::File(file) => {
+            Arc::new(FileTailSource::new(file.to_tail_config(host, agent)))
+        }
         other @ (SourceSection::WindowsEventLog(_) | SourceSection::Journald(_)) => platform
             .build_source(other, host, agent)
-            .map_err(|e| e.to_string()),
-    }
+            .map_err(|e| e.to_string())?,
+    };
+    let registry = Arc::clone(&filtering.stats.sources);
+    let name = section.name().to_owned();
+    let on_drop: agent_core::filter::OnDrop = Arc::new(move || {
+        if let Some(stats) = registry.find(&name) {
+            stats.note_dropped();
+        }
+    });
+    Ok(
+        match RecordFilter::new(section.filters(), filtering.allow_complex, on_drop)? {
+            Some(filter) => Arc::new(FilteredSource::new(source, filter)),
+            None => source,
+        },
+    )
 }
 
 /// A loaded config with everything the platform fills in.
@@ -320,7 +348,11 @@ impl Setup {
         })
     }
 
-    fn sources(&self, platform: &Arc<dyn Platform>) -> Result<Vec<Arc<dyn Source>>> {
+    fn sources(
+        &self,
+        platform: &Arc<dyn Platform>,
+        filtering: &Filtering,
+    ) -> Result<Vec<Arc<dyn Source>>> {
         let discovers =
             self.config.discover.is_on() && !platform.services(&self.config.catalogue)?.is_empty();
         if self.chosen.is_empty() && !discovers {
@@ -332,8 +364,14 @@ impl Setup {
         let mut sources: Vec<Arc<dyn Source>> = Vec::new();
         for (section, _) in &self.chosen {
             sources.push(
-                build_source(platform.as_ref(), section, &self.host, &self.agent)
-                    .map_err(anyhow::Error::msg)?,
+                build_source(
+                    platform.as_ref(),
+                    section,
+                    &self.host,
+                    &self.agent,
+                    filtering,
+                )
+                .map_err(anyhow::Error::msg)?,
             );
         }
         Ok(sources)
@@ -346,6 +384,7 @@ impl Setup {
         &self,
         platform: &Arc<dyn Platform>,
         sources: &mut Vec<Arc<dyn Source>>,
+        filtering: &Filtering,
     ) -> Option<Arc<LevelControl>> {
         if self.config.sources.is_some() {
             if self.config.collection.budget.eps.is_some() {
@@ -369,11 +408,12 @@ impl Setup {
             self.agent.clone(),
         );
         let collection = self.config.collection.clone();
+        let filtering = filtering.clone();
         let build: BuildLevel = Arc::new(move |level| {
             platform
                 .detect_sources(&facts, &collection.at(level))
                 .iter()
-                .map(|d| build_source(platform.as_ref(), &d.section, &host, &agent))
+                .map(|d| build_source(platform.as_ref(), &d.section, &host, &agent, &filtering))
                 .collect()
         });
         let start = std::mem::take(sources);
@@ -394,7 +434,11 @@ impl Setup {
     }
 
     /// The source that finds and reads catalogue services, when the config turns it on.
-    fn services_source(&self, platform: &Arc<dyn Platform>) -> Result<Option<Arc<dyn Source>>> {
+    fn services_source(
+        &self,
+        platform: &Arc<dyn Platform>,
+        filtering: &Filtering,
+    ) -> Result<Option<Arc<dyn Source>>> {
         if !self.config.discover.is_on() {
             return Ok(None);
         }
@@ -403,8 +447,9 @@ impl Setup {
             return Ok(None);
         }
         let (platform, host, agent) = (Arc::clone(platform), self.host.clone(), self.agent.clone());
+        let filtering = filtering.clone();
         let build: BuildSource = Arc::new(move |section: &SourceSection| {
-            build_source(platform.as_ref(), section, &host, &agent)
+            build_source(platform.as_ref(), section, &host, &agent, &filtering)
         });
         Ok(Some(Arc::new(ServicesSource::new(
             services,
@@ -517,12 +562,22 @@ struct Built {
     level: Option<Arc<LevelControl>>,
 }
 
-/// Reads the config in `read` as the config at `path`, and builds its sources and sink.
-fn build(platform: &Arc<dyn Platform>, path: &Path, read: &Path) -> Result<Built> {
+/// Reads the config in `read` as the config at `path`, and builds its sources and sink. Filter
+/// drops count in `stats`.
+fn build(
+    platform: &Arc<dyn Platform>,
+    path: &Path,
+    read: &Path,
+    stats: &Arc<PipelineStats>,
+) -> Result<Built> {
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
-    let mut sources = setup.sources(platform)?;
-    let level = setup.leveled(platform, &mut sources);
-    sources.extend(setup.services_source(platform)?);
+    let filtering = Filtering {
+        stats: Arc::clone(stats),
+        allow_complex: setup.config.pipeline.allow_complex_filters,
+    };
+    let mut sources = setup.sources(platform, &filtering)?;
+    let level = setup.leveled(platform, &mut sources, &filtering);
+    sources.extend(setup.services_source(platform, &filtering)?);
     let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
     let cert = setup
         .config
@@ -654,6 +709,13 @@ fn assemble(
         .context("opening the cursor store")?;
     let mut pipeline_config = setup.config.pipeline_config();
     pipeline_config.tap.clone_from(&shared.tap);
+    let sink_stats = Arc::clone(shared.stats);
+    pipeline_config.sink_filter = RecordFilter::new(
+        setup.config.sink.filters(),
+        setup.config.pipeline.allow_complex_filters,
+        Arc::new(move || sink_stats.note_filtered()),
+    )
+    .map_err(anyhow::Error::msg)?;
     let pipeline = Pipeline::new(
         sources,
         sink,
@@ -703,7 +765,9 @@ fn reload_config(
             "config reload refused; still running the current config"
         );
     };
-    let built = match build_once(state, path, |read| build(platform, path, read)) {
+    let built = match build_once(state, path, |read| {
+        build(platform, path, read, shared.stats)
+    }) {
         Ok(built) => built,
         Err(why) => {
             refused(&why);
@@ -747,7 +811,10 @@ async fn run(
     agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
     let state_dir = platform.paths().state;
-    let (built, refused) = with_last_good(&state_dir, &path, |read| build(platform, &path, read))?;
+    let counts = Arc::new(PipelineStats::default());
+    let (built, refused) = with_last_good(&state_dir, &path, |read| {
+        build(platform, &path, read, &counts)
+    })?;
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
         .flatten();
@@ -758,7 +825,6 @@ async fn run(
         Ok(Err(e)) => tracing::warn!(error = %e, "the running binary could not be hashed"),
         Err(e) => tracing::warn!(error = %e, "hashing the running binary failed"),
     }
-    let counts = Arc::new(PipelineStats::default());
     let tap_enabled = built.setup.config.tap.enabled;
     let tap = tap_enabled
         .then(|| tap::start(&built.setup.state_dir, &shutdown))
@@ -1222,10 +1288,12 @@ mod tests {
         let write =
             |extra: &str| std::fs::write(&config, reload_config_text(dir.path(), extra)).unwrap();
         write("");
-        let (built, _) =
-            with_last_good(&state_dir, &config, |read| build(&platform, &config, read)).unwrap();
-        let mut running = Current::of(&built.setup);
         let counts = Arc::new(PipelineStats::default());
+        let (built, _) = with_last_good(&state_dir, &config, |read| {
+            build(&platform, &config, read, &counts)
+        })
+        .unwrap();
+        let mut running = Current::of(&built.setup);
         let shared = Shared {
             platform: &platform,
             stats: &counts,
@@ -1321,10 +1389,12 @@ mod tests {
         let write =
             |extra: &str| std::fs::write(&config, reload_config_text(dir.path(), extra)).unwrap();
         write("");
-        let (built, _) =
-            with_last_good(&state_dir, &config, |read| build(&platform, &config, read)).unwrap();
-        let mut running = Current::of(&built.setup);
         let counts = Arc::new(PipelineStats::default());
+        let (built, _) = with_last_good(&state_dir, &config, |read| {
+            build(&platform, &config, read, &counts)
+        })
+        .unwrap();
+        let mut running = Current::of(&built.setup);
         let tap = Arc::new(agent_core::tap::Tap::default());
         let shared = Shared {
             platform: &platform,
@@ -1400,9 +1470,11 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         std::fs::write(&config, reload_config_text(dir, extra)).unwrap();
         let platform = platform();
-        let (built, _) =
-            with_last_good(&state_dir, &config, |read| build(&platform, &config, read)).unwrap();
         let counts = Arc::new(PipelineStats::default());
+        let (built, _) = with_last_good(&state_dir, &config, |read| {
+            build(&platform, &config, read, &counts)
+        })
+        .unwrap();
         let shared = Shared {
             platform: &platform,
             stats: &counts,

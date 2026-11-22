@@ -59,6 +59,7 @@ Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates i
 
 ## Why it's built this way
 
+- Every default is a trade-off between security and upkeep. We take the secure option where it needs no config, and make the rest opt-in. When the agent can't confirm it's reaching the real collector, it sends nothing and keeps its place in every log, then catches up once it can.
 - The cursor moves after delivery, not before. Losing a line is worse than sending it twice, and the stable record id lets a receiver drop the duplicate. The id hashes the install's own id, not the host name, so VMs cloned from one image don't share ids.
 - A key the config does not know is an error naming the file and the key. A misspelt key in a security agent's config would otherwise be ignored without a word.
 - A rejected batch is narrowed by halves. One bad record never holds up the rest, and that one record is set aside.

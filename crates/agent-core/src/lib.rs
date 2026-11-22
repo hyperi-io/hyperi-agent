@@ -23,6 +23,7 @@ pub mod discover;
 pub mod dns;
 pub mod file_sink;
 pub mod file_tail;
+pub mod filter;
 #[cfg(feature = "fips")]
 pub mod fips;
 #[doc(hidden)]

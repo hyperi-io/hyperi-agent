@@ -174,13 +174,16 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
             return;
         }
     };
+    let filters = overrides.and_then(|o| o.filters.clone());
     if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
         let details: Vec<&str> = copies.iter().map(|copy| copy.detail.as_str()).collect();
+        let mut section =
+            SourceSection::File(FileSection::new(format!("{id}-files"), fixed.paths.clone()));
+        if let Some(filters) = filters {
+            section.set_filters(filters);
+        }
         report.found.push(Detected {
-            section: SourceSection::File(FileSection::new(
-                format!("{id}-files"),
-                fixed.paths.clone(),
-            )),
+            section,
             reason: format!("{}; paths from discover.overrides.{id}", details.join("; ")),
         });
         return;
@@ -210,6 +213,9 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
                 for log in logs.sources {
                     let mut section = log.section;
                     section.set_name(format!("{base}-{}", log.part));
+                    if let Some(filters) = &filters {
+                        section.set_filters(filters.clone());
+                    }
                     report.found.push(Detected {
                         section,
                         reason: format!(

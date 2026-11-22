@@ -987,6 +987,7 @@ mod tests {
             matches: Vec::new(),
             units: Vec::new(),
             start: StartSection::Now,
+            filters: Vec::new(),
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
         let run = Run {
@@ -1207,6 +1208,7 @@ mod tests {
             matches: Vec::new(),
             units: Vec::new(),
             start: StartSection::Now,
+            filters: Vec::new(),
         };
         let mut config = JournaldConfig::from_section(&section, &host, &agent);
         config.program = OsString::from("journalctl-not-installed");
