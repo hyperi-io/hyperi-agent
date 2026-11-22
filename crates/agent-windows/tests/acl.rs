@@ -14,7 +14,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use agent_core::secret::Readers;
+use agent_core::secret::{Readers, read_secret_file, set_file_check};
 use agent_windows::acl::check;
 
 const USERS: &str = "*S-1-5-32-545";
@@ -64,4 +64,16 @@ fn a_file_another_account_can_change_or_a_secret_it_can_read_is_refused() {
         icacls(target, &["/remove:g", USERS]);
     }
     check(&file, Readers::OwnerOnly).unwrap();
+}
+
+#[test]
+fn a_token_file_is_read_under_the_acl_check_and_refused_once_others_can_read_it() {
+    set_file_check(check);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("token");
+    std::fs::write(&file, "s3cret\r\n").unwrap();
+    assert_eq!(read_secret_file(&file).unwrap(), "s3cret");
+    icacls(&file, &["/grant", &format!("{USERS}:(R)")]);
+    let why = read_secret_file(&file).unwrap_err().to_string();
+    assert!(why.contains("may read it"), "{why}");
 }

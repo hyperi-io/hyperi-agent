@@ -32,15 +32,17 @@ pub enum Readers {
 /// On Unix the file and every folder above it must be owned by root or the agent's own
 /// user and writable by nobody else, and the file readable by nobody else. A link as the
 /// file is refused, and the file opened must be the one the path named when the check began.
-/// Other systems refuse, having no ACL check yet.
+/// Elsewhere the check [`set_file_check`] installed is applied, with nobody else able to read
+/// the file, and a build with no check refuses.
 ///
 /// # Errors
 ///
 /// Returns [`SecretFileError`] saying which check failed, or why the read did.
 pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
-    if !cfg!(unix) {
+    #[cfg(not(unix))]
+    if FILE_CHECK.get().is_none() {
         return Err(SecretFileError(format!(
-            "{}: this build cannot check a file's ACL yet, so it reads no secret from a file. Put the credential in the config",
+            "{}: this build has no file check, so it reads no secret from a file. Put the credential in the config",
             path.display()
         )));
     }
