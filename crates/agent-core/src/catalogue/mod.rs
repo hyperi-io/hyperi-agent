@@ -31,6 +31,7 @@ use serde::Deserialize;
 
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
+use probe::OwnedBy;
 pub use probe::{Probe, Unread};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
@@ -447,9 +448,17 @@ impl Catalogue {
                     }
                 })?),
             };
+            let probe: Arc<dyn Probe> = if definition.config_owners.is_empty() {
+                Arc::clone(probe)
+            } else {
+                Arc::new(OwnedBy {
+                    inner: Arc::clone(probe),
+                    owners: definition.config_owners.clone(),
+                })
+            };
             out.push(Arc::new(DefinedService::new(
                 Arc::clone(definition),
-                Arc::clone(probe),
+                probe,
                 handler,
             )));
         }
@@ -509,7 +518,27 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         (None, true) => return Err(("logs".into(), "names no log".into())),
         _ => {}
     }
+    for (i, owner) in def.config_owners.iter().enumerate() {
+        let named_ok = (1..=32).contains(&owner.len())
+            && owner != "root"
+            && !owner.starts_with('-')
+            && owner
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c));
+        if !named_ok {
+            return Err((
+                format!("config_owners[{i}]"),
+                format!("`{owner}` is not an account name other than root"),
+            ));
+        }
+    }
     if def.os == Os::Windows {
+        if !def.config_owners.is_empty() {
+            return Err((
+                "config_owners".into(),
+                "names Linux accounts: a Windows config is checked by its ACL".into(),
+            ));
+        }
         if !matches!(def.format, ConfigFormat::None | ConfigFormat::Xml) {
             return Err((
                 "format".into(),

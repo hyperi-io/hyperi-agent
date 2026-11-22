@@ -12,4 +12,5 @@
 id: postgresql
 name: PostgreSQL
 os: linux
+config_owners: [postgres]
 handler: postgresql

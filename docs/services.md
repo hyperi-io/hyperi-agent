@@ -7,7 +7,7 @@ The agent reads a site's definitions from:
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, as root or SYSTEM. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
+A definition decides which files the agent reads, as root or SYSTEM. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too: name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
 
 Discovery is off until `discover.services` selects something. `all` takes in a site's definitions too.
 

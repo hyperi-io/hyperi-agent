@@ -34,6 +34,8 @@ struct Mem {
     files: BTreeMap<String, String>,
     /// Paths among `files` that fail the file trust check.
     distrusted: Vec<String>,
+    /// The account that owns a distrusted path, which passes when that account is trusted.
+    owners: BTreeMap<String, String>,
     keys: BTreeMap<String, BTreeMap<String, Reg>>,
     vars: BTreeMap<String, String>,
 }
@@ -52,6 +54,12 @@ impl Mem {
     fn distrust(mut self, path: &str) -> Self {
         self.distrusted.push(path.into());
         self
+    }
+
+    #[cfg(unix)]
+    fn owned_by(mut self, path: &str, owner: &str) -> Self {
+        self.owners.insert(path.into(), owner.into());
+        self.distrust(path)
     }
 
     fn reg(mut self, key: &str, name: &str, value: Reg) -> Self {
@@ -87,6 +95,18 @@ impl Probe for Mem {
             .get(path.to_string_lossy().as_ref())
             .cloned()
             .ok_or_else(|| Unread::Failed("cannot be read".into()))
+    }
+
+    fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {
+        let key = path.to_string_lossy();
+        if self.owners.get(key.as_ref()).is_some_and(|o| o == owner) {
+            return self
+                .files
+                .get(key.as_ref())
+                .cloned()
+                .ok_or_else(|| Unread::Failed("cannot be read".into()));
+        }
+        self.read_text(path)
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -1203,6 +1223,51 @@ fn a_file_that_fails_the_trust_check_is_named_in_the_refusals_beside_the_logs_fo
         panic!("a file log")
     };
     assert_eq!(file.paths, ["/v/e.log"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_config_its_service_account_owns_is_read_only_when_the_definition_names_that_account() {
+    let body = |owners: &str| {
+        format!(
+            "os: linux\n{owners}installed: [file: /c/a.conf]\nconfig: [file: /c/a.conf]\n\
+             format: keyvalue\nlogs: [{{ part: p, each: {{ setting: log, word: 1 }} }}]"
+        )
+    };
+    let host = Mem::default()
+        .file("/c/a.conf", "log /v/a.log\n")
+        .owned_by("/c/a.conf", "svc");
+    let refused: Want<'_> = Err(&[
+        "/c/a.conf",
+        "fails the file trust check: others can write it",
+    ]);
+    let found: Want<'_> = Ok(&["-/p /v/a.log"]);
+    let cases = [
+        ("", refused),
+        ("config_owners: [other]\n", refused),
+        ("config_owners: [svc]\n", found),
+        ("config_owners: [other, svc]\n", found),
+    ];
+    for (owners, want) in cases {
+        check(owners, run(&body(owners), &host), want);
+    }
+}
+
+#[test]
+fn config_owners_must_be_account_names_and_only_on_linux() {
+    let cases = [
+        ("os: linux", "[root]", "config_owners[0]"),
+        ("os: linux", "[Postgres]", "config_owners[0]"),
+        ("os: linux", "[ok, -x]", "config_owners[1]"),
+        ("os: windows", "[svc]", "config_owners"),
+    ];
+    for (os, owners, key) in cases {
+        let text = format!(
+            "id: t\nname: T\n{os}\nconfig_owners: {owners}\ninstalled: [file: /c/a]\nlogs: [{{ part: p, journal: true }}]"
+        );
+        let why = parse(&text, "t.yaml").unwrap_err().to_string();
+        assert!(why.contains(key), "{owners}: {why}");
+    }
 }
 
 #[cfg(unix)]

@@ -12,6 +12,14 @@
         "$ref": "#/$defs/ConfigLookup"
       }
     },
+    "config_owners": {
+      "description": "Linux accounts besides root and the agent's own that may own the config and the folders\nabove it, such as the account the service runs as. A file the strict check refuses is\ntried once for each, in order, and an account the host does not have is passed over.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
     "copies": {
       "description": "Several installs of one service, each read as its own source.",
       "anyOf": [

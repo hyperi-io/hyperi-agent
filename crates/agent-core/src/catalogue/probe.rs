@@ -13,6 +13,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Why a file was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,16 @@ pub trait Probe: Send + Sync {
     ///
     /// Why the file was not read.
     fn read_text(&self, path: &Path) -> Result<String, Unread>;
+
+    /// A text file through the same check as [`Probe::read_text`], with the account `owner`
+    /// trusted in place of the agent's own. Defaults to [`Probe::read_text`].
+    ///
+    /// # Errors
+    ///
+    /// Why the file was not read, including an `owner` the host does not have.
+    fn read_text_owned_by(&self, path: &Path, _owner: &str) -> Result<String, Unread> {
+        self.read_text(path)
+    }
 
     /// The names in a folder, sorted.
     ///
@@ -95,5 +106,65 @@ pub trait Probe: Send + Sync {
     /// Every string value of a key, as name and data. `None` when the key is missing.
     fn string_values(&self, _key: &str) -> Option<Vec<(String, String)>> {
         None
+    }
+}
+
+/// One service's view of a host: a file the trust check refuses is tried again trusting each of
+/// the definition's `config_owners`, and the first refusal is kept when none passes.
+pub(crate) struct OwnedBy {
+    pub(crate) inner: Arc<dyn Probe>,
+    pub(crate) owners: Vec<String>,
+}
+
+impl Probe for OwnedBy {
+    fn exists(&self, path: &Path) -> bool {
+        self.inner.exists(path)
+    }
+
+    fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        let refused = match self.inner.read_text(path) {
+            Err(Unread::Untrusted(why)) => why,
+            read => return read,
+        };
+        self.owners
+            .iter()
+            .find_map(|owner| self.inner.read_text_owned_by(path, owner).ok())
+            .ok_or(Unread::Untrusted(refused))
+    }
+
+    fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {
+        self.inner.read_text_owned_by(path, owner)
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+        self.inner.list_dir(path)
+    }
+
+    fn trust_folder(&self, dir: &Path) -> Result<(), String> {
+        self.inner.trust_folder(dir)
+    }
+
+    fn var(&self, name: &str) -> Option<String> {
+        self.inner.var(name)
+    }
+
+    fn unit_file(&self, name: &str) -> Option<PathBuf> {
+        self.inner.unit_file(name)
+    }
+
+    fn key_exists(&self, key: &str) -> bool {
+        self.inner.key_exists(key)
+    }
+
+    fn string(&self, key: &str, name: &str) -> Option<String> {
+        self.inner.string(key, name)
+    }
+
+    fn dword(&self, key: &str, name: &str) -> Option<u32> {
+        self.inner.dword(key, name)
+    }
+
+    fn string_values(&self, key: &str) -> Option<Vec<(String, String)>> {
+        self.inner.string_values(key)
     }
 }

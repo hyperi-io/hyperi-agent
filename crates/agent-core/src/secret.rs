@@ -92,6 +92,35 @@ pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
     }
 }
 
+/// [`check_trusted_path`] with root and the account `owner` trusted, in place of the agent's own
+/// user, as for a service's config that its own account owns.
+///
+/// # Errors
+///
+/// Returns [`SecretFileError`] naming the part of the path that failed, or an `owner` the host
+/// does not have.
+pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), SecretFileError> {
+    #[cfg(unix)]
+    {
+        let mistrust = fs_mistrust::Mistrust::builder()
+            .ignore_environment()
+            .trust_user(owner)
+            .trust_no_group_id()
+            .build()
+            .map_err(|e| SecretFileError(format!("account `{owner}`: {e}")))?;
+        mistrust
+            .verifier()
+            .permit_readable()
+            .check(path)
+            .map_err(|e| SecretFileError(e.to_string()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = owner;
+        check_trusted_path(path)
+    }
+}
+
 /// Trusts root and the agent's own user, whatever the environment says.
 #[cfg(unix)]
 fn mistrust() -> Result<fs_mistrust::Mistrust, fs_mistrust::Error> {
@@ -268,5 +297,22 @@ mod tests {
             why.contains("/open\" is"),
             "names the folder that failed: {why}"
         );
+    }
+
+    #[test]
+    fn a_named_owner_is_trusted_in_place_of_the_agents_own_account() {
+        let dir = private_dir();
+        let file = dir.path().join("a.conf");
+        fs::write(&file, "x").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(check_trusted_path(&file).is_ok());
+        // Trusting root alone refuses a file this account owns, unless this account is root.
+        let as_root = check_trusted_path_owned_by(&file, "root");
+        let is_root = std::os::unix::fs::MetadataExt::uid(&fs::metadata(&file).unwrap()) == 0;
+        assert_eq!(as_root.is_ok(), is_root, "{as_root:?}");
+        let missing = check_trusted_path_owned_by(&file, "no-such-account-hyperi")
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("no-such-account-hyperi"), "{missing}");
     }
 }

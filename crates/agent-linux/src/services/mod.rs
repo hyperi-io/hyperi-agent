@@ -15,7 +15,9 @@
 //!
 //! Every config file, include, unit file and `envvars` file is read only when nobody besides
 //! root and the agent's own user can change it, a folder above it or a link on the way, so a
-//! config another user can write cannot point the agent at a file only root may read. A log
+//! config another user can write cannot point the agent at a file only root may read. A
+//! definition's `config_owners` (PostgreSQL's `postgres`, slapd's `openldap`) may own that
+//! service's files too, as the stock packages install them. A log
 //! folder is named by a config that passed that check, so any account may own it, and it is
 //! refused only when it or a folder above it is writable by anyone without the sticky bit.
 //! Links in a log path are left to the file tail's own checks. A path that fails is named in
@@ -35,7 +37,7 @@ use agent_core::catalogue::found::open_folder;
 use agent_core::catalogue::{Catalogue, Handler, Handlers};
 use agent_core::config::ConfigError;
 use agent_core::discover::Service;
-use agent_core::secret::check_trusted_path;
+use agent_core::secret::{check_trusted_path, check_trusted_path_owned_by};
 
 mod bind;
 mod postgresql;
@@ -72,24 +74,11 @@ impl Host for FsHost {
     /// The check holds every folder and link on the way to the file to root and the agent's
     /// user, which is what stops a swap between the check and the open.
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
-        let kind = std::fs::metadata(path)
-            .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-        if !kind.is_file() {
-            return Err(Unread::Failed("is not a regular file".to_owned()));
-        }
-        check_trusted_path(path).map_err(|e| Unread::Untrusted(e.to_string()))?;
-        let file = std::fs::File::open(path)
-            .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| Unread::Failed(format!("cannot be read: {e}")))?;
-        if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(Unread::Failed(format!(
-                "is larger than {MAX_CONFIG_BYTES} bytes"
-            )));
-        }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        read_config(path, None)
+    }
+
+    fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {
+        read_config(path, Some(owner))
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -116,6 +105,34 @@ impl Host for FsHost {
             .map(|dir| Path::new(dir).join(name))
             .find(|path| path.is_file())
     }
+}
+
+/// A config file of at most [`MAX_CONFIG_BYTES`], after the trust check, with `owner` trusted in
+/// place of the agent's own user when given.
+fn read_config(path: &Path, owner: Option<&str>) -> Result<String, Unread> {
+    let kind =
+        std::fs::metadata(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
+    if !kind.is_file() {
+        return Err(Unread::Failed("is not a regular file".to_owned()));
+    }
+    owner
+        .map_or_else(
+            || check_trusted_path(path),
+            |owner| check_trusted_path_owned_by(path, owner),
+        )
+        .map_err(|e| Unread::Untrusted(e.to_string()))?;
+    let file =
+        std::fs::File::open(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Unread::Failed(format!("cannot be read: {e}")))?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(Unread::Failed(format!(
+            "is larger than {MAX_CONFIG_BYTES} bytes"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Every Linux service `catalogue` holds, in its order.
