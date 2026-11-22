@@ -610,7 +610,7 @@ mod tests {
 
     use super::*;
 
-    const ENTRY: &str = r#"{"__CURSOR":"s=a;i=1;b=b;m=1;t=1;x=1","__REALTIME_TIMESTAMP":"1795227121796318","MESSAGE":"session closed","PRIORITY":"6","_SYSTEMD_UNIT":"cron.service","_PID":"727767","SYSLOG_IDENTIFIER":"CRON","_HOSTNAME":"dragonfly"}"#;
+    const ENTRY: &str = r#"{"__CURSOR":"s=a;i=1;b=b;m=1;t=1;x=1","__REALTIME_TIMESTAMP":"1795227121796318","MESSAGE":"session closed","PRIORITY":"6","_SYSTEMD_UNIT":"cron.service","_PID":"727767","SYSLOG_IDENTIFIER":"CRON","_HOSTNAME":"host1"}"#;
 
     #[test]
     fn an_entry_keeps_its_fields_by_name_and_takes_its_time_from_the_journal() {
@@ -626,7 +626,7 @@ mod tests {
             ("_SYSTEMD_UNIT", "cron.service"),
             ("_PID", "727767"),
             ("SYSLOG_IDENTIFIER", "CRON"),
-            ("_HOSTNAME", "dragonfly"),
+            ("_HOSTNAME", "host1"),
         ] {
             assert_eq!(entry.event[name], value, "{name}");
         }

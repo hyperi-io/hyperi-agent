@@ -617,7 +617,7 @@
           ]
         },
         {
-          "description": "gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.",
+          "description": "gRPC, Vector's `PushEvents` protocol, over TLS to an `https://` address or plain to a\nloopback receiver.",
           "type": "object",
           "properties": {
             "connect_timeout_ms": {

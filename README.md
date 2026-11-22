@@ -22,7 +22,7 @@ On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds 
 
 On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
 
-On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container.
+On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
 
 Every service it finds is a YAML definition, and a site adds its own the same way with no code: [docs/services.md](docs/services.md). `hyperi-agent services list` prints the catalogue, and `services show <id>` prints a definition to start from.
 
@@ -53,7 +53,7 @@ On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and insta
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release when `feed.json` carries a valid signature from our update key and the MSI matches its SHA-256. `UPDATEKEY=<base64 RSA modulus>` replaces the built-in key.
+The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json` carries a valid signature from that key and the MSI matches its SHA-256. An MSI built with `installer/update-key.txt` makes that key the default.
 
 ## Configuration
 

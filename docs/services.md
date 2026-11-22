@@ -7,7 +7,7 @@ The agent reads a site's definitions from:
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, as root or SYSTEM. So each file is held to the config's own trust check, and one a non-admin user can change is refused with the reason. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
+A definition decides which files the agent reads, as root or SYSTEM. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
 
 Discovery is off until `discover.services` selects something. `all` takes in a site's definitions too.
 
@@ -57,18 +57,26 @@ logs:
 ```
 
 - `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `file` takes a fixed path.
-- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs.
+- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, and `none` where nothing is parsed.
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest.
 
 On Windows the same shape reads the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
 
 ```yaml
+id: dhcp
+name: DHCP Server
+os: windows
+installed:
+  - service: DHCPServer
+config:
+  - registry_key: 'SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters'
 values:
   dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true }
 logs:
   - part: audit
     when: [{ registry_dword: ActivityLogFlag, not: 0 }]
     file: ['{dir}\DhcpSrvLog-*.log', '{dir}\DhcpV6SrvLog-*.log']
+    include: ['^\d+,']
 ```
 
 To check a definition:

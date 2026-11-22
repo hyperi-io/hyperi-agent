@@ -8,12 +8,9 @@ Two audiences, two paths.
 repo-local git hooks.** Standard tooling is enough.
 
 1. Fork the repository, clone your fork, create a topic branch.
-2. Make your change. Run the project's tests with whatever the
-   language ecosystem provides (`pytest`, `cargo test`,
-   `npm test`, `go test ./...`). Lint via the standard tools
-   the project declares in its manifest (`ruff`, `clippy`,
-   `eslint`, `golangci-lint`, etc.). The project's pyproject /
-   Cargo.toml / package.json carries the lint config, and your IDE
+2. Make your change. Run the tests with `cargo nextest run --workspace` and lint with
+   `cargo clippy --workspace --lib --bins -- -D warnings`. Cargo.toml carries the lint
+   config, and your IDE
    picks it up without further setup.
 3. Commit with whatever message format your workflow uses.
    Open a PR against `main`.
@@ -109,7 +106,7 @@ hyperi-agent collects a host's log files and delivers them at least once over HT
 | Import at the top of a test file what a `cfg(unix)` test alone uses | Import it inside that test | Windows clippy fails on the unused import |
 | Leave a test's file identity on `auto` | Use `Identity::Native` in tests with short files | `auto` is a fingerprint on Windows, which waits for 1024 bytes |
 | Store a cursor from a source | Send it in an envelope and let the pipeline commit it | The pipeline stores a position once its batch is delivered or rejected |
-| Give a catalogue service a fixed log path | Read the path from the service's config, and leave fixed paths to `discover.overrides` | Services move their logs, and a guessed path reads nothing |
+| Give a catalogue service a fixed log path | Read the path from the service's config, and use a fixed path only where it is the service's documented default | Services move their logs, and a guessed path reads nothing |
 
 ### Where this sits
 

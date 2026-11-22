@@ -1217,7 +1217,8 @@ Specific value: `"syslog"`
 | **Required**              | No          |
 | **Additional properties** | Not allowed |
 
-**Description:** gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.
+**Description:** gRPC, Vector's `PushEvents` protocol, over TLS to an `https://` address or plain to a
+loopback receiver.
 
 | Property                                                   | Pattern | Type    | Deprecated | Definition            | Title/Description                                                |
 | ---------------------------------------------------------- | ------- | ------- | ---------- | --------------------- | ---------------------------------------------------------------- |

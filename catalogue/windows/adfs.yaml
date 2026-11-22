@@ -6,7 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # AD FS writes no log file. Its audit events, under the provider AD FS Auditing in the Security
-# log, are selected in the shared QueryList.
+# log, are not in the shared QueryList, so a site that wants them adds a Security source.
 
 id: adfs
 name: AD FS

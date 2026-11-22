@@ -510,7 +510,8 @@ pub enum SinkSection {
     Http(HttpSection),
     /// Syslog over TLS or TCP.
     Syslog(SyslogSection),
-    /// gRPC, Vector's `PushEvents` protocol, to a receiver on this machine.
+    /// gRPC, Vector's `PushEvents` protocol, over TLS to an `https://` address or plain to a
+    /// loopback receiver.
     Grpc(GrpcSection),
     /// NDJSON file.
     File(FileSinkSection),
