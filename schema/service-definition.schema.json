@@ -100,7 +100,7 @@
           "const": "keyvalue"
         },
         {
-          "description": "`[section]` headers, `name = value` lines, `#` and `;` comments, a trailing ` #` comment,\na `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files). Read by\n`setting`.",
+          "description": "`[section]` headers, `name = value` lines, `#` and `;` comments, a `#` comment after a space,\na `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files). Read by\n`setting`.",
           "type": "string",
           "const": "ini"
         },

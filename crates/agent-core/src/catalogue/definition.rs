@@ -175,7 +175,7 @@ pub enum ConfigFormat {
     /// `!include` or `!include_try` lines. A line inside a `{ }` block is not read. Read by
     /// `setting`.
     Keyvalue,
-    /// `[section]` headers, `name = value` lines, `#` and `;` comments, a trailing ` #` comment,
+    /// `[section]` headers, `name = value` lines, `#` and `;` comments, a `#` comment after a space,
     /// a `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files). Read by
     /// `setting`.
     Ini,

@@ -1106,7 +1106,7 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
     }
 }
 
-/// An `ini` setting: a trailing ` #` comment dropped, a `loose-` prefix dropped, and a name with
+/// An `ini` setting: a `#` comment after a space dropped, a `loose-` prefix dropped, and a name with
 /// no value a flag.
 fn ini_setting(line: &str) -> Item {
     let line = [" #", "\t#"]
