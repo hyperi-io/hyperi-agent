@@ -173,6 +173,7 @@ fn no_child_left(tag: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn entries_written_after_the_start_arrive_with_their_fields_and_time() {
     if !usable("fields").await {
         return;
@@ -214,6 +215,7 @@ async fn entries_written_after_the_start_arrive_with_their_fields_and_time() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn a_restart_resumes_after_the_stored_cursor_without_a_repeat() {
     if !usable("resume").await {
         return;
@@ -246,6 +248,7 @@ async fn a_restart_resumes_after_the_stored_cursor_without_a_repeat() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn a_cursor_the_journal_does_not_hold_sends_a_gap_and_reads_from_the_oldest_entry() {
     if !usable("gap").await {
         return;
@@ -290,6 +293,7 @@ async fn a_cursor_the_journal_does_not_hold_sends_a_gap_and_reads_from_the_oldes
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn start_oldest_marks_the_start_and_reads_what_the_journal_already_holds() {
     if !usable("oldest").await {
         return;
@@ -309,6 +313,7 @@ async fn start_oldest_marks_the_start_and_reads_what_the_journal_already_holds()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn matches_are_or_ed_across_fields() {
     if !usable("or").await {
         return;
@@ -337,6 +342,7 @@ async fn matches_are_or_ed_across_fields() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() {
     if !usable("backpressure").await {
         return;
