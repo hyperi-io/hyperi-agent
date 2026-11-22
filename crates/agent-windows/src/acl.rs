@@ -1,0 +1,290 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/src/acl.rs
+// Purpose:   Refuses a file the config names when others can change it, or read a secret
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Refuses a file the config names when anyone but SYSTEM, Administrators, `TrustedInstaller`
+//! and the agent's own account can change it, or a folder above it.
+//!
+//! The Windows half of `agent_core::secret`'s trust check. A file nobody else can change, in
+//! folders nobody else can empty, cannot be swapped between the check and the read.
+
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::ptr;
+
+use agent_core::secret::Readers;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
+    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+const FILE_READ_DATA: u32 = 0x1;
+const FILE_WRITE_DATA: u32 = 0x2;
+const FILE_APPEND_DATA: u32 = 0x4;
+const FILE_DELETE_CHILD: u32 = 0x40;
+const DELETE: u32 = 0x1_0000;
+const WRITE_DAC: u32 = 0x4_0000;
+const WRITE_OWNER: u32 = 0x8_0000;
+const GENERIC_ALL: u32 = 0x1000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const GENERIC_READ: u32 = 0x8000_0000;
+
+/// Rights that change a file or its ACL.
+const CHANGES_FILE: u32 = FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | DELETE
+    | WRITE_DAC
+    | WRITE_OWNER
+    | GENERIC_ALL
+    | GENERIC_WRITE;
+/// Rights on a folder that let what is in it be deleted or renamed away.
+const EMPTIES_FOLDER: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
+const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
+
+const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 9;
+/// The compound, object and callback-object allow entries, whose layout this check does not
+/// read, so a DACL holding one is refused.
+const UNREADABLE_ALLOW_ACE_TYPES: [u8; 3] = [4, 5, 11];
+const INHERIT_ONLY_ACE: u8 = 0x8;
+
+const SYSTEM: &str = "S-1-5-18";
+const ADMINISTRATORS: &str = "S-1-5-32-544";
+const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+/// Checks `path` and every folder above it.
+///
+/// A key or credential (`OwnerOnly`) must also be unreadable by others. A symbolic link or
+/// junction as the file is refused, as the call that reads the ACL would follow it to another
+/// file's.
+///
+/// # Errors
+///
+/// Names the account and the right that fail the check, or the call that could not be made.
+pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
+    let named = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
+    if named.file_type().is_symlink() {
+        return Err(format!("{}: is a link", path.display()));
+    }
+    let own = process_user()?;
+    let trusted =
+        |sid: &str| [SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER, own.as_str()].contains(&sid);
+    let file = Descriptor::of(path)?;
+    file.refuse(CHANGES_FILE, &trusted, "change")?;
+    if readers == Readers::OwnerOnly {
+        file.refuse(READS, &trusted, "read")?;
+    }
+    for folder in path
+        .ancestors()
+        .skip(1)
+        .filter(|f| !f.as_os_str().is_empty())
+    {
+        Descriptor::of(folder)?
+            .refuse(EMPTIES_FOLDER, &trusted, "delete or rename what is in")
+            .map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    Ok(())
+}
+
+/// An object's owner and the allow entries of its DACL, as SID strings and rights.
+struct Descriptor {
+    owner: String,
+    /// `None` for a null DACL, which allows everyone everything.
+    allowed: Option<Vec<(String, u32)>>,
+}
+
+impl Descriptor {
+    fn of(path: &Path) -> Result<Self, String> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut owner: PSID = ptr::null_mut();
+        let mut dacl: *mut ACL = ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        #[allow(unsafe_code)]
+        // SAFETY: wide is NUL-terminated, and every out pointer is a local the call fills.
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &raw mut owner,
+                ptr::null_mut(),
+                &raw mut dacl,
+                ptr::null_mut(),
+                &raw mut descriptor,
+            )
+        };
+        if status != 0 {
+            return Err(format!(
+                "{}: reading its ACL failed with error {status}",
+                path.display()
+            ));
+        }
+        // Owner and DACL point into the descriptor, so both are read before it is freed.
+        let read = sid_string(owner).and_then(|owner| {
+            let allowed = if dacl.is_null() {
+                None
+            } else {
+                Some(allowed_entries(dacl)?)
+            };
+            Ok(Self { owner, allowed })
+        });
+        #[allow(unsafe_code)]
+        // SAFETY: the descriptor came from GetNamedSecurityInfoW, which says to free it so.
+        unsafe {
+            LocalFree(descriptor);
+        }
+        read
+    }
+
+    fn refuse(
+        &self,
+        rights: u32,
+        trusted: &dyn Fn(&str) -> bool,
+        what: &str,
+    ) -> Result<(), String> {
+        if !trusted(&self.owner) {
+            return Err(format!("its owner {} can change its ACL", self.owner));
+        }
+        let Some(allowed) = &self.allowed else {
+            return Err("it has no ACL, so everyone may change it".into());
+        };
+        allowed
+            .iter()
+            .find(|(sid, mask)| mask & rights != 0 && !trusted(sid))
+            .map_or(Ok(()), |(sid, mask)| {
+                Err(format!("{sid} may {what} it (rights {mask:#x})"))
+            })
+    }
+}
+
+/// Every allow entry that applies to the object itself, conditional ones included.
+fn allowed_entries(dacl: *mut ACL) -> Result<Vec<(String, u32)>, String> {
+    let mut size = ACL_SIZE_INFORMATION {
+        AceCount: 0,
+        AclBytesInUse: 0,
+        AclBytesFree: 0,
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: dacl is a valid ACL inside a live descriptor and size is the struct it asks for.
+    let ok = unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut size).cast(),
+            u32::try_from(size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(u32::MAX),
+            AclSizeInformation,
+        )
+    };
+    if ok == 0 {
+        return Err("reading the ACL's size failed".into());
+    }
+    let mut entries = Vec::new();
+    for index in 0..size.AceCount {
+        let mut ace: *mut core::ffi::c_void = ptr::null_mut();
+        #[allow(unsafe_code)]
+        // SAFETY: index is below the ACL's own count.
+        let ok = unsafe { GetAce(dacl, index, &raw mut ace) };
+        if ok == 0 {
+            return Err(format!("reading ACL entry {index} failed"));
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: every ACE starts with an ACE_HEADER.
+        let header = unsafe { *ace.cast::<ACE_HEADER>() };
+        let applies = header.AceFlags & INHERIT_ONLY_ACE == 0;
+        if applies && UNREADABLE_ALLOW_ACE_TYPES.contains(&header.AceType) {
+            return Err(format!(
+                "ACL entry {index} is an allow entry of type {}, which this check cannot read",
+                header.AceType
+            ));
+        }
+        let allows = matches!(
+            header.AceType,
+            ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE
+        );
+        if applies && allows {
+            // Both allow types share ACCESS_ALLOWED_ACE's layout up to the SID.
+            let allowed = ace.cast::<ACCESS_ALLOWED_ACE>();
+            #[allow(unsafe_code)]
+            // SAFETY: the type was checked above, and the SID starts at SidStart.
+            let (mask, sid) = unsafe { ((*allowed).Mask, (&raw mut (*allowed).SidStart).cast()) };
+            entries.push((sid_string(sid)?, mask));
+        }
+    }
+    Ok(entries)
+}
+
+fn sid_string(sid: PSID) -> Result<String, String> {
+    let mut text: *mut u16 = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: sid points at a valid SID, and text is a local the call fills.
+    let ok = unsafe { ConvertSidToStringSidW(sid, &raw mut text) };
+    if ok == 0 {
+        return Err("a SID could not be read".into());
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: text is NUL-terminated and freed once, here, as the call's documentation says.
+    let string = unsafe {
+        let mut len = 0;
+        while *text.add(len) != 0 {
+            len += 1;
+        }
+        let string = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        string
+    };
+    Ok(string)
+}
+
+/// The SID of the account this process runs as, such as `NT SERVICE\HyperIAgent`'s.
+fn process_user() -> Result<String, String> {
+    let mut token: HANDLE = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: GetCurrentProcess is a pseudo handle, and token is a local the call fills.
+    let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) };
+    if ok == 0 {
+        return Err("opening the agent's own token failed".into());
+    }
+    let mut needed = 0u32;
+    #[allow(unsafe_code)]
+    // SAFETY: a null buffer of length 0 asks for the size.
+    unsafe {
+        GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &raw mut needed);
+    }
+    // u64 elements keep the buffer aligned for TOKEN_USER.
+    let mut buffer = vec![0u64; usize::try_from(needed).unwrap_or(0).div_ceil(8)];
+    #[allow(unsafe_code)]
+    // SAFETY: buffer holds at least `needed` bytes.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            needed,
+            &raw mut needed,
+        )
+    };
+    let user = if ok == 0 {
+        Err("reading the agent's own account failed".into())
+    } else {
+        #[allow(unsafe_code)]
+        // SAFETY: the call filled buffer with a TOKEN_USER, whose SID points inside it.
+        let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        sid_string(sid)
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: token came from OpenProcessToken and is closed once.
+    unsafe {
+        CloseHandle(token);
+    }
+    user
+}

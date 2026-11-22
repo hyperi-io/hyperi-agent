@@ -1,0 +1,401 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/tests/eventlog.rs
+// Purpose:   The Event Log source against the runner's own Application log
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The Event Log source against this host's Application log. Needs Windows and an account
+//! that may run `eventcreate`, which a CI runner has.
+
+#![cfg(windows)]
+
+use std::fs;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use agent_core::config::{SourceSection, StartSection, WindowsEventLogSection};
+use agent_core::cursor::{Cursor, Cursors};
+use agent_core::platform::{BuildError, Platform};
+use agent_core::record::{AgentInfo, Host};
+use agent_core::source::{Envelope, Source, SourceCtx};
+use agent_windows::WindowsPlatform;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+const PROVIDER: &str = "HyperIAgentTest";
+
+fn host() -> Host {
+    Host {
+        id: None,
+        name: "runner".into(),
+        os: "windows".into(),
+        via: None,
+    }
+}
+
+fn agent() -> AgentInfo {
+    AgentInfo {
+        version: "test".into(),
+        id: "test".into(),
+    }
+}
+
+fn section(channel: &str, query: Option<&str>, optional: &[&str]) -> SourceSection {
+    SourceSection::WindowsEventLog(WindowsEventLogSection {
+        name: "test".into(),
+        channel: Some(channel.into()),
+        query: query.map(str::to_owned),
+        query_list: None,
+        optional_channels: optional.iter().map(|&c| c.to_owned()).collect(),
+        start: StartSection::Oldest,
+    })
+}
+
+fn build(section: &SourceSection) -> Result<Arc<dyn Source>, BuildError> {
+    WindowsPlatform.build_source(section, &host(), &agent())
+}
+
+/// Writes one Application event from the test provider, its description `text`.
+fn write_event(text: &str) {
+    let status = Command::new("eventcreate")
+        .args([
+            "/L",
+            "APPLICATION",
+            "/T",
+            "INFORMATION",
+            "/SO",
+            PROVIDER,
+            "/ID",
+            "100",
+            "/D",
+            text,
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success(), "eventcreate failed: {status}");
+}
+
+fn token(label: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{label}-{nanos}")
+}
+
+/// Runs a Windows PowerShell command, asserting it succeeded unless `may_fail`.
+fn powershell(script: &str, may_fail: bool) {
+    let status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .status()
+        .unwrap();
+    assert!(may_fail || status.success(), "{script}: {status}");
+}
+
+/// Makes the classic event log `log`, with a source of the same name.
+fn new_log(log: &str) {
+    powershell(&format!("Remove-EventLog -LogName {log}"), true);
+    powershell(&format!("New-EventLog -LogName {log} -Source {log}"), false);
+}
+
+fn write_to_log(log: &str, text: &str) {
+    powershell(
+        &format!("Write-EventLog -LogName {log} -Source {log} -EventId 7 -Message '{text}'"),
+        false,
+    );
+}
+
+/// Runs `source` from `cursors` until an envelope's record holds `wanted`, returning every
+/// envelope up to it.
+async fn read_until(source: &Arc<dyn Source>, cursors: Cursors, wanted: &str) -> Vec<Envelope> {
+    read_within(source, cursors, wanted, Duration::from_secs(30)).await
+}
+
+async fn read_within(
+    source: &Arc<dyn Source>,
+    cursors: Cursors,
+    wanted: &str,
+    within: Duration,
+) -> Vec<Envelope> {
+    let (out, mut received) = mpsc::channel(1024);
+    let shutdown = CancellationToken::new();
+    let task = source.spawn(SourceCtx {
+        cursors,
+        out,
+        shutdown: shutdown.clone(),
+        start_no: 1,
+    });
+    let mut seen = Vec::new();
+    let until = Instant::now() + within;
+    while Instant::now() < until {
+        let envelope = match tokio::time::timeout(Duration::from_secs(1), received.recv()).await {
+            Ok(Some(envelope)) => envelope,
+            // The source stopped: its task result below says why.
+            Ok(None) => break,
+            Err(_) => continue,
+        };
+        let hit = envelope
+            .record
+            .as_ref()
+            .is_some_and(|r| r.event.to_string().contains(wanted));
+        seen.push(envelope);
+        if hit {
+            break;
+        }
+    }
+    shutdown.cancel();
+    drop(received);
+    task.await.unwrap().unwrap();
+    seen
+}
+
+fn texts(envelopes: &[Envelope]) -> Vec<String> {
+    envelopes
+        .iter()
+        .filter_map(|e| e.record.as_ref())
+        .map(|r| r.event.to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
+    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
+    let source = build(&section("Application", Some(&query), &[])).unwrap();
+
+    let first = token("first");
+    write_event(&first);
+    // Reading on after catching up: a filtered subscription then answers each read with 4317.
+    let seen = read_within(
+        &source,
+        Cursors::new(),
+        "never-written",
+        Duration::from_secs(3),
+    )
+    .await;
+    let hits: Vec<&Envelope> = seen
+        .iter()
+        .filter(|e| {
+            e.record
+                .as_ref()
+                .is_some_and(|r| r.event.to_string().contains(&first))
+        })
+        .collect();
+    assert_eq!(
+        hits.len(),
+        1,
+        "read {} times: {:?}",
+        hits.len(),
+        texts(&seen)
+    );
+    let last = hits[0];
+    let record = last.record.as_ref().unwrap();
+    assert_eq!(record.source.kind, "windows_event_log");
+    assert_eq!(record.event["system"]["provider"], PROVIDER);
+    assert_eq!(record.event["system"]["event_id"], 100);
+    assert_eq!(record.event["system"]["channel"], "Application");
+    assert!(
+        String::from_utf8_lossy(&last.cursor.0).contains("<BookmarkList"),
+        "cursor is not a bookmark"
+    );
+
+    let second = token("second");
+    write_event(&second);
+    let mut cursors = Cursors::new();
+    cursors.insert(last.stream.clone(), last.cursor.clone());
+    let resumed = read_until(&source, cursors, &second).await;
+    let resumed_texts = texts(&resumed);
+    assert!(
+        resumed_texts.iter().all(|t| !t.contains(&first)),
+        "the bookmarked event was read again: {resumed_texts:?}"
+    );
+    assert!(resumed_texts.last().unwrap().contains(&second));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_cursor_that_is_not_a_bookmark_is_a_gap_and_reads_from_the_oldest() {
+    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
+    let source = build(&section("Application", Some(&query), &[])).unwrap();
+    let marker = token("after-gap");
+    write_event(&marker);
+    let stream = agent_core::cursor::StreamId("windows_event_log:test:Application".into());
+    let mut cursors = Cursors::new();
+    cursors.insert(
+        stream,
+        Cursor(bytes::Bytes::from_static(b"<not a bookmark/>")),
+    );
+    let seen = read_until(&source, cursors, &marker).await;
+    let first = seen.iter().find_map(|e| e.record.as_ref()).unwrap();
+    assert_eq!(first.event["gap"], true, "{:?}", texts(&seen));
+    assert_eq!(first.event["channel"], "Application");
+}
+
+#[test]
+fn a_channel_or_xpath_the_event_log_cannot_serve_is_refused_at_build() {
+    let missing = build(&section("HyperI-No-Such/Channel", None, &[]))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(missing.contains("not on this host"), "{missing}");
+
+    build(&section(
+        "HyperI-No-Such/Channel",
+        None,
+        &["hyperi-no-such/channel"],
+    ))
+    .unwrap();
+
+    let bad = build(&section("Application", Some("*[System[(EventID=]]"), &[]))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(bad.contains("query 0 for channel Application"), "{bad}");
+
+    // EvtQuery accepts an analytic channel that EvtSubscribe then refuses.
+    let analytic = build(&section(
+        "Microsoft-Windows-Kernel-Process/Analytic",
+        None,
+        &[],
+    ))
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(analytic.contains("of type Analytic"), "{analytic}");
+
+    build(&section("ForwardedEvents", None, &[])).unwrap();
+
+    // NXLog documents 22 clauses, Microsoft 32 expressions: the run prints which holds here.
+    let clauses = |n: usize| {
+        let ids: Vec<String> = (1..=n).map(|id| format!("EventID={id}")).collect();
+        format!("*[System[({})]]", ids.join(" or "))
+    };
+    build(&section("Application", Some(&clauses(20)), &[])).unwrap();
+    let first_refused = (21..=64)
+        .find(|&n| build(&section("Application", Some(&clauses(n)), &[])).is_err())
+        .expect("64 clauses were accepted");
+    eprintln!(
+        "the Event Log takes at most {} EventID clauses in one XPath",
+        first_refused - 1
+    );
+    let refused = build(&section("Application", Some(&clauses(first_refused)), &[]))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        refused.contains("query 0 for channel Application"),
+        "{refused}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_after_the_log_was_cleared_sends_a_gap_then_reads_what_is_new() {
+    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
+    let source = build(&section("Application", Some(&query), &[])).unwrap();
+    let before = token("before-clear");
+    write_event(&before);
+    let seen = read_until(&source, Cursors::new(), &before).await;
+    let last = seen.last().unwrap();
+
+    let cleared = Command::new("wevtutil")
+        .args(["cl", "Application"])
+        .status()
+        .unwrap();
+    assert!(cleared.success(), "wevtutil cl failed: {cleared}");
+    let after = token("after-clear");
+    write_event(&after);
+
+    let mut cursors = Cursors::new();
+    cursors.insert(last.stream.clone(), last.cursor.clone());
+    let resumed = read_until(&source, cursors, &after).await;
+    let records: Vec<_> = resumed.iter().filter_map(|e| e.record.as_ref()).collect();
+    assert_eq!(
+        records.first().unwrap().event["gap"],
+        true,
+        "{:?}",
+        texts(&resumed)
+    );
+    assert!(texts(&resumed).last().unwrap().contains(&after));
+    assert!(texts(&resumed).iter().all(|t| !t.contains(&before)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_optional_channel_installed_after_start_is_read_at_the_next_retry() {
+    let later = "HyperLaterTest";
+    powershell(&format!("Remove-EventLog -LogName {later}"), true);
+    let source = build(&section(later, None, &[later])).unwrap();
+    let marker = token("installed-later");
+    let reading = {
+        let marker = marker.clone();
+        tokio::spawn(async move {
+            read_within(&source, Cursors::new(), &marker, Duration::from_secs(100)).await
+        })
+    };
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    new_log(later);
+    write_to_log(later, &marker);
+    let seen = reading.await.unwrap();
+    powershell(&format!("Remove-EventLog -LogName {later}"), true);
+    assert!(
+        texts(&seen).last().is_some_and(|t| t.contains(&marker)),
+        "{:?}",
+        texts(&seen)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
+    let denied = "HyperDeniedTest";
+    new_log(denied);
+    // Everyone, administrators included, is denied every right on the channel.
+    let acl = Command::new("wevtutil")
+        .args(["sl", denied, "/ca:O:BAG:SYD:(D;;0xffffffff;;;WD)"])
+        .status()
+        .unwrap();
+    assert!(acl.success(), "wevtutil sl: {acl}");
+    let read_back = Command::new("wevtutil")
+        .args(["qe", denied, "/c:1"])
+        .output()
+        .unwrap();
+    assert!(
+        !read_back.status.success(),
+        "the ACL did not deny a read: {}",
+        String::from_utf8_lossy(&read_back.stdout)
+    );
+
+    let list = std::env::temp_dir().join(format!("{}.xml", token("denied")));
+    fs::write(
+        &list,
+        format!(
+            "<QueryList><Query Id=\"0\"><Select Path=\"{denied}\">*</Select>\
+             <Select Path=\"Application\">*[System[Provider[@Name='{PROVIDER}']]]</Select>\
+             </Query></QueryList>"
+        ),
+    )
+    .unwrap();
+    let source = build(&SourceSection::WindowsEventLog(WindowsEventLogSection {
+        name: "test".into(),
+        channel: None,
+        query: None,
+        query_list: Some(list.clone()),
+        optional_channels: Vec::new(),
+        start: StartSection::Oldest,
+    }));
+    let marker = token("beside-denied");
+    write_event(&marker);
+    let seen = match &source {
+        Ok(source) => read_until(source, Cursors::new(), &marker).await,
+        Err(_) => Vec::new(),
+    };
+    powershell(&format!("Remove-EventLog -LogName {denied}"), true);
+    let _ = fs::remove_file(&list);
+    if let Err(e) = &source {
+        panic!("a denied channel failed the build: {e}");
+    }
+    assert!(
+        texts(&seen).last().is_some_and(|t| t.contains(&marker)),
+        "{:?}",
+        texts(&seen)
+    );
+}

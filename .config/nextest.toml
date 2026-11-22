@@ -1,0 +1,25 @@
+# Project:   hyperi-agent
+# File:      .config/nextest.toml
+# Purpose:   cargo-nextest test groups
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# A failing run reports every failure, so a Windows or macOS leg shows them all at once.
+[profile.default]
+fail-fast = false
+
+# The Event Log tests share the host's Application log, and one clears it. The service tests
+# in the smoke binary read that log, so they run one at a time with them.
+[test-groups]
+application-log = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = '(package(agent-windows) & binary(eventlog)) | (package(hyperi-agent) & binary(smoke))'
+test-group = 'application-log'
+
+# Prints the XPath clause limit this Windows build holds to.
+[[profile.default.overrides]]
+filter = 'package(agent-windows) & test(cannot_serve_is_refused_at_build)'
+success-output = "final"

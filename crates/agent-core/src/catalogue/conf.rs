@@ -1,0 +1,1175 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/catalogue/conf.rs
+// Purpose:   The config readers every service definition shares: words, lines, brace blocks, includes
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The config readers every service definition shares.
+//!
+//! A config is read as settings (a name, a value and the section it sits in), with each
+//! `include` followed in place so a later file can override an earlier one. Brace formats
+//! (nginx, BIND) are read as a tree by [`parse_blocks`].
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+use super::probe::{Probe, Unread};
+
+/// Most files one config may pull in through includes.
+const MAX_FILES: usize = 300;
+/// Most text one config and its includes may total.
+const MAX_TOTAL_BYTES: usize = 16 << 20;
+/// Deepest include nesting followed.
+const MAX_DEPTH: usize = 16;
+/// Most files one include pattern may name.
+const MAX_MATCHES: usize = 500;
+/// Deepest block nesting parsed.
+const MAX_BLOCK_DEPTH: usize = 64;
+/// Lines of a `TAG:` block searched for its `Default:`.
+const TAG_LINES: usize = 400;
+
+/// One setting of a config: its name, the rest of its line, and the section it sits in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    /// The section header it follows, or empty.
+    pub section: String,
+    /// As written.
+    pub name: String,
+    /// The value, trimmed.
+    pub value: String,
+}
+
+/// What one logical line of a config is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    /// Nothing the readers use.
+    Skip,
+    /// A section header: the settings after it are in this section.
+    Section(String),
+    /// A setting.
+    Setting(String, String),
+    /// Files to read in place. `required` makes a pattern that matches nothing a note.
+    Include {
+        /// Absolute path patterns, each tried in turn.
+        patterns: Vec<PathBuf>,
+        /// Whether a miss is worth a note.
+        required: bool,
+    },
+}
+
+/// What reading a config and its includes passed over.
+#[derive(Debug, Default)]
+pub struct Passed {
+    /// An unreadable file, a loop, a cap reached.
+    pub notes: Vec<String>,
+    /// A file not read because it fails the file trust check, and why.
+    pub refused: Vec<String>,
+}
+
+/// Reads a config and the files it includes.
+pub struct Reader<'a> {
+    host: &'a dyn Probe,
+    seen: HashSet<PathBuf>,
+    bytes: usize,
+    /// What was passed over.
+    pub passed: Passed,
+}
+
+impl<'a> Reader<'a> {
+    /// A reader over `host`.
+    #[must_use]
+    pub fn new(host: &'a dyn Probe) -> Self {
+        Self {
+            host,
+            seen: HashSet::new(),
+            bytes: 0,
+            passed: Passed::default(),
+        }
+    }
+
+    /// The settings of `root` and its includes. `classify` reads each logical line, given the
+    /// file it is in.
+    pub fn settings(
+        &mut self,
+        root: &Path,
+        comments: &str,
+        classify: &mut dyn FnMut(&Path, &str) -> Item,
+    ) -> Vec<Setting> {
+        let mut out = Vec::new();
+        self.file(root, comments, classify, 0, &mut out);
+        out
+    }
+
+    fn file(
+        &mut self,
+        path: &Path,
+        comments: &str,
+        classify: &mut dyn FnMut(&Path, &str) -> Item,
+        depth: usize,
+        out: &mut Vec<Setting>,
+    ) {
+        if depth > MAX_DEPTH {
+            self.passed.notes.push(format!(
+                "{}: includes nest deeper than {MAX_DEPTH}",
+                path.display()
+            ));
+            return;
+        }
+        let Some(text) = self.read_once(path) else {
+            return;
+        };
+        let mut section = String::new();
+        for line in logical_lines(&text, comments) {
+            match classify(path, &line) {
+                Item::Skip => {}
+                Item::Section(name) => section = name,
+                Item::Setting(name, value) => out.push(Setting {
+                    section: section.clone(),
+                    name,
+                    value,
+                }),
+                Item::Include { patterns, required } => {
+                    let files = self.expand_all(&patterns);
+                    if files.is_empty() && required {
+                        self.passed.notes.push(format!(
+                            "{}: an include matches no file: {}",
+                            path.display(),
+                            patterns
+                                .first()
+                                .map_or(String::new(), |p| p.display().to_string())
+                        ));
+                    }
+                    for file in files {
+                        self.file(&file, comments, classify, depth + 1, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The first of `patterns` that names files.
+    pub fn expand_all(&self, patterns: &[PathBuf]) -> Vec<PathBuf> {
+        patterns
+            .iter()
+            .map(|pattern| expand(self.host, pattern))
+            .find(|files| !files.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// The text of `path`, once: a file already read, over the cap, unreadable or failing the
+    /// file trust check is `None`.
+    pub fn read_once(&mut self, path: &Path) -> Option<String> {
+        if !self.seen.insert(path.to_path_buf()) {
+            return None;
+        }
+        if self.seen.len() > MAX_FILES {
+            self.passed.notes.push(format!(
+                "more than {MAX_FILES} files included: {} not read",
+                path.display()
+            ));
+            return None;
+        }
+        match self.host.read_text(path) {
+            Ok(text) if self.bytes + text.len() > MAX_TOTAL_BYTES => {
+                self.passed.notes.push(format!(
+                    "more than {MAX_TOTAL_BYTES} bytes of config: {} not read",
+                    path.display()
+                ));
+                None
+            }
+            Ok(text) => {
+                self.bytes += text.len();
+                Some(text)
+            }
+            Err(Unread::Untrusted(why)) => {
+                self.passed.refused.push(refusal(path, &why));
+                None
+            }
+            Err(why @ Unread::Failed(_)) => {
+                self.passed.notes.push(format!("{}: {why}", path.display()));
+                None
+            }
+        }
+    }
+}
+
+/// How a report names a config file that failed the file trust check.
+#[must_use]
+pub fn refusal(path: &Path, why: &str) -> String {
+    format!(
+        "config file {} not read: it fails the file trust check: {why}",
+        path.display()
+    )
+}
+
+/// The lines of `text`, comment lines dropped and a trailing backslash joining the next line.
+/// `comments` holds the characters that start a comment line.
+#[must_use]
+pub fn logical_lines(text: &str, comments: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut pending = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if pending.is_empty() && line.chars().next().is_some_and(|c| comments.contains(c)) {
+            continue;
+        }
+        if let Some(head) = line.strip_suffix('\\') {
+            pending.push_str(head);
+            pending.push(' ');
+            continue;
+        }
+        pending.push_str(line);
+        if !pending.trim().is_empty() {
+            lines.push(pending.trim().to_owned());
+        }
+        pending.clear();
+    }
+    if !pending.trim().is_empty() {
+        lines.push(pending.trim().to_owned());
+    }
+    lines
+}
+
+/// The words of a line, split on white space. A word may be quoted with `"` or `'`, and a
+/// backslash makes the next character literal.
+#[must_use]
+pub fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    let mut started = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (_, '\\') => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                    started = true;
+                }
+            }
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                started = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            (_, c) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(word);
+    }
+    out
+}
+
+/// A name and value split at the first `=`, each trimmed, and the value unquoted when it is
+/// wrapped in one pair of quotes.
+#[must_use]
+pub fn name_value(line: &str) -> Option<(String, String)> {
+    let (name, value) = line.split_once('=')?;
+    Some((name.trim().to_owned(), unquote(value.trim())))
+}
+
+/// `text` without one surrounding pair of matching quotes.
+#[must_use]
+pub fn unquote(text: &str) -> String {
+    for quote in ['"', '\''] {
+        if let Some(inner) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
+            return inner.to_owned();
+        }
+    }
+    text.to_owned()
+}
+
+/// How a name is matched against a glob: a leading `.` needs a leading `.` in the glob.
+const SEGMENT: glob::MatchOptions = glob::MatchOptions {
+    case_sensitive: true,
+    require_literal_separator: true,
+    require_literal_leading_dot: true,
+};
+
+/// Whether a path segment holds a wildcard.
+fn has_wildcard(segment: &str) -> bool {
+    segment.contains(['*', '?', '['])
+}
+
+/// The files and folders `pattern` names, sorted. Only an absolute pattern matches, and a
+/// wildcard may sit in any segment.
+#[must_use]
+pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
+    if !pattern.is_absolute() {
+        return Vec::new();
+    }
+    let mut current = vec![PathBuf::from("/")];
+    for part in pattern.components() {
+        let Component::Normal(segment) = part else {
+            continue;
+        };
+        let segment = segment.to_string_lossy();
+        let matcher = has_wildcard(&segment).then(|| glob::Pattern::new(&segment));
+        let mut next = Vec::new();
+        for dir in &current {
+            match &matcher {
+                None => next.push(dir.join(segment.as_ref())),
+                Some(Ok(wanted)) => {
+                    for name in host.list_dir(dir).unwrap_or_default() {
+                        if wanted.matches_with(&name, SEGMENT) {
+                            next.push(dir.join(name));
+                        }
+                    }
+                }
+                Some(Err(_)) => {}
+            }
+        }
+        next.truncate(MAX_MATCHES);
+        current = next;
+    }
+    current.retain(|path| host.exists(path));
+    current.sort();
+    current
+}
+
+/// What [`substitute`] does with a variable the lookup does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unset {
+    /// Leave it as written.
+    Keep,
+    /// Replace it with nothing, as a shell does.
+    Empty,
+    /// Give up: the whole text is `None`.
+    Fail,
+}
+
+/// `text` with each `$name` and `${name}` replaced by `lookup`. A `${` that never closes, and a
+/// `$` with no name, stay as written.
+#[must_use]
+pub fn substitute(
+    text: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    unset: Unset,
+) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, tail) = if let Some(braced) = after.strip_prefix('{') {
+            let Some(parts) = braced.split_once('}') else {
+                out.push_str(&rest[at..]);
+                return Some(out);
+            };
+            parts
+        } else {
+            let end = after
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            (&after[..end], &after[end..])
+        };
+        match (lookup(name), unset) {
+            (Some(value), _) => out.push_str(&value),
+            (None, _) if name.is_empty() => out.push('$'),
+            (None, Unset::Empty) => {}
+            (None, Unset::Keep) => out.push_str(&rest[at..rest.len() - tail.len()]),
+            (None, Unset::Fail) => return None,
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// `path` made absolute against `base`, with no `..` or `.` left in it.
+#[must_use]
+pub fn resolve(base: &Path, path: &str) -> PathBuf {
+    let joined = if path.starts_with('/') {
+        PathBuf::from(path)
+    } else {
+        base.join(path)
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The folder `path` is in, or the root for a path with none.
+#[must_use]
+pub fn dir_of(path: &Path) -> &Path {
+    path.parent().unwrap_or_else(|| Path::new("/"))
+}
+
+/// `name` without case, `-`, `_` and spaces, as setting names are compared.
+#[must_use]
+pub fn fold(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The settings of an XML config, one per element.
+///
+/// An element is named by its `name` attribute or else its tag, and valued by its `value`
+/// attribute, its own text or its `Value` child's text. One with no value is left out.
+///
+/// # Errors
+///
+/// The text is not XML.
+pub fn xml_settings(text: &str) -> Result<Vec<Setting>, String> {
+    let doc = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("is not valid XML: {e}"))?;
+    let own_text = |node: roxmltree::Node<'_, '_>| {
+        node.text()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    Ok(doc
+        .descendants()
+        .filter(roxmltree::Node::is_element)
+        .filter_map(|node| {
+            let name = node
+                .attribute("name")
+                .or_else(|| node.attribute("Name"))
+                .unwrap_or_else(|| node.tag_name().name());
+            let value = node
+                .attribute("value")
+                .or_else(|| node.attribute("Value"))
+                .map(|v| v.trim().to_owned())
+                .or_else(|| own_text(node))
+                .or_else(|| {
+                    node.children()
+                        .find(|c| c.has_tag_name("Value"))
+                        .and_then(own_text)
+                })
+                .filter(|v| !v.is_empty())?;
+            Some(Setting {
+                section: String::new(),
+                name: name.to_owned(),
+                value,
+            })
+        })
+        .collect())
+}
+
+/// `name` split into the text before its trailing number and the number, so `SQLArg2` sorts
+/// before `SQLArg10`.
+#[must_use]
+pub fn natural_key(name: &str) -> (String, Option<u64>) {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (stem.to_lowercase(), name[stem.len()..].parse().ok())
+}
+
+/// The value a config documents as the default of `tag`: the line after `Default:` in the
+/// `TAG: <tag>` block, without its leading name.
+#[must_use]
+pub fn documented_default(text: &str, tag: &str) -> Option<String> {
+    let mut lines = text.lines().map(|l| l.trim_start_matches('#').trim());
+    lines.find(|line| line.strip_prefix("TAG:").is_some_and(|t| t.trim() == tag))?;
+    for _ in 0..TAG_LINES {
+        let line = lines.next()?;
+        if line.starts_with("TAG:") {
+            return None;
+        }
+        if line == "Default:" {
+            let next = lines.next()?;
+            return next
+                .strip_prefix(tag)
+                .filter(|rest| rest.starts_with(char::is_whitespace))
+                .map(|rest| rest.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// Whether the file name `name` ends in `.ext`, in any case.
+#[must_use]
+pub fn has_extension(name: &str, ext: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(ext))
+}
+
+/// A statement of a brace format: `name args... ;` or `name args... { children }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    /// The first word.
+    pub name: String,
+    /// The words after it.
+    pub args: Vec<String>,
+    /// The statements inside its braces, empty for a statement ending in `;`.
+    pub children: Vec<Self>,
+    /// Whether it opened a block.
+    pub block: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Semi,
+    Open,
+    Close,
+}
+
+/// The statements of a brace format. `c_comments` also reads `//` and `/* */` comments, as
+/// BIND does, and `#` always starts one.
+///
+/// # Errors
+///
+/// A quote or comment that never ends, an unbalanced brace, or nesting past 64 levels.
+pub fn parse_blocks(text: &str, c_comments: bool) -> Result<Vec<Node>, String> {
+    let tokens = tokenize(text, c_comments)?;
+    let mut at = 0;
+    let nodes = block(&tokens, &mut at, 0)?;
+    if at < tokens.len() {
+        return Err("a `}` has no matching `{`".into());
+    }
+    Ok(nodes)
+}
+
+fn tokenize(text: &str, c_comments: bool) -> Result<Vec<Token>, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match c {
+            c if c.is_whitespace() => i += 1,
+            '#' => i = skip_line(&chars, i),
+            '/' if c_comments && next == Some('/') => i = skip_line(&chars, i),
+            '/' if c_comments && next == Some('*') => {
+                let end = (i + 2..chars.len().saturating_sub(1))
+                    .find(|&j| chars[j] == '*' && chars[j + 1] == '/')
+                    .ok_or("a /* comment never ends")?;
+                i = end + 2;
+            }
+            ';' => {
+                tokens.push(Token::Semi);
+                i += 1;
+            }
+            '{' => {
+                tokens.push(Token::Open);
+                i += 1;
+            }
+            '}' => {
+                tokens.push(Token::Close);
+                i += 1;
+            }
+            _ => {
+                let (word, end) = word_at(&chars, i)?;
+                tokens.push(Token::Word(word));
+                i = end;
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+fn skip_line(chars: &[char], from: usize) -> usize {
+    chars[from..]
+        .iter()
+        .position(|c| *c == '\n')
+        .map_or(chars.len(), |n| from + n)
+}
+
+/// The word starting at `from` and where it ends. A `${name}` stays inside the word.
+fn word_at(chars: &[char], from: usize) -> Result<(String, usize), String> {
+    let mut word = String::new();
+    let mut i = from;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '"' | '\'' => {
+                i += 1;
+                loop {
+                    match chars.get(i) {
+                        None => return Err(format!("a {c} quote never ends")),
+                        Some('\\') if i + 1 < chars.len() => {
+                            word.push(chars[i + 1]);
+                            i += 2;
+                        }
+                        Some(q) if *q == c => break,
+                        Some(other) => {
+                            word.push(*other);
+                            i += 1;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            '$' if chars.get(i + 1) == Some(&'{') => {
+                let end = chars[i..]
+                    .iter()
+                    .position(|x| *x == '}')
+                    .map_or(chars.len(), |n| i + n + 1);
+                word.extend(&chars[i..end]);
+                i = end;
+            }
+            '\\' if i + 1 < chars.len() => {
+                word.push(chars[i + 1]);
+                i += 2;
+            }
+            c if c.is_whitespace() || matches!(c, ';' | '{' | '}') => break,
+            c => {
+                word.push(c);
+                i += 1;
+            }
+        }
+    }
+    Ok((word, i))
+}
+
+fn block(tokens: &[Token], at: &mut usize, depth: usize) -> Result<Vec<Node>, String> {
+    if depth > MAX_BLOCK_DEPTH {
+        return Err(format!("blocks nest deeper than {MAX_BLOCK_DEPTH}"));
+    }
+    let mut nodes = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    while let Some(token) = tokens.get(*at) {
+        match token {
+            Token::Word(w) => {
+                words.push(w.clone());
+                *at += 1;
+            }
+            Token::Semi => {
+                push_node(&mut nodes, &mut words, Vec::new(), false);
+                *at += 1;
+            }
+            Token::Open => {
+                *at += 1;
+                let children = block(tokens, at, depth + 1)?;
+                if tokens.get(*at) != Some(&Token::Close) {
+                    return Err("a `{` has no matching `}`".into());
+                }
+                *at += 1;
+                push_node(&mut nodes, &mut words, children, true);
+            }
+            Token::Close => break,
+        }
+    }
+    push_node(&mut nodes, &mut words, Vec::new(), false);
+    Ok(nodes)
+}
+
+fn push_node(nodes: &mut Vec<Node>, words: &mut Vec<String>, children: Vec<Node>, block: bool) {
+    if words.is_empty() {
+        return;
+    }
+    let mut taken = std::mem::take(words).into_iter();
+    if let Some(name) = taken.next() {
+        nodes.push(Node {
+            name,
+            args: taken.collect(),
+            children,
+            block,
+        });
+    }
+}
+
+/// Walks the statements of a brace format and everything it includes, and returns what was
+/// passed over.
+///
+/// Each `include` is followed in place, a relative one read against `root`'s folder. `visit`
+/// gets a statement and the names of the blocks around it.
+pub fn walk_blocks(
+    host: &dyn Probe,
+    root: &Path,
+    c_comments: bool,
+    visit: &mut dyn FnMut(&Node, &[String]),
+) -> Passed {
+    let mut reader = Reader::new(host);
+    let base = root
+        .parent()
+        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+    walk_file(
+        &mut reader,
+        root,
+        &base,
+        c_comments,
+        &mut Vec::new(),
+        0,
+        visit,
+    );
+    reader.passed
+}
+
+fn walk_file(
+    reader: &mut Reader<'_>,
+    path: &Path,
+    base: &Path,
+    c_comments: bool,
+    context: &mut Vec<String>,
+    depth: usize,
+    visit: &mut dyn FnMut(&Node, &[String]),
+) {
+    if depth > MAX_DEPTH {
+        reader.passed.notes.push(format!(
+            "{}: includes nest deeper than {MAX_DEPTH}",
+            path.display()
+        ));
+        return;
+    }
+    let Some(text) = reader.read_once(path) else {
+        return;
+    };
+    match parse_blocks(&text, c_comments) {
+        Ok(nodes) => walk_nodes(reader, &nodes, base, c_comments, context, depth, visit),
+        Err(why) => reader
+            .passed
+            .notes
+            .push(format!("{}: {why}", path.display())),
+    }
+}
+
+fn walk_nodes(
+    reader: &mut Reader<'_>,
+    nodes: &[Node],
+    base: &Path,
+    c_comments: bool,
+    context: &mut Vec<String>,
+    depth: usize,
+    visit: &mut dyn FnMut(&Node, &[String]),
+) {
+    for node in nodes {
+        if node.name == "include" && !node.block {
+            for pattern in &node.args {
+                let files = reader.expand_all(&[resolve(base, pattern)]);
+                for file in files {
+                    walk_file(reader, &file, base, c_comments, context, depth + 1, visit);
+                }
+            }
+            continue;
+        }
+        visit(node, context);
+        if node.block {
+            context.push(node.name.clone());
+            walk_nodes(
+                reader,
+                &node.children,
+                base,
+                c_comments,
+                context,
+                depth,
+                visit,
+            );
+            context.pop();
+        }
+    }
+}
+
+/// What reading an Apache config has learned so far: its `Define`s and its `ServerRoot`.
+///
+/// A line is a directive and the rest of the line. `Include` and `IncludeOptional` take a path,
+/// a glob or a folder, read against `ServerRoot`. A `${NAME}` is filled from `Define` lines and
+/// from the `export` lines of the `envvars` file beside the config, which is how Debian sets
+/// `APACHE_LOG_DIR`. Conditional sections (`<IfModule>`, `<IfDefine>`) are all read, whether or
+/// not they apply.
+pub struct Apache<'a> {
+    host: &'a dyn Probe,
+    dir: &'a Path,
+    defines: BTreeMap<String, String>,
+    server_root: Option<PathBuf>,
+    /// The `envvars` file, when it fails the file trust check, and why.
+    pub refused: Option<String>,
+}
+
+impl<'a> Apache<'a> {
+    /// A reader of `config`, with the `envvars` file beside it read.
+    #[must_use]
+    pub fn new(host: &'a dyn Probe, config: &'a Path) -> Self {
+        let dir = dir_of(config);
+        let (defines, refused) = envvars(host, &dir.join("envvars"));
+        Self {
+            host,
+            dir,
+            defines,
+            server_root: None,
+            refused,
+        }
+    }
+
+    /// What one logical line of the config is.
+    pub fn classify(&mut self, line: &str) -> Item {
+        if line.starts_with('<') {
+            return Item::Skip;
+        }
+        let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = fill(rest.trim(), &self.defines, Unset::Keep);
+        let args = words(&rest);
+        match name.to_ascii_lowercase().as_str() {
+            "define" => {
+                if let Some(key) = args.first() {
+                    let value = args.get(1).cloned().unwrap_or_default();
+                    self.defines.insert(key.clone(), value);
+                }
+                Item::Skip
+            }
+            "include" | "includeoptional" => Item::Include {
+                patterns: args
+                    .first()
+                    .map(|pattern| self.include_candidates(pattern))
+                    .unwrap_or_default(),
+                required: name.eq_ignore_ascii_case("include"),
+            },
+            lower => {
+                if lower == "serverroot"
+                    && let Some(root) = args.first()
+                {
+                    self.server_root = Some(PathBuf::from(root));
+                }
+                Item::Setting(name.to_owned(), rest)
+            }
+        }
+    }
+
+    /// The absolute patterns an `Include` of `pattern` may mean. A folder includes every file in
+    /// it. With no `ServerRoot` yet, the config's folder and the one above it are tried.
+    fn include_candidates(&self, pattern: &str) -> Vec<PathBuf> {
+        let bases: Vec<PathBuf> = self.server_root.as_ref().map_or_else(
+            || vec![self.dir.to_path_buf(), self.dir.join("..")],
+            |root| vec![root.clone()],
+        );
+        bases
+            .iter()
+            .map(|base| resolve(base, pattern))
+            .map(|path| {
+                if self.host.list_dir(&path).is_ok() {
+                    path.join("*")
+                } else {
+                    path
+                }
+            })
+            .collect()
+    }
+}
+
+/// `$NAME` and `${NAME}` replaced from `defines`. A name not defined is handled as `unset` says:
+/// the script `envvars` is empties it, and a config leaves it as written.
+fn fill(text: &str, defines: &BTreeMap<String, String>, unset: Unset) -> String {
+    substitute(text, &|name| defines.get(name).cloned(), unset).unwrap_or_default()
+}
+
+/// The `export NAME=value` lines of Debian's `envvars`, with `$NAME` filled from the ones
+/// above, and why the file was refused when it fails the file trust check. A line that needs
+/// the shell to evaluate it is left out.
+fn envvars(host: &dyn Probe, path: &Path) -> (BTreeMap<String, String>, Option<String>) {
+    let mut defines = BTreeMap::new();
+    let text = match host.read_text(path) {
+        Ok(text) => text,
+        Err(Unread::Untrusted(why)) => return (defines, Some(refusal(path, &why))),
+        Err(Unread::Failed(_)) => return (defines, None),
+    };
+    for line in logical_lines(&text, "#") {
+        let Some((name, value)) = line.strip_prefix("export ").and_then(name_value) else {
+            continue;
+        };
+        let shell = ["$(", "`", ":-", "##"];
+        if shell.iter().any(|needle| value.contains(needle)) {
+            continue;
+        }
+        let value = fill(&value, &defines, Unset::Empty);
+        defines.insert(name, value);
+    }
+    (defines, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host of files held in memory, every one of them trusted.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct Files(BTreeMap<String, String>);
+
+    #[cfg(unix)]
+    impl Files {
+        fn with(mut self, path: &str, text: &str) -> Self {
+            self.0.insert(path.to_owned(), text.to_owned());
+            self
+        }
+    }
+
+    #[cfg(unix)]
+    impl Probe for Files {
+        fn exists(&self, path: &Path) -> bool {
+            let path = path.to_string_lossy();
+            let folder = format!("{}/", path.trim_end_matches('/'));
+            self.0.contains_key(path.as_ref()) || self.0.keys().any(|k| k.starts_with(&folder))
+        }
+
+        fn read_text(&self, path: &Path) -> Result<String, Unread> {
+            self.0
+                .get(path.to_string_lossy().as_ref())
+                .cloned()
+                .ok_or_else(|| Unread::Failed("cannot be read".to_owned()))
+        }
+
+        fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+            let folder = format!("{}/", path.to_string_lossy().trim_end_matches('/'));
+            let mut names: Vec<String> = self
+                .0
+                .keys()
+                .filter_map(|k| k.strip_prefix(&folder)?.split('/').next())
+                .map(str::to_owned)
+                .collect();
+            names.dedup();
+            Ok(names)
+        }
+
+        fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn var(&self, _name: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Reads `root` as lines of `name value`, where `include <path>` reads that file in place.
+    #[cfg(unix)]
+    fn read(host: &Files, root: &str) -> (Vec<String>, Passed) {
+        let mut reader = Reader::new(host);
+        let settings = reader.settings(Path::new(root), "#", &mut |_file, line| match line
+            .split_once(' ')
+        {
+            Some(("include", path)) => Item::Include {
+                patterns: vec![PathBuf::from(path)],
+                required: true,
+            },
+            Some((name, value)) => Item::Setting(name.to_owned(), value.to_owned()),
+            None => Item::Skip,
+        });
+        let values = settings.into_iter().map(|s| s.value).collect();
+        (values, reader.passed)
+    }
+
+    // Unix paths: the parser reads only Linux service configs.
+    #[cfg(unix)]
+    #[test]
+    fn a_glob_names_the_entries_of_each_segment_like_a_shell_and_stops_at_the_cap() {
+        let host = Files::default()
+            .with("/c/a.conf", "")
+            .with("/c/a.conf.bak", "")
+            .with("/c/.hidden.conf", "")
+            .with("/c/bz", "")
+            .with("/c/cx", "")
+            .with("/c/d1/x.conf", "")
+            .with("/c/d2/x.conf", "")
+            .with("/c/d2/y.txt", "");
+        let cases = [
+            ("/c/*.conf", vec!["/c/a.conf"]),
+            ("/c/.*.conf", vec!["/c/.hidden.conf"]),
+            ("/c/[ab]*", vec!["/c/a.conf", "/c/a.conf.bak", "/c/bz"]),
+            ("/c/[!ab]x", vec!["/c/cx"]),
+            ("/c/b?", vec!["/c/bz"]),
+            ("/c/d?/x.conf", vec!["/c/d1/x.conf", "/c/d2/x.conf"]),
+            ("/c/d*/*.txt", vec!["/c/d2/y.txt"]),
+            ("/c/[", vec![]),
+            ("c/*.conf", vec![]),
+        ];
+        for (pattern, want) in cases {
+            let got = expand(&host, Path::new(pattern));
+            let got: Vec<&str> = got.iter().filter_map(|p| p.to_str()).collect();
+            assert_eq!(got, want, "{pattern}");
+        }
+
+        let mut many = Files::default();
+        for i in 0..MAX_MATCHES + 100 {
+            many = many.with(&format!("/m/f{i:04}"), "");
+        }
+        assert_eq!(expand(&many, Path::new("/m/*")).len(), MAX_MATCHES);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn includes_stop_at_each_cap_and_a_loop_reads_each_file_once() {
+        let chain = |links: usize| {
+            let mut host = Files::default();
+            for i in 0..links {
+                host = host.with(
+                    &format!("/c/f{i}"),
+                    &format!("v{i} x\ninclude /c/f{}", i + 1),
+                );
+            }
+            host
+        };
+        let (values, passed) = read(&chain(MAX_DEPTH + 3), "/c/f0");
+        assert_eq!(values.len(), MAX_DEPTH + 1, "root and {MAX_DEPTH} includes");
+        assert_eq!(passed.notes.len(), 1, "{:?}", passed.notes);
+        assert!(
+            passed.notes[0].contains("nest deeper"),
+            "{:?}",
+            passed.notes
+        );
+
+        let looped = Files::default()
+            .with("/c/a", "a 1\ninclude /c/b")
+            .with("/c/b", "b 2\ninclude /c/a");
+        let (values, passed) = read(&looped, "/c/a");
+        assert_eq!(values, ["1", "2"]);
+        assert!(passed.notes.is_empty(), "{:?}", passed.notes);
+
+        let wide = (0..MAX_FILES + 5).fold(Files::default(), |host, i| {
+            host.with(&format!("/w/f{i:04}"), &format!("n {i}"))
+        });
+        let root = (0..MAX_FILES + 5).fold(String::new(), |text, i| {
+            format!("{text}include /w/f{i:04}\n")
+        });
+        let (values, passed) = read(&wide.with("/w/root", &root), "/w/root");
+        assert_eq!(values.len(), MAX_FILES - 1, "the root takes one of the cap");
+        assert!(
+            passed
+                .notes
+                .iter()
+                .any(|n| n.contains("more than 300 files")),
+            "{:?}",
+            passed.notes
+        );
+
+        let big = "a".repeat(MAX_TOTAL_BYTES / 2 + 1);
+        let heavy = Files::default()
+            .with("/b/root", "include /b/one\ninclude /b/two")
+            .with("/b/one", &format!("x {big}"))
+            .with("/b/two", &format!("y {big}"));
+        let (values, passed) = read(&heavy, "/b/root");
+        assert_eq!(values.len(), 1, "the second file passes the total");
+        assert!(
+            passed.notes.iter().any(|n| n.contains("bytes of config")),
+            "{:?}",
+            passed.notes
+        );
+    }
+
+    #[test]
+    fn words_split_on_space_with_quotes_and_escapes() {
+        let cases: [(&str, Vec<&str>); 6] = [
+            ("a b  c", vec!["a", "b", "c"]),
+            (
+                r#"CustomLog "/var/log/a b.log" combined"#,
+                vec!["CustomLog", "/var/log/a b.log", "combined"],
+            ),
+            ("x 'y z'", vec!["x", "y z"]),
+            (r"a\ b c", vec!["a b", "c"]),
+            (r#"e "" f"#, vec!["e", "", "f"]),
+            ("", vec![]),
+        ];
+        for (line, want) in cases {
+            assert_eq!(words(line), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn logical_lines_drop_comments_and_join_continuations() {
+        let text = "# c\n a \\\n b\n\n; also\nc\n";
+        assert_eq!(logical_lines(text, "#;"), ["a  b", "c"]);
+        assert_eq!(logical_lines("a\n; x\n", "#"), ["a", "; x"]);
+    }
+
+    #[test]
+    fn blocks_parse_nested_statements_comments_and_quotes() {
+        let text = "user x;\n# c\nhttp {\n  access_log \"/v/a b.log\" main; # t\n  server { error_log ${root}/e.log; }\n}\n";
+        let nodes = parse_blocks(text, false).unwrap();
+        assert_eq!(nodes.len(), 2);
+        let http = &nodes[1];
+        assert!(http.block);
+        assert_eq!(http.children[0].args, ["/v/a b.log", "main"]);
+        assert_eq!(http.children[1].children[0].args, ["${root}/e.log"]);
+
+        let bind = "// c\nlogging { /* x */ channel a { file \"/l\" versions 3; }; category default { a; }; };";
+        let nodes = parse_blocks(bind, true).unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].children[0].children[0].name, "file");
+    }
+
+    #[test]
+    fn blocks_refuse_bad_input_by_naming_it() {
+        for (text, why) in [
+            ("a {", "no matching `}`"),
+            ("}", "no matching `{`"),
+            ("a \"x", "quote never ends"),
+            ("/* x", "never ends"),
+        ] {
+            let got = parse_blocks(text, true).unwrap_err();
+            assert!(got.contains(why), "{text}: {got}");
+        }
+        let deep = "a{".repeat(100);
+        assert!(
+            parse_blocks(&deep, false)
+                .unwrap_err()
+                .contains("nest deeper")
+        );
+    }
+
+    #[test]
+    fn variables_are_substituted_and_an_unknown_one_is_kept_emptied_or_fatal() {
+        let lookup = |name: &str| (name == "DIR").then(|| "/v".to_owned());
+        let cases = [
+            ("${DIR}/a $DIR/b", Unset::Fail, Some("/v/a /v/b")),
+            ("${NOPE}/a", Unset::Keep, Some("${NOPE}/a")),
+            ("$NOPE/a", Unset::Keep, Some("$NOPE/a")),
+            ("${NOPE}/a", Unset::Empty, Some("/a")),
+            ("${NOPE}/a", Unset::Fail, None),
+            ("${open", Unset::Fail, Some("${open")),
+            ("cost $ 5", Unset::Fail, Some("cost $ 5")),
+        ];
+        for (text, unset, want) in cases {
+            assert_eq!(substitute(text, &lookup, unset).as_deref(), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn names_fold_and_a_documented_default_is_the_line_after_its_heading() {
+        for (name, want) in [
+            ("Log File", "logfile"),
+            ("log-error", "logerror"),
+            ("A_b", "ab"),
+        ] {
+            assert_eq!(fold(name), want);
+        }
+        let text = "#  TAG: cache_store_log\n#\tx\n#Default:\n# none\n\n#  TAG: access_log\n#\tdoc\n#Default:\n# access_log daemon:/var/log/squid/access.log squid\n#Default Doc:\n#  TAG: cache_log\n#Default:\n# cache_log /var/log/squid/cache.log\n";
+        let cases = [
+            ("access_log", Some("daemon:/var/log/squid/access.log squid")),
+            ("cache_log", Some("/var/log/squid/cache.log")),
+            ("cache_store_log", None),
+            ("logfile_daemon", None),
+        ];
+        for (tag, want) in cases {
+            assert_eq!(documented_default(text, tag).as_deref(), want, "{tag}");
+        }
+        assert_eq!(
+            documented_default("#  TAG: access_log\n#  TAG: x\n", "access_log"),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_is_resolved_against_a_base_without_dots() {
+        let base = Path::new("/etc/nginx");
+        assert_eq!(
+            resolve(base, "conf.d/x.conf"),
+            Path::new("/etc/nginx/conf.d/x.conf")
+        );
+        assert_eq!(resolve(base, "../a/./b"), Path::new("/etc/a/b"));
+        assert_eq!(resolve(base, "/abs"), Path::new("/abs"));
+    }
+}

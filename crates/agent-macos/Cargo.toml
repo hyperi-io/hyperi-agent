@@ -1,0 +1,23 @@
+# Project:   hyperi-agent
+# File:      crates/agent-macos/Cargo.toml
+# Purpose:   Manifest of the macos platform
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+[package]
+name = "agent-macos"
+description = "What hyperi-agent needs from macos: host facts, default paths, detected sources"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-core.workspace = true
+
+[lints]
+workspace = true

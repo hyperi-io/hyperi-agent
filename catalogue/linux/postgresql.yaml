@@ -1,0 +1,15 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/postgresql.yaml
+# Purpose:   PostgreSQL: each cluster's log files, or its journal, from postgresql.conf
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Code: log_destination is a list, logging_collector switches between a file and stderr, and the
+# csv and json names derive from the stem of log_filename. The handler also lists the clusters,
+# one per config on Debian and one per postgresql*.service unit on RHEL.
+
+id: postgresql
+name: PostgreSQL
+os: linux
+handler: postgresql

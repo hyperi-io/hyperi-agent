@@ -1,0 +1,68 @@
+# hyperi-agent architecture
+
+hyperi-agent tails a host's log files and delivers every line at least once to a receiver over HTTPS, syslog or gRPC. It is the last resort below agentless and platform-native collection, for what neither reaches.
+
+![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
+![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
+
+*Figure 1. L3 Components -- hyperi-agent. A record's position is stored after the receiver has it, or has rejected it.* Up: none. Down: none. Source: [architecture.mmd](architecture.mmd).
+
+## How data flows
+
+Each step is a box or arrow in Figure 1.
+
+1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log locations from it, and starts a source for each log: a File tail, a journal read or an Event Log channel. It looks again every `discover.rescan_secs`.
+2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a line whose bytes changed gets a different one.
+3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
+4. Sink answers delivered, retry, hold or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds. A hold (a redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong) waits the longest backoff and never rejects. A reject is split in halves until the one rejected record is left, which goes to the reject file.
+5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's last position to one cursor file: temp file, sync, rename, once per flush however many streams moved, and not at all when none did. A crash before that resends the batch. A graceful stop gives the batch in hand up to 5 seconds to finish first.
+
+## Components
+
+| Part | Role | Page |
+|---|---|---|
+| Service discovery | Finds catalogue services in three steps (installed, its config, the logs that config names) and starts a source per log: a File tail, a journal read or an Event Log channel. Off by default. Each service is a YAML definition, built in from `catalogue/` or a site's own in `services.d/` ([services.md](services.md)): seven Windows services, eleven Linux ones and seventeen for container hosts (Kubernetes node services, Docker, keepalived and the pod families). IIS, PostgreSQL and BIND name a handler in code | [services.md](services.md) |
+| File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
+| Pipeline | Batching, the start record probe, delivery retries, reject narrowing and cursor commits | this page |
+| Sink | Delivers a batch: HTTPS, syslog over TCP or TLS, gRPC over TLS or plain to a loopback receiver, or an NDJSON file | this page |
+
+## External dependencies
+
+The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. A gRPC receiver gets each batch as one Vector `PushEvents` call, over TLS with the `tls` settings at an `https://` address, or plain at a loopback `http://` one. The `file` sink writes NDJSON to a local path, for tests and air gaps.
+
+TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
+
+## Deployment variants
+
+One binary per OS, built from a shared core and one crate per OS. All three builds run the same pipeline and sinks. With no `sources` in the config, the Linux build reads `auth.log` or `secure`, else the journal's auth and authpriv entries through `journalctl`. The Windows build reads the Event Log selection the MSI installs as `queries.xml`, the same queries WEF uses in edge-integration-windows, with every channel but Security, System and Application optional. The macOS build detects nothing, so its config lists its sources.
+
+On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is not read until it grows past that.
+
+## Design considerations
+
+- No listening port. The agent connects out, and nothing connects in.
+- No TLS verification bypass. A self-signed receiver needs its certificate in `tls.extra_ca`.
+- Symbolic links are skipped unless `follow_symlinks` is set. A link in the fixed part of a pattern is followed only when root or the agent's account owns it. Skipped, a user who can write a log folder cannot point the agent at a file they cannot read themselves: the listing never descends a linked folder, and on Linux the path the kernel reports for the opened file must match the listed one. Hard links rely on the host's `fs.protected_hardlinks`, which lets a user link only files they own or can read and write.
+- The config, its CA bundles and its client key are read through a trust check on Unix: each file and every folder above it must be owned by root or the agent's user and writable by nobody else. A key, `password_file` and `token_file` must also be readable by nobody else. Windows reads each file's ACL instead: only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it, and the readers rule is the same.
+- Linux service discovery holds every service config file, include, unit file and `envvars` file it reads to the same check. A link is followed only when the link and its folder pass it too. A log folder those configs name may have any owner, and is refused only when it or a folder above it is writable by anyone without the sticky bit. A path that fails is passed over and named by `validate --explain`.
+- A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address.
+- Disk use is bounded. Cursors are one file, rewritten at most once per flush. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+- Syslog has no acknowledgement. A syslog batch counts as delivered once written and flushed, so a receiver that fails after that loses it.
+
+## Why it's built this way
+
+- The cursor moves after delivery, not before. Losing a line is worse than sending it twice, and the stable record id lets a receiver drop the duplicate.
+- A key the config does not know is an error naming the file and the key. A misspelt key in a security agent's config would otherwise be ignored without a word.
+- A rejected batch is narrowed by halves. One bad record never holds up the rest, and that one record is set aside.
+- The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before any real record could be rejected.
+- Discovery reads a log's location from the service's config, because services move their logs and a guessed path reads nothing. A fixed path is used only where it is the service's documented default and no config names one, such as the kubelet's `/var/log/pods`.
+
+## Diagram map
+
+- Figure 1. L3 Components -- hyperi-agent
+
+## What's next
+
+- Config keys: [the generated reference](reference/agent-config.md), from `schema/agent-config.schema.json`.
+- Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
+- Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

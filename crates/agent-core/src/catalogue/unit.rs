@@ -1,0 +1,177 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/catalogue/unit.rs
+// Purpose:   What a systemd unit says about the service it runs: its environment and arguments
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! What a systemd unit says about the service it runs.
+//!
+//! The unit's `ExecStart` names the config the daemon is started with, and its `Environment`
+//! settings fill in the `$VAR` references in it. Drop-ins under `/etc/systemd/system/<unit>.d`
+//! are read after the unit. An `EnvironmentFile` is not read.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, words};
+use super::probe::{Probe, Unread};
+
+/// The folder of administrator drop-ins for a unit.
+const DROP_IN_ROOT: &str = "/etc/systemd/system";
+
+/// The file of the unit `name`: its own, or for an instance such as `postfix@-.service` the file
+/// of its template, `postfix@.service`.
+#[must_use]
+pub fn unit_file(host: &dyn Probe, name: &str) -> Option<PathBuf> {
+    host.unit_file(name).or_else(|| {
+        let (stem, rest) = name.split_once('@')?;
+        let (_, kind) = rest.rsplit_once('.')?;
+        host.unit_file(&format!("{stem}@.{kind}"))
+    })
+}
+
+/// A unit's start command and environment.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Unit {
+    /// The words of the last `ExecStart` line, before `$VAR` expansion.
+    pub exec_start: Vec<String>,
+    /// Every `Environment` setting, later ones replacing earlier.
+    pub env: BTreeMap<String, String>,
+    /// Each unit file or drop-in not read because it fails the file trust check, and why.
+    pub refused: Vec<String>,
+}
+
+impl Unit {
+    /// The unit `name`, or `None` when the host has no such unit file.
+    #[must_use]
+    pub fn read(host: &dyn Probe, name: &str) -> Option<Self> {
+        let main = unit_file(host, name)?;
+        let mut unit = Self::default();
+        unit.apply_file(host, &main);
+        let drop_in = Path::new(DROP_IN_ROOT).join(format!("{name}.d"));
+        for file in host.list_dir(&drop_in).unwrap_or_default() {
+            if has_extension(&file, "conf") {
+                unit.apply_file(host, &drop_in.join(file));
+            }
+        }
+        Some(unit)
+    }
+
+    fn apply_file(&mut self, host: &dyn Probe, path: &Path) {
+        match host.read_text(path) {
+            Ok(text) => self.apply(&text),
+            Err(Unread::Untrusted(why)) => self.refused.push(refusal(path, &why)),
+            Err(Unread::Failed(_)) => {}
+        }
+    }
+
+    fn apply(&mut self, text: &str) {
+        for line in logical_lines(text, "#;") {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim() {
+                "ExecStart" => {
+                    let command = value.trim_start_matches(['-', '@', '+', '!', ':']);
+                    self.exec_start = words(command);
+                }
+                "Environment" => {
+                    for pair in words(value) {
+                        if let Some((name, val)) = pair.split_once('=') {
+                            self.env.insert(name.to_owned(), val.to_owned());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The absolute path that follows one of `flags` in the start command, as `-c path`,
+    /// `--config path` or `--config=path`. A `$VAR` is filled from the unit's environment.
+    #[must_use]
+    pub fn path_after(&self, flags: &[&str]) -> Option<PathBuf> {
+        let args: Vec<Option<String>> = self
+            .exec_start
+            .iter()
+            .map(|w| substitute(w, &|name| self.env.get(name).cloned(), Unset::Fail))
+            .collect();
+        let found = args.iter().enumerate().find_map(|(i, word)| {
+            let word = word.as_deref()?;
+            flags.iter().find_map(|flag| {
+                if word == *flag {
+                    args.get(i + 1).cloned().flatten()
+                } else {
+                    word.strip_prefix(&format!("{flag}=")).map(str::to_owned)
+                }
+            })
+        })?;
+        found.starts_with('/').then(|| PathBuf::from(found))
+    }
+
+    /// The value of the environment variable `name`.
+    #[must_use]
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.env.get(name).map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(text: &str) -> Unit {
+        let mut unit = Unit::default();
+        unit.apply(text);
+        unit
+    }
+
+    #[test]
+    fn the_config_flag_is_found_in_each_shape_the_unit_may_use() {
+        let cases: [(&str, Option<&str>); 9] = [
+            (
+                "[Service]\nExecStart=/usr/sbin/nginx -c /etc/nginx/n.conf -g 'daemon on;'\n",
+                Some("/etc/nginx/n.conf"),
+            ),
+            (
+                "ExecStart=-/usr/sbin/squid --foreground -f /etc/squid/s.conf\n",
+                Some("/etc/squid/s.conf"),
+            ),
+            (
+                "ExecStart=/usr/sbin/x --config=/etc/x.conf\n",
+                Some("/etc/x.conf"),
+            ),
+            (
+                "Environment=\"CONFIG=/etc/haproxy/haproxy.cfg\" PIDFILE=/run/h.pid\nExecStart=/usr/sbin/haproxy -Ws -f $CONFIG -p $PIDFILE\n",
+                Some("/etc/haproxy/haproxy.cfg"),
+            ),
+            ("ExecStart=/usr/sbin/haproxy -f ${CONFIG}\n", None),
+            (
+                "ExecStart=/usr/sbin/x -c $NOPE -f /etc/x.conf\n",
+                Some("/etc/x.conf"),
+            ),
+            ("ExecStart=/usr/sbin/x -c $NOPE /etc/other.conf\n", None),
+            ("ExecStart=/usr/sbin/x -c relative.conf\n", None),
+            ("ExecStart=/usr/sbin/x\n", None),
+        ];
+        for (text, want) in cases {
+            assert_eq!(
+                unit(text).path_after(&["-c", "-f", "--config"]),
+                want.map(PathBuf::from),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_exec_start_replaces_an_earlier_one() {
+        let u = unit(
+            "ExecStart=/a -c /one\nExecStart=/a -c /two\nEnvironment=A=1\nEnvironment=A=2 B=3\n",
+        );
+        assert_eq!(u.path_after(&["-c"]), Some(PathBuf::from("/two")));
+        assert_eq!((u.var("A"), u.var("B")), (Some("2"), Some("3")));
+    }
+}

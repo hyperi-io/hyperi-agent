@@ -1,0 +1,26 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/integration.rs
+// Purpose:   Integration tests, one binary
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Integration tests, compiled as one binary.
+
+#[path = "common/mod.rs"]
+mod common;
+#[path = "integration/discover.rs"]
+mod discover;
+#[path = "integration/file_tail.rs"]
+mod file_tail;
+#[path = "integration/grpc_sink.rs"]
+mod grpc_sink;
+#[path = "integration/http_sink.rs"]
+mod http_sink;
+#[path = "integration/pipeline.rs"]
+mod pipeline;
+#[path = "common/receiver.rs"]
+mod receiver;
+#[path = "integration/syslog_sink.rs"]
+mod syslog_sink;

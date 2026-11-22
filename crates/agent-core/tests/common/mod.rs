@@ -1,0 +1,276 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/common/mod.rs
+// Purpose:   Builds a pipeline over real files for the integration tests
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Builds a pipeline over real files for the integration tests.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_core::cursor::CursorStore;
+use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+use agent_core::file_tail::{
+    Encoding, FileTailConfig, FileTailSource, Format, Identity, Links, Start,
+};
+use agent_core::pipeline::{Pipeline, PipelineConfig};
+use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
+use agent_core::sink::Sink;
+use agent_core::source::Source;
+use regex::Regex;
+use tokio_util::sync::CancellationToken;
+
+/// A temp directory holding logs to tail, the agent's state and the sink's output.
+pub struct Fixture {
+    pub dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("logs")).unwrap();
+        Self { dir }
+    }
+
+    pub fn log(&self, name: &str) -> PathBuf {
+        self.dir.path().join("logs").join(name)
+    }
+
+    pub fn out(&self) -> PathBuf {
+        self.dir.path().join("out").join("events.ndjson")
+    }
+
+    pub fn rejects(&self) -> PathBuf {
+        self.dir.path().join("state").join("rejects.ndjson")
+    }
+
+    pub fn tail_config(&self, pattern: &str) -> FileTailConfig {
+        FileTailConfig {
+            name: "logs".into(),
+            paths: vec![
+                self.dir
+                    .path()
+                    .join("logs")
+                    .join(pattern)
+                    .display()
+                    .to_string(),
+            ],
+            include: Vec::new(),
+            exclude: Vec::new(),
+            poll: Duration::from_millis(20),
+            scan: Duration::from_millis(20),
+            start: Start::Oldest,
+            max_line_bytes: 1024,
+            multiline: None,
+            format: Format::Plain,
+            release_after_idle_polls: 5,
+            links: Links::Skip,
+            ignore_older: None,
+            clean_removed: Duration::from_secs(3600),
+            encoding: Encoding::Auto,
+            // Auto is a fingerprint on Windows, which waits for 1024 bytes the short test files never reach.
+            identity: Identity::Native,
+            host: host(),
+            agent: agent(),
+        }
+    }
+
+    /// Starts a pipeline tailing with `tail` into the NDJSON sink.
+    pub fn start(&self, tail: FileTailConfig) -> Running {
+        let sink = FileSink::new(NdjsonFile::new(
+            self.out(),
+            Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        ));
+        self.start_with(tail, Arc::new(sink), pipeline_config())
+    }
+
+    /// Starts a pipeline tailing with `tail` into `sink`.
+    pub fn start_with(
+        &self,
+        tail: FileTailConfig,
+        sink: Arc<dyn Sink>,
+        config: PipelineConfig,
+    ) -> Running {
+        self.start_sources(vec![Arc::new(FileTailSource::new(tail))], sink, config)
+    }
+
+    /// Starts a pipeline over `sources` into `sink`.
+    pub fn start_sources(
+        &self,
+        sources: Vec<Arc<dyn Source>>,
+        sink: Arc<dyn Sink>,
+        config: PipelineConfig,
+    ) -> Running {
+        let store = CursorStore::open(self.dir.path().join("state").join("cursors")).unwrap();
+        let pipeline = Pipeline::new(
+            sources,
+            sink,
+            store,
+            NdjsonFile::new(
+                self.rejects(),
+                Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            start_record(),
+            config,
+            Arc::default(),
+        );
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(pipeline.run(shutdown.clone()));
+        Running { shutdown, task }
+    }
+
+    /// The streams with a stored cursor.
+    pub fn stored_streams(&self) -> Vec<String> {
+        CursorStore::open(self.dir.path().join("state").join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .into_keys()
+            .map(|s| s.0)
+            .collect()
+    }
+
+    /// The messages the sink wrote for file records, in order, start records left out.
+    pub fn delivered(&self) -> Vec<String> {
+        read_records(&self.out())
+            .into_iter()
+            .filter(|r| r.source.kind == "file")
+            .map(|r| r.event["message"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+}
+
+/// Short waits so the tests run in milliseconds.
+pub fn pipeline_config() -> PipelineConfig {
+    PipelineConfig {
+        max_events: 7,
+        max_wait: Duration::from_millis(20),
+        backoff_min: Duration::from_millis(10),
+        backoff_max: Duration::from_millis(50),
+        stop_grace: Duration::from_secs(2),
+        ..PipelineConfig::default()
+    }
+}
+
+/// The messages of file records in `records`, in order.
+pub fn messages(records: &[Record]) -> Vec<String> {
+    records
+        .iter()
+        .filter(|r| r.source.kind == "file")
+        .map(|r| r.event["message"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+pub struct Running {
+    pub shutdown: CancellationToken,
+    pub task: tokio::task::JoinHandle<Result<(), agent_core::pipeline::PipelineError>>,
+}
+
+impl Running {
+    /// Graceful stop.
+    pub async fn stop(self) {
+        self.shutdown.cancel();
+        self.task.await.unwrap().unwrap();
+    }
+
+    /// Ends the pipeline with no shutdown: what a crash leaves on disk is all the next start gets.
+    pub async fn kill(self) {
+        self.task.abort();
+        let _ = self.task.await;
+    }
+}
+
+pub fn append(path: &Path, lines: &[String]) {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    for line in lines {
+        writeln!(file, "{line}").unwrap();
+    }
+    file.sync_all().unwrap();
+}
+
+/// The lines of `path` that end in a newline. The sink may be mid-append, and a final line
+/// with no newline yet is not whole.
+pub fn whole_lines(path: &Path) -> Vec<String> {
+    let bytes = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    text.rsplit_once('\n')
+        .map_or("", |(whole, _)| whole)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn read_records(path: &Path) -> Vec<Record> {
+    whole_lines(path)
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// Polls `check` until it holds or `limit` passes.
+pub async fn eventually(limit: Duration, mut check: impl FnMut() -> bool) -> bool {
+    let until = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < until {
+        if check() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    check()
+}
+
+pub fn lines(prefix: &str, range: std::ops::Range<usize>) -> Vec<String> {
+    range.map(|i| format!("{prefix}-{i:05}")).collect()
+}
+
+pub fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).unwrap()
+}
+
+pub fn host() -> Host {
+    Host {
+        id: None,
+        name: "test-host".into(),
+        os: std::env::consts::OS.into(),
+        via: None,
+    }
+}
+
+pub fn agent() -> AgentInfo {
+    AgentInfo {
+        version: agent_core::VERSION.into(),
+        id: "test".into(),
+    }
+}
+
+fn start_record() -> Record {
+    Record {
+        id: "start".into(),
+        time: None,
+        collected: time::OffsetDateTime::now_utc(),
+        host: host(),
+        agent: agent(),
+        source: SourceInfo {
+            kind: "agent".into(),
+            name: "start".into(),
+        },
+        labels: Labels::default(),
+        event: serde_json::json!({ "message": "agent started" }),
+    }
+}

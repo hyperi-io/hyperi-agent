@@ -1,0 +1,518 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/src/event.rs
+// Purpose:   Turns a rendered Event Log event into the agent's record
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Turns a rendered Event Log event into the agent's record.
+
+use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use roxmltree::Node;
+use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+/// The source type every Event Log record carries.
+pub const KIND: &str = "windows_event_log";
+
+/// The channel a Windows Event Collector writes forwarded events to.
+pub const FORWARDED: &str = "ForwardedEvents";
+
+/// One event, parsed from the XML `EvtRender` returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    /// `EventRecordID`, which a cleared log starts again.
+    pub record_id: u64,
+    /// `TimeCreated/@SystemTime` as written.
+    pub time_created: String,
+    /// The channel the event was first written to.
+    pub channel: String,
+    /// The host the event was first written on.
+    pub computer: String,
+    /// The event in the record's shape: `system`, `event_data`, and the rest.
+    pub body: Value,
+}
+
+/// An event whose XML is not the Event Log schema.
+#[derive(Debug, thiserror::Error)]
+#[error("event XML: {0}")]
+pub struct EventError(String);
+
+/// Parses one rendered event.
+///
+/// # Errors
+///
+/// Returns [`EventError`] for XML that does not parse, or an event with no `System`
+/// element or no `EventRecordID`.
+pub fn parse(xml: &str) -> Result<Event, EventError> {
+    let doc = roxmltree::Document::parse(xml).map_err(|e| EventError(e.to_string()))?;
+    let root = doc.root_element();
+    let system = child(root, "System").ok_or_else(|| EventError("no System element".into()))?;
+    let text = |name: &str| child(system, name).and_then(|n| n.text()).map(str::trim);
+    let attr = |name: &str, key: &str| child(system, name).and_then(|n| n.attribute(key));
+
+    let record_id: u64 = text("EventRecordID")
+        .and_then(|t| t.parse().ok())
+        .ok_or_else(|| EventError("no EventRecordID".into()))?;
+    let channel = text("Channel").unwrap_or_default().to_owned();
+    let computer = text("Computer").unwrap_or_default().to_owned();
+    let time_created = attr("TimeCreated", "SystemTime")
+        .unwrap_or_default()
+        .to_owned();
+
+    let mut fields = Map::new();
+    let mut put = |key: &str, value: Option<Value>| {
+        if let Some(value) = value {
+            fields.insert(key.to_owned(), value);
+        }
+    };
+    put("provider", attr("Provider", "Name").map(Value::from));
+    put("provider_guid", attr("Provider", "Guid").map(Value::from));
+    put(
+        "event_source_name",
+        attr("Provider", "EventSourceName").map(Value::from),
+    );
+    put("event_id", text("EventID").map(number));
+    put("qualifiers", attr("EventID", "Qualifiers").map(number));
+    for (key, name) in [
+        ("version", "Version"),
+        ("level", "Level"),
+        ("task", "Task"),
+        ("opcode", "Opcode"),
+        ("keywords", "Keywords"),
+    ] {
+        put(key, text(name).map(number));
+    }
+    put("time_created", Some(Value::from(time_created.as_str())));
+    put("record_id", Some(Value::from(record_id)));
+    put(
+        "activity_id",
+        attr("Correlation", "ActivityID").map(Value::from),
+    );
+    put(
+        "related_activity_id",
+        attr("Correlation", "RelatedActivityID").map(Value::from),
+    );
+    put("process_id", attr("Execution", "ProcessID").map(number));
+    put("thread_id", attr("Execution", "ThreadID").map(number));
+    put("channel", Some(Value::from(channel.as_str())));
+    put("computer", Some(Value::from(computer.as_str())));
+    put("user_id", attr("Security", "UserID").map(Value::from));
+
+    let mut body = Map::new();
+    body.insert("system".into(), Value::Object(fields));
+    if let Some(data) = child(root, "EventData") {
+        event_data(data, &mut body);
+    }
+    if let Some(user) = child(root, "UserData") {
+        body.insert("user_data".into(), element(user));
+    }
+    if let Some(message) = child(root, "RenderingInfo")
+        .and_then(|r| child(r, "Message"))
+        .and_then(|m| m.text())
+    {
+        body.insert("message".into(), Value::from(message.trim()));
+    }
+    Ok(Event {
+        record_id,
+        time_created,
+        channel,
+        computer,
+        body: Value::Object(body),
+    })
+}
+
+/// The record for `event`, read from `subscribed`.
+///
+/// An event read from [`FORWARDED`] belongs to the host that wrote it, and `via` names this
+/// one. Its id comes from where it was first written, so it matches the same event read on
+/// that host.
+#[must_use]
+pub fn to_record(
+    event: Event,
+    subscribed: &str,
+    local: &Host,
+    agent: &AgentInfo,
+    source_name: &str,
+) -> Record {
+    let host = if subscribed.eq_ignore_ascii_case(FORWARDED) && !event.computer.is_empty() {
+        Host {
+            id: None,
+            name: event.computer.clone(),
+            os: "windows".into(),
+            via: Some(local.name.clone()),
+        }
+    } else {
+        local.clone()
+    };
+    let origin = if event.computer.is_empty() {
+        &local.name
+    } else {
+        &event.computer
+    };
+    let channel = if event.channel.is_empty() {
+        subscribed
+    } else {
+        &event.channel
+    };
+    Record {
+        id: derive_id(&[
+            origin.as_bytes(),
+            channel.as_bytes(),
+            &event.record_id.to_le_bytes(),
+            event.time_created.as_bytes(),
+        ]),
+        time: OffsetDateTime::parse(&event.time_created, &Rfc3339).ok(),
+        collected: OffsetDateTime::now_utc(),
+        host,
+        agent: agent.clone(),
+        source: source_info(source_name),
+        labels: Labels::default(),
+        event: event.body,
+    }
+}
+
+/// A record for an event whose XML did not parse, so it is shipped as written.
+#[must_use]
+pub fn unparsed_record(
+    xml: &str,
+    error: &EventError,
+    subscribed: &str,
+    local: &Host,
+    agent: &AgentInfo,
+    source_name: &str,
+) -> Record {
+    let now = OffsetDateTime::now_utc();
+    Record {
+        id: derive_id(&[local.name.as_bytes(), subscribed.as_bytes(), xml.as_bytes()]),
+        time: None,
+        collected: now,
+        host: local.clone(),
+        agent: agent.clone(),
+        source: source_info(source_name),
+        labels: Labels::default(),
+        event: json!({ "xml": xml, "parse_error": error.to_string(), "channel": subscribed }),
+    }
+}
+
+/// A record saying events may be lost from `channel` after the bookmark `lost`, before the
+/// oldest event still held. Its id comes from the lost position, so a replay keeps it.
+#[must_use]
+pub fn gap_record(
+    channel: &str,
+    reason: &str,
+    lost: &str,
+    local: &Host,
+    agent: &AgentInfo,
+    source_name: &str,
+) -> Record {
+    let now = OffsetDateTime::now_utc();
+    Record {
+        id: derive_id(&[
+            local.name.as_bytes(),
+            channel.as_bytes(),
+            b"gap",
+            lost.as_bytes(),
+            reason.as_bytes(),
+        ]),
+        time: Some(now),
+        collected: now,
+        host: local.clone(),
+        agent: agent.clone(),
+        source: source_info(source_name),
+        labels: Labels::default(),
+        event: json!({
+            "message": format!("possible gap in {channel}: {reason}"),
+            "gap": true,
+            "reason": reason,
+            "channel": channel,
+            "lost_bookmark": lost,
+        }),
+    }
+}
+
+/// A record for an event the Event Log would not render, named by its bookmark.
+#[must_use]
+pub fn unrendered_record(
+    bookmark: &str,
+    error: &str,
+    channel: &str,
+    local: &Host,
+    agent: &AgentInfo,
+    source_name: &str,
+) -> Record {
+    let now = OffsetDateTime::now_utc();
+    Record {
+        id: derive_id(&[
+            local.name.as_bytes(),
+            channel.as_bytes(),
+            bookmark.as_bytes(),
+        ]),
+        time: None,
+        collected: now,
+        host: local.clone(),
+        agent: agent.clone(),
+        source: source_info(source_name),
+        labels: Labels::default(),
+        event: json!({
+            "message": format!("an event in {channel} could not be rendered: {error}"),
+            "render_error": error,
+            "channel": channel,
+            "bookmark": bookmark,
+        }),
+    }
+}
+
+fn source_info(name: &str) -> SourceInfo {
+    SourceInfo {
+        kind: KIND.into(),
+        name: name.to_owned(),
+    }
+}
+
+fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    node.children()
+        .find(|n| n.is_element() && n.tag_name().name() == name)
+}
+
+/// A decimal number as a JSON number, anything else (a hex mask) as written.
+fn number(text: &str) -> Value {
+    text.parse::<u64>()
+        .map_or_else(|_| Value::from(text), Value::from)
+}
+
+/// Named `Data` go in `event_data` by name, unnamed ones in `data` in order, `Binary` as hex.
+fn event_data(node: Node<'_, '_>, body: &mut Map<String, Value>) {
+    let mut named = Map::new();
+    let mut unnamed = Vec::new();
+    for item in node.children().filter(Node::is_element) {
+        let value = Value::from(item.text().unwrap_or_default());
+        match (item.tag_name().name(), item.attribute("Name")) {
+            ("Data", Some(name)) => {
+                named.insert(name.to_owned(), value);
+            }
+            ("Data", None) => unnamed.push(value),
+            ("Binary", _) => {
+                body.insert("binary".into(), value);
+            }
+            _ => {}
+        }
+    }
+    if !named.is_empty() {
+        body.insert("event_data".into(), Value::Object(named));
+    }
+    if !unnamed.is_empty() {
+        body.insert("data".into(), Value::Array(unnamed));
+    }
+}
+
+/// An element as JSON: text when it has no children, else its attributes (`@` first) and
+/// children by name, a repeated name as an array.
+fn element(node: Node<'_, '_>) -> Value {
+    let children: Vec<Node<'_, '_>> = node.children().filter(Node::is_element).collect();
+    if children.is_empty() && node.attributes().next().is_none() {
+        return Value::from(node.text().map(str::trim).unwrap_or_default());
+    }
+    let mut map = Map::new();
+    for a in node.attributes() {
+        map.insert(format!("@{}", a.name()), Value::from(a.value()));
+    }
+    for c in children {
+        let value = element(c);
+        match map.get_mut(c.tag_name().name()) {
+            Some(Value::Array(items)) => items.push(value),
+            Some(existing) => {
+                let first = existing.take();
+                *existing = Value::Array(vec![first, value]);
+            }
+            None => {
+                map.insert(c.tag_name().name().to_owned(), value);
+            }
+        }
+    }
+    if map.keys().all(|k| k.starts_with('@'))
+        && let Some(text) = node.text().map(str::trim).filter(|t| !t.is_empty())
+    {
+        map.insert("#text".into(), Value::from(text));
+    }
+    Value::Object(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_core::record::{AgentInfo, Host};
+    use serde_json::json;
+
+    use super::{FORWARDED, gap_record, parse, to_record, unrendered_record};
+
+    const LOGON: &str = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>\
+        <System><Provider Name='Microsoft-Windows-Security-Auditing' \
+        Guid='{54849625-5478-4994-a5ba-3e3b0328c30d}'/><EventID>4624</EventID><Version>2</Version>\
+        <Level>0</Level><Task>12544</Task><Opcode>0</Opcode><Keywords>0x8020000000000000</Keywords>\
+        <TimeCreated SystemTime='2026-11-20T23:41:46.1234567Z'/><EventRecordID>123456</EventRecordID>\
+        <Correlation ActivityID='{AAAA}'/><Execution ProcessID='812' ThreadID='4980'/>\
+        <Channel>Security</Channel><Computer>dc1.corp.example</Computer><Security/></System>\
+        <EventData><Data Name='SubjectUserSid'>S-1-5-18</Data><Data Name='LogonType'>3</Data>\
+        <Data Name='Empty'/></EventData>\
+        <RenderingInfo Culture='en-US'><Message>An account was successfully logged on.</Message>\
+        </RenderingInfo></Event>";
+
+    fn host() -> Host {
+        Host {
+            id: Some("guid".into()),
+            name: "wec1".into(),
+            os: "windows".into(),
+            via: None,
+        }
+    }
+
+    fn agent() -> AgentInfo {
+        AgentInfo {
+            version: "0.1.0".into(),
+            id: "a1".into(),
+        }
+    }
+
+    #[test]
+    fn system_fields_and_event_data_come_out_by_name() {
+        let event = parse(LOGON).unwrap();
+        assert_eq!(event.record_id, 123_456);
+        assert_eq!(event.channel, "Security");
+        assert_eq!(
+            event.body,
+            json!({
+                "system": {
+                    "provider": "Microsoft-Windows-Security-Auditing",
+                    "provider_guid": "{54849625-5478-4994-a5ba-3e3b0328c30d}",
+                    "event_id": 4624, "version": 2, "level": 0, "task": 12544, "opcode": 0,
+                    "keywords": "0x8020000000000000",
+                    "time_created": "2026-11-20T23:41:46.1234567Z", "record_id": 123_456,
+                    "activity_id": "{AAAA}", "process_id": 812, "thread_id": 4980,
+                    "channel": "Security", "computer": "dc1.corp.example",
+                },
+                "event_data": { "SubjectUserSid": "S-1-5-18", "LogonType": "3", "Empty": "" },
+                "message": "An account was successfully logged on.",
+            })
+        );
+    }
+
+    #[test]
+    fn classic_data_and_user_data_keep_their_values() {
+        let xml = "<Event><System><Provider Name='Service Control Manager'/>\
+            <EventID Qualifiers='16384'>7036</EventID><EventRecordID>9</EventRecordID>\
+            <Channel>System</Channel></System><EventData><Data>Windows Update</Data>\
+            <Data>running</Data><Binary>0A0B</Binary></EventData></Event>";
+        let event = parse(xml).unwrap();
+        assert_eq!(event.body["system"]["qualifiers"], 16384);
+        assert_eq!(event.body["data"], json!(["Windows Update", "running"]));
+        assert_eq!(event.body["binary"], "0A0B");
+
+        let xml = "<Event><System><EventRecordID>1</EventRecordID></System><UserData>\
+            <LogFileCleared xmlns='x'><SubjectUserName>admin</SubjectUserName>\
+            <Item k='a'>1</Item><Item k='b'>2</Item></LogFileCleared></UserData></Event>";
+        let event = parse(xml).unwrap();
+        assert_eq!(
+            event.body["user_data"],
+            json!({ "LogFileCleared": { "SubjectUserName": "admin",
+                "Item": [ { "@k": "a", "#text": "1" }, { "@k": "b", "#text": "2" } ] } })
+        );
+    }
+
+    #[test]
+    fn xml_that_is_not_an_event_is_refused() {
+        for (xml, wanted) in [
+            ("<Event", "event XML"),
+            ("<Event/>", "no System element"),
+            ("<Event><System/></Event>", "no EventRecordID"),
+        ] {
+            let error = parse(xml).unwrap_err().to_string();
+            assert!(error.contains(wanted), "{xml}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_forwarded_event_belongs_to_its_own_host_and_keeps_its_id() {
+        let local = to_record(
+            parse(LOGON).unwrap(),
+            "Security",
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(local.host, host());
+        assert_eq!(local.source.kind, "windows_event_log");
+        assert!(local.time.is_some());
+
+        let forwarded = to_record(
+            parse(LOGON).unwrap(),
+            FORWARDED,
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(forwarded.host.name, "dc1.corp.example");
+        assert_eq!(forwarded.host.via.as_deref(), Some("wec1"));
+        assert_eq!(forwarded.host.id, None);
+        assert_eq!(
+            forwarded.id, local.id,
+            "the same event read two ways has one id"
+        );
+    }
+
+    #[test]
+    fn a_gap_record_names_the_channel_the_lost_bookmark_and_why_and_keeps_its_id() {
+        let lost = "<BookmarkList><Bookmark Channel='Security' RecordId='7'/></BookmarkList>";
+        let gap = gap_record(
+            "Security",
+            "log cleared",
+            lost,
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(gap.event["gap"], true);
+        assert_eq!(gap.event["channel"], "Security");
+        assert_eq!(gap.event["lost_bookmark"], lost);
+        assert_eq!(
+            gap.event["message"],
+            "possible gap in Security: log cleared"
+        );
+        let again = gap_record(
+            "Security",
+            "log cleared",
+            lost,
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(again.id, gap.id, "a replayed gap keeps its id");
+        let other = gap_record("Security", "log cleared", "", &host(), &agent(), "default");
+        assert_ne!(other.id, gap.id);
+    }
+
+    #[test]
+    fn an_unrendered_event_is_a_record_named_by_its_bookmark() {
+        let bookmark = "<BookmarkList><Bookmark Channel='System' RecordId='9'/></BookmarkList>";
+        let record = unrendered_record(
+            bookmark,
+            "error 15027",
+            "System",
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(record.event["bookmark"], bookmark);
+        assert_eq!(record.event["render_error"], "error 15027");
+        let again = unrendered_record(
+            bookmark,
+            "error 15027",
+            "System",
+            &host(),
+            &agent(),
+            "default",
+        );
+        assert_eq!(again.id, record.id);
+    }
+}

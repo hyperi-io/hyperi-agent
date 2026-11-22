@@ -8,7 +8,9 @@
 
 [advisories]
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, not vulnerable: a build-time proc-macro under fs-mistrust's pwd-grp, so none of it ships" },
+]
 
 [licenses]
 allow = [
@@ -22,6 +24,11 @@ allow = [
     "MPL-2.0",
     "Unicode-3.0",
 ]
+
+# Mozilla's root certificate list as data, needed by rustls-platform-verifier for OS trust.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
 
 [bans]
 multiple-versions = "warn"

@@ -1,0 +1,6 @@
+# AUTO-GENERATED FILE - DO NOT EDIT!! Use ldapmodify.
+dn: cn=config
+objectClass: olcGlobal
+cn: config
+olcLogLevel: stats
+olcLogFile: /var/log/slapd/slapd.log

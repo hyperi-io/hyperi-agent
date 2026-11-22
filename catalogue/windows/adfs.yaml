@@ -1,0 +1,18 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/adfs.yaml
+# Purpose:   AD FS: its Admin channel
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# AD FS writes no log file. Its audit events, under the provider AD FS Auditing in the Security
+# log, are not in the shared QueryList, so a site that wants them adds a Security source.
+
+id: adfs
+name: AD FS
+os: windows
+installed:
+  - service: adfssrv
+logs:
+  - part: admin
+    eventlog: { channel: AD FS/Admin, optional: true }

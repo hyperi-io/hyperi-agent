@@ -6,11 +6,27 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Platform-independent core of hyperi-agent.
-//!
-//! OS crates supply sources and service hosting. Everything they share lives here.
+//! Platform-independent core of hyperi-agent: the pipeline, the source and sink contracts,
+//! and the sources and sinks every OS shares.
 
 #![forbid(unsafe_code)]
+
+pub mod catalogue;
+pub mod config;
+pub mod cursor;
+pub mod discover;
+pub mod file_sink;
+pub mod file_tail;
+pub mod grpc_sink;
+pub mod heartbeat;
+pub mod http_sink;
+pub mod pipeline;
+pub mod platform;
+pub mod record;
+pub mod secret;
+pub mod sink;
+pub mod source;
+pub mod syslog_sink;
 
 /// The agent's version, from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

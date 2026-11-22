@@ -1,0 +1,771 @@
+// Project:   hyperi-agent
+// File:      crates/agent-linux/src/journald.rs
+// Purpose:   Source that reads the systemd journal through journalctl
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Source that reads the systemd journal through `journalctl`.
+//!
+//! The journal is one stream. Its cursor is the journal's own cursor string for the last entry
+//! handed to the pipeline, so a restart resumes after it. A stored cursor the journal no longer
+//! holds sends a gap record and reads from the oldest entry.
+//!
+//! `journalctl -o json -f` runs as a child process on a blocking thread, which needs no
+//! libsystemd. Its stdout pipe is the only buffer: a stopped sink fills the channel, the thread
+//! blocks in `blocking_send`, and `journalctl` blocks on the full pipe. One entry is held at a
+//! time, and an entry over [`MAX_ENTRY_BYTES`] is dropped with a gap record.
+
+use std::ffi::OsString;
+use std::io::{self, BufRead, BufReader, Read};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Output, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use agent_core::config::{JournaldSection, StartSection};
+use agent_core::cursor::{Cursor, StreamId};
+use agent_core::platform::BuildError;
+use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use bytes::Bytes;
+use serde_json::Value;
+use time::OffsetDateTime;
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+
+/// The longest journal entry, as one line of JSON, that is read. A longer one is dropped and a
+/// gap record sent, so no entry holds more memory than this.
+pub const MAX_ENTRY_BYTES: usize = 1 << 20;
+
+/// How much of `journalctl`'s stderr is kept for an error message.
+const STDERR_KEEP: u64 = 2048;
+
+/// The stored cursor of a stream that reads from the oldest entry.
+const OLDEST: &[u8] = b"oldest";
+
+/// Journal cursors begin with the id of the journal file they were taken in.
+const CURSOR_PREFIX: &str = "s=";
+
+/// One journald source's settings.
+#[derive(Debug, Clone)]
+pub struct JournaldConfig {
+    /// The configured source name.
+    pub name: String,
+    /// `FIELD=value` matches. An entry is read when it fits any of them, and every entry is
+    /// read when there are none.
+    pub matches: Vec<String>,
+    /// Where a stream with no stored cursor starts.
+    pub start: StartSection,
+    /// The program that prints the journal.
+    pub program: OsString,
+    /// Stamped on every record.
+    pub host: Host,
+    /// Stamped on every record.
+    pub agent: AgentInfo,
+}
+
+impl JournaldConfig {
+    /// The settings for `section`, reading through `journalctl` on the path.
+    #[must_use]
+    pub fn from_section(section: &JournaldSection, host: &Host, agent: &AgentInfo) -> Self {
+        Self {
+            name: section.name.clone(),
+            matches: section.all_matches(),
+            start: section.start,
+            program: OsString::from("journalctl"),
+            host: host.clone(),
+            agent: agent.clone(),
+        }
+    }
+}
+
+/// Reads the systemd journal.
+#[derive(Debug, Clone)]
+pub struct JournaldSource {
+    config: Arc<JournaldConfig>,
+    stream: StreamId,
+}
+
+impl JournaldSource {
+    /// A source for `config`, once its program runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError::Invalid`] naming the program when it cannot be run.
+    pub fn try_new(config: JournaldConfig) -> Result<Self, BuildError> {
+        let program = config.program.to_string_lossy().into_owned();
+        let invalid = |message: String| BuildError::Invalid {
+            name: config.name.clone(),
+            message,
+        };
+        match Command::new(&config.program)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                return Err(invalid(format!(
+                    "`{program} --version` ended with {status}"
+                )));
+            }
+            Err(e) => {
+                return Err(invalid(format!(
+                    "`{program}` cannot be run ({e}): the journald source reads the journal \
+                     through it"
+                )));
+            }
+        }
+        let stream = StreamId(format!("journald:{}", config.name));
+        Ok(Self {
+            config: Arc::new(config),
+            stream,
+        })
+    }
+}
+
+impl Source for JournaldSource {
+    fn name(&self) -> &str {
+        &self.config.name
+    }
+
+    fn owns(&self, stream: &StreamId) -> bool {
+        *stream == self.stream
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        let run = Run {
+            config: Arc::clone(&self.config),
+            stream: self.stream.clone(),
+            ctx,
+            position: Position::Oldest,
+        };
+        let handle = Handle::current();
+        tokio::task::spawn_blocking(move || run.run(&handle))
+    }
+}
+
+/// Where reading resumes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Position {
+    /// The first entry the journal holds.
+    Oldest,
+    /// The entry after the one this cursor names.
+    After(String),
+}
+
+impl Position {
+    fn encode(&self) -> Cursor {
+        match self {
+            Self::Oldest => Cursor(Bytes::from_static(OLDEST)),
+            Self::After(cursor) => Cursor(Bytes::copy_from_slice(cursor.as_bytes())),
+        }
+    }
+
+    /// The position a stored cursor holds, or its text when it holds none.
+    fn decode(cursor: &Cursor) -> Result<Self, String> {
+        if cursor.0.as_ref() == OLDEST {
+            return Ok(Self::Oldest);
+        }
+        match std::str::from_utf8(&cursor.0) {
+            Ok(text) if text.starts_with(CURSOR_PREFIX) => Ok(Self::After(text.to_owned())),
+            _ => Err(String::from_utf8_lossy(&cursor.0).into_owned()),
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::Oldest => "oldest",
+            Self::After(cursor) => cursor,
+        }
+    }
+}
+
+/// Why a run stopped before the journal's output ended.
+enum Halt {
+    /// The pipeline closed: not an error, the source stops.
+    Closed,
+    /// The source needs a restart.
+    Failed(String),
+}
+
+struct Run {
+    config: Arc<JournaldConfig>,
+    stream: StreamId,
+    ctx: SourceCtx,
+    /// After the last entry sent.
+    position: Position,
+}
+
+impl Run {
+    fn run(mut self, handle: &Handle) -> Result<(), SourceError> {
+        match self.follow(handle) {
+            Ok(()) | Err(Halt::Closed) => Ok(()),
+            Err(Halt::Failed(message)) => Err(SourceError {
+                source_name: self.config.name.clone(),
+                message,
+            }),
+        }
+    }
+
+    fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
+        self.position = self.starting_position()?;
+
+        let mut command = self.journalctl();
+        command.args(["-o", "json", "--all", "-f", "-n", "all"]);
+        if let Position::After(cursor) = &self.position {
+            command.arg(format!("--after-cursor={cursor}"));
+        }
+        command
+            .args(match_arguments(&self.config.matches))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|e| self.cannot_run(&e))?;
+        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Halt::Failed("journalctl gave no output pipe".into()));
+        };
+        let diagnostics = thread::spawn(move || keep_stderr(stderr));
+        let child = Arc::new(Mutex::new(child));
+
+        // A thread of its own, not a runtime task: a runtime that is shutting down drops its
+        // tasks, and the child must still be killed so the reader below can end.
+        let (done, finished) = tokio::sync::oneshot::channel::<()>();
+        let watcher = {
+            let child = Arc::clone(&child);
+            let shutdown = self.ctx.shutdown.clone();
+            let handle = handle.clone();
+            thread::spawn(move || {
+                handle.block_on(async move {
+                    tokio::select! {
+                        () = shutdown.cancelled() => kill(&child),
+                        _ = finished => {}
+                    }
+                });
+            })
+        };
+        let outcome = self.forward(stdout);
+        let _ = done.send(());
+        let _ = watcher.join();
+        kill(&child);
+        let status = child.lock().unwrap_or_else(PoisonError::into_inner).wait();
+        let stderr = diagnostics.join().unwrap_or_default();
+
+        outcome?;
+        if self.ctx.shutdown.is_cancelled() {
+            return Ok(());
+        }
+        let status = status.map_or_else(
+            |e| format!("could not be waited on: {e}"),
+            |status| status.to_string(),
+        );
+        Err(Halt::Failed(format!(
+            "journalctl ended with {status}: {stderr}"
+        )))
+    }
+
+    /// Where reading starts. Fixes the starting point of a stream with no cursor and sends it
+    /// as a position marker, and sends a gap record for a cursor the journal no longer holds.
+    fn starting_position(&self) -> Result<Position, Halt> {
+        let Some(stored) = self.ctx.cursors.get(&self.stream) else {
+            let position = match self.config.start {
+                StartSection::Now => self
+                    .journal_tail()?
+                    .map_or(Position::Oldest, Position::After),
+                StartSection::Oldest => Position::Oldest,
+            };
+            self.send(None, &position)?;
+            return Ok(position);
+        };
+        let lost = match Position::decode(stored) {
+            Ok(Position::After(cursor)) => {
+                if self.holds(&cursor)? {
+                    return Ok(Position::After(cursor));
+                }
+                cursor
+            }
+            Ok(Position::Oldest) => return Ok(Position::Oldest),
+            Err(text) => text,
+        };
+        let gap = self.gap_record(
+            "cursor_missing",
+            &format!("possible gap in the journal: the stored cursor {lost} is no longer held"),
+            &lost,
+        );
+        self.send(Some(gap), &Position::Oldest)?;
+        Ok(Position::Oldest)
+    }
+
+    fn journalctl(&self) -> Command {
+        let mut command = Command::new(&self.config.program);
+        command.args(["-q", "--no-pager"]).stdin(Stdio::null());
+        command
+    }
+
+    fn cannot_run(&self, error: &io::Error) -> Halt {
+        Halt::Failed(format!(
+            "cannot run `{}`: {error}",
+            self.config.program.to_string_lossy()
+        ))
+    }
+
+    /// The cursor of the newest entry, or none when the journal has no entries.
+    fn journal_tail(&self) -> Result<Option<String>, Halt> {
+        let output = self
+            .journalctl()
+            .args(["-n", "0", "--show-cursor"])
+            .output()
+            .map_err(|e| self.cannot_run(&e))?;
+        if !output.status.success() {
+            return Err(failed(&output));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("-- cursor: "))
+            .map(str::to_owned))
+    }
+
+    /// Whether the journal still holds the entry `cursor` names.
+    fn holds(&self, cursor: &str) -> Result<bool, Halt> {
+        let output = self
+            .journalctl()
+            .args(["-n", "1", "-o", "json"])
+            .arg(format!("--cursor={cursor}"))
+            .output()
+            .map_err(|e| self.cannot_run(&e))?;
+        if output.status.success() {
+            return Ok(first_entry_is(&output.stdout, cursor));
+        }
+        if String::from_utf8_lossy(&output.stderr).contains("cursor") {
+            return Ok(false);
+        }
+        Err(failed(&output))
+    }
+
+    /// Sends every entry `stdout` carries, until it closes.
+    fn forward(&mut self, stdout: ChildStdout) -> Result<(), Halt> {
+        let mut reader = BufReader::with_capacity(64 << 10, stdout);
+        let mut line = Vec::new();
+        loop {
+            match read_capped_line(&mut reader, &mut line, MAX_ENTRY_BYTES) {
+                Ok(Line::End) => return Ok(()),
+                Ok(Line::Complete) => self.entry(&line)?,
+                Ok(Line::TooLong) => self.oversize()?,
+                Err(e) => return Err(Halt::Failed(format!("reading journalctl: {e}"))),
+            }
+        }
+    }
+
+    fn entry(&mut self, line: &[u8]) -> Result<(), Halt> {
+        let entry = match parse_entry(line) {
+            Ok(entry) => entry,
+            Err(why) => {
+                tracing::warn!(
+                    source = %self.config.name,
+                    "skipping a line journalctl printed: {why}"
+                );
+                return Ok(());
+            }
+        };
+        let record = self.record(&entry);
+        self.position = Position::After(entry.cursor);
+        self.send(Some(record), &self.position)
+    }
+
+    fn oversize(&self) -> Result<(), Halt> {
+        let after = self.position.text();
+        let gap = self.gap_record(
+            "entry_too_long",
+            &format!("a journal entry over {MAX_ENTRY_BYTES} bytes was dropped after {after}"),
+            after,
+        );
+        self.send(Some(gap), &self.position)
+    }
+
+    fn record(&self, entry: &Entry) -> Record {
+        let host = &self.config.host;
+        Record {
+            id: derive_id(&[
+                host.name.as_bytes(),
+                self.stream.0.as_bytes(),
+                entry.cursor.as_bytes(),
+            ]),
+            time: entry.time,
+            collected: OffsetDateTime::now_utc(),
+            host: host.clone(),
+            agent: self.config.agent.clone(),
+            source: self.source_info(),
+            labels: Labels::default(),
+            event: entry.event.clone(),
+        }
+    }
+
+    /// A record saying entries may have been lost after the position `lost`.
+    fn gap_record(&self, reason: &str, message: &str, lost: &str) -> Record {
+        let now = OffsetDateTime::now_utc();
+        Record {
+            id: derive_id(&[
+                self.config.host.name.as_bytes(),
+                self.stream.0.as_bytes(),
+                b"gap",
+                reason.as_bytes(),
+                lost.as_bytes(),
+            ]),
+            time: Some(now),
+            collected: now,
+            host: self.config.host.clone(),
+            agent: self.config.agent.clone(),
+            source: self.source_info(),
+            labels: Labels::default(),
+            event: serde_json::json!({
+                "message": message,
+                "gap": true,
+                "reason": reason,
+                "lost_after_cursor": lost,
+            }),
+        }
+    }
+
+    fn source_info(&self) -> SourceInfo {
+        SourceInfo {
+            kind: "journald".into(),
+            name: self.config.name.clone(),
+        }
+    }
+
+    fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
+        let envelope = Envelope {
+            stream: self.stream.clone(),
+            record,
+            cursor: position.encode(),
+            start_no: self.ctx.start_no,
+        };
+        self.ctx
+            .out
+            .blocking_send(envelope)
+            .map_err(|_| Halt::Closed)
+    }
+}
+
+fn failed(output: &Output) -> Halt {
+    Halt::Failed(format!(
+        "journalctl ended with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
+fn kill(child: &Mutex<Child>) {
+    let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+}
+
+/// The first [`STDERR_KEEP`] bytes of what the child wrote. The rest is read and thrown away,
+/// so the child never blocks on a full pipe.
+fn keep_stderr(mut stderr: ChildStderr) -> String {
+    let mut kept = Vec::new();
+    let _ = (&mut stderr).take(STDERR_KEEP).read_to_end(&mut kept);
+    let _ = io::copy(&mut stderr, &mut io::sink());
+    String::from_utf8_lossy(&kept).trim().to_owned()
+}
+
+/// `journalctl` arguments for `matches`, joined with `+` so an entry fits any of them.
+fn match_arguments(matches: &[String]) -> Vec<String> {
+    let mut args = Vec::with_capacity(matches.len() * 2);
+    for (i, entry) in matches.iter().enumerate() {
+        if i > 0 {
+            args.push("+".to_owned());
+        }
+        args.push(entry.clone());
+    }
+    args
+}
+
+/// Whether the first line of `output`, the first entry `--cursor` printed, is the entry
+/// `cursor` names. When the cursor is gone the journal prints the nearest entry instead.
+fn first_entry_is(output: &[u8], cursor: &str) -> bool {
+    output
+        .split(|&b| b == b'\n')
+        .next()
+        .and_then(|line| parse_entry(line).ok())
+        .is_some_and(|entry| entry.cursor == cursor)
+}
+
+/// One journal entry.
+struct Entry {
+    cursor: String,
+    time: Option<OffsetDateTime>,
+    event: Value,
+}
+
+/// The entry on one line of `journalctl -o json`.
+fn parse_entry(line: &[u8]) -> Result<Entry, String> {
+    let Value::Object(fields) =
+        serde_json::from_slice(line).map_err(|e| format!("not JSON: {e}"))?
+    else {
+        return Err("not a JSON object".into());
+    };
+    let cursor = fields
+        .get("__CURSOR")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .ok_or("no __CURSOR")?
+        .to_owned();
+    let time = fields
+        .get("__REALTIME_TIMESTAMP")
+        .and_then(Value::as_str)
+        .and_then(|micros| micros.parse::<i64>().ok())
+        .and_then(|micros| {
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000).ok()
+        });
+    let event = Value::Object(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name, readable(value)))
+            .collect(),
+    );
+    Ok(Entry {
+        cursor,
+        time,
+        event,
+    })
+}
+
+/// A field `journalctl` printed as an array of byte values, because it is not text, as a
+/// string. Other values are left as they are.
+fn readable(value: Value) -> Value {
+    match value {
+        Value::Array(items) if is_bytes(&items) => {
+            let bytes: Vec<u8> = items
+                .iter()
+                .filter_map(|item| item.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect();
+            Value::String(String::from_utf8_lossy(&bytes).into_owned())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(readable).collect()),
+        other => other,
+    }
+}
+
+fn is_bytes(items: &[Value]) -> bool {
+    !items.is_empty()
+        && items
+            .iter()
+            .all(|item| item.as_u64().is_some_and(|n| u8::try_from(n).is_ok()))
+}
+
+/// What one read of a line found.
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    /// A whole line is in the buffer.
+    Complete,
+    /// The line was over the cap: it was read and thrown away.
+    TooLong,
+    /// The stream ended. A last line with no newline was cut off, so it is not returned.
+    End,
+}
+
+/// Reads one line into `out`, keeping at most `cap` bytes of it. A longer line is read to its
+/// newline and discarded, so memory stays bounded and the next line starts clean.
+fn read_capped_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>, cap: usize) -> io::Result<Line> {
+    out.clear();
+    let mut too_long = false;
+    loop {
+        let buffer = match reader.fill_buf() {
+            Ok(buffer) => buffer,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if buffer.is_empty() {
+            return Ok(Line::End);
+        }
+        let newline = buffer.iter().position(|&b| b == b'\n');
+        let chunk = &buffer[..newline.unwrap_or(buffer.len())];
+        if !too_long {
+            if out.len() + chunk.len() > cap {
+                too_long = true;
+                out.clear();
+            } else {
+                out.extend_from_slice(chunk);
+            }
+        }
+        let used = chunk.len() + usize::from(newline.is_some());
+        reader.consume(used);
+        if newline.is_some() {
+            return Ok(if too_long {
+                Line::TooLong
+            } else {
+                Line::Complete
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor as IoCursor;
+
+    use super::*;
+
+    const ENTRY: &str = r#"{"__CURSOR":"s=a;i=1;b=b;m=1;t=1;x=1","__REALTIME_TIMESTAMP":"1795227121796318","MESSAGE":"session closed","PRIORITY":"6","_SYSTEMD_UNIT":"cron.service","_PID":"727767","SYSLOG_IDENTIFIER":"CRON","_HOSTNAME":"host1"}"#;
+
+    #[test]
+    fn an_entry_keeps_its_fields_by_name_and_takes_its_time_from_the_journal() {
+        let entry = parse_entry(ENTRY.as_bytes()).unwrap();
+        assert_eq!(entry.cursor, "s=a;i=1;b=b;m=1;t=1;x=1");
+        assert_eq!(
+            entry.time,
+            OffsetDateTime::from_unix_timestamp_nanos(1_795_227_121_796_318_000).ok()
+        );
+        for (name, value) in [
+            ("MESSAGE", "session closed"),
+            ("PRIORITY", "6"),
+            ("_SYSTEMD_UNIT", "cron.service"),
+            ("_PID", "727767"),
+            ("SYSLOG_IDENTIFIER", "CRON"),
+            ("_HOSTNAME", "host1"),
+        ] {
+            assert_eq!(entry.event[name], value, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_field_that_is_not_text_becomes_a_string_and_repeated_fields_stay_a_list() {
+        let line = r#"{"__CURSOR":"s=a","MESSAGE":[104,105,255],"UNIT":["a.service","b.service"],"BIN":[[72,105],"x"],"EMPTY":[],"BIG":null,"N":[300]}"#;
+        let event = parse_entry(line.as_bytes()).unwrap().event;
+        assert_eq!(event["MESSAGE"], "hi\u{fffd}");
+        assert_eq!(event["UNIT"], serde_json::json!(["a.service", "b.service"]));
+        assert_eq!(event["BIN"], serde_json::json!(["Hi", "x"]));
+        assert_eq!(event["EMPTY"], serde_json::json!([]));
+        assert_eq!(event["BIG"], Value::Null);
+        assert_eq!(event["N"], serde_json::json!([300]), "300 is not a byte");
+    }
+
+    #[test]
+    fn a_line_that_is_not_an_entry_is_refused_and_a_bad_time_is_left_unset() {
+        for (line, why) in [
+            ("", "not JSON"),
+            ("-- cursor: s=a", "not JSON"),
+            ("[1]", "not a JSON object"),
+            (r#"{"MESSAGE":"x"}"#, "no __CURSOR"),
+            (r#"{"__CURSOR":""}"#, "no __CURSOR"),
+            (r#"{"__CURSOR":5}"#, "no __CURSOR"),
+        ] {
+            let error = parse_entry(line.as_bytes()).err().unwrap();
+            assert!(error.contains(why), "{line}: {error}");
+        }
+        for stamp in [r#""soon""#, "7", r#""99999999999999999999999""#] {
+            let line = format!(r#"{{"__CURSOR":"s=a","__REALTIME_TIMESTAMP":{stamp}}}"#);
+            assert_eq!(parse_entry(line.as_bytes()).unwrap().time, None, "{stamp}");
+        }
+    }
+
+    #[test]
+    fn matches_are_joined_with_plus_so_an_entry_fits_any_of_them() {
+        let args =
+            |m: &[&str]| match_arguments(&m.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert_eq!(args(&[]), Vec::<String>::new());
+        assert_eq!(args(&["A=1"]), ["A=1"]);
+        assert_eq!(
+            args(&["A=1", "B=2", "A=3"]),
+            ["A=1", "+", "B=2", "+", "A=3"]
+        );
+    }
+
+    #[test]
+    fn a_cursor_round_trips_and_anything_else_is_reported_by_its_text() {
+        for position in [
+            Position::Oldest,
+            Position::After("s=64ef;i=208d1e;b=8603;m=6896;t=660b;x=4570".into()),
+        ] {
+            assert_eq!(Position::decode(&position.encode()), Ok(position));
+        }
+        for bytes in [&b"garbage"[..], b"S=upper", b"\xff\xfe"] {
+            let cursor = Cursor(Bytes::copy_from_slice(bytes));
+            assert!(Position::decode(&cursor).is_err(), "{bytes:?}");
+        }
+        assert_eq!(
+            Position::decode(&Cursor(Bytes::from_static(b"nope"))),
+            Err("nope".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_cursor_is_held_only_when_the_first_entry_printed_is_its_own() {
+        let first = r#"{"__CURSOR":"s=a;i=1"}"#;
+        let other = r#"{"__CURSOR":"s=a;i=9"}"#;
+        for (output, held) in [
+            (format!("{first}\n{other}\n"), true),
+            (format!("{other}\n{first}\n"), false),
+            (String::new(), false),
+            ("not json\n".to_owned(), false),
+        ] {
+            assert_eq!(
+                first_entry_is(output.as_bytes(), "s=a;i=1"),
+                held,
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_over_the_cap_is_discarded_whole_and_the_next_is_read_clean() {
+        let mut input = IoCursor::new(b"short\nthis one is far too long\nafter\ncut off".to_vec());
+        let mut out = Vec::new();
+        let mut read = |cap| read_capped_line(&mut input, &mut out, cap).unwrap();
+        assert_eq!(read(10), Line::Complete);
+        assert_eq!(read(10), Line::TooLong);
+        assert_eq!(read(10), Line::Complete);
+        assert_eq!(
+            read(10),
+            Line::End,
+            "a last line with no newline is cut off"
+        );
+    }
+
+    #[test]
+    fn a_line_exactly_at_the_cap_is_kept_and_one_past_it_is_not() {
+        let mut out = Vec::new();
+        let mut at_cap = IoCursor::new(b"12345\n".to_vec());
+        assert_eq!(
+            read_capped_line(&mut at_cap, &mut out, 5).unwrap(),
+            Line::Complete
+        );
+        assert_eq!(out, b"12345");
+        let mut past_cap = IoCursor::new(b"123456\n".to_vec());
+        assert_eq!(
+            read_capped_line(&mut past_cap, &mut out, 5).unwrap(),
+            Line::TooLong
+        );
+    }
+
+    #[test]
+    fn a_program_that_cannot_run_is_named_at_build() {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "a".into(),
+        };
+        let section = JournaldSection {
+            name: "journal".into(),
+            matches: Vec::new(),
+            units: Vec::new(),
+            start: StartSection::Now,
+        };
+        let mut config = JournaldConfig::from_section(&section, &host, &agent);
+        config.program = OsString::from("journalctl-not-installed");
+        let error = JournaldSource::try_new(config).unwrap_err().to_string();
+        assert!(
+            error.contains("`journal`") && error.contains("journalctl-not-installed"),
+            "{error}"
+        );
+    }
+}

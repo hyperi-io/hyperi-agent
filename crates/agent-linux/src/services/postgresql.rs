@@ -1,0 +1,362 @@
+// Project:   hyperi-agent
+// File:      crates/agent-linux/src/services/postgresql.rs
+// Purpose:   PostgreSQL: each cluster's log files, or its journal, from postgresql.conf
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! PostgreSQL: each cluster's log files, or its journal, from `postgresql.conf`.
+//!
+//! A Debian host keeps one config per cluster under `/etc/postgresql/<version>/<cluster>`, and
+//! each is its own source. A RHEL host has a `postgresql*.service` unit per version, whose
+//! `PGDATA` holds the config. With `logging_collector` on, `log_directory` and `log_filename`
+//! name the files, one set per `stderr`, `csvlog` and `jsonlog` destination. With it off, a
+//! `stderr` or `syslog` destination is the unit's journal, and on Debian `pg_ctlcluster` also
+//! sends stderr to `/var/log/postgresql/postgresql-<version>-<cluster>.log`, which no setting
+//! names. A `log_line_prefix` that does not open with a timestamp is not joined across the lines
+//! of one `stderr` record.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use agent_core::catalogue::Handler;
+use agent_core::catalogue::conf::{Item, Reader, dir_of, resolve};
+use agent_core::catalogue::unit::Unit;
+use agent_core::config::{FileSection, MultilineSection};
+use agent_core::discover::{Installed, Logs, escape_glob};
+
+use super::{
+    Found, Host, UNIT_DIRS, absolute, glob_pattern, percent_variable, present, whole_segment,
+};
+
+const CLUSTERS: &str = "/etc/postgresql";
+/// Where Debian's `pg_ctlcluster` writes a cluster's stderr when `logging_collector` is off.
+const DEBIAN_LOGS: &str = "/var/log/postgresql";
+const TEMPLATE_UNIT: &str = "postgresql@.service";
+/// What `log_filename` is when the config does not set it.
+const DEFAULT_FILENAME: &str = "postgresql-%Y-%m-%d_%H%M%S.log";
+/// A `csvlog` record opens with its `log_time` column, and a quoted field may span lines.
+const CSV_RECORD: &str = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}";
+
+/// PostgreSQL.
+pub struct PostgreSql;
+
+/// Each Debian cluster: one config per version and cluster name.
+fn debian_clusters(host: &dyn Host) -> Vec<Installed> {
+    let mut found = Vec::new();
+    for version in host.list_dir(Path::new(CLUSTERS)).unwrap_or_default() {
+        let versions = Path::new(CLUSTERS).join(&version);
+        for cluster in host.list_dir(&versions).unwrap_or_default() {
+            let conf = versions.join(&cluster).join("postgresql.conf");
+            if host.exists(&conf) {
+                found.push(Installed {
+                    instance: Some(format!("{version}-{cluster}")),
+                    detail: format!("cluster {version}/{cluster} has {}", conf.display()),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Each RHEL unit: one `postgresql*.service` per version.
+fn unit_copies(host: &dyn Host) -> Vec<Installed> {
+    let mut names: Vec<String> = UNIT_DIRS
+        .iter()
+        .flat_map(|dir| host.list_dir(Path::new(dir)).unwrap_or_default())
+        .filter(|name| {
+            name.starts_with("postgresql") && name.ends_with(".service") && !name.contains('@')
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let stem = name.trim_end_matches(".service").to_owned();
+            Installed {
+                detail: format!("systemd unit {name} is present"),
+                instance: (stem != "postgresql").then_some(stem),
+            }
+        })
+        .collect()
+}
+
+/// The units whose journal holds this copy's output.
+fn units_of(host: &dyn Host, installed: &Installed) -> Vec<String> {
+    if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
+        if host.unit_file(TEMPLATE_UNIT).is_some() {
+            return vec![format!("postgresql@{version}-{cluster}.service")];
+        }
+        return Vec::new();
+    }
+    present(host, &[unit_name(installed).as_str()])
+}
+
+/// A Debian cluster instance, `16-main`, as its version and cluster.
+fn cluster_of(instance: &str) -> Option<(&str, &str)> {
+    if instance.starts_with("postgresql") {
+        return None;
+    }
+    instance.split_once('-')
+}
+
+fn unit_name(installed: &Installed) -> String {
+    format!(
+        "{}.service",
+        installed.instance.as_deref().unwrap_or("postgresql")
+    )
+}
+
+impl Handler for PostgreSql {
+    fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, String>> {
+        let mut copies = debian_clusters(host);
+        if copies.is_empty() {
+            copies = unit_copies(host);
+        }
+        Some(if copies.is_empty() {
+            Err(format!(
+                "no cluster under {CLUSTERS} and no postgresql*.service unit"
+            ))
+        } else {
+            Ok(copies)
+        })
+    }
+
+    fn config_of(&self, host: &dyn Host, installed: &Installed) -> Option<Result<PathBuf, String>> {
+        if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
+            let conf = Path::new(CLUSTERS)
+                .join(version)
+                .join(cluster)
+                .join("postgresql.conf");
+            return Some(Ok(conf));
+        }
+        let unit_name = unit_name(installed);
+        let Some(unit) = Unit::read(host, &unit_name) else {
+            return Some(Err(format!("unit {unit_name} is gone")));
+        };
+        let Some(data) = unit
+            .var("PGDATA")
+            .map(PathBuf::from)
+            .or_else(|| unit.path_after(&["-D"]))
+        else {
+            return Some(Err(format!(
+                "unit {unit_name} sets no PGDATA and starts postgres with no -D"
+            )));
+        };
+        let conf = data.join("postgresql.conf");
+        Some(if host.exists(&conf) {
+            Ok(conf)
+        } else {
+            Err(format!(
+                "unit {unit_name} names {}, which does not exist",
+                conf.display()
+            ))
+        })
+    }
+
+    fn logs_from(
+        &self,
+        host: &dyn Host,
+        installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String> {
+        let mut reader = Reader::new(host);
+        let settings = reader.settings(config, "#", &mut |file, line| classify(file, line));
+        let mut values: BTreeMap<String, String> = BTreeMap::new();
+        for setting in settings {
+            values.insert(setting.name.to_ascii_lowercase(), setting.value);
+        }
+        let mut found = Found::default();
+        let units = units_of(host, installed);
+        let debian = installed.instance.as_deref().and_then(cluster_of);
+        resolve_logs(&mut found, &values, config, &units, debian);
+        found.done(host, reader.passed)
+    }
+}
+
+fn classify(file: &Path, line: &str) -> Item {
+    let Some((key, value)) = setting(line) else {
+        return Item::Skip;
+    };
+    let dir = dir_of(file);
+    match key.to_ascii_lowercase().as_str() {
+        "include" | "include_if_exists" => Item::Include {
+            patterns: vec![resolve(dir, &value)],
+            required: key.eq_ignore_ascii_case("include"),
+        },
+        "include_dir" => Item::Include {
+            patterns: vec![resolve(dir, &value).join("*.conf")],
+            required: true,
+        },
+        _ => Item::Setting(key, value),
+    }
+}
+
+/// A `postgresql.conf` line as its name and value. The value is quoted with `'`, doubled
+/// inside, or runs to white space or a `#`. The `=` is optional.
+fn setting(line: &str) -> Option<(String, String)> {
+    let name_end = line
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .unwrap_or(line.len());
+    if name_end == 0 {
+        return None;
+    }
+    let rest = line[name_end..].trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    let bare = || {
+        rest.split(['#', ' ', '\t'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let value = rest.strip_prefix('\'').map_or_else(bare, quoted_value);
+    Some((line[..name_end].to_owned(), value))
+}
+
+/// The text of a `'` quoted value, up to its closing quote, with `''` and `\'` for a quote.
+fn quoted_value(quoted: &str) -> String {
+    let mut value = String::new();
+    let mut chars = quoted.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if chars.peek() == Some(&'\'') => {
+                value.push('\'');
+                chars.next();
+            }
+            '\'' => break,
+            '\\' => value.extend(chars.next()),
+            c => value.push(c),
+        }
+    }
+    value
+}
+
+fn is_on(value: Option<&String>) -> bool {
+    value.is_some_and(|v| {
+        matches!(
+            v.to_ascii_lowercase().as_str(),
+            "on" | "true" | "yes" | "1" | "t" | "y"
+        )
+    })
+}
+
+fn resolve_logs(
+    found: &mut Found,
+    values: &BTreeMap<String, String>,
+    config: &Path,
+    units: &[String],
+    debian: Option<(&str, &str)>,
+) {
+    let destinations: Vec<String> = values
+        .get("log_destination")
+        .map_or("stderr", String::as_str)
+        .split(',')
+        .map(|d| d.trim().to_ascii_lowercase())
+        .collect();
+    let wants = |name: &str| destinations.iter().any(|d| d == name);
+    if !is_on(values.get("logging_collector")) {
+        if wants("stderr") || wants("syslog") {
+            found.journal(
+                units,
+                "logging_collector is off and the log goes to stderr or syslog",
+            );
+        }
+        if wants("stderr")
+            && let Some((version, cluster)) = debian
+        {
+            let name = escape_glob(&format!("postgresql-{version}-{cluster}.log"));
+            found.file("stderr", format!("{DEBIAN_LOGS}/{name}"));
+        }
+        for kind in ["csvlog", "jsonlog"].into_iter().filter(|k| wants(k)) {
+            found.pass(format!("{kind} is written only with logging_collector on"));
+        }
+        return;
+    }
+    let data = values.get("data_directory").map(PathBuf::from);
+    let base = data.as_deref().or_else(|| config.parent());
+    let dir = match absolute(
+        values.get("log_directory").map_or("log", String::as_str),
+        base,
+        "log_directory",
+    ) {
+        Ok(dir) => dir,
+        Err(why) => {
+            found.pass(why);
+            return;
+        }
+    };
+    let filename = values
+        .get("log_filename")
+        .map_or(DEFAULT_FILENAME, String::as_str);
+    let dir = escape_glob(&dir.display().to_string());
+    if whole_segment(filename, percent_variable, true, true) {
+        found.pass(format!(
+            "log_filename `{filename}` has a variable for a whole path segment, which would match any name"
+        ));
+        return;
+    }
+    if wants("stderr") {
+        found.file(
+            "stderr",
+            format!("{dir}/{}", glob_pattern(filename, percent_variable)),
+        );
+    }
+    let stem = filename.strip_suffix(".log").unwrap_or(filename);
+    if wants("csvlog") {
+        let name = glob_pattern(&format!("{stem}.csv"), percent_variable);
+        found.tuned("csvlog", format!("{dir}/{name}"), csv_records);
+    }
+    if wants("jsonlog") {
+        let name = glob_pattern(&format!("{stem}.json"), percent_variable);
+        found.file("jsonlog", format!("{dir}/{name}"));
+    }
+    if wants("syslog") {
+        found.journal(units, "log_destination includes syslog");
+    }
+}
+
+fn csv_records(file: &mut FileSection) {
+    file.multiline = serde_json::from_value::<MultilineSection>(serde_json::json!({
+        "start": CSV_RECORD,
+    }))
+    .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_line_is_split_with_or_without_an_equals_and_a_quote() {
+        let cases: [(&str, Option<(&str, &str)>); 9] = [
+            ("log_directory = 'log'", Some(("log_directory", "log"))),
+            (
+                "log_destination 'csvlog,stderr' # c",
+                Some(("log_destination", "csvlog,stderr")),
+            ),
+            (
+                "logging_collector=on # a b",
+                Some(("logging_collector", "on")),
+            ),
+            ("port = 5432", Some(("port", "5432"))),
+            ("a = 'it''s'", Some(("a", "it's"))),
+            ("a = 'x\\'y'", Some(("a", "x'y"))),
+            ("a = ''", Some(("a", ""))),
+            ("= x", None),
+            ("", None),
+        ];
+        for (line, want) in cases {
+            let want = want.map(|(k, v)| (k.to_owned(), v.to_owned()));
+            assert_eq!(setting(line), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_debian_instance_is_a_version_and_a_cluster_and_a_rhel_one_is_a_unit() {
+        assert_eq!(cluster_of("16-main"), Some(("16", "main")));
+        assert_eq!(cluster_of("16-my-cluster"), Some(("16", "my-cluster")));
+        assert_eq!(cluster_of("postgresql-16"), None);
+    }
+}

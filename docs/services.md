@@ -1,0 +1,90 @@
+# Adding a service
+
+Service discovery reads its catalogue from YAML definitions. The built-in ones ship inside the binary, and a site adds its own the same way, with no code. A definition answers three questions: is the service installed, where is its config, and which logs does it write.
+
+The agent reads a site's definitions from:
+
+- `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
+- Any path or glob listed under `discover.definitions` in the config.
+
+A definition decides which files the agent reads, as root or SYSTEM. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
+
+Discovery is off until `discover.services` selects something. `all` takes in a site's definitions too.
+
+## Writing one
+
+A service with fixed log paths:
+
+```yaml
+id: acme-billing
+name: ACME billing
+os: linux
+installed:
+  - unit: acme-billing.service
+logs:
+  - part: app
+    file: /opt/acme/billing/logs/*.log
+    multiline: { start: '^\d{4}-\d{2}-\d{2} ' }
+  - part: service
+    journal: true
+```
+
+- `installed`: any one check that holds. `file`, `dir`, `unit` and, on Windows, `service`, `registry_key` and `registry_value`.
+- Each log becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position.
+- `journal: true` reads the service's systemd units from the journal.
+- `include`, `exclude`, `multiline` and `fields` work as they do on a `file` source.
+
+When the service's own config says where it logs, read it from there, so a moved log is still found:
+
+```yaml
+id: acme-proxy
+name: ACME proxy
+os: linux
+installed:
+  - unit: acme-proxy.service
+config:
+  - unit_arg: { unit: acme-proxy.service, flag: --config }
+  - file: /etc/acme-proxy/proxy.conf
+format: keyvalue
+logs:
+  - part: access
+    each: { setting: access_log }
+    rules:
+      - { match: "off", skip: true }
+      - { match: stderr, journal: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+```
+
+- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `file` takes a fixed path.
+- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, and `none` where nothing is parsed.
+- `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest.
+
+On Windows the same shape reads the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
+
+```yaml
+id: dhcp
+name: DHCP Server
+os: windows
+installed:
+  - service: DHCPServer
+config:
+  - registry_key: 'SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters'
+values:
+  dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true }
+logs:
+  - part: audit
+    when: [{ registry_dword: ActivityLogFlag, not: 0 }]
+    file: ['{dir}\DhcpSrvLog-*.log', '{dir}\DhcpV6SrvLog-*.log']
+    include: ['^\d+,']
+```
+
+To check a definition:
+
+```bash
+hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
+```
+
+Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, no config found, or a log refused and the reason. A definition that does not parse stops the config load, naming the file and the key.
+
+Every key of a definition, with its type: [reference/service-definition.md](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.

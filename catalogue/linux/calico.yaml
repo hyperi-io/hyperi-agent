@@ -1,0 +1,26 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/calico.yaml
+# Purpose:   Calico: the calico-node pods' logs, in either install's namespace
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+# The operator install uses calico-system and the plain manifest kube-system.
+
+id: calico
+name: Calico
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: operator
+    file: /var/log/pods/calico-system_calico-node-*_*/calico-node/*.log
+    fields: cri
+  - part: manifest
+    file: /var/log/pods/kube-system_calico-node-*_*/calico-node/*.log
+    fields: cri

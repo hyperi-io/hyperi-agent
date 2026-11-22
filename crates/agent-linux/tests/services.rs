@@ -1,0 +1,1292 @@
+// Project:   hyperi-agent
+// File:      crates/agent-linux/tests/services.rs
+// Purpose:   The Linux catalogue services against a host held in memory
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The Linux catalogue services against a host held in memory: the files and units each service
+//! reads are set up per test, so the three discovery steps run on any Unix. Windows joins paths
+//! with `\`, which a Linux path never holds. The configs are condensed from what the Debian and
+//! RHEL packages install and have not been run against a real install of each service.
+
+#![cfg(unix)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use agent_core::catalogue::Catalogue;
+use agent_core::config::{
+    DiscoverSection, FormatSection, SelectionKeyword, ServiceOverride, ServiceSelection,
+    SourceSection,
+};
+use agent_core::discover::{Installed, LogSource, Service, discover};
+use agent_core::platform::Platform;
+use agent_linux::LinuxPlatform;
+use agent_linux::services::{FsHost, Host, Unread, catalogue};
+
+const NGINX: &str = include_str!("fixtures/nginx.conf");
+const NGINX_SITE: &str = include_str!("fixtures/nginx-site.conf");
+const APACHE2: &str = include_str!("fixtures/apache2.conf");
+const APACHE2_ENVVARS: &str = include_str!("fixtures/apache2-envvars");
+const APACHE2_SITE: &str = include_str!("fixtures/apache2-site.conf");
+const HTTPD: &str = include_str!("fixtures/httpd.conf");
+const PG_DEBIAN: &str = include_str!("fixtures/postgresql-debian.conf");
+const PG_DEBIAN_LOGGING: &str = include_str!("fixtures/postgresql-debian-logging.conf");
+const PG_RHEL: &str = include_str!("fixtures/postgresql-rhel.conf");
+const MY_CNF: &str = include_str!("fixtures/my.cnf");
+const MYSQLD_CNF: &str = include_str!("fixtures/mysqld.cnf");
+const HAPROXY: &str = include_str!("fixtures/haproxy.cfg");
+const SQUID: &str = include_str!("fixtures/squid.conf");
+const SQUID_EXTRA: &str = include_str!("fixtures/squid-extra.conf");
+const NAMED: &str = include_str!("fixtures/named.conf");
+const NAMED_OPTIONS: &str = include_str!("fixtures/named.conf.options");
+const POSTFIX: &str = include_str!("fixtures/main.cf");
+const POSTFIX_FILE: &str = include_str!("fixtures/main-logfile.cf");
+const DOVECOT: &str = include_str!("fixtures/dovecot.conf");
+const DOVECOT_LOGGING: &str = include_str!("fixtures/dovecot-logging.conf");
+const SLAPD_LDIF: &str = include_str!("fixtures/slapd-config.ldif");
+const SLAPD_CONF: &str = include_str!("fixtures/slapd.conf");
+const SMB: &str = include_str!("fixtures/smb.conf");
+const SMB_JOURNAL: &str = include_str!("fixtures/smb-journal.conf");
+
+const UNIT_DIR: &str = "/usr/lib/systemd/system";
+
+/// A host in memory: a map of file paths to text, with a unit's file among them.
+#[derive(Default, Clone)]
+struct Fs {
+    files: std::collections::BTreeMap<String, String>,
+}
+
+impl Fs {
+    fn file(mut self, path: &str, text: &str) -> Self {
+        self.files.insert(path.into(), text.into());
+        self
+    }
+
+    fn unit(self, name: &str, text: &str) -> Self {
+        self.file(&format!("{UNIT_DIR}/{name}"), text)
+    }
+
+    fn host(self) -> Arc<dyn Host> {
+        Arc::new(self)
+    }
+}
+
+impl Host for Fs {
+    fn exists(&self, path: &Path) -> bool {
+        let key = path.to_string_lossy();
+        let folder = format!("{}/", key.trim_end_matches('/'));
+        self.files.contains_key(key.as_ref()) || self.files.keys().any(|k| k.starts_with(&folder))
+    }
+
+    fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        self.files
+            .get(path.to_string_lossy().as_ref())
+            .cloned()
+            .ok_or_else(|| Unread::Failed("cannot be read".to_owned()))
+    }
+
+    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+        let folder = format!("{}/", path.to_string_lossy().trim_end_matches('/'));
+        let names: BTreeSet<String> = self
+            .files
+            .keys()
+            .filter_map(|k| k.strip_prefix(&folder))
+            .filter_map(|rest| rest.split('/').next())
+            .map(str::to_owned)
+            .collect();
+        if names.is_empty() {
+            Err("cannot be listed".into())
+        } else {
+            Ok(names.into_iter().collect())
+        }
+    }
+
+    fn var(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn unit_file(&self, name: &str) -> Option<PathBuf> {
+        let path = format!("{UNIT_DIR}/{name}");
+        self.files.contains_key(&path).then(|| PathBuf::from(path))
+    }
+}
+
+fn built_in() -> Catalogue {
+    Catalogue::built_in().unwrap()
+}
+
+/// Every built-in Linux service, as `host` has it.
+fn all(host: &Arc<dyn Host>) -> Vec<Arc<dyn Service>> {
+    catalogue(&built_in(), host).unwrap()
+}
+
+/// The built-in service `id`, as `host` has it.
+fn svc(host: &Arc<dyn Host>, id: &str) -> Arc<dyn Service> {
+    all(host).into_iter().find(|s| s.id() == id).unwrap()
+}
+
+fn nginx(host: &Arc<dyn Host>) -> Arc<dyn Service> {
+    svc(host, "nginx")
+}
+
+/// Runs the three steps by hand, returning the first step's error.
+fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSource>)>, String> {
+    let mut found = Vec::new();
+    for copy in service.installed()? {
+        let config = service.config_of(&copy)?;
+        let logs = service.logs_from(&copy, &config)?.sources;
+        found.push((copy, config, logs));
+    }
+    Ok(found)
+}
+
+/// What each log reads: a file's patterns, or a journal's units.
+fn shape(logs: &[LogSource]) -> Vec<(&str, Vec<String>)> {
+    logs.iter()
+        .map(|log| {
+            let reads = match &log.section {
+                SourceSection::File(file) => file.paths.clone(),
+                SourceSection::Journald(journal) => journal.units.clone(),
+                other @ SourceSection::WindowsEventLog(_) => {
+                    panic!("{} is a {} source", log.part, other.kind())
+                }
+            };
+            (log.part.as_str(), reads)
+        })
+        .collect()
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn logs_of(service: &dyn Service) -> Vec<LogSource> {
+    let mut found = resolve(service).unwrap();
+    assert_eq!(found.len(), 1);
+    found.remove(0).2
+}
+
+/// Every Linux built-in, in catalogue order.
+const LINUX_IDS: [&str; 28] = [
+    "nginx",
+    "httpd",
+    "postgresql",
+    "mysql",
+    "haproxy",
+    "squid",
+    "bind",
+    "postfix",
+    "dovecot",
+    "slapd",
+    "samba",
+    "kubelet",
+    "containerd",
+    "crio",
+    "etcd",
+    "keepalived",
+    "k3s",
+    "rke2",
+    "docker",
+    "coredns",
+    "rancher",
+    "kube-control-plane",
+    "kube-proxy",
+    "calico",
+    "cilium",
+    "flannel",
+    "ingress-nginx",
+    "traefik",
+];
+
+#[test]
+fn the_catalogue_has_every_linux_entry_in_order() {
+    let services = all(&Fs::default().host());
+    let ids: Vec<&str> = services.iter().map(|s| s.id()).collect();
+    assert_eq!(ids, LINUX_IDS);
+    let catalogue = built_in();
+    let entries: Vec<&str> = catalogue
+        .entries()
+        .iter()
+        .filter(|entry| entry.os == "linux")
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(entries, LINUX_IDS);
+}
+
+/// Each log's part and what it reads, as `shape` gives them.
+type Shape<'a> = Vec<(&'a str, Vec<String>)>;
+
+#[test]
+fn node_services_read_their_journal_files_and_pod_logs() {
+    let host = Fs::default()
+        .unit("kubelet.service", "")
+        .unit("k3s.service", "")
+        .unit("rke2-server.service", "")
+        .unit("docker.service", "")
+        .unit("crio.service", "")
+        .unit("etcd.service", "")
+        .unit("keepalived.service", "")
+        .host();
+    let pod_logs = |part: &'static str, globs: &[&str]| {
+        let paths = globs.iter().map(|glob| format!("/var/log/pods/{glob}"));
+        (part, paths.collect::<Vec<String>>())
+    };
+    let cases: Vec<(&str, Shape)> = vec![
+        ("kubelet", vec![("journal", strings(&["kubelet.service"]))]),
+        ("containerd", vec![]),
+        (
+            "k3s",
+            vec![
+                ("journal", strings(&["k3s.service"])),
+                (
+                    "containerd",
+                    strings(&["/var/lib/rancher/k3s/agent/containerd/containerd.log"]),
+                ),
+            ],
+        ),
+        (
+            "rke2",
+            vec![
+                ("journal", strings(&["rke2-server.service"])),
+                (
+                    "kubelet",
+                    strings(&["/var/lib/rancher/rke2/agent/logs/kubelet.log"]),
+                ),
+                (
+                    "containerd",
+                    strings(&["/var/lib/rancher/rke2/agent/containerd/containerd.log"]),
+                ),
+            ],
+        ),
+        (
+            "docker",
+            vec![
+                ("journal", strings(&["docker.service"])),
+                (
+                    "containers",
+                    strings(&["/var/lib/docker/containers/*/*-json.log"]),
+                ),
+            ],
+        ),
+        (
+            "coredns",
+            vec![pod_logs("pods", &["kube-system_*coredns*_*/coredns/*.log"])],
+        ),
+        (
+            "calico",
+            vec![
+                pod_logs(
+                    "operator",
+                    &["calico-system_calico-node-*_*/calico-node/*.log"],
+                ),
+                pod_logs(
+                    "manifest",
+                    &["kube-system_calico-node-*_*/calico-node/*.log"],
+                ),
+            ],
+        ),
+        (
+            "cilium",
+            vec![
+                pod_logs("agent", &["kube-system_cilium-*_*/cilium-agent/*.log"]),
+                pod_logs(
+                    "operator",
+                    &["kube-system_cilium-operator-*_*/cilium-operator/*.log"],
+                ),
+            ],
+        ),
+        ("crio", vec![("journal", strings(&["crio.service"]))]),
+        ("etcd", vec![("journal", strings(&["etcd.service"]))]),
+        (
+            "keepalived",
+            vec![("journal", strings(&["keepalived.service"]))],
+        ),
+        (
+            "flannel",
+            vec![pod_logs(
+                "pods",
+                &[
+                    "kube-flannel_kube-flannel-ds-*_*/kube-flannel/*.log",
+                    "kube-system_kube-flannel-ds-*_*/kube-flannel/*.log",
+                    "kube-system_canal-*_*/kube-flannel/*.log",
+                ],
+            )],
+        ),
+        (
+            "ingress-nginx",
+            vec![pod_logs(
+                "controller",
+                &[
+                    "ingress-nginx_ingress-nginx-controller-*_*/controller/*.log",
+                    "kube-system_rke2-ingress-nginx-controller-*_*/rke2-ingress-nginx-controller/*.log",
+                ],
+            )],
+        ),
+        (
+            "kube-control-plane",
+            vec![
+                pod_logs(
+                    "apiserver",
+                    &["kube-system_kube-apiserver-*_*/kube-apiserver/*.log"],
+                ),
+                pod_logs(
+                    "controller-manager",
+                    &["kube-system_kube-controller-manager-*_*/kube-controller-manager/*.log"],
+                ),
+                pod_logs(
+                    "scheduler",
+                    &["kube-system_kube-scheduler-*_*/kube-scheduler/*.log"],
+                ),
+                pod_logs("etcd", &["kube-system_etcd-*_*/etcd/*.log"]),
+            ],
+        ),
+        (
+            "kube-proxy",
+            vec![pod_logs(
+                "pods",
+                &["kube-system_kube-proxy-*_*/kube-proxy/*.log"],
+            )],
+        ),
+        (
+            "rancher",
+            vec![pod_logs(
+                "pods",
+                &["cattle-system_rancher-*_*/rancher/*.log"],
+            )],
+        ),
+        (
+            "traefik",
+            vec![pod_logs("pods", &["kube-system_traefik-*_*/traefik/*.log"])],
+        ),
+    ];
+    for (id, want) in cases {
+        let service = svc(&host, id);
+        if want.is_empty() {
+            let why = resolve(service.as_ref()).unwrap_err();
+            assert!(why.contains("containerd.service"), "{id}: {why}");
+            continue;
+        }
+        let logs = logs_of(service.as_ref());
+        assert_eq!(shape(&logs), want, "{id}");
+        for log in &logs {
+            if let SourceSection::File(file) = &log.section {
+                let pods = file.paths.iter().any(|p| p.starts_with("/var/log/pods/"));
+                let docker = file.paths.iter().any(|p| p.ends_with("-json.log"));
+                let want_format = if pods {
+                    FormatSection::Cri
+                } else if docker {
+                    FormatSection::DockerJson
+                } else {
+                    FormatSection::Plain
+                };
+                assert_eq!(file.format, want_format, "{id} {}", log.part);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
+    let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
+    let rows: [(&str, &[&str]); 28] = [
+        ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
+        ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
+        ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
+        ("mysql", &["mysql.service", "mariadb.service"]),
+        ("haproxy", &["haproxy.service", "/etc/haproxy/haproxy.cfg"]),
+        ("squid", &["squid.service", "/etc/squid/squid.conf"]),
+        ("bind", &["named.service", "/etc/bind/named.conf"]),
+        ("postfix", &["postfix.service", "/etc/postfix/main.cf"]),
+        ("dovecot", &["dovecot.service", "/etc/dovecot/dovecot.conf"]),
+        ("slapd", &["slapd.service", "/etc/ldap/slapd.conf"]),
+        ("samba", &["smbd.service", "samba.service"]),
+        ("kubelet", &["kubelet.service"]),
+        ("containerd", &["containerd.service"]),
+        ("crio", &["crio.service"]),
+        ("etcd", &["etcd.service"]),
+        ("keepalived", &["keepalived.service"]),
+        ("k3s", &["k3s.service", "k3s-agent.service"]),
+        ("rke2", &["rke2-server.service", "rke2-agent.service"]),
+        ("docker", &["docker.service"]),
+        ("coredns", kubernetes),
+        ("rancher", kubernetes),
+        ("kube-control-plane", kubernetes),
+        ("kube-proxy", kubernetes),
+        ("calico", kubernetes),
+        ("cilium", kubernetes),
+        ("flannel", kubernetes),
+        ("ingress-nginx", kubernetes),
+        ("traefik", kubernetes),
+    ];
+    let empty = Fs::default().host();
+    let listed: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+    let mut sorted = listed.clone();
+    sorted.sort_unstable();
+    let mut wanted = LINUX_IDS.to_vec();
+    wanted.sort_unstable();
+    assert_eq!(sorted, wanted, "a row for every Linux service");
+    for (id, needles) in rows {
+        let why = svc(&empty, id).installed().unwrap_err();
+        for needle in needles {
+            assert!(why.contains(needle), "{id}: `{needle}` not in: {why}");
+        }
+    }
+}
+
+#[test]
+fn a_client_only_config_does_not_make_a_server_installed() {
+    let mysql = Fs::default().file("/etc/mysql/my.cnf", MY_CNF).host();
+    assert!(svc(&mysql, "mysql").installed().is_err());
+    let samba = Fs::default().file("/etc/samba/smb.conf", SMB).host();
+    assert!(svc(&samba, "samba").installed().is_err());
+}
+
+#[test]
+fn nginx_follows_includes_and_routes_each_target() {
+    let host = Fs::default()
+        .unit(
+            "nginx.service",
+            "[Service]\nExecStart=/usr/sbin/nginx -g 'daemon on;'\n",
+        )
+        .file("/etc/nginx/nginx.conf", NGINX)
+        .file("/etc/nginx/sites-enabled/default", NGINX_SITE)
+        .host();
+    let found = resolve(nginx(&host).as_ref()).unwrap();
+    assert_eq!(found[0].1, Path::new("/etc/nginx/nginx.conf"));
+    assert!(
+        found[0].0.detail.contains("nginx.service"),
+        "{:?}",
+        found[0].0
+    );
+    assert_eq!(
+        shape(&found[0].2),
+        [
+            ("error", strings(&["/var/log/nginx/error.log"])),
+            (
+                "access",
+                strings(&["/var/log/nginx/access.log", "/var/log/nginx/site-*.log"])
+            ),
+            ("journal", strings(&["nginx.service"])),
+        ]
+    );
+}
+
+#[test]
+fn nginx_takes_the_config_its_unit_names_and_says_when_it_is_missing() {
+    let unit = "[Service]\nExecStart=/usr/sbin/nginx -c /srv/n/nginx.conf\n";
+    let host = Fs::default()
+        .unit("nginx.service", unit)
+        .file("/etc/nginx/nginx.conf", NGINX)
+        .file("/srv/n/nginx.conf", "error_log /srv/n/e.log;\n")
+        .host();
+    let logs = logs_of(nginx(&host).as_ref());
+    assert_eq!(shape(&logs), [("error", strings(&["/srv/n/e.log"]))]);
+
+    let host = Fs::default()
+        .unit("nginx.service", unit)
+        .file("/etc/nginx/nginx.conf", NGINX)
+        .host();
+    let why = resolve(nginx(&host).as_ref()).unwrap_err();
+    assert!(
+        why.contains("names /srv/n/nginx.conf, which does not exist"),
+        "{why}"
+    );
+}
+
+#[test]
+fn nginx_with_nothing_readable_names_why_for_each_target() {
+    let conf = "error_log stderr;\naccess_log logs/a.log;\naccess_log syslog:server=10.0.0.1;\naccess_log off;\n";
+    let host = Fs::default().file("/etc/nginx/nginx.conf", conf).host();
+    let why = resolve(nginx(&host).as_ref()).unwrap_err();
+    for needle in [
+        "error_log `stderr` goes to the journal, but no systemd unit",
+        "access_log `logs/a.log` is relative to nginx's prefix",
+        "access_log `syslog:server=10.0.0.1` goes to a syslog server",
+    ] {
+        assert!(why.contains(needle), "{needle}: {why}");
+    }
+    let host = Fs::default()
+        .file("/etc/nginx/nginx.conf", "worker_processes 1;\n")
+        .host();
+    assert_eq!(
+        resolve(nginx(&host).as_ref()).unwrap_err(),
+        "it names no log"
+    );
+    let host = Fs::default()
+        .file("/etc/nginx/nginx.conf", "http {\n")
+        .host();
+    let why = resolve(nginx(&host).as_ref()).unwrap_err();
+    assert!(why.contains("no matching `}`"), "{why}");
+}
+
+#[test]
+fn apache_fills_debians_log_dir_from_envvars_and_skips_a_piped_log() {
+    let host = Fs::default()
+        .unit("apache2.service", "")
+        .file("/etc/apache2/apache2.conf", APACHE2)
+        .file("/etc/apache2/envvars", APACHE2_ENVVARS)
+        .file("/etc/apache2/sites-enabled/example.conf", APACHE2_SITE)
+        .host();
+    let logs = logs_of(svc(&host, "httpd").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            (
+                "error",
+                strings(&[
+                    "/var/log/apache2/error.log",
+                    "/var/log/apache2/example-error.log"
+                ])
+            ),
+            (
+                "access",
+                strings(&[
+                    "/var/log/apache2/example-access.log",
+                    "/var/log/apache2/other_vhosts_access.log"
+                ])
+            ),
+        ]
+    );
+}
+
+#[test]
+fn apache_reads_relative_logs_against_server_root_on_rhel() {
+    let host = Fs::default()
+        .unit("httpd.service", "")
+        .file("/etc/httpd/conf/httpd.conf", HTTPD)
+        .file("/etc/httpd/conf.modules.d/00-base.conf", "")
+        .file("/etc/httpd/conf.d/vhost.conf", "ErrorLog syslog:local3\n")
+        .file("/etc/httpd/logs/error_log", "")
+        .host();
+    let logs = logs_of(svc(&host, "httpd").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("access", strings(&["/etc/httpd/logs/access_log"])),
+            ("error", strings(&["/etc/httpd/logs/error_log"])),
+            ("journal", strings(&["httpd.service"])),
+        ]
+    );
+}
+
+#[test]
+fn apache_reports_a_log_with_an_unset_variable_and_a_missing_server_root() {
+    let conf = "ErrorLog ${NOPE}/e.log\nCustomLog logs/a.log combined\n";
+    let host = Fs::default().file("/etc/apache2/apache2.conf", conf).host();
+    let why = resolve(svc(&host, "httpd").as_ref()).unwrap_err();
+    assert!(
+        why.contains("names a variable the config does not set"),
+        "{why}"
+    );
+    assert!(
+        why.contains("is relative and none of /etc/apache2, /etc has its folder"),
+        "{why}"
+    );
+}
+
+#[test]
+fn postgresql_debian_clusters_are_each_a_source_with_collector_or_journal() {
+    let host = Fs::default()
+        .unit("postgresql@.service", "")
+        .file("/etc/postgresql/16/main/postgresql.conf", PG_DEBIAN)
+        .file(
+            "/etc/postgresql/16/main/conf.d/logging.conf",
+            PG_DEBIAN_LOGGING,
+        )
+        .file(
+            "/etc/postgresql/16/replica/postgresql.conf",
+            "log_destination = 'syslog'\n",
+        )
+        .host();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    let instances: Vec<Option<&str>> = found.iter().map(|f| f.0.instance.as_deref()).collect();
+    assert_eq!(instances, [Some("16-main"), Some("16-replica")]);
+    assert_eq!(
+        shape(&found[0].2),
+        [
+            ("stderr", strings(&["/var/log/pg/postgresql-*-*-*.log"])),
+            ("csvlog", strings(&["/var/log/pg/postgresql-*-*-*.csv"])),
+        ]
+    );
+    let SourceSection::File(csv) = &found[0].2[1].section else {
+        panic!("csvlog is a file")
+    };
+    assert!(
+        csv.multiline
+            .as_ref()
+            .is_some_and(|m| m.start.starts_with(r"^\d{4}-")),
+        "a csv record can span lines"
+    );
+    assert_eq!(
+        shape(&found[1].2),
+        [("journal", strings(&["postgresql@16-replica.service"]))]
+    );
+}
+
+#[test]
+fn postgresql_debian_with_no_collector_reads_the_file_pg_ctlcluster_writes() {
+    let host = Fs::default()
+        .unit("postgresql@.service", "")
+        .file(
+            "/etc/postgresql/16/main/postgresql.conf",
+            "logging_collector = off\n",
+        )
+        .file(
+            "/etc/postgresql/16/syslogged/postgresql.conf",
+            "logging_collector = off\nlog_destination = 'syslog'\n",
+        )
+        .host();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    assert_eq!(
+        shape(&found[0].2),
+        [
+            ("journal", strings(&["postgresql@16-main.service"])),
+            (
+                "stderr",
+                strings(&["/var/log/postgresql/postgresql-16-main.log"])
+            ),
+        ]
+    );
+    assert_eq!(
+        shape(&found[1].2),
+        [("journal", strings(&["postgresql@16-syslogged.service"]))]
+    );
+}
+
+#[test]
+fn postgresql_filename_with_a_variable_for_a_whole_folder_is_passed_over() {
+    let conf =
+        "logging_collector = on\nlog_directory = '/var/log/pg'\nlog_filename = '%Y/pg.log'\n";
+    let host = Fs::default()
+        .file("/etc/postgresql/16/main/postgresql.conf", conf)
+        .host();
+    let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
+    assert!(why.contains("a variable for a whole path segment"), "{why}");
+}
+
+#[test]
+fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
+    let unit = "[Service]\nEnvironment=PGDATA=/var/lib/pgsql/16/data/\nExecStart=/usr/pgsql-16/bin/postgres -D ${PGDATA}\n";
+    let host = Fs::default()
+        .unit("postgresql-16.service", unit)
+        .file("/var/lib/pgsql/16/data/postgresql.conf", PG_RHEL)
+        .host();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    assert_eq!(found[0].0.instance.as_deref(), Some("postgresql-16"));
+    assert_eq!(
+        found[0].1,
+        Path::new("/var/lib/pgsql/16/data/postgresql.conf")
+    );
+    assert_eq!(
+        shape(&found[0].2),
+        [(
+            "jsonlog",
+            strings(&["/var/lib/pgsql/16/data/log/postgresql-*.json"])
+        )]
+    );
+
+    let host = Fs::default()
+        .unit("postgresql.service", "[Service]\nExecStart=/bin/true\n")
+        .host();
+    let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
+    assert!(why.contains("sets no PGDATA"), "{why}");
+}
+
+#[test]
+fn postgresql_csvlog_without_a_collector_is_passed_over() {
+    let conf = "log_destination = 'csvlog'\nlogging_collector = off\n";
+    let host = Fs::default()
+        .file("/etc/postgresql/16/main/postgresql.conf", conf)
+        .host();
+    let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
+    assert!(
+        why.contains("csvlog is written only with logging_collector on"),
+        "{why}"
+    );
+}
+
+#[test]
+fn mysql_follows_includedir_and_names_what_it_cannot_resolve() {
+    let host = Fs::default()
+        .unit("mysql.service", "")
+        .file("/etc/mysql/my.cnf", MY_CNF)
+        .file("/etc/mysql/mysql.conf.d/mysqld.cnf", MYSQLD_CNF)
+        .file(
+            "/etc/mysql/conf.d/client.cnf",
+            "[client]\nlog_error = /not/this\n",
+        )
+        .host();
+    let logs = logs_of(svc(&host, "mysql").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("error", strings(&["/var/log/mysql/error.log"])),
+            ("general", strings(&["/var/log/mysql/general.log"])),
+        ]
+    );
+
+    let conf = "[mariadb]\ngeneral_log\nlog_output = TABLE\n";
+    let host = Fs::default()
+        .unit("mariadb.service", "")
+        .file("/etc/my.cnf", conf)
+        .host();
+    let logs = logs_of(svc(&host, "mysql").as_ref());
+    assert_eq!(shape(&logs), [("journal", strings(&["mariadb.service"]))]);
+}
+
+#[test]
+fn mysql_with_a_relative_error_log_and_no_datadir_says_so() {
+    let conf = "[mysqld]\nlog_error = error.log\nslow_query_log = 1\n";
+    let host = Fs::default()
+        .unit("mysqld.service", "")
+        .file("/etc/my.cnf", conf)
+        .host();
+    let why = resolve(svc(&host, "mysql").as_ref()).unwrap_err();
+    assert!(why.contains("`error.log` is relative"), "{why}");
+    assert!(why.contains("slow_query_log_file is not set"), "{why}");
+}
+
+#[test]
+fn haproxy_reads_the_local_socket_from_the_journal_and_names_a_remote_target() {
+    let unit = "[Service]\nEnvironment=\"CONFIG=/etc/haproxy/haproxy.cfg\"\nExecStart=/usr/sbin/haproxy -Ws -f $CONFIG -p /run/h.pid $EXTRAOPTS\n";
+    let host = Fs::default()
+        .unit("haproxy.service", unit)
+        .file("/etc/haproxy/haproxy.cfg", HAPROXY)
+        .host();
+    let logs = logs_of(svc(&host, "haproxy").as_ref());
+    assert_eq!(shape(&logs), [("journal", strings(&["haproxy.service"]))]);
+
+    let conf = "frontend a\n  log 10.1.1.1:514 local2\n";
+    let host = Fs::default().file("/etc/haproxy/haproxy.cfg", conf).host();
+    let why = resolve(svc(&host, "haproxy").as_ref()).unwrap_err();
+    assert!(
+        why.contains("log `10.1.1.1:514` is not the local syslog socket"),
+        "{why}"
+    );
+}
+
+#[test]
+fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() {
+    let host = Fs::default()
+        .unit("squid.service", "")
+        .file("/etc/squid/squid.conf", SQUID)
+        .host();
+    let logs = logs_of(svc(&host, "squid").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("access", strings(&["/var/log/squid/access.log"])),
+            ("cache", strings(&["/var/log/squid/cache.log"])),
+        ]
+    );
+
+    let host = Fs::default()
+        .unit("squid.service", "")
+        .file("/etc/squid/squid.conf", SQUID)
+        .file("/etc/squid/conf.d/log.conf", SQUID_EXTRA)
+        .host();
+    let logs = logs_of(svc(&host, "squid").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("journal", strings(&["squid.service"])),
+            ("cache", strings(&["/var/log/squid/cache.log"])),
+        ]
+    );
+}
+
+#[test]
+fn squid_with_a_trimmed_config_falls_back_to_the_stock_files() {
+    let host = Fs::default()
+        .file("/etc/squid/squid.conf", "http_port 3128\n")
+        .host();
+    let logs = logs_of(svc(&host, "squid").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("access", strings(&["/var/log/squid/access.log"])),
+            ("cache", strings(&["/var/log/squid/cache.log"])),
+        ]
+    );
+}
+
+#[test]
+fn bind_reads_only_the_channels_a_category_sends_to() {
+    let host = Fs::default()
+        .unit("named.service", "")
+        .file("/etc/bind/named.conf", NAMED)
+        .file("/etc/bind/named.conf.options", NAMED_OPTIONS)
+        .host();
+    let logs = logs_of(svc(&host, "bind").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            (
+                "log",
+                strings(&["/var/log/named/default.log", "/var/cache/bind/queries.log"])
+            ),
+            ("journal", strings(&["named.service"])),
+        ]
+    );
+}
+
+#[test]
+fn bind_with_no_logging_statement_logs_to_syslog_and_a_relative_file_needs_a_directory() {
+    let host = Fs::default()
+        .unit("named.service", "")
+        .file("/etc/named.conf", "options { recursion yes; };\n")
+        .host();
+    let logs = logs_of(svc(&host, "bind").as_ref());
+    assert_eq!(shape(&logs), [("journal", strings(&["named.service"]))]);
+
+    let conf = "logging { channel q { file \"q.log\"; }; category default { q; }; };\n";
+    let host = Fs::default().file("/etc/named.conf", conf).host();
+    let why = resolve(svc(&host, "bind").as_ref()).unwrap_err();
+    assert!(why.contains("channel file `q.log` is relative"), "{why}");
+}
+
+#[test]
+fn postfix_reads_its_mail_log_file_or_the_journal_of_both_units() {
+    let host = Fs::default()
+        .unit("postfix.service", "")
+        .unit("postfix@.service", "")
+        .file("/etc/postfix/main.cf", POSTFIX)
+        .host();
+    let logs = logs_of(svc(&host, "postfix").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [(
+            "journal",
+            strings(&["postfix.service", "postfix@-.service"])
+        )]
+    );
+
+    let host = Fs::default()
+        .file("/etc/postfix/main.cf", POSTFIX_FILE)
+        .host();
+    let logs = logs_of(svc(&host, "postfix").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [("mail", strings(&["/var/lib/postfix/mail.log"]))]
+    );
+
+    let host = Fs::default()
+        .file("/etc/postfix/main.cf", "maillog_file = $nowhere/m.log\n")
+        .host();
+    let why = resolve(svc(&host, "postfix").as_ref()).unwrap_err();
+    assert!(
+        why.contains("`$nowhere/m.log` names a variable the config does not set"),
+        "{why}"
+    );
+}
+
+#[test]
+fn dovecot_reads_top_level_log_paths_and_defaults_to_the_journal() {
+    let host = Fs::default()
+        .unit("dovecot.service", "")
+        .file("/etc/dovecot/dovecot.conf", DOVECOT)
+        .file("/etc/dovecot/conf.d/10-logging.conf", DOVECOT_LOGGING)
+        .host();
+    let logs = logs_of(svc(&host, "dovecot").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [(
+            "log",
+            strings(&["/var/log/dovecot.log", "/var/log/dovecot-info.log"])
+        )]
+    );
+
+    let host = Fs::default()
+        .unit("dovecot.service", "")
+        .file("/etc/dovecot/dovecot.conf", DOVECOT)
+        .host();
+    let logs = logs_of(svc(&host, "dovecot").as_ref());
+    assert_eq!(shape(&logs), [("journal", strings(&["dovecot.service"]))]);
+}
+
+#[test]
+fn slapd_reads_its_log_file_from_the_config_database_or_slapd_conf() {
+    let host = Fs::default()
+        .unit("slapd.service", "")
+        .file("/etc/ldap/slapd.d/cn=config.ldif", SLAPD_LDIF)
+        .host();
+    let found = resolve(svc(&host, "slapd").as_ref()).unwrap();
+    assert_eq!(found[0].1, Path::new("/etc/ldap/slapd.d/cn=config.ldif"));
+    assert_eq!(
+        shape(&found[0].2),
+        [
+            ("log", strings(&["/var/log/slapd/slapd.log"])),
+            ("journal", strings(&["slapd.service"])),
+        ]
+    );
+
+    let host = Fs::default()
+        .file("/etc/openldap/slapd.conf", SLAPD_CONF)
+        .host();
+    let logs = logs_of(svc(&host, "slapd").as_ref());
+    assert_eq!(shape(&logs), [("log", strings(&["/var/log/slapd.log"]))]);
+
+    let host = Fs::default()
+        .unit("slapd.service", "")
+        .file("/etc/ldap/slapd.d/cn=config.ldif", "dn: cn=config\n")
+        .host();
+    let logs = logs_of(svc(&host, "slapd").as_ref());
+    assert_eq!(shape(&logs), [("journal", strings(&["slapd.service"]))]);
+}
+
+#[test]
+fn samba_reads_the_global_log_file_with_substitutions_as_wildcards() {
+    let host = Fs::default()
+        .unit("smbd.service", "")
+        .unit("nmbd.service", "")
+        .file("/etc/samba/smb.conf", SMB)
+        .host();
+    let logs = logs_of(svc(&host, "samba").as_ref());
+    assert_eq!(shape(&logs), [("log", strings(&["/var/log/samba/log.*"]))]);
+
+    let host = Fs::default()
+        .unit("smbd.service", "")
+        .unit("nmbd.service", "")
+        .file("/etc/samba/smb.conf", SMB_JOURNAL)
+        .host();
+    let logs = logs_of(svc(&host, "samba").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [("journal", strings(&["smbd.service", "nmbd.service"]))]
+    );
+}
+
+#[test]
+fn a_config_that_cannot_be_found_stops_at_step_two_naming_the_candidates() {
+    let host = Fs::default().unit("squid.service", "").host();
+    let squid = svc(&host, "squid");
+    let copy = squid.installed().unwrap().remove(0);
+    let why = squid.config_of(&copy).unwrap_err();
+    assert!(why.contains("/etc/squid/squid.conf"), "{why}");
+    assert!(why.contains("discover.overrides"), "{why}");
+}
+
+#[test]
+fn discovery_names_each_found_log_and_each_skipped_service() {
+    let host = Fs::default()
+        .unit("nginx.service", "")
+        .file("/etc/nginx/nginx.conf", NGINX)
+        .unit("squid.service", "")
+        .unit("dovecot.service", "")
+        .file("/etc/dovecot/dovecot.conf", DOVECOT)
+        .file("/etc/postfix/main.cf", POSTFIX_FILE)
+        .host();
+    let services = all(&host);
+    let section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    let report = discover(&built_in(), &services, &section);
+    let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "dovecot-journal",
+            "nginx-access",
+            "nginx-error",
+            "postfix-mail"
+        ]
+    );
+    let skipped = report.skipped.join("\n");
+    for needle in [
+        "squid: installed, but its config was not found:",
+        "bind: not installed: none of systemd unit named.service",
+        "mysql: not installed:",
+    ] {
+        assert!(skipped.contains(needle), "{needle}\n{skipped}");
+    }
+    assert!(
+        !skipped.lines().any(|line| line.starts_with("nginx")),
+        "{skipped}"
+    );
+}
+
+#[test]
+fn a_target_the_agent_cannot_read_is_named_beside_the_logs_it_does() {
+    let host = Fs::default()
+        .unit("nginx.service", "")
+        .file("/etc/nginx/nginx.conf", NGINX)
+        .file("/etc/nginx/sites-enabled/default", NGINX_SITE)
+        .host();
+    let section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    let report = discover(&built_in(), &all(&host), &section);
+    assert!(
+        report
+            .found
+            .iter()
+            .any(|d| d.section.name() == "nginx-access")
+    );
+    for needle in [
+        "nginx: access_log `syslog:server=10.0.0.9:514,facility=local7` goes to a syslog server",
+        "nginx: error_log `logs/api-error.log` is relative to nginx's prefix",
+    ] {
+        assert!(
+            report.skipped.iter().any(|line| line.starts_with(needle)),
+            "{needle}"
+        );
+    }
+}
+
+#[test]
+fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
+    let host = Fs::default()
+        .file("/etc/postgresql/16/main/postgresql.conf", "")
+        .file("/etc/postgresql/16/other/postgresql.conf", "")
+        .host();
+    let mut section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    section.overrides.insert(
+        "postgresql".into(),
+        ServiceOverride {
+            config: None,
+            paths: vec!["/srv/pg/*.log".into()],
+        },
+    );
+    let report = discover(&built_in(), &all(&host), &section);
+    let pg: Vec<_> = report
+        .found
+        .iter()
+        .filter(|d| d.section.name().starts_with("postgresql"))
+        .collect();
+    assert_eq!(pg.len(), 1);
+    assert_eq!(pg[0].section.name(), "postgresql-files");
+    assert!(pg[0].reason.contains("discover.overrides.postgresql"));
+}
+
+#[test]
+fn the_real_host_reads_text_lists_sorted_and_finds_no_unit_that_is_not_there() {
+    let dir = std::env::temp_dir().join(format!("agent-linux-fs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("b.conf"), "b").unwrap();
+    std::fs::write(dir.join("a.conf"), "a").unwrap();
+    let host = FsHost;
+    assert_eq!(host.list_dir(&dir).unwrap(), ["a.conf", "b.conf"]);
+    assert_eq!(host.read_text(&dir.join("a.conf")).unwrap(), "a");
+    assert!(host.exists(&dir) && !host.exists(&dir.join("c.conf")));
+    assert!(
+        host.read_text(&dir.join("c.conf"))
+            .unwrap_err()
+            .to_string()
+            .contains("cannot be opened")
+    );
+    assert!(host.list_dir(&dir.join("c")).is_err());
+    assert!(
+        host.read_text(&dir)
+            .unwrap_err()
+            .to_string()
+            .contains("not a regular file")
+    );
+    assert!(
+        host.unit_file("no-such-unit-for-hyperi-agent.service")
+            .is_none()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
+    let catalogue = built_in();
+    let services = LinuxPlatform.services(&catalogue).unwrap();
+    let section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    let report = discover(&catalogue, &services, &section);
+    for entry in catalogue
+        .entries()
+        .iter()
+        .filter(|entry| entry.os == "linux")
+    {
+        let prefix = format!("{}-", entry.id);
+        let found = report
+            .found
+            .iter()
+            .any(|d| d.section.name().starts_with(&prefix));
+        let skipped = report
+            .skipped
+            .iter()
+            .any(|line| line.starts_with(&entry.id));
+        assert!(
+            found || skipped,
+            "{} is neither found nor skipped",
+            entry.id
+        );
+    }
+}
+
+/// A config tree on disk with each folder set to its mode: `conf` holds the root config, `inc`
+/// the file it includes, `logs` the log the root config names and `inclogs` the one the
+/// include names. An `@` in a file's text is the tree's root.
+#[cfg(unix)]
+struct Tree {
+    root: PathBuf,
+}
+
+#[cfg(unix)]
+impl Tree {
+    fn new(n: usize, modes: [(&str, u32); 4], files: &[(&str, &str)]) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("agent-linux-trust-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tree = Self { root };
+        for (dir, _) in modes {
+            std::fs::create_dir_all(tree.root.join(dir)).unwrap();
+        }
+        for (file, text) in files {
+            let path = tree.root.join(file);
+            std::fs::write(&path, text.replace('@', &tree.root.display().to_string())).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        for (dir, mode) in modes {
+            std::fs::set_permissions(tree.root.join(dir), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        }
+        tree
+    }
+
+    fn path(&self, rest: &str) -> String {
+        self.root.join(rest).display().to_string()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Each file of a [`Tree`] and its text.
+#[cfg(unix)]
+type Files = &'static [(&'static str, &'static str)];
+
+#[cfg(unix)]
+#[test]
+fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
+    let nginx_files: Files = &[
+        (
+            "conf/service.conf",
+            "error_log @/logs/error.log;\ninclude @/inc/*.conf;\n",
+        ),
+        ("inc/site.conf", "access_log @/inclogs/access.log;\n"),
+    ];
+    let dovecot_files: Files = &[
+        (
+            "conf/service.conf",
+            "log_path = @/logs/error.log\n!include @/inc/*.conf\n",
+        ),
+        ("inc/site.conf", "info_log_path = @/inclogs/access.log\n"),
+    ];
+    let open = 0o777;
+    let owned = 0o755;
+    let sticky = 0o1777;
+    let group = 0o775;
+    let both: &[&str] = &["logs/error.log", "inclogs/access.log"];
+    // (conf, inc, logs, inclogs folder modes, the logs read, what is named as refused, with
+    // `<path>` for a path in the tree). A config folder is held to the file trust check, and a
+    // log folder only to the log folder check, which a group write or the sticky bit passes.
+    let cases: [([u32; 4], &[&str], &[&str]); 6] = [
+        ([owned; 4], both, &[]),
+        ([owned, owned, sticky, owned], both, &[]),
+        ([owned, owned, group, owned], both, &[]),
+        (
+            [owned, open, owned, owned],
+            &["logs/error.log"],
+            &["config file <inc/site.conf> not read: it fails the file trust check"],
+        ),
+        (
+            [owned, owned, open, owned],
+            &["inclogs/access.log"],
+            &["log <logs/error.log> not read: its folder fails the log folder check"],
+        ),
+        (
+            [open, owned, owned, owned],
+            &[],
+            &["config file <conf/service.conf> not read: it fails the file trust check"],
+        ),
+    ];
+    let installed = Installed {
+        instance: None,
+        detail: String::new(),
+    };
+    let host: Arc<dyn Host> = Arc::new(FsHost);
+    let services: [(Arc<dyn Service>, Files); 2] = [
+        (nginx(&host), nginx_files),
+        (svc(&host, "dovecot"), dovecot_files),
+    ];
+    for (n, ((service, files), (modes, read, refused))) in services
+        .iter()
+        .flat_map(|svc| cases.iter().map(move |case| (svc, case)))
+        .enumerate()
+    {
+        let [conf, inc, logs, inclogs] = *modes;
+        let tree = Tree::new(
+            n,
+            [
+                ("conf", conf),
+                ("inc", inc),
+                ("logs", logs),
+                ("inclogs", inclogs),
+            ],
+            files,
+        );
+        let case = format!("{} {:?}", service.id(), modes.map(|m| format!("{m:o}")));
+        let result = service.logs_from(&installed, &tree.root.join("conf/service.conf"));
+        let (paths, lines): (Vec<String>, Vec<String>) = match result {
+            Ok(found) => (
+                found
+                    .sources
+                    .iter()
+                    .filter_map(|log| match &log.section {
+                        SourceSection::File(file) => Some(file.paths.clone()),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect(),
+                found.refused,
+            ),
+            Err(why) => (Vec::new(), vec![why]),
+        };
+        let want: Vec<String> = read.iter().map(|p| tree.path(p)).collect();
+        if n == 0 {
+            use std::os::unix::fs::MetadataExt;
+
+            let mine = std::fs::metadata(&tree.root).unwrap().uid();
+            let root_owner = std::fs::metadata("/").unwrap().uid();
+            assert!(
+                mine == root_owner || host.trust_folder(Path::new("/")).is_ok(),
+                "a log folder owned by another account passes"
+            );
+        }
+        assert_eq!(paths, want, "{case}: the logs read");
+        assert_eq!(lines.len(), refused.len(), "{case}: {lines:?}");
+        for (line, needle) in lines.iter().zip(refused.iter()) {
+            let (head, rest) = needle.split_once('<').unwrap();
+            let (rel, tail) = rest.split_once('>').unwrap();
+            let needle = format!("{head}{}{tail}", tree.path(rel));
+            assert!(line.contains(&needle), "{case}: {line}");
+        }
+    }
+}

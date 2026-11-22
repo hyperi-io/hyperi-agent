@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The element names are the ones the parser assumes, not captured from an NPS host. -->
+<Root>
+  <Children>
+    <Microsoft_Internet_Authentication_Service>
+      <Children>
+        <RequestHandlers>
+          <Children>
+            <Microsoft_Accounting>
+              <Properties>
+                <Log_File_Directory>
+                  <Value>D:\NPSLogs</Value>
+                </Log_File_Directory>
+              </Properties>
+            </Microsoft_Accounting>
+          </Children>
+        </RequestHandlers>
+      </Children>
+    </Microsoft_Internet_Authentication_Service>
+  </Children>
+</Root>

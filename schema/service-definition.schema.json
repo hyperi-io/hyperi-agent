@@ -1,0 +1,1061 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Definition",
+  "description": "One service.",
+  "type": "object",
+  "properties": {
+    "config": {
+      "description": "Step 2: the first of these that resolves is the config. Left out, there is none.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConfigLookup"
+      }
+    },
+    "copies": {
+      "description": "Several installs of one service, each read as its own source.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Copies"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "format": {
+      "description": "Which shared parser reads the config.",
+      "$ref": "#/$defs/ConfigFormat",
+      "default": "none"
+    },
+    "handler": {
+      "description": "Code this build holds that reads the logs in place of `logs`, and may list the copies and\nfind their configs where `installed` and `config` cannot.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "id": {
+      "description": "Used in config and in source names: lower case letters, digits and `-`.",
+      "type": "string"
+    },
+    "installed": {
+      "description": "Step 1: it is installed when any one of these holds. Left out, `copies` or the handler\ndecides.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/InstallCheck"
+      }
+    },
+    "logs": {
+      "description": "Step 3: the logs.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Log"
+      }
+    },
+    "name": {
+      "description": "For people.",
+      "type": "string"
+    },
+    "os": {
+      "description": "The OS that runs it.",
+      "$ref": "#/$defs/Os"
+    },
+    "values": {
+      "description": "Values read once per copy, used as `{name}` in templates.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Lookup"
+      },
+      "default": {}
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "os"
+  ],
+  "$defs": {
+    "ConfigFormat": {
+      "description": "The shared parsers. Each follows the includes its format has, each file held to the trust\ncheck.",
+      "oneOf": [
+        {
+          "description": "Nothing is parsed.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "Brace blocks and `include`, as nginx writes them. Read by `directive`.",
+          "type": "string",
+          "const": "nginx"
+        },
+        {
+          "description": "`name = value`, `name: value` or `name value` lines, `#` comments, and `include`,\n`!include` or `!include_try` lines. A line inside a `{ }` block is not read. Read by\n`setting`.",
+          "type": "string",
+          "const": "keyvalue"
+        },
+        {
+          "description": "`[section]` headers, `name = value` lines, `#` and `;` comments, a trailing ` #` comment,\na `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files). Read by\n`setting`.",
+          "type": "string",
+          "const": "ini"
+        },
+        {
+          "description": "Apache httpd: `Include` and `IncludeOptional` with globs, read against `ServerRoot`,\n`Define` and `${NAME}`, and the `export` lines of an `envvars` file beside the config.\n`<Section>` lines are skipped and what is inside them is read. Read by `setting`.",
+          "type": "string",
+          "const": "apache"
+        },
+        {
+          "description": "XML: each element is a setting named by its `name` attribute or else its tag, valued by\nits `value` attribute, its own text or its `Value` child's text. An element with no value\nis not a setting. Read by `setting`.",
+          "type": "string",
+          "const": "xml"
+        }
+      ]
+    },
+    "ConfigLookup": {
+      "description": "A step 2 lookup. Every string here is a template, rendered as it is.",
+      "oneOf": [
+        {
+          "description": "A file, when it exists. On Windows `%VAR%` is filled in.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "description": "A file the service may not have: when it is absent it is still the config, holding\nnothing, so each value takes its default. On Windows `%VAR%` is filled in.",
+          "type": "object",
+          "properties": {
+            "optional_file": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "optional_file"
+          ]
+        },
+        {
+          "description": "The path after `flag` in the `ExecStart` of the first of `unit` this host has that names\none, joined with `file` when given.",
+          "type": "object",
+          "properties": {
+            "unit_arg": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "description": "A file name under the folder the flag names.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "flag": {
+                  "description": "Such as `-c`, `--config`, or several.",
+                  "$ref": "#/$defs/OneOrMany"
+                },
+                "unit": {
+                  "description": "The unit, or the units to try in order.",
+                  "$ref": "#/$defs/OneOrMany"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "unit",
+                "flag"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "unit_arg"
+          ]
+        },
+        {
+          "description": "A variable a systemd unit's `Environment` sets, joined with `file` when given.",
+          "type": "object",
+          "properties": {
+            "unit_env": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "description": "A file name under the folder the variable names.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "unit": {
+                  "description": "The unit.",
+                  "type": "string"
+                },
+                "var": {
+                  "description": "The variable.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "unit",
+                "var"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "unit_env"
+          ]
+        },
+        {
+          "description": "A path held in a registry string value, `%VAR%` expanded, trailing `\\` and `/` dropped.",
+          "type": "object",
+          "properties": {
+            "registry": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "description": "The key, under `HKLM`.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "The value's name.",
+                  "type": "string"
+                },
+                "strip_suffix": {
+                  "description": "Endings the path may have, without regard to case, such as `\\bin`: the first that\ndoes is removed.",
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "name"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "registry"
+          ]
+        },
+        {
+          "description": "A registry key, read by `registry` selectors.",
+          "type": "object",
+          "properties": {
+            "registry_key": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "registry_key"
+          ]
+        }
+      ]
+    },
+    "Copies": {
+      "description": "Where the copies of a service are listed.",
+      "oneOf": [
+        {
+          "description": "Each path a glob matches is a copy, and `{copy}` is that path.",
+          "type": "object",
+          "properties": {
+            "glob": {
+              "type": "object",
+              "properties": {
+                "instance": {
+                  "description": "The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.",
+                  "type": "string"
+                },
+                "pattern": {
+                  "description": "An absolute glob.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "pattern",
+                "instance"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "glob"
+          ]
+        },
+        {
+          "description": "Each string value of a registry key is a copy: its name names the copy, and `{copy}` is\nits data.",
+          "type": "object",
+          "properties": {
+            "registry_values": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "registry_values"
+          ]
+        }
+      ]
+    },
+    "CsvSection": {
+      "description": "CSV settings.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The field names, in place of a header line. Needed when `header` is `false`, and not\nallowed when it is `true`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "header": {
+          "description": "The first line of each file holds the field names. With `false`, `columns` names them.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "EncodingSection": {
+      "description": "File text encodings.",
+      "oneOf": [
+        {
+          "description": "From the byte order mark, else UTF-8.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "UTF-8.",
+          "type": "string",
+          "const": "utf-8"
+        },
+        {
+          "description": "UTF-16, little-endian.",
+          "type": "string",
+          "const": "utf-16le"
+        },
+        {
+          "description": "UTF-16, big-endian.",
+          "type": "string",
+          "const": "utf-16be"
+        }
+      ]
+    },
+    "EventLog": {
+      "description": "An Event Log channel.",
+      "type": "object",
+      "properties": {
+        "channel": {
+          "description": "The channel.",
+          "type": "string"
+        },
+        "optional": {
+          "description": "A host may lack the channel without it being an error.",
+          "type": "boolean",
+          "default": false
+        },
+        "query": {
+          "description": "An `XPath` filter.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "channel"
+      ]
+    },
+    "FormatSection": {
+      "description": "How a file's records are split into fields.",
+      "oneOf": [
+        {
+          "description": "No fields: the line is the message.",
+          "type": "string",
+          "const": "plain"
+        },
+        {
+          "description": "W3C extended log format: `#Fields:` names the fields, wherever one appears, and the\nother `#` lines are skipped. A `-` value is empty.",
+          "type": "string",
+          "const": "w3c"
+        },
+        {
+          "description": "RFC 4180 lines.",
+          "type": "object",
+          "properties": {
+            "csv": {
+              "$ref": "#/$defs/CsvSection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "csv"
+          ]
+        },
+        {
+          "description": "Kubernetes CRI log lines, from containerd and CRI-O: the text is `event.message`, `time`\nand `stream` are fields, and a file under `pods/<namespace>_<pod>_<uid>/<container>/`\nadds `namespace`, `pod`, `pod_uid`, `container` and `restart`.",
+          "type": "string",
+          "const": "cri"
+        },
+        {
+          "description": "Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.",
+          "type": "string",
+          "const": "docker-json"
+        }
+      ]
+    },
+    "InstallCheck": {
+      "description": "A step 1 probe: true or false.",
+      "oneOf": [
+        {
+          "description": "A file exists.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "description": "A folder exists.",
+          "type": "object",
+          "properties": {
+            "dir": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "dir"
+          ]
+        },
+        {
+          "description": "A systemd unit file exists.",
+          "type": "object",
+          "properties": {
+            "unit": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "unit"
+          ]
+        },
+        {
+          "description": "A Windows service is registered.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "A registry key exists.",
+          "type": "object",
+          "properties": {
+            "registry_key": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "registry_key"
+          ]
+        },
+        {
+          "description": "A registry key has a value of this name.",
+          "type": "object",
+          "properties": {
+            "registry_value": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "description": "The key, under `HKLM`.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "The value's name.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "name"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "registry_value"
+          ]
+        }
+      ]
+    },
+    "Is": {
+      "description": "What `is` tests.",
+      "oneOf": [
+        {
+          "description": "On, yes, true or 1.",
+          "type": "string",
+          "const": "on"
+        },
+        {
+          "description": "Off, no, false or 0.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "On, or set with no value, as a flag option is.",
+          "type": "string",
+          "const": "enabled"
+        },
+        {
+          "description": "A path that exists on this host.",
+          "type": "string",
+          "const": "existing"
+        },
+        {
+          "description": "Read and not empty.",
+          "type": "string",
+          "const": "set"
+        },
+        {
+          "description": "Not read, or empty.",
+          "type": "string",
+          "const": "unset"
+        }
+      ]
+    },
+    "Log": {
+      "description": "A log: one source template.\n\nIt reads either each value `each` selects, through `rules` or `file`, or the fixed `file`,\n`journal` or `eventlog` it names.",
+      "type": "object",
+      "properties": {
+        "each": {
+          "description": "Selects the values the log is built from, in the config's order.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lookup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encoding": {
+          "description": "With a file: its character encoding, where it is not UTF-8.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EncodingSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eventlog": {
+          "description": "An Event Log channel.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventLog"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exclude": {
+          "description": "With a file: drop lines matching any of these.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "description": "With a file: how a record is split into fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FormatSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file": {
+          "description": "File globs, as templates.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "include": {
+          "description": "With a file: keep only lines matching one of these.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "journal": {
+          "description": "The journal of the service's units that `installed` names.",
+          "type": "boolean",
+          "default": false
+        },
+        "multiline": {
+          "description": "With a file: lines joined into records.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MultilineSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part": {
+          "description": "The label in the source name, `<id>-<part>`.",
+          "type": "string"
+        },
+        "rules": {
+          "description": "With `each`: the first rule whose `match` fits the value decides.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Rule"
+          }
+        },
+        "when": {
+          "description": "The log is read only when every one of these holds.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Lookup"
+          }
+        },
+        "when_any": {
+          "description": "The log is read only when at least one of these holds.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Lookup"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part"
+      ]
+    },
+    "Lookup": {
+      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,\n`registry_dword`, `env`, `const`, `path` or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
+      "type": "object",
+      "properties": {
+        "const": {
+          "description": "Fixed text.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contains": {
+          "description": "In a `when`: the value holds this, without regard to case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default": {
+          "description": "Used when the selector reads nothing. It may be a template.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "directive": {
+          "description": "A brace format statement: its first word after the name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "documented": {
+          "description": "With `directive` or `setting`: used when the config sets none, the default the config\ndocuments in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the\nname and its value, as `squid.conf` writes them.",
+          "type": "boolean",
+          "default": false
+        },
+        "env": {
+          "description": "An environment variable of the agent's process.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "equals": {
+          "description": "In a `when`: the value is this, without regard to case.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expand_env": {
+          "description": "Fill in `%VAR%` on Windows and `$VAR` on Linux from the agent's environment.",
+          "type": "boolean",
+          "default": false
+        },
+        "expand_settings": {
+          "description": "Fill in `$name` and `${name}` from the config's own settings.",
+          "type": "boolean",
+          "default": false
+        },
+        "is": {
+          "description": "In a `when`: the value is `on` (on, yes, true or 1), `off`, `enabled`, `set`, `unset` or\n`existing` (a file or folder this host has).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Is"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "not": {
+          "description": "In a `when`: the value is unset or not this, without regard to case.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parents": {
+          "description": "With `directive`: the blocks it must sit in, outermost first.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "description": "A template, as the text it renders to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry": {
+          "description": "A string value of the registry key step 2 found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry_dword": {
+          "description": "A `DWORD` value of the registry key step 2 found, in decimal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry_matching": {
+          "description": "Every string value of the registry key step 2 found whose name fits this glob, without\nregard to case, in name order with a trailing number counted as a number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relative_to": {
+          "description": "Template or templates: a relative path is read against the first one that sets a value.\nWith several, the first whose folder for the path exists on this host.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "section": {
+          "description": "With `setting`: the `ini` section it must sit in, or the sections it may.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setting": {
+          "description": "A `keyvalue`, `ini`, `apache` or `xml` setting.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strip_prefix": {
+          "description": "Prefixes the value may start with, the first that does is removed.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "value": {
+          "description": "A named value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variables": {
+          "description": "Variables the service fills in at run time, which become `*` where the value is used.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Variables"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "word": {
+          "description": "Keep only this word of the value, counting from 1 and honouring quotes. A value with\nfewer words becomes empty.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "MultilineSection": {
+      "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",
+      "type": "object",
+      "properties": {
+        "max_lines": {
+          "description": "Most lines in one record, from 1 to 100000. The record is sent at that many and the\nnext line begins another.",
+          "type": "integer",
+          "format": "uint",
+          "default": 500,
+          "maximum": 100000,
+          "minimum": 1
+        },
+        "max_wait_ms": {
+          "description": "Milliseconds with no further line after which the record is sent. At least 10.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 1000,
+          "minimum": 10
+        },
+        "start": {
+          "description": "A regular expression. A line that matches begins a record.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start"
+      ]
+    },
+    "OneOrMany": {
+      "description": "One string or several.",
+      "anyOf": [
+        {
+          "description": "One.",
+          "type": "string"
+        },
+        {
+          "description": "Several.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "Os": {
+      "description": "An OS a definition is for.",
+      "oneOf": [
+        {
+          "description": "Linux.",
+          "type": "string",
+          "const": "linux"
+        },
+        {
+          "description": "Windows.",
+          "type": "string",
+          "const": "windows"
+        }
+      ]
+    },
+    "Rule": {
+      "description": "Maps a value to an outcome. Exactly one of `file`, `journal` and `skip`.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "Read the files this template names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "journal": {
+          "description": "Read the service's journal, as the `journal` log.",
+          "type": "boolean",
+          "default": false
+        },
+        "match": {
+          "description": "A glob the whole value must fit, or several of which one must. Left out, every value fits.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quiet_skip": {
+          "description": "Read nothing, and say why only when the log finds nothing else, for values that are never\nlogs, such as a service's other startup arguments.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relative_to": {
+          "description": "With `file`: where a relative `{value}` is read from, as in a lookup.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skip": {
+          "description": "Read nothing: `true` says nothing, text says why.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Skip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "variables": {
+          "description": "Variables in the value become `*` in `file`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Variables"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Scalar": {
+      "description": "Text, a number or a flag, as YAML writes them.",
+      "anyOf": [
+        {
+          "description": "A number.",
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "description": "A flag.",
+          "type": "boolean"
+        },
+        {
+          "description": "Text.",
+          "type": "string"
+        }
+      ]
+    },
+    "Skip": {
+      "description": "Why a value is not read.",
+      "anyOf": [
+        {
+          "description": "Say nothing.",
+          "type": "boolean"
+        },
+        {
+          "description": "Say why, after the value.",
+          "type": "string"
+        }
+      ]
+    },
+    "Variables": {
+      "description": "Variables a service fills in when it writes a log, as in nginx's `$host` or PostgreSQL's\n`%Y`.",
+      "oneOf": [
+        {
+          "description": "`$name` and `${name}`.",
+          "type": "string",
+          "const": "dollar"
+        },
+        {
+          "description": "`%x`.",
+          "type": "string",
+          "const": "percent"
+        }
+      ]
+    }
+  }
+}

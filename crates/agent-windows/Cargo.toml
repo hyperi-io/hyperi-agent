@@ -1,0 +1,40 @@
+# Project:   hyperi-agent
+# File:      crates/agent-windows/Cargo.toml
+# Purpose:   Manifest of the windows platform
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+[package]
+name = "agent-windows"
+description = "What hyperi-agent needs from windows: host facts, default paths, the Event Log source"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-core.workspace = true
+bytes.workspace = true
+roxmltree.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tokio-util.workspace = true
+windows-registry.workspace = true
+windows-service.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio-util.workspace = true
+
+[lints]
+workspace = true

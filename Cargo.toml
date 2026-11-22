@@ -20,9 +20,43 @@ publish = false
 
 [workspace.dependencies]
 agent-core = { path = "crates/agent-core" }
+agent-linux = { path = "crates/agent-linux" }
+agent-macos = { path = "crates/agent-macos" }
+agent-windows = { path = "crates/agent-windows" }
 
+anyhow = { version = ">=1.0.104, <2" }
+axum = { version = ">=0.8.9, <0.9" }
+bytes = { version = ">=1.12.2, <2" }
+flate2 = { version = ">=1.1.11, <2" }
+reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["rustls", "system-proxy"] }
+scalo = { version = ">=2.14.33, <3", default-features = false }
+hostname = { version = ">=0.4.2, <0.5" }
 clap = { version = ">=4.6.8, <5", features = ["derive"] }
+file-id = { version = ">=0.2.3, <0.3" }
+glob = { version = ">=0.3.4, <0.4" }
+libc = { version = ">=0.2.191, <0.3" }
+fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
+rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
+syslog_rfc5424 = { version = ">=0.11.0, <0.12" }
+regex = { version = ">=1.12, <2" }
+roxmltree = { version = ">=0.21.2, <0.22" }
+rustls-platform-verifier = { version = ">=0.7.1, <0.8" }
+schemars = { version = ">=1.2.3, <2", default-features = false, features = ["derive", "std"] }
+serde = { version = ">=1.0.229, <2", features = ["derive"] }
+serde_json = { version = ">=1.0.154, <2" }
+sha2 = { version = ">=0.11.1, <0.12" }
+tempfile = { version = ">=3.27.0, <4" }
+thiserror = { version = ">=2.0.21, <3" }
 tikv-jemallocator = { version = ">=0.7.0, <0.8" }
+time = { version = ">=0.3.55, <0.4", features = ["formatting", "parsing", "serde"] }
+tokio = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio-rustls = { version = ">=0.26.6, <0.27", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
+tokio-util = { version = ">=0.7.20, <0.8" }
+tonic = { version = ">=0.14.9, <0.15" }
+tracing = { version = ">=0.1.44, <0.2" }
+windows-registry = { version = ">=0.6.1, <0.7" }
+windows-service = { version = ">=0.8.1, <0.9" }
+windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_EventLog", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -57,7 +91,28 @@ jemalloc = ["dep:tikv-jemallocator"]
 
 [dependencies]
 agent-core.workspace = true
+anyhow.workspace = true
 clap.workspace = true
+hostname.workspace = true
+scalo = { workspace = true, features = ["logger", "shutdown"] }
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+agent-linux.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+agent-windows.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+agent-macos.workspace = true
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { workspace = true, optional = true }

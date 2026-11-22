@@ -1,0 +1,218 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/msi.yml
+# Purpose:   Builds the MSI, tests its install, upgrade and uninstall, and publishes a release
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: MSI
+
+"on":
+  workflow_call:
+    inputs:
+      release-version:
+        type: string
+        default: ""
+        description: "A version hyperi-ci just released: build its tag, test it, publish it to R2. Empty builds and tests the checkout."
+    secrets:
+      UPDATE_SIGNING_KEY:
+        required: false
+        description: "The PEM private key that signs feed.json. Held by the sign job alone."
+      R2_ACCESS_KEY_ID:
+        required: false
+        description: "Held by the publish job alone."
+      R2_SECRET_ACCESS_KEY:
+        required: false
+        description: "Held by the publish job alone."
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds and tests with no secrets. The jobs below hold the signing key and the R2 keys.
+  msi:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      first: ${{ steps.build.outputs.first }}
+      prefix: ${{ steps.build.outputs.prefix }}
+      channel: ${{ steps.build.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      # scalo's gRPC build needs protoc, as hyperi-ci's Windows test leg installs it.
+      - name: Install protoc
+        run: choco install protoc --version 36.2.0 -y --no-progress
+
+      - name: Install uv
+        if: inputs.release-version != ''
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      # The release tag is on the commit hyperi-ci built, before its version bump, so the
+      # released version is stamped here as hyperi-ci's Build does. The stamp leaves Cargo.lock,
+      # so its workspace entries are moved to match and every dependency stays locked.
+      - name: Stamp the released version
+        if: inputs.release-version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          uvx --python 3.14 hyperi-ci stamp-version "$env:RELEASE_VERSION" --no-stamp-cmd
+          cargo update --workspace
+
+      - name: Build the agent
+        run: cargo build --release --locked
+
+      # The runner has the Visual C++ runtime, and a clean server does not.
+      - name: Check the agent needs no Visual C++ runtime
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $imports = & $dumpbin.FullName /dependents target\release\hyperi-agent.exe
+          $imports | Where-Object { $_ -match '\.dll' } | ForEach-Object { Write-Host "imports $($_.Trim())" }
+          if ($imports -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw 'hyperi-agent.exe needs the Visual C++ runtime' }
+
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version 7.0.1
+          wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
+
+      # The same binary twice, the second a patch version on, to test a major upgrade. The feed
+      # the update task defaults to follows the release channel, as hyperi-ci's R2 paths do.
+      - name: Build the MSIs
+        id: build
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $parts = $v.Split('.')
+          $next = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
+          $channel = (Select-String -Path .hyperi-ci.yaml -Pattern '^\s+channel:\s*(\S+)').Matches[0].Groups[1].Value
+          $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
+          # The public key the update task checks feed.json against. `none` until one is committed.
+          $updateKey = if (Test-Path installer\update-key.txt) { (Get-Content -Raw installer\update-key.txt).Trim() } else { 'none' }
+          foreach ($version in $v, $next) {
+            wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext `
+              -d Version=$version -d BinDir=target\release `
+              -d FeedUrl="https://downloads.hyperi.io/$prefix/latest" -d UpdateKey="$updateKey" -d Channel="$channel" `
+              -o "hyperi-agent-$version.msi" installer\hyperi-agent.wxs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "VERSION=$v" >> $env:GITHUB_ENV
+          "PREFIX=$prefix" >> $env:GITHUB_ENV
+          "FIRST=hyperi-agent-$v.msi" >> $env:GITHUB_ENV
+          "SECOND=hyperi-agent-$next.msi" >> $env:GITHUB_ENV
+          foreach ($line in "version=$v", "first=hyperi-agent-$v.msi", "prefix=$prefix", "channel=$channel") {
+            $line | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
+          }
+
+      - name: Install, upgrade and uninstall
+        shell: powershell
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
+
+      - name: Keep the MSI and the installer logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+          path: |
+            *.msi
+            *.log
+          if-no-files-found: ignore
+
+
+  # Holds the signing key and runs nothing but the signing, on the MSI the msi job tested.
+  sign:
+    needs: msi
+    if: inputs.release-version != ''
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-${{ inputs.release-version }}
+
+      # Signs the exact bytes the publish job uploads. Without the key the feed goes out
+      # unsigned, and the update task refuses it. The feed names its channel, and expires so a
+      # captured feed cannot hold a host on an old release for good.
+      - name: Write and sign the feed
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          RELEASE_VERSION: ${{ inputs.release-version }}
+          VERSION: ${{ needs.msi.outputs.version }}
+          FIRST: ${{ needs.msi.outputs.first }}
+          CHANNEL: ${{ needs.msi.outputs.channel }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:VERSION -ne $env:RELEASE_VERSION) {
+            throw "The tag builds $env:VERSION, not the released $env:RELEASE_VERSION."
+          }
+          $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
+          $expires = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+          @{ version = $env:VERSION; msi = $env:FIRST; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires } |
+            ConvertTo-Json | Set-Content -Encoding ascii feed.json
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            Write-Host '::warning::UPDATE_SIGNING_KEY is not set, so feed.json goes out unsigned and the update task refuses it.'
+            exit 0
+          }
+          $rsa = [Security.Cryptography.RSA]::Create()
+          $rsa.ImportFromPem($env:UPDATE_SIGNING_KEY)
+          $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          [Convert]::ToBase64String($signature) | Set-Content -Encoding ascii -NoNewline feed.json.sig
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feed-${{ inputs.release-version }}
+          path: |
+            feed.json
+            feed.json.sig
+          if-no-files-found: error
+
+  # Holds the R2 keys and runs nothing but the upload, of the MSI that was tested and the feed
+  # that was signed.
+  publish:
+    needs: [msi, sign]
+    if: inputs.release-version != ''
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-${{ inputs.release-version }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: feed-${{ inputs.release-version }}
+
+      # Beside hyperi-ci's files, not among them: it prunes <project>/<channel>/latest/ to its own.
+      - name: Publish the MSI and its feed to R2
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+          VERSION: ${{ needs.msi.outputs.version }}
+          FIRST: ${{ needs.msi.outputs.first }}
+          PREFIX: ${{ needs.msi.outputs.prefix }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $feed = Get-Content -Raw feed.json | ConvertFrom-Json
+          if ($feed.msi -ne $env:FIRST -or $feed.sha256 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash) {
+            throw "feed.json does not describe $env:FIRST."
+          }
+          $files = @($env:FIRST, 'feed.json') + @(Get-Item feed.json.sig -ErrorAction SilentlyContinue | ForEach-Object Name)
+          foreach ($dir in "v$env:VERSION", 'latest') {
+            foreach ($file in $files) {
+              aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          Write-Host "Published https://downloads.hyperi.io/$env:PREFIX/latest/feed.json for $env:VERSION"

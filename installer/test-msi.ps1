@@ -1,0 +1,250 @@
+# Project:   hyperi-agent
+# File:      installer/test-msi.ps1
+# Purpose:   Installs, upgrades and uninstalls the MSI, checking each step
+# Language:  PowerShell
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Run as an administrator on a disposable host: it installs a service and makes a local user.
+# Usage: test-msi.ps1 -First <msi> -Second <msi of a later version>
+
+param(
+    [Parameter(Mandatory)] [string] $First,
+    [Parameter(Mandatory)] [string] $Second
+)
+
+$ErrorActionPreference = 'Stop'
+$First = (Resolve-Path $First).Path
+$Second = (Resolve-Path $Second).Path
+$Service = 'HyperIAgent'
+$Account = "NT SERVICE\$Service"
+$ServiceSid = 'S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915'
+$EventLogReaders = 'S-1-5-32-573'
+$Data = Join-Path $env:ProgramData 'HyperI\Agent'
+$Out = Join-Path $Data 'state\out.ndjson'
+$Bin = Join-Path $env:ProgramFiles 'HyperI\Agent\hyperi-agent.exe'
+
+function Check([bool] $ok, [string] $what) {
+    if (-not $ok) { throw "FAILED: $what" }
+    Write-Host "ok: $what"
+}
+
+function Msiexec([string] $verb, [string] $msi, [string] $log, [string[]] $properties = @()) {
+    $p = Start-Process msiexec.exe -ArgumentList (@("/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"") + $properties) -Wait -PassThru
+    if ($p.ExitCode -ne 0) {
+        Get-Content $log -Tail 60
+        throw "msiexec /$verb $msi exited $($p.ExitCode)"
+    }
+}
+
+function WaitFor([scriptblock] $done, [int] $seconds, [string] $what) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        if (& $done) { Write-Host "ok: $what"; return }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "FAILED: $what within $seconds s"
+}
+
+function RuleFor([string] $path, [string] $sid) {
+    (Get-Acl $path).Access | Where-Object {
+        $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid
+    }
+}
+
+# The site's config, placed before the install as a deployment tool would.
+New-Item -ItemType Directory -Force $Data | Out-Null
+@"
+sink:
+  type: file
+  path: '$Out'
+"@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
+# A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
+& icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
+
+Msiexec 'i' $First 'install.log'
+# What the agent itself says of the installed config, for a failure below.
+$ErrorActionPreference = 'Continue'
+& $Bin validate --config (Join-Path $Data 'agent.yaml') 2>&1 | ForEach-Object { Write-Host "validate: $_" }
+$ErrorActionPreference = 'Stop'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the install'
+$svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
+Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName))"
+Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
+$serviceEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" -Name Environment -ErrorAction SilentlyContinue).Environment
+Check (@($serviceEnv) -contains 'APP_ENV=production') 'the service runs with APP_ENV=production'
+$ServiceLog = Join-Path $Data 'state\agent.log'
+WaitFor { (Test-Path $ServiceLog) -and (Select-String -Path $ServiceLog -Pattern 'agent starting' -Quiet) } 30 'the service writes its log to state\agent.log'
+# Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
+$product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
+    Where-Object { $_.PSObject.Properties['ProductName'] -and $_.ProductName -eq 'HyperI Agent' }
+Check ([bool]($product -and $product.PSObject.Properties['ProductIcon'])) 'Add or Remove Programs shows its icon'
+Check ([bool](& sc.exe qfailure $Service | Select-String 'RESTART')) 'a crash restarts it'
+$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
+Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
+
+Check ((Get-Acl $Data).AreAccessRulesProtected) 'the data folder inherits nothing'
+foreach ($folder in (Split-Path $Data), $Data, (Join-Path $Data 'state')) {
+    $owner = (Get-Acl $folder).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    Check ($owner -eq 'S-1-5-18') "SYSTEM owns $folder, which an administrator made first"
+}
+$read = RuleFor $Data $ServiceSid
+Check ($read -and -not ($read.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) 'the account cannot write the config folder'
+$users = RuleFor $Data 'S-1-5-32-545'
+Check (-not $users) 'Users have no access to the config folder'
+$modify = RuleFor (Join-Path $Data 'state') $ServiceSid
+Check ($modify -and ($modify.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Modify) 'the account can modify the state folder'
+
+# Security events the shipped selection takes, such as 4720 for an account created. Any
+# record from the Security auditing provider shows the account can read the channel.
+& auditpol.exe /set /subcategory:'{0CCE9235-69AE-11D9-BED3-505054503030}' /success:enable | ForEach-Object { Write-Host "auditpol: $_" }
+$user = 'hyperitest' + (Get-Random -Maximum 99999)
+& net.exe user $user ('Hy' + [guid]::NewGuid().ToString('N') + '!1') /add | Out-Null
+& net.exe user $user /delete | Out-Null
+try {
+    WaitFor { (Test-Path $Out) -and (Select-String -Path $Out -SimpleMatch -Pattern '"provider":"Microsoft-Windows-Security-Auditing"' -Quiet) } 60 'the service account read the Security channel'
+} catch {
+    Write-Host "service: $((Get-Service $Service).Status)"
+    if (Test-Path $Out) {
+        Write-Host "sink: $((Get-Item $Out).Length) bytes, last lines:"
+        Get-Content $Out -Tail 3 | ForEach-Object { Write-Host "  $($_.Substring(0, [Math]::Min(300, $_.Length)))" }
+    } else {
+        Write-Host "sink: $Out does not exist"
+    }
+    Write-Host 'the agent''s events:'
+    & wevtutil.exe qe Application /c:3 /rd:true /f:xml "/q:*[System[Provider[@Name='$Service']]]"
+    Write-Host 'event 4720 in Security:'
+    & wevtutil.exe qe Security /c:1 /rd:true /f:text '/q:*[System[(EventID=4720)]]'
+    throw
+}
+
+Msiexec 'i' $Second 'upgrade.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
+Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the upgrade kept the cursors'
+Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
+
+Msiexec 'x' $Second 'uninstall.log'
+Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
+Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
+Check (-not (Test-Path (Join-Path $Data 'queries.xml'))) 'the uninstall removed what it installed'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
+$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
+Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
+
+# The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
+# downgrade, a path as the MSI name, another channel and an expired feed, each with its reason in
+# the Application log, and installs a newer release from a feed signed by the key it was given.
+# The keys are throwaway.
+$SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
+$feedDir = Join-Path $env:SystemDrive 'hyperi-agent-feed'
+New-Item -ItemType Directory -Force $feedDir | Out-Null
+$updateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
+$otherKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
+$release = Join-Path $feedDir 'hyperi-agent-next.msi'
+Copy-Item $Second $release
+$releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+$UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
+$SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
+
+# A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
+function Write-Feed($signer, [hashtable] $change = @{}) {
+    $feed = Join-Path $feedDir 'feed.json'
+    $signatureFile = "$feed.sig"
+    $fields = @{
+        version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $releaseHash
+        channel = $channel; expires = [DateTime]::UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+    }
+    foreach ($name in $change.Keys) { $fields[$name] = $change[$name] }
+    $fields | ConvertTo-Json | Set-Content -Encoding ascii $feed
+    Remove-Item -LiteralPath $signatureFile -ErrorAction SilentlyContinue
+    if ($signer) {
+        $signature = $signer.SignData([IO.File]::ReadAllBytes($feed), 'SHA256')
+        [IO.File]::WriteAllText($signatureFile, [Convert]::ToBase64String($signature))
+    }
+}
+
+function Get-AgentVersion {
+    $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
+        Select-Object -First 1
+    if ($entry) { return $entry.DisplayVersion }
+    return ''
+}
+
+function Invoke-UpdateTask {
+    $before = (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastRunTime
+    Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+    WaitFor {
+        $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
+        $info.LastRunTime -ne $before -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
+    } 600 'the update task ran'
+    return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult
+}
+
+# What the agent wrote to the Application log since `$since`, its strings and its message.
+function Get-AgentEventText([datetime] $since) {
+    $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'HyperIAgent'; StartTime = $since } -ErrorAction SilentlyContinue
+    return (@($events | ForEach-Object { $_.Message; $_.Properties | ForEach-Object { $_.Value } }) -join "`n")
+}
+
+$modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEKEY=$modulus")
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
+$task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
+Check ([bool]$task) 'the update task is registered'
+Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
+Check ($task.Actions[0].Arguments -notmatch 'Feed|UpdateKey') 'the task carries neither the feed nor the keys'
+$settings = Get-Content -Raw $SettingsFile | ConvertFrom-Json
+$channel = $settings.channel
+Check ($channel -and (@($settings.keys) -contains $modulus) -and $settings.feed -eq $feedDir) 'the settings hold the site''s feed and key and the build''s channel'
+$firstVersion = Get-AgentVersion
+
+# A registration given no feed or key keeps the site's, and takes the package's new defaults,
+# as an upgrade that ships a new key does.
+$defaultKeys = if (@($settings.defaultKeys).Count) { @($settings.defaultKeys) -join ',' } else { 'none' }
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UpdateScript -Register -DefaultFeed 'https://example.invalid/latest' -DefaultUpdateKey 'AAAA' -Channel $channel
+Check ($LASTEXITCODE -eq 0) 'a registration with new defaults succeeds'
+$after = Get-Content -Raw $SettingsFile | ConvertFrom-Json
+Check ((@($after.keys) -contains $modulus) -and $after.feed -eq $feedDir) 'a registration given no feed or key keeps the site''s'
+Check ((@($after.defaultKeys) -contains 'AAAA') -and $after.defaultFeed -eq 'https://example.invalid/latest') 'it takes the package''s new defaults'
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UpdateScript -Register -DefaultFeed $settings.defaultFeed -DefaultUpdateKey $defaultKeys -Channel $channel
+Check ($LASTEXITCODE -eq 0) 'the original defaults are restored'
+
+foreach ($case in @(
+        @{ change = @{ sha256 = ('0' * 64) }; signer = $updateKey; reason = 'has SHA-256'; what = 'a wrong hash' },
+        @{ change = @{}; signer = $otherKey; reason = 'not signed by a pinned update key'; what = 'a feed signed by another key' },
+        @{ change = @{}; signer = $null; reason = 'feed.json.sig'; what = 'an unsigned feed' },
+        @{ change = @{ version = '0.0.1' }; signer = $updateKey; reason = 'older than the installed'; what = 'a downgrade' },
+        @{ change = @{ msi = '..\hyperi-agent-next.msi' }; signer = $updateKey; reason = 'not a plain MSI file name'; what = 'an MSI named by a path' },
+        @{ change = @{ channel = 'other' }; signer = $updateKey; reason = 'is for the other channel'; what = 'a feed for another channel' },
+        @{ change = @{ expires = '2020-01-01T00:00:00Z' }; signer = $updateKey; reason = 'expired at'; what = 'an expired feed' })) {
+    Write-Feed $case.signer $case.change
+    $started = Get-Date
+    $result = Invoke-UpdateTask
+    Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "$($case.what) is refused (task result $result)"
+    $said = Get-AgentEventText $started
+    Check ($said -like "*$($case.reason)*") "$($case.what) is refused for its reason, '$($case.reason)': $said"
+}
+
+Write-Feed $updateKey
+$started = Get-Date
+$result = Invoke-UpdateTask
+if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
+Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
+Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
+Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
+Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the update kept its task'
+Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $modulus)) 'the update kept the site''s key'
+
+Msiexec 'x' $release 'uninstall-task.log'
+Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
+Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
+Write-Host 'MSI install, upgrade, uninstall and the update task all checked.'
+
+# Every check above throws on failure, so reaching here passes, whatever the last native
+# command left in $LASTEXITCODE.
+exit 0

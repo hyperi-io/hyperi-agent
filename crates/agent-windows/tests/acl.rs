@@ -1,0 +1,115 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/tests/acl.rs
+// Purpose:   The ACL check against files whose ACL icacls widens
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The ACL check against files in a temp folder, which only the test's own account, SYSTEM
+//! and Administrators can change until `icacls` widens it.
+
+#![cfg(windows)]
+
+use std::path::Path;
+use std::process::Command;
+
+use agent_core::secret::{Readers, read_secret_file, set_file_check};
+use agent_windows::acl::check;
+
+const USERS: &str = "*S-1-5-32-545";
+
+fn icacls(path: &Path, args: &[&str]) {
+    let status = Command::new("icacls")
+        .arg(path)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "icacls {args:?}: {status}");
+}
+
+#[test]
+fn a_file_another_account_can_change_or_a_secret_it_can_read_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("agent.yaml");
+    std::fs::write(&file, "sink: {}\n").unwrap();
+    check(&file, Readers::Anyone).unwrap();
+    check(&file, Readers::OwnerOnly).unwrap();
+
+    // (where, grant, read as a config, read as a secret, what the refusal names).
+    let cases: [(&Path, &str, bool, bool, &str); 4] = [
+        (&file, "(W)", false, false, "may change it"),
+        (&file, "(R)", true, false, "may read it"),
+        (&file, "(WDAC)", false, false, "may change it"),
+        (
+            dir.path(),
+            "(DC)",
+            false,
+            false,
+            "delete or rename what is in",
+        ),
+    ];
+    for (target, grant, as_config, as_secret, named) in cases {
+        icacls(target, &["/grant", &format!("{USERS}:{grant}")]);
+        for (readers, allowed) in [
+            (Readers::Anyone, as_config),
+            (Readers::OwnerOnly, as_secret),
+        ] {
+            let result = check(&file, readers);
+            assert_eq!(result.is_ok(), allowed, "{grant} {readers:?}: {result:?}");
+            if let Err(why) = result {
+                assert!(why.contains("S-1-5-32-545") && why.contains(named), "{why}");
+            }
+        }
+        icacls(target, &["/remove:g", USERS]);
+    }
+    check(&file, Readers::OwnerOnly).unwrap();
+}
+
+#[test]
+fn a_token_file_is_read_under_the_acl_check_and_refused_once_others_can_read_it() {
+    set_file_check(check);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("token");
+    std::fs::write(&file, "s3cret\r\n").unwrap();
+    assert_eq!(read_secret_file(&file).unwrap(), "s3cret");
+    icacls(&file, &["/grant", &format!("{USERS}:(R)")]);
+    let why = read_secret_file(&file).unwrap_err().to_string();
+    assert!(why.contains("may read it"), "{why}");
+}
+
+#[test]
+fn a_link_as_the_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("agent.yaml");
+    std::fs::write(&target, "sink: {}\n").unwrap();
+    let link = dir.path().join("link.yaml");
+    std::os::windows::fs::symlink_file(&target, &link).unwrap();
+    let why = check(&link, Readers::Anyone).unwrap_err();
+    assert!(why.contains("is a link"), "{why}");
+}
+
+#[test]
+fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
+    use agent_core::catalogue::Unread;
+    use agent_windows::services::{Machine, RegistryMachine};
+
+    set_file_check(check);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("service.conf");
+    std::fs::write(&file, "log = x\n").unwrap();
+    assert_eq!(RegistryMachine.read_text(&file).unwrap(), "log = x\n");
+
+    std::fs::write(&file, vec![b'a'; (4 << 20) + 1]).unwrap();
+    assert!(matches!(
+        RegistryMachine.read_text(&file),
+        Err(Unread::Failed(why)) if why.contains("larger than")
+    ));
+
+    std::fs::write(&file, "log = x\n").unwrap();
+    icacls(&file, &["/grant", &format!("{USERS}:(W)")]);
+    assert!(matches!(
+        RegistryMachine.read_text(&file),
+        Err(Unread::Untrusted(why)) if why.contains("may change it")
+    ));
+}

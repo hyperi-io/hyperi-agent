@@ -1,0 +1,521 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/integration/discover.rs
+// Purpose:   Service discovery: the three steps, overrides, selection and rescan
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_core::catalogue::Catalogue;
+use agent_core::config::{
+    DiscoverSection, FileSection, IdentitySection, SelectionKeyword, ServiceOverride,
+    ServiceSelection, SourceSection, StartSection,
+};
+use agent_core::discover::{
+    BuildSource, Installed, LogSource, Logs, Service, ServicesSource, discover,
+};
+use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+use agent_core::file_tail::FileTailSource;
+use agent_core::source::Source;
+
+use crate::common::{Fixture, agent, append, eventually, host, pipeline_config};
+
+/// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
+/// each, a `log_dir = <dir>` line in that config naming where its logs go, and a
+/// `refused = <why>` line per path the config names that the service would not read.
+struct DirService {
+    root: PathBuf,
+}
+
+impl Service for DirService {
+    fn id(&self) -> &'static str {
+        "testsvc"
+    }
+
+    fn installed(&self) -> Result<Vec<Installed>, String> {
+        let list = fs::read_to_string(self.root.join("installed"))
+            .map_err(|_| "no install marker".to_owned())?;
+        Ok(list
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| Installed {
+                instance: (l != "-").then(|| l.to_owned()),
+                detail: format!("marker lists {l}"),
+            })
+            .collect())
+    }
+
+    fn config_of(&self, installed: &Installed) -> Result<PathBuf, String> {
+        let name = installed.instance.as_deref().unwrap_or("default");
+        let path = self.root.join(format!("{name}.conf"));
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!("no {}", path.display()))
+        }
+    }
+
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
+        let text = fs::read_to_string(config).map_err(|e| e.to_string())?;
+        let dir = text
+            .lines()
+            .find_map(|l| l.strip_prefix("log_dir = "))
+            .ok_or_else(|| "no log_dir line".to_owned())?;
+        let mut file = FileSection::new("", vec![format!("{dir}/*.log")]);
+        file.start = StartSection::Oldest;
+        // Fingerprinting, the Windows default, waits for 1024 bytes and these logs are shorter.
+        file.identity = IdentitySection::Native;
+        file.poll_ms = 20;
+        file.scan_ms = 20;
+        Ok(Logs {
+            sources: vec![LogSource {
+                part: "main".into(),
+                section: SourceSection::File(file),
+            }],
+            refused: text
+                .lines()
+                .filter_map(|l| l.strip_prefix("refused = "))
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+}
+
+fn catalogue() -> Catalogue {
+    Catalogue::built_in().unwrap()
+}
+
+fn section(services: ServiceSelection) -> DiscoverSection {
+    DiscoverSection {
+        services,
+        ..DiscoverSection::default()
+    }
+}
+
+fn listed() -> DiscoverSection {
+    section(ServiceSelection::List(vec!["testsvc".into()]))
+}
+
+fn names(report: &agent_core::discover::Report) -> Vec<String> {
+    report
+        .found
+        .iter()
+        .map(|d| d.section.name().to_owned())
+        .collect()
+}
+
+fn paths(detected: &agent_core::platform::Detected) -> Vec<String> {
+    let SourceSection::File(file) = &detected.section else {
+        panic!("not a file source")
+    };
+    file.paths.clone()
+}
+
+#[test]
+fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+
+    let report = discover(&catalogue(), &services, &listed());
+    assert!(report.found.is_empty());
+    assert_eq!(
+        report.skipped,
+        vec!["testsvc: not installed: no install marker"]
+    );
+
+    fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
+    fs::write(
+        root.join("a.conf"),
+        format!(
+            "log_dir = {}\nrefused = /x/e.log not read\n",
+            root.join("logs").display()
+        ),
+    )
+    .unwrap();
+    fs::write(root.join("c.conf"), "port = 1\n").unwrap();
+    let report = discover(&catalogue(), &services, &listed());
+    assert_eq!(names(&report), vec!["testsvc-a-main"]);
+    assert_eq!(
+        paths(&report.found[0]),
+        vec![format!("{}/*.log", root.join("logs").display())]
+    );
+    assert!(
+        report.found[0].reason.contains("names its main log"),
+        "{}",
+        report.found[0].reason
+    );
+    assert_eq!(report.skipped.len(), 3, "{:?}", report.skipped);
+    assert_eq!(
+        report.skipped[0], "testsvc-a: /x/e.log not read",
+        "a path refused beside a found log is still named"
+    );
+    assert!(report.skipped[1].starts_with("testsvc-b: installed, but its config was not found"));
+    assert!(report.skipped[2].starts_with("testsvc-c: no log read from"));
+}
+
+#[test]
+fn an_override_replaces_the_config_step_or_the_logs_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    let elsewhere = root.join("elsewhere.conf");
+    fs::write(&elsewhere, "log_dir = /srv/custom\n").unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+
+    let mut config_only = listed();
+    config_only.overrides = BTreeMap::from([(
+        "testsvc".into(),
+        ServiceOverride {
+            config: Some(elsewhere),
+            paths: Vec::new(),
+        },
+    )]);
+    let report = discover(&catalogue(), &services, &config_only);
+    assert_eq!(names(&report), vec!["testsvc-main"]);
+    assert_eq!(paths(&report.found[0]), vec!["/srv/custom/*.log"]);
+
+    let mut fixed = listed();
+    fixed.overrides = BTreeMap::from([(
+        "testsvc".into(),
+        ServiceOverride {
+            config: None,
+            paths: vec!["/var/fixed/*.txt".into()],
+        },
+    )]);
+    let report = discover(&catalogue(), &services, &fixed);
+    assert_eq!(names(&report), vec!["testsvc-files"]);
+    assert_eq!(paths(&report.found[0]), vec!["/var/fixed/*.txt"]);
+
+    fs::write(root.join("installed"), "a\nb\n").unwrap();
+    let report = discover(&catalogue(), &services, &fixed);
+    assert_eq!(
+        names(&report),
+        vec!["testsvc-files"],
+        "fixed paths are read once, however many copies are installed"
+    );
+}
+
+#[test]
+fn selection_none_all_exclude_and_a_service_for_another_os() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    fs::write(root.join("default.conf"), "log_dir = /x\n").unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+
+    let none = section(ServiceSelection::Keyword(SelectionKeyword::None));
+    let all = section(ServiceSelection::Keyword(SelectionKeyword::All));
+    let mut all_but = all.clone();
+    all_but.exclude = vec!["testsvc".into()];
+    let cases = [(none, 0), (all, 1), (all_but, 0)];
+    for (selection, expected) in cases {
+        let report = discover(&catalogue(), &services, &selection);
+        assert_eq!(report.found.len(), expected, "{:?}", selection.services);
+    }
+
+    let elsewhere = section(ServiceSelection::List(vec!["dhcp".into(), "iis".into()]));
+    let report = discover(&catalogue(), &services, &elsewhere);
+    assert!(report.found.is_empty());
+    let mut skipped = report.skipped;
+    skipped.sort();
+    assert_eq!(
+        skipped,
+        vec![
+            "dhcp: DHCP Server runs on windows, not on this host",
+            "iis: IIS runs on windows, not on this host",
+        ],
+        "each service of another OS is named"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    fs::create_dir_all(root.join("logs")).unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.clone() })];
+    let build: BuildSource = Arc::new(|section: &SourceSection| match section {
+        SourceSection::File(file) => {
+            let source: Arc<dyn Source> =
+                Arc::new(FileTailSource::new(file.to_tail_config(&host(), &agent())));
+            Ok(source)
+        }
+        SourceSection::WindowsEventLog(_) | SourceSection::Journald(_) => {
+            Err("not in this test".into())
+        }
+    });
+    let discovered = ServicesSource::new(
+        services,
+        listed(),
+        Duration::from_millis(50),
+        build,
+        HashSet::new(),
+    );
+    // A child of any source type keeps its cursors, and another source's do not come with it.
+    for (stream, owned) in [
+        ("file:testsvc-app:fp-1", true),
+        ("windows_event_log:testsvc-admin:AD FS/Admin", true),
+        ("journald:testsvc-unit", true),
+        ("file:other-app:fp-1", false),
+        ("file:testsvcx-app:fp-1", false),
+        ("testsvc-app", false),
+    ] {
+        assert_eq!(
+            discovered.owns(&agent_core::cursor::StreamId(stream.into())),
+            owned,
+            "{stream}"
+        );
+    }
+    let sink = FileSink::new(NdjsonFile::new(
+        fixture.out(),
+        Rotation {
+            max_bytes: u64::MAX,
+            keep: 1,
+        },
+    ));
+    let running = fixture.start_sources(
+        vec![Arc::new(discovered)],
+        Arc::new(sink),
+        pipeline_config(),
+    );
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    append(
+        &root.join("logs").join("app.log"),
+        &["installed later".into()],
+    );
+    fs::write(
+        root.join("default.conf"),
+        format!("log_dir = {}\n", root.join("logs").display()),
+    )
+    .unwrap();
+    fs::write(root.join("installed"), "-\n").unwrap();
+
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["installed later"]);
+}
+
+/// The real file system, as a site definition's probes read it.
+#[cfg(unix)]
+struct Disk;
+
+#[cfg(unix)]
+impl agent_core::catalogue::Probe for Disk {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn read_text(&self, path: &Path) -> Result<String, agent_core::catalogue::Unread> {
+        fs::read_to_string(path).map_err(|e| agent_core::catalogue::Unread::Failed(e.to_string()))
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
+        let names = fs::read_dir(path).map_err(|e| e.to_string())?;
+        Ok(names
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect())
+    }
+
+    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn var(&self, _name: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A site definition of `id`, installed while `<root>/marker` exists, reading `<root>/logs`.
+#[cfg(unix)]
+fn site(root: &Path, id: &str) -> String {
+    format!(
+        "id: {id}\nname: Site {id}\nos: linux\ninstalled:\n  - file: '{}'\nlogs:\n  - part: app\n    file: '{}/*.log'\n",
+        root.join("marker").display(),
+        root.join("logs").display()
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in() {
+    use agent_core::catalogue::{Handler, Handlers, Origin, Probe};
+    use agent_core::config::AgentConfig;
+    use agent_core::discover::{Installed, Logs};
+
+    /// Stands in for the Linux handlers, which this test does not select.
+    struct Unselected;
+
+    impl Handler for Unselected {
+        fn logs_from(
+            &self,
+            _probe: &dyn Probe,
+            _installed: &Installed,
+            _config: &Path,
+        ) -> Result<Logs, String> {
+            Err("not selected".to_owned())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("services.d")).unwrap();
+    fs::create_dir_all(root.join("extra")).unwrap();
+    fs::write(root.join("services.d/nginx.yaml"), site(root, "nginx")).unwrap();
+    fs::write(root.join("services.d/notes.txt"), "not a definition").unwrap();
+    fs::write(root.join("extra/acme.yaml"), site(root, "acme-billing")).unwrap();
+    fs::write(root.join("marker"), "").unwrap();
+    let config = format!(
+        "sink: {{ type: file, path: '{}' }}\nsources: [{{ type: file, name: a, paths: ['/x/*.log'] }}]\n\
+         discover: {{ services: [acme-billing, nginx], definitions: ['{}/*.yaml'] }}\n",
+        root.join("out.ndjson").display(),
+        root.join("extra").display()
+    );
+    fs::write(root.join("agent.yaml"), config).unwrap();
+    let loaded = AgentConfig::load(&root.join("agent.yaml")).unwrap();
+    let catalogue = &loaded.catalogue;
+    let nginx = catalogue.entry("nginx").unwrap();
+    let file = root.join("services.d/nginx.yaml");
+    assert_eq!(nginx.origin, Origin::Site(file.clone()));
+    assert_eq!(
+        nginx.replaces,
+        Some(Origin::BuiltIn("catalogue/linux/nginx.yaml"))
+    );
+
+    let probe: Arc<dyn Probe> = Arc::new(Disk);
+    let handlers: Handlers = ["bind", "postgresql"]
+        .into_iter()
+        .map(|name| (name, Arc::new(Unselected) as Arc<dyn Handler>))
+        .collect();
+    let services = catalogue.services("linux", &probe, &handlers).unwrap();
+    let report = discover(catalogue, &services, &loaded.discover);
+    let mut found = names(&report);
+    found.sort();
+    assert_eq!(found, ["acme-billing-app", "nginx-app"]);
+    assert_eq!(
+        report.defined,
+        [
+            format!(
+                "nginx: defined by {}, in place of the one built in from catalogue/linux/nginx.yaml",
+                file.display()
+            ),
+            format!(
+                "acme-billing: defined by {}",
+                root.join("extra/acme.yaml").display()
+            ),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_key() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = root.join("agent.yaml");
+    let defs = root.join("services.d");
+    fs::create_dir_all(&defs).unwrap();
+    fs::create_dir_all(root.join("more")).unwrap();
+    fs::write(root.join("more/nginx.yaml"), site(root, "nginx")).unwrap();
+    let (cfg, more) = (config.display(), root.join("more"));
+    let listed = |pattern: &str| vec![pattern.to_owned()];
+    // (file written to services.d, its text, discover.definitions, the whole error)
+    let cases: [(&str, String, Vec<String>, String); 5] = [
+        (
+            "a.yaml",
+            "id: a\n".to_owned(),
+            Vec::new(),
+            format!(
+                "{}: missing field `name` at line 1, column 1",
+                defs.join("a.yaml").display()
+            ),
+        ),
+        (
+            "b.yaml",
+            String::new(),
+            listed("relative/*.yaml"),
+            format!(
+                "{cfg}: discover.definitions[0]: `relative/*.yaml` is relative: nothing resolves a path against the working directory"
+            ),
+        ),
+        (
+            "b.yaml",
+            String::new(),
+            listed("/no/such/def.yaml"),
+            format!("{cfg}: discover.definitions[0]: /no/such/def.yaml does not exist"),
+        ),
+        (
+            "c.yaml",
+            site(root, "nginx"),
+            listed(&format!("{}/*.yaml", more.display())),
+            format!(
+                "{}: id: `nginx` is defined in {} too",
+                more.join("nginx.yaml").display(),
+                defs.join("c.yaml").display()
+            ),
+        ),
+        (
+            "open.yaml",
+            site(root, "open"),
+            Vec::new(),
+            // macOS names the resolved path and also refuses group write, so only the start is fixed.
+            format!(
+                "{}: Incorrect permissions: ",
+                defs.join("open.yaml").display()
+            ),
+        ),
+    ];
+    for (name, text, definitions, want) in cases {
+        for stale in fs::read_dir(&defs).unwrap() {
+            fs::remove_file(stale.unwrap().path()).unwrap();
+        }
+        if !text.is_empty() {
+            fs::write(defs.join(name), text).unwrap();
+        }
+        if name == "open.yaml" {
+            fs::set_permissions(defs.join(name), fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        let why = Catalogue::load(&config, &definitions)
+            .unwrap_err()
+            .to_string();
+        if name == "open.yaml" {
+            assert!(why.starts_with(&want) && why.contains("o=rw"), "{why}");
+        } else {
+            assert_eq!(why, want, "{name}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_catalogue_of_a_config_is_read_without_the_rest_of_it() {
+    use agent_core::catalogue::Origin;
+    use agent_core::config::AgentConfig;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("extra")).unwrap();
+    fs::write(root.join("extra/acme.yaml"), site(root, "acme-billing")).unwrap();
+    let config = root.join("agent.yaml");
+    let text = format!(
+        "discover: {{ definitions: ['{}/*.yaml'] }}\npipeline: {{ max_events: 0 }}\n",
+        root.join("extra").display()
+    );
+    fs::write(&config, text).unwrap();
+
+    let refused = AgentConfig::load(&config).unwrap_err().to_string();
+    assert!(refused.contains("sink"), "{refused}");
+    let catalogue = Catalogue::from_config(&config).unwrap();
+    let acme = catalogue.entry("acme-billing").unwrap();
+    assert_eq!(acme.origin, Origin::Site(root.join("extra/acme.yaml")));
+}

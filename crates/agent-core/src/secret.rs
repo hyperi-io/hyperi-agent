@@ -1,0 +1,272 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/secret.rs
+// Purpose:   Reads the files a config names only when nobody else can change them
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Reads the files a config names only when nobody else can change them.
+//!
+//! The config says where a host's logs go and which certificates to trust, so a file another
+//! user can write is a way to redirect them.
+
+use std::path::Path;
+
+/// A file that failed the trust check or could not be read.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SecretFileError(String);
+
+/// Who besides the owner may read a file the config names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readers {
+    /// A config, a CA bundle or a query list: anyone may read it.
+    Anyone,
+    /// A key or a credential: nobody else may read it.
+    OwnerOnly,
+}
+
+/// A credential's contents, trailing line ending removed.
+///
+/// On Unix the file and every folder above it must be owned by root or the agent's own
+/// user and writable by nobody else, and the file readable by nobody else. A link as the
+/// file is refused, and the file opened must be the one the path named when the check began.
+/// Elsewhere the check [`set_file_check`] installed is applied, with nobody else able to read
+/// the file, and a build with no check refuses.
+///
+/// # Errors
+///
+/// Returns [`SecretFileError`] saying which check failed, or why the read did.
+pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
+    #[cfg(not(unix))]
+    if FILE_CHECK.get().is_none() {
+        return Err(SecretFileError(format!(
+            "{}: this build has no file check, so it reads no secret from a file. Put the credential in the config",
+            path.display()
+        )));
+    }
+    let bytes = read_trusted_file(path, Readers::OwnerOnly)?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| SecretFileError(format!("{}: not UTF-8", path.display())))?;
+    Ok(text.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// A file the config names, through the same check as [`read_secret_file`].
+///
+/// `readers` decides whether others may read it. Other systems apply the check
+/// [`set_file_check`] set, and read the file as it is without one.
+///
+/// # Errors
+///
+/// Returns [`SecretFileError`] saying which check failed, or why the read did.
+pub fn read_trusted_file(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    read_checked(path, readers)
+}
+
+/// Whether nobody besides root and the agent's own user can change `path`, a folder above it,
+/// or a link on the way to it.
+///
+/// Unlike [`read_trusted_file`], a link is followed, and its owner and folder are held to the
+/// same rule as what it points to. Other systems apply the check [`set_file_check`] set, and
+/// pass without one.
+///
+/// # Errors
+///
+/// Returns [`SecretFileError`] naming the part of the path that failed.
+pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
+    #[cfg(unix)]
+    {
+        let mistrust = mistrust().map_err(|e| SecretFileError(e.to_string()))?;
+        mistrust
+            .verifier()
+            .permit_readable()
+            .check(path)
+            .map_err(|e| SecretFileError(e.to_string()))
+    }
+    #[cfg(not(unix))]
+    {
+        FILE_CHECK.get().map_or(Ok(()), |check| {
+            check(path, Readers::Anyone).map_err(SecretFileError)
+        })
+    }
+}
+
+/// Trusts root and the agent's own user, whatever the environment says.
+#[cfg(unix)]
+fn mistrust() -> Result<fs_mistrust::Mistrust, fs_mistrust::Error> {
+    fs_mistrust::Mistrust::builder()
+        .ignore_environment()
+        .build()
+}
+
+/// The check holds every parent folder to not-writable by others, which is what stops a swap
+/// between the check and the open. The device and inode compare closes the remaining gap.
+#[cfg(unix)]
+fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let failed = |e: &dyn std::fmt::Display| SecretFileError(format!("{}: {e}", path.display()));
+    let named = std::fs::symlink_metadata(path).map_err(|e| failed(&e))?;
+    let mistrust = mistrust().map_err(|e| failed(&e))?;
+    let verifier = mistrust.verifier().require_file();
+    let verifier = match readers {
+        Readers::Anyone => verifier.permit_readable(),
+        Readers::OwnerOnly => verifier,
+    };
+    verifier.check(path).map_err(|e| failed(&e))?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| failed(&e))?;
+    let opened = file.metadata().map_err(|e| failed(&e))?;
+    if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+        return Err(failed(&"the file was replaced while it was checked"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| failed(&e))?;
+    Ok(bytes)
+}
+
+/// Checks who besides the agent may change, or read, a file the config names.
+pub type FileCheck = fn(&Path, Readers) -> Result<(), String>;
+
+static FILE_CHECK: std::sync::OnceLock<FileCheck> = std::sync::OnceLock::new();
+
+/// Sets the check a system without Unix modes applies before reading, once, at start. The
+/// Windows binary sets its ACL check here, and a library left without one reads files as
+/// they are.
+pub fn set_file_check(check: FileCheck) {
+    let _ = FILE_CHECK.set(check);
+}
+
+#[cfg(not(unix))]
+fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    let failed = |e: &dyn std::fmt::Display| SecretFileError(format!("{}: {e}", path.display()));
+    if let Some(check) = FILE_CHECK.get() {
+        check(path, readers).map_err(|e| failed(&e))?;
+    }
+    std::fs::read(path).map_err(|e| failed(&e))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    fn private_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_file_is_read_only_when_nobody_else_can_change_it_or_read_a_secret() {
+        // (folder mode, file mode, read as a secret, read as a config).
+        let cases = [
+            (0o700, 0o600, true, true),
+            (0o755, 0o600, true, true),
+            (0o700, 0o400, true, true),
+            (0o700, 0o644, false, true),
+            (0o755, 0o444, false, true),
+            (0o700, 0o606, false, false),
+            (0o700, 0o602, false, false),
+            (0o777, 0o600, false, false),
+        ];
+        for (dir_mode, mode, as_secret, as_config) in cases {
+            let dir = private_dir();
+            let path = dir.path().join("file");
+            fs::write(&path, "s3cret\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(dir_mode)).unwrap();
+            let secret = read_secret_file(&path).ok();
+            assert_eq!(
+                secret.as_deref(),
+                as_secret.then_some("s3cret"),
+                "secret: folder {dir_mode:o} file {mode:o}"
+            );
+            let config = read_trusted_file(&path, Readers::Anyone).ok();
+            assert_eq!(
+                config.as_deref(),
+                as_config.then_some(b"s3cret\n".as_slice()),
+                "config: folder {dir_mode:o} file {mode:o}"
+            );
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_link_or_an_open_folder_is_refused() {
+        let dir = private_dir();
+        let real = dir.path().join("real");
+        fs::write(&real, "s3cret").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("link");
+        symlink(&real, &link).unwrap();
+        assert!(read_secret_file(&link).is_err(), "read through a link");
+        assert!(
+            read_trusted_file(&link, Readers::Anyone).is_err(),
+            "config read through a link"
+        );
+
+        let open = dir.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        let inside = open.join("token");
+        fs::write(&inside, "s3cret").unwrap();
+        fs::set_permissions(&inside, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            read_secret_file(&inside).is_err(),
+            "read below a world-writable folder"
+        );
+        assert!(
+            read_trusted_file(&inside, Readers::Anyone).is_err(),
+            "config read below a world-writable folder"
+        );
+    }
+
+    #[test]
+    fn a_checked_path_follows_a_link_only_through_folders_nobody_else_can_change() {
+        let dir = private_dir();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let real = dir.path().join("real");
+        fs::write(&real, "x").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o644)).unwrap();
+        let link = dir.path().join("link");
+        symlink(&real, &link).unwrap();
+        let open = dir.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        let link_in_open = open.join("link");
+        symlink(&real, &link_in_open).unwrap();
+        let writable = dir.path().join("writable");
+        fs::write(&writable, "x").unwrap();
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o646)).unwrap();
+        let to_writable = dir.path().join("to-writable");
+        symlink(&writable, &to_writable).unwrap();
+
+        let cases = [
+            (dir.path().to_path_buf(), true),
+            (real, true),
+            (link, true),
+            (open.clone(), false),
+            (link_in_open, false),
+            (writable, false),
+            (to_writable, false),
+            (dir.path().join("missing"), false),
+        ];
+        for (path, trusted) in cases {
+            let got = check_trusted_path(&path);
+            assert_eq!(got.is_ok(), trusted, "{}: {got:?}", path.display());
+        }
+        let why = check_trusted_path(&open).unwrap_err().to_string();
+        assert!(
+            why.contains("/open\" is"),
+            "names the folder that failed: {why}"
+        );
+    }
+}

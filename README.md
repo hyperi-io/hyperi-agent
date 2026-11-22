@@ -1,25 +1,99 @@
 # hyperi-agent
 
-Collects a host's logs and ships them over HTTPS. One binary for Windows, Linux and macOS, built in that order.
+Collects a host's logs and ships them over HTTPS
 
-It reads what a host already logs: Windows Event Log channels and log files first. It never changes what the host logs. Sysmon, audit policy and auditd rules come from [edge-integration-windows](https://github.com/hyperi-io/edge-integration-windows) and [edge-integration-linux](https://github.com/hyperi-io/edge-integration-linux).
+> **Agents are a last resort.** Nobody running IT infrastructure wants yet another agent on every host. So we collect in this order, and drop to the next only where the one before cannot reach:
+>
+> 1. Agentless: what the platform already sends, set up centrally. Windows Event Forwarding, syslog.
+> 2. Platform-native, opinionated and automated: the platform's own logging, configured and deployed by us. Sysmon and the Windows audit policy (edge-integration-windows), auditd and rsyslog (edge-integration-linux), Endpoint Security and the unified log (edge-integration-macos).
+> 3. An agent, for what neither reaches: hosts outside a domain, log files, and channels WEF cannot carry, such as DNS server analytic logging. Ours is hyperi-agent. Third-party agents a site already runs, such as Elastic Beats, are taken natively too.
 
-It posts JSON batches to an HTTP intake. EdgeStream Hub and dfe-receiver both take them, and nothing in the agent is tied to either.
+[![CI](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat)](LICENSE)
 
-It opens no listening port.
+## What it does
 
-## Status
+- Tails log files by glob, and resumes each file where it left off after a restart or a crash.
+- Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
+- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
+- Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
+- Opens no listening port. It never changes what the host logs.
 
-Early. The workspace builds and the binary prints its version. The pipeline, the Event Log source, the Windows service and the MSI are being built.
+On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange and reads the logs their config names. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place. The service logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-## Build
+On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
+
+On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
+
+Every service it finds is a YAML definition, and a site adds its own the same way with no code: [docs/services.md](docs/services.md). `hyperi-agent services list` prints the catalogue, and `services show <id>` prints a definition to start from.
+
+## Quick start
+
+Build from source:
 
 ```bash
+git clone https://github.com/hyperi-io/hyperi-agent.git && cd hyperi-agent
 cargo build --release
-cargo nextest run
+./target/release/hyperi-agent validate --config agent.yaml --explain
 ```
 
-`hyperi-ci check` runs the same quality and test gates CI does.
+With a config that tails `/var/log/*.log`, the last command prints each source and why it runs:
+
+```text
+logs (file): listed in the config
+agent.yaml: ok, 1 sources, plus a heartbeat every 300s
+```
+
+`hyperi-agent run --config agent.yaml` then runs it in the foreground.
+
+Windows builds run on Windows 10 and Windows Server 2016 or later, the floor of Rust's Windows target. Everything the MSI and the update task run uses the Windows PowerShell 5.1 those versions ship, so nothing extra is installed.
+
+On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
+
+```powershell
+msiexec /i hyperi-agent-<version>.msi /qn
+```
+
+The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json` carries a valid signature from that key, names the MSI's channel, has not expired, and the MSI matches its SHA-256. The task reads its feed and keys from `update-settings.json` beside it at every run, so an upgrade can replace the package's default key while a site's own `UPDATEFEED` and `UPDATEKEY` are kept.
+
+## Configuration
+
+One YAML file. A key the agent does not know is an error naming the file and the key.
+
+```yaml
+sources:
+  - type: file
+    name: logs
+    paths: ['/var/log/*.log']
+sink:
+  type: http
+  endpoints:
+    - url: https://intake.example/ingest
+      auth: { type: bearer, token: '...' }
+```
+
+- `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`, or with neither, the journal's auth and authpriv entries. On Windows it reads the Event Log selection the MSI installs as `queries.xml`. macOS needs it listed.
+- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
+- `sink.tls.extra_ca`: CAs added to the ones the host trusts.
+- On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's own account.
+- A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
+- `state_dir`: where positions are kept. Defaults per OS.
+- `pipeline.heartbeat_secs`: how often the agent reports its counts. 0 turns it off.
+
+Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
+
+## Documentation
+
+- [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
+- [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
+- `hyperi-agent validate --explain` prints what a given config will run, and why.
+
+## Getting help
+
+Open an issue: <https://github.com/hyperi-io/hyperi-agent/issues>
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

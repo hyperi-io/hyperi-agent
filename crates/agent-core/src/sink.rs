@@ -1,0 +1,53 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/sink.rs
+// Purpose:   The contract every sink implements
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The contract every sink implements.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use crate::record::Record;
+
+/// A sink's answer for one batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// Stored. The batch's cursors may be acknowledged.
+    Delivered,
+    /// Not stored this time: the sink, the network or the receiver is not ready. Cursors
+    /// hold and the batch is sent again.
+    Retry {
+        /// How long the receiver asked to wait, if it said.
+        after: Option<Duration>,
+        /// For the agent's log.
+        reason: String,
+    },
+    /// Not stored, and waiting will not fix it: the sink's address or credentials are wrong.
+    /// Cursors hold, the pipeline logs an error and sends the batch again at its longest wait.
+    Hold {
+        /// For the agent's log.
+        reason: String,
+    },
+    /// The receiver refused the data itself. The pipeline narrows it to one record.
+    Reject {
+        /// For the agent's log and the reject file.
+        reason: String,
+    },
+}
+
+/// A boxed future, so `dyn Sink` needs no async-trait.
+pub type DeliveryFuture<'a> = Pin<Box<dyn Future<Output = Delivery> + Send + 'a>>;
+
+/// Where records go.
+pub trait Sink: Send + Sync + 'static {
+    /// Delivers a batch. The attempt must answer by `deadline`: the pipeline drops the
+    /// future then and treats it as a retry.
+    fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a>;
+}
