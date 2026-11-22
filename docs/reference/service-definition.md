@@ -723,7 +723,7 @@ Specific value: `"keyvalue"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** `[section]` headers, `name = value` lines, `#` and `;` comments, a trailing ` #` comment,
+**Description:** `[section]` headers, `name = value` lines, `#` and `;` comments, a `#` comment after a space,
 a `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files). Read by
 `setting`.
 
