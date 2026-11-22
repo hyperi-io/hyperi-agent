@@ -20,6 +20,7 @@
 //! format (`cri`, `docker-json`) unwraps each line first and joins the partial pieces of a
 //! long line, holding the cursor at the first piece the same way.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -32,9 +33,9 @@ use bytes::Bytes;
 use file_id::FileId;
 use glob::{MatchOptions, Pattern};
 use regex::Regex;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -46,7 +47,7 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 mod container;
 mod format;
 
-use container::{Origin, Stream};
+use container::{Origin, Piece, Stream};
 use format::Names;
 pub use format::{Format, MAX_NAMES_BYTES};
 
@@ -85,7 +86,8 @@ pub enum Start {
 /// Whether a path through a symbolic link is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Links {
-    /// A link below the fixed part of a pattern, or a link as the file, is skipped.
+    /// A link below the fixed part of a pattern, or a link as the file, is skipped. A link on
+    /// the fixed part is followed only if root or the agent's own account owns it.
     Skip,
     /// Links are followed.
     Follow,
@@ -295,18 +297,18 @@ impl Text {
         }
     }
 
-    fn decode(self, bytes: &[u8]) -> String {
-        let units = |to_u16: fn([u8; 2]) -> u16| -> String {
+    fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
+        let units = |to_u16: fn([u8; 2]) -> u16| -> Cow<'_, str> {
             let units: Vec<u16> = bytes
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|pair| to_u16(*pair))
                 .collect();
-            String::from_utf16_lossy(&units)
+            Cow::Owned(String::from_utf16_lossy(&units))
         };
         match self {
-            Self::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
+            Self::Utf8 => String::from_utf8_lossy(bytes),
             Self::Utf16Le => units(u16::from_le_bytes),
             Self::Utf16Be => units(u16::from_be_bytes),
         }
@@ -387,6 +389,10 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
 
 struct Tracked {
     path: PathBuf,
+    /// `path` as text, for the records.
+    path_text: String,
+    /// The pod a CRI log path names, when it names one.
+    pod: Option<Map<String, Value>>,
     file: File,
     text: Text,
     head: Head,
@@ -411,6 +417,12 @@ struct Tracked {
     /// The container line being joined from its pieces, one per stream. The cursor stays at
     /// the first piece until the last arrives.
     runs: [Option<Run>; 2],
+    /// Per container stream: inside a line whose head was sent at the line limit, so its
+    /// remaining pieces are dropped up to the last.
+    dropping: [bool; 2],
+    /// Where the line about to join the multiline record begins: a record sent ahead of it
+    /// must not move the cursor past it.
+    holding: Option<u64>,
     /// The field names in force after the last record taken.
     names: Option<Names>,
 }
@@ -423,7 +435,20 @@ impl Tracked {
             .iter()
             .map(|p| p.start)
             .chain(self.runs.iter().flatten().map(|r| r.start))
+            .chain(self.holding)
             .fold(self.consumed, u64::min)
+    }
+
+    /// Records where the file now is, with the pod its path names.
+    fn set_path(&mut self, path: PathBuf, format: &Format) {
+        if self.path == path {
+            return;
+        }
+        self.path_text = path.display().to_string();
+        self.pod = (*format == Format::Cri)
+            .then(|| container::pod_fields(&path))
+            .flatten();
+        self.path = path;
     }
 
     /// The cursor for `offset`, with the head and field names in force.
@@ -467,6 +492,7 @@ impl Pending {
 
     /// Adds a line, keeping the joined bytes within `limit`.
     fn join(&mut self, line: &Line, text: Text, limit: usize) {
+        self.start = self.start.min(line.start);
         self.end = self.end.max(line.end);
         self.lines += 1;
         self.last_at = Instant::now();
@@ -500,32 +526,36 @@ struct Run {
     /// The pieces' content joined with nothing between, cut at the line limit.
     content: Vec<u8>,
     truncated: bool,
-    /// The time of the first piece.
+    /// The time of the first piece, as written and parsed.
     time: String,
+    at: OffsetDateTime,
     /// When the last piece joined.
     last_at: Instant,
 }
 
 impl Run {
-    fn begin(line: &Line, time: String) -> Self {
+    fn begin(line: &Line, time: String, at: OffsetDateTime) -> Self {
         Self {
             start: line.start,
             end: line.end,
             content: Vec::new(),
             truncated: false,
             time,
+            at,
             last_at: Instant::now(),
         }
     }
 
-    /// Adds a piece, keeping the bytes within `limit`.
-    fn add(&mut self, line: &Line, content: &[u8], limit: usize) {
+    /// Adds a piece, keeping the bytes within `limit`. Returns whether the piece was cut.
+    fn add(&mut self, line: &Line, content: &[u8], limit: usize) -> bool {
         self.end = self.end.max(line.end);
         self.last_at = Instant::now();
         self.truncated |= line.truncated;
         let take = content.len().min(limit.saturating_sub(self.content.len()));
-        self.truncated |= take < content.len();
+        let cut = take < content.len();
+        self.truncated |= cut;
         self.content.extend_from_slice(&content[..take]);
+        cut
     }
 
     fn into_line(self, stream: Stream) -> Line {
@@ -536,6 +566,7 @@ impl Run {
             truncated: self.truncated,
             origin: Some(Origin::Parsed {
                 time: self.time,
+                at: self.at,
                 stream,
             }),
         }
@@ -568,6 +599,8 @@ struct Tail {
     missing: HashMap<StreamId, Instant>,
     /// The fixed part of each pattern, resolved through links when first found.
     canonical: HashMap<PathBuf, PathBuf>,
+    /// Fixed prefixes refused for a link nobody trustworthy owns, so each is reported once.
+    refused: HashSet<PathBuf>,
     last_scan: Option<Instant>,
 }
 
@@ -584,6 +617,7 @@ impl Tail {
             seen: HashSet::new(),
             missing: HashMap::new(),
             canonical: HashMap::new(),
+            refused: HashSet::new(),
             last_scan: None,
         }
     }
@@ -654,7 +688,7 @@ impl Tail {
             };
             seen.insert(stream.clone());
             if let Some(tracked) = self.tracked.get_mut(&stream) {
-                tracked.path = path;
+                tracked.set_path(path, &self.config.format);
             } else if let Some(file) = file {
                 self.track(stream, path, file, first)?;
             }
@@ -719,7 +753,9 @@ impl Tail {
                     continue;
                 }
             };
-            let real = self.canonical_prefix(&fixed);
+            let Some(real) = self.canonical_prefix(&fixed) else {
+                continue;
+            };
             walk.expand(&fixed, &real, &parts);
         }
         if walk.capped {
@@ -732,18 +768,28 @@ impl Tail {
     }
 
     /// The fixed part of a pattern resolved through links and kept from the first time it
-    /// resolves, so a link swapped in under it later is caught at the open.
-    fn canonical_prefix(&mut self, fixed: &Path) -> PathBuf {
+    /// resolves, so a link swapped in under it later is caught at the open. `None` when a link
+    /// on it is one that [`Links::Skip`] does not trust.
+    fn canonical_prefix(&mut self, fixed: &Path) -> Option<PathBuf> {
         if let Some(real) = self.canonical.get(fixed) {
-            return real.clone();
+            return Some(real.clone());
         }
-        match fs::canonicalize(readable(fixed)) {
+        if self.config.links == Links::Skip
+            && let Some(link) = untrusted_link(fixed, own_uid())
+        {
+            if self.refused.insert(fixed.to_path_buf()) {
+                tracing::warn!(link = %link.display(), "a link on the path is owned by neither root nor the agent's account; not reading below it");
+            }
+            return None;
+        }
+        self.refused.remove(fixed);
+        Some(match fs::canonicalize(readable(fixed)) {
             Ok(real) => {
                 self.canonical.insert(fixed.to_path_buf(), real.clone());
                 real
             }
             Err(_) => fixed.to_path_buf(),
-        }
+        })
     }
 
     /// The stream a file belongs to, with the file opened when that took opening it. A native
@@ -878,26 +924,29 @@ impl Tail {
         }
         self.missing.remove(&stream);
         let index = native_id(&file, &path);
-        self.tracked.insert(
-            stream,
-            Tracked {
-                index,
-                path,
-                file,
-                text,
-                head,
-                settled_len: head_bytes.len(),
-                read_at: offset,
-                consumed: offset,
-                partial: Vec::new(),
-                skipping: false,
-                idle_polls: 0,
-                first: bom,
-                pending: None,
-                runs: [None, None],
-                names,
-            },
-        );
+        let mut tracked = Tracked {
+            index,
+            path: PathBuf::new(),
+            path_text: String::new(),
+            pod: None,
+            file,
+            text,
+            head,
+            settled_len: head_bytes.len(),
+            read_at: offset,
+            consumed: offset,
+            partial: Vec::new(),
+            skipping: false,
+            idle_polls: 0,
+            first: bom,
+            pending: None,
+            runs: [None, None],
+            dropping: [false, false],
+            holding: None,
+            names,
+        };
+        tracked.set_path(path, &self.config.format);
+        self.tracked.insert(stream, tracked);
         Ok(())
     }
 
@@ -1136,29 +1185,81 @@ impl Shaper<'_> {
         let raw = if tracked.text == Text::Utf8 {
             std::mem::take(&mut line.bytes)
         } else {
-            tracked.text.decode(&line.bytes).into_bytes()
+            tracked.text.decode(&line.bytes).into_owned().into_bytes()
         };
         match format.piece(&raw) {
-            Ok(piece) => {
-                let limit = line_limit(self.config.max_line_bytes, 1);
-                let slot = piece.stream.slot();
-                let mut run = tracked.runs[slot]
-                    .take()
-                    .unwrap_or_else(|| Run::begin(&line, piece.time));
-                run.add(&line, &piece.content, limit);
-                if piece.last {
-                    self.feed_line(tracked, run.into_line(piece.stream))
-                } else {
-                    tracked.runs[slot] = Some(run);
-                    Ok(None)
-                }
-            }
+            Ok(piece) => self.feed_piece(tracked, &line, piece),
             Err(reason) => {
                 line.bytes = raw;
                 line.origin = Some(Origin::Unparsed(reason));
                 self.feed_line(tracked, line)
             }
         }
+    }
+
+    /// Adds one container piece to the run of its stream. The last piece makes the line. A run
+    /// that reaches the line limit is sent cut there, and the rest of its line is dropped.
+    fn feed_piece(
+        &self,
+        tracked: &mut Tracked,
+        line: &Line,
+        piece: Piece,
+    ) -> Result<Option<u64>, Closed> {
+        let slot = piece.stream.slot();
+        if tracked.dropping[slot] {
+            tracked.dropping[slot] = !piece.last;
+            return Ok(None);
+        }
+        let limit = line_limit(self.config.max_line_bytes, 1);
+        let Some(mut run) = tracked.runs[slot].take() else {
+            if !piece.last {
+                let mut run = Run::begin(line, piece.time, piece.at);
+                let cut = run.add(line, &piece.content, limit);
+                return self.hold_or_send(tracked, run, piece.stream, cut);
+            }
+            let Piece {
+                time,
+                at,
+                stream,
+                mut content,
+                ..
+            } = piece;
+            let truncated = line.truncated || content.len() > limit;
+            content.truncate(limit);
+            return self.feed_line(
+                tracked,
+                Line {
+                    start: line.start,
+                    end: line.end,
+                    bytes: content,
+                    truncated,
+                    origin: Some(Origin::Parsed { time, at, stream }),
+                },
+            );
+        };
+        let cut = run.add(line, &piece.content, limit);
+        if piece.last {
+            self.feed_line(tracked, run.into_line(piece.stream))
+        } else {
+            self.hold_or_send(tracked, run, piece.stream, cut)
+        }
+    }
+
+    /// Keeps a run that has more pieces coming, or sends it at once when a piece was cut at
+    /// the limit, because later pieces add nothing.
+    fn hold_or_send(
+        &self,
+        tracked: &mut Tracked,
+        run: Run,
+        stream: Stream,
+        cut: bool,
+    ) -> Result<Option<u64>, Closed> {
+        if !cut {
+            tracked.runs[stream.slot()] = Some(run);
+            return Ok(None);
+        }
+        tracked.dropping[stream.slot()] = true;
+        self.feed_line(tracked, run.into_line(stream))
     }
 
     /// Takes one whole line: a record of its own, or a part of the multiline record it joins.
@@ -1169,7 +1270,10 @@ impl Shaper<'_> {
         let text = self.line_text(tracked);
         let message = text.decode(&line.bytes);
         let mut sent = if tracked.pending.is_some() && multiline.start.is_match(&message) {
-            self.take_pending(tracked)?
+            tracked.holding = Some(line.start);
+            let sent = self.take_pending(tracked);
+            tracked.holding = None;
+            sent?
         } else {
             None
         };
@@ -1298,7 +1402,7 @@ impl Shaper<'_> {
         let mut message = self.line_text(tracked).decode(&line.bytes);
         let format = &self.config.format;
         if format.is_tabular() {
-            message.retain(|c| c != '\0');
+            message.to_mut().retain(|c| c != '\0');
             if message.trim().is_empty()
                 || format.takes_state(&message, &mut tracked.names, line.start == tracked.first)
             {
@@ -1313,40 +1417,39 @@ impl Shaper<'_> {
         {
             return Ok(None);
         }
-        let path = tracked.path.display().to_string();
-        let mut event =
-            serde_json::json!({ "message": message, "path": path, "offset": line.start });
+        let mut event = serde_json::json!({ "message": message, "path": tracked.path_text, "offset": line.start });
         if line.truncated {
-            event["truncated"] = serde_json::Value::Bool(true);
+            event["truncated"] = Value::Bool(true);
         }
         if format.is_tabular() {
             match format.fields(&message, tracked.names.as_ref()) {
-                Ok(fields) => event["fields"] = serde_json::Value::Object(fields),
-                Err(reason) => event["parse_error"] = serde_json::Value::String(reason),
+                Ok(fields) => event["fields"] = Value::Object(fields),
+                Err(reason) => event["parse_error"] = Value::String(reason),
             }
         }
         let mut time = None;
         if format.is_container() {
-            let mut fields = serde_json::Map::new();
+            let mut fields = Map::new();
             match &line.origin {
                 Some(Origin::Parsed {
                     time: written,
+                    at,
                     stream,
                 }) => {
-                    time = OffsetDateTime::parse(written, &Rfc3339).ok();
+                    time = Some(*at);
                     fields.insert("time".into(), written.as_str().into());
                     fields.insert("stream".into(), stream.name().into());
                 }
                 Some(Origin::Unparsed(reason)) => {
-                    event["parse_error"] = serde_json::Value::String(reason.clone());
+                    event["parse_error"] = Value::String(reason.clone());
                 }
                 None => {}
             }
-            if *format == Format::Cri {
-                fields.extend(container::pod_fields(&tracked.path).unwrap_or_default());
+            if let Some(pod) = &tracked.pod {
+                fields.extend(pod.clone());
             }
             if !fields.is_empty() {
-                event["fields"] = serde_json::Value::Object(fields);
+                event["fields"] = Value::Object(fields);
             }
         }
         let start = line.start.to_le_bytes();
@@ -1460,6 +1563,43 @@ fn read_chunk<R: Read + Seek>(reader: &mut R, at: u64) -> io::Result<Vec<u8>> {
             Err(e)
         }
     }
+}
+
+/// The first link on `fixed` that someone other than root and `own`, the agent's account,
+/// owns: whoever can create files in its folder can point it anywhere. Where `own` is not
+/// known only root's links are trusted.
+#[cfg(unix)]
+fn untrusted_link(fixed: &Path, own: Option<u32>) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut at = PathBuf::new();
+    for component in fixed.components() {
+        at.push(component);
+        let Ok(meta) = fs::symlink_metadata(readable(&at)) else {
+            return None;
+        };
+        if meta.file_type().is_symlink() && meta.uid() != 0 && Some(meta.uid()) != own {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// No link on a Windows path is judged by its owner here.
+#[cfg(not(unix))]
+const fn untrusted_link(_fixed: &Path, _own: Option<u32>) -> Option<PathBuf> {
+    None
+}
+
+/// The account the agent runs as: the owner of its `/proc` entry. Linux only.
+#[cfg(target_os = "linux")]
+fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata("/proc/self").ok().map(|meta| meta.uid())
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn own_uid() -> Option<u32> {
+    None
 }
 
 /// Opens a regular file for reading. The open never blocks, so a pipe swapped in for the file
@@ -1581,6 +1721,7 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     tracked.first = bom;
     tracked.pending = None;
     tracked.runs = [None, None];
+    tracked.dropping = [false, false];
     tracked.names = config.format.initial_names();
     Ok(())
 }
@@ -1618,7 +1759,7 @@ fn scan_names(
         }
         let mut bytes = rest[..newline].to_vec();
         text.strip_carriage_return(&mut bytes);
-        let mut line = text.decode(&bytes);
+        let mut line = text.decode(&bytes).into_owned();
         line.retain(|c| c != '\0');
         format.takes_state(&line, &mut names, start == first);
         rest = &rest[newline + text.unit()..];
@@ -1648,9 +1789,7 @@ impl Part {
     fn matches(&self, name: &OsStr) -> bool {
         match self {
             Self::Literal(literal) if CASE_SENSITIVE => literal == name,
-            Self::Literal(literal) => {
-                literal.to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase()
-            }
+            Self::Literal(literal) => same_name_ignoring_case(literal, name),
             Self::Glob(pattern) => pattern.matches_with(
                 &name.to_string_lossy(),
                 MatchOptions {
@@ -1663,8 +1802,42 @@ impl Part {
     }
 }
 
-fn has_wildcard(component: Component<'_>) -> bool {
-    matches!(component, Component::Normal(part) if part.to_string_lossy().contains(['*', '?', '[']))
+/// Whether two names are the same with case ignored: ASCII names are compared in place, and
+/// only a name with other characters is lowercased.
+fn same_name_ignoring_case(a: &OsStr, b: &OsStr) -> bool {
+    a.eq_ignore_ascii_case(b)
+        || (!(a.is_ascii() && b.is_ascii())
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+}
+
+/// The name a pattern component spells when it holds no wildcard: a `*`, `?` or `[` in a
+/// class of its own (`[[]`, as `Pattern::escape` writes them) is that character. `None` when
+/// the component is a wildcard.
+fn literal_name(component: &OsStr) -> Option<OsString> {
+    let text = component.to_string_lossy();
+    let mut decoded = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' | '?' => return None,
+            '[' => {
+                let mut class = chars.clone();
+                match (class.next(), class.next()) {
+                    (Some(escaped @ ('*' | '?' | '[' | ']')), Some(']')) => {
+                        decoded.push(escaped);
+                        chars = class;
+                    }
+                    _ => return None,
+                }
+            }
+            c => decoded.push(c),
+        }
+    }
+    Some(if decoded == *text {
+        component.to_os_string()
+    } else {
+        OsString::from(decoded)
+    })
 }
 
 /// A pattern split into its fixed prefix, the part before its first wildcard where links were
@@ -1673,8 +1846,14 @@ fn split_pattern(pattern: &str) -> Result<(PathBuf, Vec<Part>), glob::PatternErr
     let mut fixed = PathBuf::new();
     let mut parts: Vec<Part> = Vec::new();
     for component in Path::new(pattern).components() {
-        if parts.is_empty() && !has_wildcard(component) {
-            fixed.push(component);
+        let literal = match component {
+            Component::Normal(name) => literal_name(name),
+            other => Some(other.as_os_str().to_os_string()),
+        };
+        if parts.is_empty()
+            && let Some(name) = &literal
+        {
+            fixed.push(name);
             continue;
         }
         match component {
@@ -1684,10 +1863,10 @@ fn split_pattern(pattern: &str) -> Result<(PathBuf, Vec<Part>), glob::PatternErr
                     if !matches!(parts.last(), Some(Part::AnyDepth)) {
                         parts.push(Part::AnyDepth);
                     }
-                } else if has_wildcard(component) {
-                    parts.push(Part::Glob(Pattern::new(&text)?));
+                } else if let Some(name) = literal {
+                    parts.push(Part::Literal(name));
                 } else {
-                    parts.push(Part::Literal(name.to_os_string()));
+                    parts.push(Part::Glob(Pattern::new(&text)?));
                 }
             }
             Component::CurDir => {}
@@ -2030,6 +2209,8 @@ fn format_file_id(id: FileId) -> String {
 mod tests {
     use super::*;
 
+    const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+
     #[test]
     fn the_byte_order_mark_picks_the_encoding_and_is_skipped() {
         let cases: &[(Encoding, &[u8], Text, u64)] = &[
@@ -2076,6 +2257,11 @@ mod tests {
             ("/srv/a[bc]/x.log", "/srv"),
             ("/var/log/syslog", "/var/log/syslog"),
             ("*.log", ""),
+            // `Pattern::escape` writes a literal `[`, `*`, `?` or `]` as a class of its own.
+            ("/srv/logs[[]old]/*.log", "/srv/logs[old]"),
+            ("/srv/a[*]b[?]c[]]/x/*.log", "/srv/a*b?c]/x"),
+            ("/srv/[[]a/[bc]/x.log", "/srv/[a"),
+            ("/srv/a[b]c/x.log", "/srv"),
         ];
         for (pattern, fixed) in cases {
             let (prefix, _) = split_pattern(pattern).unwrap();
@@ -2095,6 +2281,11 @@ mod tests {
             })
             .collect();
         assert_eq!(shape, ["any", "literal", "glob"]);
+        let (_, parts) = split_pattern("/srv/*/logs[[]old]/x.log").unwrap();
+        assert!(
+            matches!(&parts[1], Part::Literal(name) if name == "logs[old]"),
+            "an escaped name below the prefix is the literal it spells"
+        );
         // A trailing `**` also takes the files it holds.
         let (_, parts) = split_pattern("/var/log/**").unwrap();
         assert_eq!(parts.len(), 2);
@@ -2110,6 +2301,67 @@ mod tests {
             assert!(part.matches(OsStr::new(same)), "{same}");
             assert_eq!(part.matches(OsStr::new(other)), cfg!(windows), "{other}");
         }
+    }
+
+    #[test]
+    fn names_are_the_same_with_case_ignored_for_ascii_and_beyond() {
+        let cases = [
+            ("W3SVC1", "w3svc1", true),
+            ("W3SVC1", "w3svc2", false),
+            ("caf\u{e9}", "CAF\u{c9}", true),
+            ("caf\u{e9}", "cafe", false),
+            ("", "", true),
+        ];
+        for (a, b, same) in cases {
+            assert_eq!(
+                same_name_ignoring_case(OsStr::new(a), OsStr::new(b)),
+                same,
+                "{a} {b}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_on_the_fixed_prefix_is_trusted_only_when_root_or_the_agent_owns_it() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("sub")).unwrap();
+        let link = dir.path().join("link");
+        symlink(&real, &link).unwrap();
+        let owner = fs::symlink_metadata(&link).unwrap().uid();
+        let below = link.join("sub");
+        let missing = dir.path().join("missing");
+
+        let cases: [(&Path, Option<u32>, Option<&Path>); 6] = [
+            (&real, Some(owner), None),
+            (&below, Some(owner), None),
+            (&below, Some(owner + 1), Some(&link)),
+            (&below, None, Some(&link)),
+            (&link, Some(owner + 1), Some(&link)),
+            (&missing, None, None),
+        ];
+        for (path, own, want) in cases {
+            assert_eq!(
+                untrusted_link(path, own).as_deref(),
+                want,
+                "{} as {own:?}",
+                path.display()
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_root_owns_is_trusted_whoever_the_agent_is() {
+        // `/proc/self` is a link to the process's own folder, and root made it.
+        assert_eq!(
+            untrusted_link(Path::new("/proc/self/fd"), Some(u32::MAX)),
+            None
+        );
+        assert!(own_uid().is_some());
     }
 
     #[test]
@@ -2212,6 +2464,8 @@ mod tests {
         let temp = tempfile::NamedTempFile::new().unwrap();
         let tracked = Tracked {
             path: temp.path().to_path_buf(),
+            path_text: String::new(),
+            pod: None,
             file: temp.reopen().unwrap(),
             text,
             head: Head::of(b""),
@@ -2225,6 +2479,8 @@ mod tests {
             first: 0,
             pending: None,
             runs: [None, None],
+            dropping: [false, false],
+            holding: None,
             names: None,
         };
         (temp, tracked)
@@ -2279,7 +2535,7 @@ mod tests {
             truncated: false,
             origin: None,
         };
-        let mut run = Run::begin(&piece(10, 20), "t".to_owned());
+        let mut run = Run::begin(&piece(10, 20), "t".to_owned(), AT);
         run.add(&piece(10, 20), b"abcd", 10);
         run.add(&piece(20, 30), b"efg", 10);
         assert_eq!(
@@ -2287,18 +2543,18 @@ mod tests {
             (&b"abcdefg"[..], 10, 30)
         );
         assert!(!run.truncated);
-        run.add(&piece(30, 40), b"hijkl", 10);
+        assert!(run.add(&piece(30, 40), b"hijkl", 10), "the piece was cut");
         assert_eq!(run.content, b"abcdefghij");
         assert!(run.truncated);
-        run.add(&piece(40, 50), b"zzz", 10);
+        assert!(run.add(&piece(40, 50), b"zzz", 10));
         assert_eq!((run.content.len(), run.end), (10, 50));
 
         let (_temp, mut tracked) = tracked_with(b"", Text::Utf8);
         tracked.consumed = 100;
         assert_eq!(tracked.safe(), 100);
-        tracked.runs[Stream::Stderr.slot()] = Some(Run::begin(&piece(60, 70), "t".to_owned()));
+        tracked.runs[Stream::Stderr.slot()] = Some(Run::begin(&piece(60, 70), "t".to_owned(), AT));
         assert_eq!(tracked.safe(), 60);
-        tracked.runs[Stream::Stdout.slot()] = Some(Run::begin(&piece(40, 50), "t".to_owned()));
+        tracked.runs[Stream::Stdout.slot()] = Some(Run::begin(&piece(40, 50), "t".to_owned(), AT));
         tracked.pending = Some(Pending::begin(piece(80, 90)));
         assert_eq!(
             tracked.safe(),

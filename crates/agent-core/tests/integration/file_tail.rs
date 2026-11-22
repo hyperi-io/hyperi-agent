@@ -546,6 +546,24 @@ async fn a_link_loop_under_a_recursive_pattern_does_not_stall_the_scan() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_linked_folder_named_with_pattern_characters_is_read_like_any_other() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let real = fixture.dir.path().join("real");
+    fs::create_dir_all(&real).unwrap();
+    append(&real.join("app.log"), &["inside".into()]);
+    symlink(&real, fixture.log("logs[old]")).unwrap();
+
+    // The catalogue writes a literal `[` as `[[]`.
+    let running = fixture.start(fixture.tail_config("logs[[]old]/*.log"));
+    assert!(eventually(Duration::from_secs(5), || !fixture.delivered().is_empty()).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["inside"]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_folder_of_a_pattern_swapped_for_a_link_after_the_start_is_not_read() {
     use std::os::unix::fs::symlink;
 
@@ -1108,6 +1126,99 @@ async fn container_lines_are_joined_from_their_pieces_before_multiline_joins_rec
         events[0]["fields"]["time"],
         "2024-01-01T00:00:01.000000000Z"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_keeps_the_first_piece_of_a_line_that_finished_behind_a_held_record() {
+    // A stdout line begins, a stderr line is held as a multiline record, then the stdout
+    // line ends. Neither the record nor its cursor may pass the first stdout piece.
+    let cases = [
+        (
+            "the line begins a record",
+            1,
+            "2024-01-01 abcd",
+            [
+                cri(1, "stdout", "P", "2024-01-01 ab"),
+                cri(2, "stderr", "F", "2024-01-02 err"),
+                cri(3, "stdout", "F", "cd"),
+            ],
+        ),
+        (
+            "the line joins the record",
+            0,
+            "2024-01-02 err\nabcd",
+            [
+                cri(1, "stdout", "P", "ab"),
+                cri(2, "stderr", "F", "2024-01-02 err"),
+                cri(3, "stdout", "F", "cd"),
+            ],
+        ),
+    ];
+    for (label, sent_before, whole, lines) in cases {
+        let fixture = Fixture::new();
+        let log = fixture.log("a.log");
+        let mut tail = fixture.tail_config("*.log");
+        tail.format = Format::Cri;
+        tail.multiline = Some(multiline(100, 60_000));
+        append(&log, &lines);
+
+        let running = fixture.start(tail.clone());
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        running.stop().await;
+        assert_eq!(fixture.delivered().len(), sent_before, "{label}");
+
+        append(&log, &[cri(9, "stdout", "F", "2024-01-03 z")]);
+        let running = fixture.start(tail);
+        let found = eventually(Duration::from_secs(5), || {
+            fixture.delivered().iter().any(|message| message == whole)
+        })
+        .await;
+        running.stop().await;
+        assert!(found, "{label}: {:?}", fixture.delivered());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_dropped() {
+    let fixture = Fixture::new();
+    let log = fixture.log("a.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    // A whole CRI line of a 19 byte piece is 59 bytes, so the limit cuts the run, not the line.
+    tail.max_line_bytes = 60;
+    let piece = |sec: u32, ch: char| cri(sec, "stdout", "P", &ch.to_string().repeat(19));
+    append(&log, &[piece(1, 'a'), piece(2, 'b'), piece(3, 'c')]);
+    let running = fixture.start(tail.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(fixture.delivered().is_empty(), "the run is under the limit");
+
+    append(&log, &[piece(4, 'd')]);
+    assert!(
+        eventually(Duration::from_millis(500), || fixture.delivered().len()
+            == 1)
+        .await,
+        "a full line waited for its last piece: {:?}",
+        fixture.delivered()
+    );
+    append(
+        &log,
+        &[
+            cri(5, "stdout", "P", "eeee"),
+            cri(6, "stdout", "F", "ffff"),
+            cri(7, "stdout", "F", "next"),
+        ],
+    );
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.stop().await;
+    let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
+    assert_eq!(fixture.delivered(), [cut.as_str(), "next"]);
+    assert_eq!(file_events(&fixture)[0]["truncated"], true);
+
+    let running = fixture.start(tail);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered().len(), 2, "a sent line was read again");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

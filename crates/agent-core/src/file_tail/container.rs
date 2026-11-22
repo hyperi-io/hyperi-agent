@@ -56,6 +56,8 @@ impl Stream {
 pub(super) struct Piece {
     /// The time as the runtime wrote it.
     pub time: String,
+    /// `time`, parsed.
+    pub at: OffsetDateTime,
     pub stream: Stream,
     /// The bytes as written: a multi-byte character may be split between two pieces, so they
     /// are read as text only once joined.
@@ -68,7 +70,10 @@ pub(super) struct Piece {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Origin {
     Parsed {
+        /// The time as the runtime wrote it.
         time: String,
+        /// `time`, parsed.
+        at: OffsetDateTime,
         stream: Stream,
     },
     /// The line was not in the format, and the reason.
@@ -81,7 +86,7 @@ pub(super) fn parse_cri(line: &[u8]) -> Result<Piece, String> {
     let (time, rest) = split_at_space(line).ok_or("no stream follows the time")?;
     let (stream, rest) = split_at_space(rest).ok_or("no tag follows the stream")?;
     let (tag, content) = split_at_space(rest).unwrap_or((rest, &[]));
-    let time = check_time(time)?;
+    let (time, at) = parse_time(time)?;
     let last = match tag.split(|&b| b == b':').next() {
         Some(b"F") => true,
         Some(b"P") => false,
@@ -89,6 +94,7 @@ pub(super) fn parse_cri(line: &[u8]) -> Result<Piece, String> {
     };
     Ok(Piece {
         time: time.to_owned(),
+        at,
         stream: Stream::parse(stream)?,
         content: content.to_vec(),
         last,
@@ -110,33 +116,38 @@ struct DockerLine {
 /// A Docker json-file line. A `log` with no trailing newline is a piece of a longer line, and
 /// the newline of one that has it is dropped.
 pub(super) fn parse_docker(line: &[u8]) -> Result<Piece, String> {
-    let line: DockerLine =
-        serde_json::from_slice(line).map_err(|e| format!("not a json-file line: {e}"))?;
-    check_time(line.time.as_bytes())?;
-    let stream = Stream::parse(line.stream.as_bytes())?;
-    let (content, last) = match line.log.strip_suffix('\n') {
-        Some(content) => (content.as_bytes().to_vec(), true),
-        None => (line.log.into_bytes(), false),
-    };
-    Ok(Piece {
-        time: line.time,
+    let DockerLine {
+        mut log,
         stream,
-        content,
+        time,
+    } = serde_json::from_slice(line).map_err(|e| format!("not a json-file line: {e}"))?;
+    let (_, at) = parse_time(time.as_bytes())?;
+    let stream = Stream::parse(stream.as_bytes())?;
+    let last = log.ends_with('\n');
+    if last {
+        log.pop();
+    }
+    Ok(Piece {
+        time,
+        at,
+        stream,
+        content: log.into_bytes(),
         last,
     })
 }
 
-fn check_time(time: &[u8]) -> Result<&str, String> {
+fn parse_time(time: &[u8]) -> Result<(&str, OffsetDateTime), String> {
     std::str::from_utf8(time)
         .ok()
-        .filter(|text| OffsetDateTime::parse(text, &Rfc3339).is_ok())
+        .and_then(|text| Some((text, OffsetDateTime::parse(text, &Rfc3339).ok()?)))
         .ok_or_else(|| "the time is not RFC 3339".to_owned())
 }
 
 /// The pod, container and restart a kubelet log path names:
 /// `.../pods/<namespace>_<pod>_<uid>/<container>/<n>.log`, with a rotation suffix after `.log`
-/// allowed. Neither a namespace nor a pod name holds `_`, so the folder splits from the right.
-/// A static pod's folder holds a config hash where the uid would be.
+/// allowed. Neither a pod name nor a uid holds `_`, so the folder splits from the right into
+/// uid and pod, and what is left is the namespace. A static pod's folder holds a config hash
+/// where the uid would be.
 pub(super) fn pod_fields(path: &Path) -> Option<Map<String, Value>> {
     let name = path.file_name()?.to_str()?;
     let (restart, suffix) = name.split_once(".log")?;
@@ -178,6 +189,7 @@ mod tests {
     fn piece(time: &str, stream: Stream, content: &str, last: bool) -> Piece {
         Piece {
             time: time.to_owned(),
+            at: OffsetDateTime::parse(time, &Rfc3339).unwrap(),
             stream,
             content: content.as_bytes().to_vec(),
             last,
@@ -344,6 +356,7 @@ mod tests {
                     3,
                 ),
             ),
+            // The namespace is the rest of the folder, so an `_` in it is kept.
             (
                 format!("/var/log/pods/odd_ns_pod_{uid}/c/1.log.gz"),
                 named("odd_ns", "pod", uid, "c", 1),
