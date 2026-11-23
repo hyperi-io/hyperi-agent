@@ -159,7 +159,15 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Run {
             config,
             service: false,
-        } => run(&platform, config, scalo::shutdown::install_signal_handler()).await,
+        } => {
+            run(
+                &platform,
+                config,
+                scalo::shutdown::install_signal_handler(),
+                false,
+            )
+            .await
+        }
         Command::Run {
             config,
             service: true,
@@ -361,7 +369,7 @@ fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()>
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(run(&platform, path, shutdown))
+                .block_on(run(&platform, path, shutdown, true))
                 .map_err(|e| format!("{e:#}"))
         }),
     )
@@ -377,6 +385,7 @@ async fn run(
     platform: &Arc<dyn Platform>,
     path: Option<PathBuf>,
     shutdown: tokio_util::sync::CancellationToken,
+    service: bool,
 ) -> Result<()> {
     let path = path.unwrap_or_else(|| platform.paths().config);
     let ((setup, mut sources, sink), refused) =
@@ -387,6 +396,9 @@ async fn run(
             let sink = build_sink(&setup.config)?;
             Ok((setup, sources, sink))
         })?;
+    let limits = service
+        .then(|| limit_resources(setup.config.pipeline.cpu_cap_percent))
+        .flatten();
     let stats = Arc::new(PipelineStats::default());
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
@@ -405,7 +417,12 @@ async fn run(
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
-        start_record(&setup.host, &setup.agent, refused.as_deref()),
+        start_record(
+            &setup.host,
+            &setup.agent,
+            refused.as_deref(),
+            limits.as_deref(),
+        ),
         setup.config.pipeline_config(),
         stats,
     );
@@ -414,6 +431,26 @@ async fn run(
     pipeline.run(shutdown).await.context("pipeline stopped")?;
     tracing::info!("agent stopped");
     Ok(())
+}
+
+/// Lowers the service's CPU and I/O priority and caps its CPU, and says what took effect for the
+/// start record. A failed step is logged and the agent runs without it.
+#[cfg(windows)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "other OSes apply no limits and return None"
+)]
+fn limit_resources(cpu_cap_percent: u8) -> Option<String> {
+    let applied = agent_windows::priority::apply(cpu_cap_percent);
+    for error in &applied.errors {
+        tracing::warn!(%error, "resource limit not applied");
+    }
+    Some(applied.to_string())
+}
+
+#[cfg(not(windows))]
+const fn limit_resources(_cpu_cap_percent: u8) -> Option<String> {
+    None
 }
 
 fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
@@ -478,9 +515,27 @@ fn keep_copy(state: &Path, path: &Path, copy: &Path) -> std::io::Result<()> {
     replace_private_file(state, LAST_GOOD, &body)
 }
 
-fn start_record(host: &Host, agent: &AgentInfo, refused: Option<&str>) -> Record {
+fn start_record(
+    host: &Host,
+    agent: &AgentInfo,
+    refused: Option<&str>,
+    limits: Option<&str>,
+) -> Record {
     let collected = time::OffsetDateTime::now_utc();
     let nanos = collected.unix_timestamp_nanos().to_le_bytes();
+    let mut event = refused.map_or_else(
+        || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
+        |reason| {
+            serde_json::json!({
+                "message": "agent started on its last good config",
+                "version": agent_core::VERSION,
+                "config_refused": reason,
+            })
+        },
+    );
+    if let (Some(limits), Some(map)) = (limits, event.as_object_mut()) {
+        map.insert("limits".into(), limits.into());
+    }
     Record {
         id: derive_id(&[host.name.as_bytes(), b"agent-start", &nanos]),
         time: Some(collected),
@@ -492,16 +547,7 @@ fn start_record(host: &Host, agent: &AgentInfo, refused: Option<&str>) -> Record
             name: "start".into(),
         },
         labels: Labels::default(),
-        event: refused.map_or_else(
-            || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
-            |reason| {
-                serde_json::json!({
-                    "message": "agent started on its last good config",
-                    "version": agent_core::VERSION,
-                    "config_refused": reason,
-                })
-            },
-        ),
+        event,
     }
 }
 
