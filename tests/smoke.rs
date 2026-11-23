@@ -427,6 +427,61 @@ fn the_service_control_manager_restarts_the_agent_after_a_crash() {
     );
 }
 
+/// A parameter change, as `sc control <service> paramchange` sends it, makes the service re-read
+/// its config: a good change restarts the pipeline from its cursors, and one the agent refuses
+/// leaves it running on the last good config, with the reason in its log.
+#[cfg(windows)]
+#[test]
+fn a_parameter_change_reloads_the_config_and_a_refused_one_keeps_the_last() {
+    let dir = service_dir().unwrap();
+    let log = dir.path().join("app.log");
+    fs::write(&log, "before the reload\n").unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let service = ScService::install("Reload", &config);
+    service.sc("start");
+    service.wait_for("RUNNING");
+    assert!(wait_until(15, || shipped(dir.path(), "before the reload")));
+    let paramchange = || sc_exe(&["control", &service.0, "paramchange"]);
+    let append = |text: &str| {
+        let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+    };
+
+    let good = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{good}pipeline:\n  max_events: 9\n")).unwrap();
+    let sent = paramchange();
+    assert!(
+        !sent.contains("FAILED"),
+        "the service refused the control: {sent}"
+    );
+    assert!(
+        wait_until(15, || shipped(dir.path(), "agent config reloaded")),
+        "the pipeline did not restart: {}",
+        last_service_error(service.2)
+    );
+    append("after the reload\n");
+    assert!(wait_until(15, || shipped(dir.path(), "after the reload")));
+
+    let logged = fs::metadata(service_log()).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
+    fs::write(&config, format!("{good}no_such_key: 1\n")).unwrap();
+    paramchange();
+    assert!(
+        wait_until(15, || {
+            let text = fs::read(service_log()).unwrap_or_default();
+            String::from_utf8_lossy(text.get(logged..).unwrap_or_default())
+                .contains("config reload refused")
+        }),
+        "the refusal was not logged"
+    );
+    assert_eq!(
+        sc_word(&service.sc("queryex"), "STATE", 1),
+        Some("RUNNING"),
+        "a refused config stopped the service"
+    );
+    append("after the refusal\n");
+    assert!(wait_until(15, || shipped(dir.path(), "after the refusal")));
+}
+
 /// With the sink holding a batch unanswered, a stop still ends inside the 20 s the
 /// service tells the service control manager to wait, and reports no failure.
 #[cfg(windows)]
@@ -531,7 +586,6 @@ fn shipped(dir: &Path, text: &str) -> bool {
 }
 
 /// Polls `done` for up to `secs` seconds.
-#[cfg(windows)]
 fn wait_until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
@@ -644,6 +698,261 @@ fn sc_word<'a>(text: &'a str, name: &str, n: usize) -> Option<&'a str> {
         .find(|l| l.starts_with(name))
         .and_then(|l| l.split_once(':'))
         .and_then(|(_, value)| value.split_whitespace().nth(n))
+}
+
+/// A config tailing `*.log` in `dir` into `out.ndjson`, with no heartbeat, and `extra` after it.
+#[cfg(unix)]
+fn reload_config_text(dir: &Path, extra: &str) -> String {
+    format!(
+        "state_dir: '{state}'\npipeline:\n  heartbeat_secs: 0\n  max_wait_ms: 50\n{extra}sources:\n{sources}sink:\n  type: file\n  path: '{out}'\n",
+        state = dir.join("state").display(),
+        sources = file_source(dir),
+        out = dir.join("out.ndjson").display(),
+    )
+}
+
+/// The `message` of each record in `out.ndjson`, in order.
+#[cfg(unix)]
+fn messages(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join("out.ndjson"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|record| record["event"]["message"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[cfg(unix)]
+fn append_lines(dir: &Path, prefix: &str, count: usize) {
+    use std::io::Write as _;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("app.log"))
+        .unwrap();
+    for i in 0..count {
+        writeln!(file, "{prefix}-{i:03}").unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn shipped_lines(dir: &Path, prefix: &str, count: usize) -> bool {
+    let have = messages(dir);
+    (0..count).all(|i| have.contains(&format!("{prefix}-{i:03}")))
+}
+
+/// How many times the pipeline has been restarted by a reload.
+#[cfg(unix)]
+fn reloads(dir: &Path) -> usize {
+    messages(dir)
+        .iter()
+        .filter(|m| *m == "agent config reloaded")
+        .count()
+}
+
+/// A running agent that logs to a file, and is killed when dropped.
+#[cfg(unix)]
+struct Agent {
+    child: std::process::Child,
+    log: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl Agent {
+    /// Starts `run` on `config` in `dir`, telling systemd's socket `dir/notify` where there is one.
+    fn start(dir: &Path, config: &str) -> Self {
+        let log = dir.join("agent.err");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"));
+        command
+            .args(["run", "--config", &dir.join(config).display().to_string()])
+            .env_remove("LOG_LEVEL")
+            .env_remove("RUST_LOG")
+            .env("LOG_FORMAT", "json")
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&log).unwrap());
+        if dir.join("notify").exists() {
+            command.env("NOTIFY_SOCKET", dir.join("notify"));
+        }
+        Self {
+            child: command.spawn().unwrap(),
+            log,
+        }
+    }
+
+    /// Sends SIGHUP.
+    fn hup(&self) {
+        let sent = Command::new("kill")
+            .args(["-HUP", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    fn logged(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn alive(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(unix)]
+fn write_reload_config(dir: &Path, extra: &str) {
+    fs::write(dir.join("agent.yaml"), reload_config_text(dir, extra)).unwrap();
+}
+
+/// A SIGHUP with a changed config stops the pipeline and starts one from the stored cursors:
+/// every line is delivered once, and systemd is told in order.
+#[cfg(unix)]
+#[test]
+fn sighup_restarts_the_pipeline_from_its_cursors_and_loses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 20);
+    #[cfg(target_os = "linux")]
+    let notify = {
+        let socket = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        socket
+    };
+    let agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(15, || shipped_lines(dir, "a", 20)),
+        "{}",
+        agent.logged()
+    );
+
+    write_reload_config(dir, "  max_events: 9\n");
+    agent.hup();
+    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    append_lines(dir, "b", 20);
+    assert!(
+        wait_until(15, || shipped_lines(dir, "b", 20)),
+        "{}",
+        agent.logged()
+    );
+    assert!(
+        agent
+            .logged()
+            .contains("restarting from the stored cursors")
+    );
+
+    let all = messages(dir);
+    for prefix in ["a", "b"] {
+        for i in 0..20 {
+            let line = format!("{prefix}-{i:03}");
+            assert_eq!(all.iter().filter(|m| **m == line).count(), 1, "{line}");
+        }
+    }
+    drop(agent);
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut told = Vec::new();
+        let mut buf = [0_u8; 64];
+        while let Ok(n) = notify.recv(&mut buf) {
+            told.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+        assert_eq!(told, ["READY=1", "RELOADING=1", "READY=1"]);
+    }
+}
+
+/// A config the agent refuses leaves it running on the one it has, with the reason logged, and
+/// a later good one takes over.
+#[cfg(unix)]
+#[test]
+fn sighup_with_a_refused_config_keeps_running_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 5);
+    let mut agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(15, || shipped_lines(dir, "a", 5)),
+        "{}",
+        agent.logged()
+    );
+
+    write_reload_config(dir, "  no_such_key: 1\n");
+    agent.hup();
+    assert!(
+        wait_until(15, || agent.logged().contains("config reload refused")),
+        "{}",
+        agent.logged()
+    );
+    assert!(agent.logged().contains("no_such_key"), "{}", agent.logged());
+    append_lines(dir, "b", 5);
+    assert!(
+        wait_until(15, || shipped_lines(dir, "b", 5)),
+        "{}",
+        agent.logged()
+    );
+    assert!(agent.alive());
+    assert_eq!(reloads(dir), 0, "a refused config restarted the pipeline");
+
+    write_reload_config(dir, "  max_events: 9\n");
+    agent.hup();
+    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+}
+
+/// A reload that changes only `log.level` restarts nothing, and the level holds: at `error` the
+/// restart a later reload makes is not logged at info.
+#[cfg(unix)]
+#[test]
+fn sighup_with_only_a_log_level_change_does_not_restart_and_applies_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 5);
+    let mut agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(15, || shipped_lines(dir, "a", 5)),
+        "{}",
+        agent.logged()
+    );
+
+    fs::write(
+        dir.join("agent.yaml"),
+        format!("log:\n  level: error\n{}", reload_config_text(dir, "")),
+    )
+    .unwrap();
+    agent.hup();
+    assert!(
+        wait_until(15, || agent.logged().contains("only the log level changed")),
+        "{}",
+        agent.logged()
+    );
+    append_lines(dir, "b", 5);
+    assert!(
+        wait_until(15, || shipped_lines(dir, "b", 5)),
+        "{}",
+        agent.logged()
+    );
+    assert_eq!(reloads(dir), 0, "a log level change restarted the pipeline");
+
+    // The same config again restarts the pipeline, which logs its restart at info.
+    agent.hup();
+    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    assert!(
+        !agent
+            .logged()
+            .contains("restarting from the stored cursors"),
+        "info was logged at the error level: {}",
+        agent.logged()
+    );
+    assert!(agent.alive());
 }
 
 /// The "agents are a last resort" banner is shared word for word with edge-integration-windows,

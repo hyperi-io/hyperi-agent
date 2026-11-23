@@ -86,11 +86,11 @@ hyperi-agent collects a host's log files and delivers them at least once over HT
 
 | Path | Holds |
 |---|---|
-| `src/` | The binary: the command line, and wiring the config into sources, the pipeline and a sink |
+| `src/` | The binary: the command line, the log and its level, and wiring the config into sources, the pipeline and a sink, and reloading it |
 | `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core, the sinks, the secret file reader |
 | `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
 | `crates/agent-core/tests/integration.rs` | One integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
-| `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink |
+| `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink, and a config reload |
 | `fuzz/` | One cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point |
 
 ### Commands that test a change

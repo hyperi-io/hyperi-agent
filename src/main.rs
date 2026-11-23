@@ -21,8 +21,8 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = hyperi_agent::Args::parse();
-    if let Err(e) = scalo::logger::setup_default() {
-        eprintln!("logger: {e}");
+    if let Err(e) = hyperi_agent::logging::init() {
+        eprintln!("logger: {e:#}");
     }
     match hyperi_agent::dispatch(args).await {
         Ok(()) => ExitCode::SUCCESS,

@@ -25,14 +25,16 @@ bytes.workspace = true
 file-id.workspace = true
 flate2.workspace = true
 glob.workspace = true
+hickory-proto.workspace = true
 hostname.workspace = true
 ipnet.workspace = true
+ratelimit.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rustls-platform-verifier.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "memory", "transport-grpc-vector-compat", "yaml"] }
+scalo = { workspace = true, features = ["config", "logger", "memory", "transport-grpc-vector-compat", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -43,6 +45,8 @@ tokio-rustls.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
+webpki-root-certs.workspace = true
 x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
