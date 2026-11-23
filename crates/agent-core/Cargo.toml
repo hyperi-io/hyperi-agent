@@ -45,6 +45,7 @@ fs-mistrust.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+proptest.workspace = true
 rcgen.workspace = true
 syslog_rfc5424.workspace = true
 regex.workspace = true
