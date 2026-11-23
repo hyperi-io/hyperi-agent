@@ -59,9 +59,8 @@ fn build(section: &SourceSection) -> Result<Arc<dyn Source>, BuildError> {
     WindowsPlatform.build_source(section, &host(), &agent())
 }
 
-/// Writes one Application event from the test provider, its description `text`.
-fn write_event(text: &str) {
-    let output = Command::new("eventcreate")
+fn eventcreate(text: &str) -> std::process::Output {
+    Command::new("eventcreate")
         .args([
             "/L",
             "APPLICATION",
@@ -75,24 +74,38 @@ fn write_event(text: &str) {
             text,
         ])
         .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "eventcreate failed writing {text}: {}\nstdout: {}\nstderr: {}\nhost state: {}",
+        .unwrap()
+}
+
+/// Writes one Application event from the test provider, its description `text`. A refusal
+/// fails the test after one retry a second later, whose result says whether it lasted.
+fn write_event(text: &str) {
+    let output = eventcreate(text);
+    if output.status.success() {
+        return;
+    }
+    let state = host_state();
+    std::thread::sleep(Duration::from_secs(1));
+    let retry = eventcreate(text);
+    panic!(
+        "eventcreate failed writing {text}: {}\nstdout: {}\nstderr: {}\nretry 1 s later: {}\nhost state: {state}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
-        host_state()
+        retry.status,
     );
 }
 
 /// What the Event Log holds when `eventcreate` is refused: the account, the service, the
-/// test logs and sources registered, and the tools running beside it.
+/// test logs and sources registered, their registry access, and the tools running beside it.
 fn host_state() -> String {
-    let script = "whoami; (Get-Service EventLog).Status; \
+    let script = "whoami; whoami /groups | Select-String 'Mandatory Label'; (Get-Service EventLog).Status; \
         $k='HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog'; \
         'logs: ' + ((Get-ChildItem $k | Where-Object { $_.PSChildName -like 'Hyper*' }).PSChildName -join ','); \
         'sources: ' + ((Get-ChildItem \"$k\\Application\" | Where-Object { $_.PSChildName -like 'Hyper*' }).PSChildName -join ','); \
+        Get-ChildItem $k | Where-Object { $_.PSChildName -like 'Hyper*' -or $_.PSChildName -eq 'Application' } | \
+            ForEach-Object { $_.PSChildName + ' key: ' + (Get-Acl $_.PSPath).Sddl + ' CustomSD: ' + $_.GetValue('CustomSD') }; \
+        'source key: ' + (Get-Acl \"$k\\Application\\HyperIAgentTest\" -ErrorAction SilentlyContinue).Sddl; \
         'running: ' + ((Get-Process eventcreate,wevtutil,powershell -ErrorAction SilentlyContinue).Name -join ','); \
         wevtutil gl Application | Select-String 'channelAccess'";
     Command::new("powershell.exe")
@@ -407,6 +420,9 @@ impl Drop for DeniedLog {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
     let denied = "HyperDeniedTest";
+    // Written before the denied log exists: eventcreate has been refused beside it on CI.
+    let marker = token("beside-denied");
+    write_event(&marker);
     remove_denied_log(denied);
     new_log(denied);
     let _cleanup = DeniedLog(denied);
@@ -445,8 +461,6 @@ async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
         optional_channels: Vec::new(),
         start: StartSection::Oldest,
     }));
-    let marker = token("beside-denied");
-    write_event(&marker);
     let seen = match &source {
         Ok(source) => read_until(source, Cursors::new(), &marker).await,
         Err(_) => Vec::new(),

@@ -262,8 +262,12 @@ impl Writer {
             let through = self.written[file].load(Ordering::Relaxed);
             fs::copy(self.live_path(file), &kept)
                 .with_context(|| format!("copy app-{file}.log"))?;
-            handles[file]
-                .set_len(0)
+            // Through a handle of its own, as logrotate does: Windows refuses `set_len` on
+            // the writer's append-only handle.
+            OpenOptions::new()
+                .write(true)
+                .open(self.live_path(file))
+                .and_then(|f| f.set_len(0))
                 .with_context(|| format!("truncate app-{file}.log"))?;
             report.copytruncates += 1;
             through
