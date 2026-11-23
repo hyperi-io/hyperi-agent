@@ -16,7 +16,8 @@ Collects a host's logs and ships them over HTTPS
 - Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
 - Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
-- Opens no listening port. It never changes what the host logs.
+- Opens no network port. It never changes what the host logs.
+- Shows records live as they pass with `hyperi-agent tap`, to root or the agent's account on Linux and macOS, and to an elevated administrator on Windows.
 
 On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange and reads the logs their config names. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place. The service logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
@@ -96,6 +97,7 @@ sink:
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [docs/events.md](docs/events.md).
+- `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart, not on a config reload.
 - `pipeline.cpu_cap_percent`: the share of the host's CPU the Windows service may use. Defaults to 25, 0 turns the cap off. The service also runs at below-normal priority with low I/O priority.
 
 A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.
@@ -107,6 +109,7 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
 - `hyperi-agent validate --explain` prints what a given config will run, and why.
+- `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them as the sources hand them over, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.
 
 ## Getting help
 

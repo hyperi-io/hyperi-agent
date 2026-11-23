@@ -43,6 +43,7 @@ pub mod secret;
 pub mod sink;
 pub mod source;
 pub mod syslog_sink;
+pub mod tap;
 mod throttle;
 
 /// The agent's version, from the workspace manifest.

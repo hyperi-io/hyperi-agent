@@ -221,6 +221,8 @@
       - [7.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
         - [7.1.3.5.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
 - [8. Property `AgentConfig > state_dir`](#state_dir)
+- [9. Property `AgentConfig > tap`](#tap)
+  - [9.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
 
 **Title:** AgentConfig
 
@@ -242,6 +244,7 @@
 | + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                    |
 | - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                     |
 | - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory. |
+| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                           |
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
@@ -3278,6 +3281,32 @@ service: `sshd` is `sshd.service`.
 | **Default**  | `null`           |
 
 **Description:** Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory.
+
+## <a name="tap"></a>9. Property `AgentConfig > tap`
+
+|                           |                     |
+| ------------------------- | ------------------- |
+| **Type**                  | `object`            |
+| **Required**              | No                  |
+| **Additional properties** | Not allowed         |
+| **Default**               | `{"enabled": true}` |
+| **Defined in**            | #/$defs/TapSection  |
+
+**Description:** The live local view, `hyperi-agent tap`.
+
+| Property                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [enabled](#tap_enabled ) | No      | boolean | No         | -          | Lets an administrator watch records live with \`hyperi-agent tap\`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. |
+
+### <a name="tap_enabled"></a>9.1. Property `AgentConfig > tap > enabled`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `true`    |
+
+**Description:** Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
 
 ----------------------------------------------------------------------------------------------------------------------------
 Generated using [json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans)

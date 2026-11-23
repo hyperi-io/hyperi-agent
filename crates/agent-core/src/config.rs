@@ -101,6 +101,9 @@ pub struct AgentConfig {
     /// How much the platform's default selection collects, when `sources` is left out.
     #[serde(default)]
     pub collection: CollectionSection,
+    /// The live local view, `hyperi-agent tap`.
+    #[serde(default)]
+    pub tap: TapSection,
     /// Where to send it.
     pub sink: SinkSection,
     /// The service definitions, built in and the site's own, read when the file is loaded.
@@ -120,6 +123,20 @@ pub struct AgentSection {
     /// Stamped on every record under `fields`.
     #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
+}
+
+/// The live local view, `hyperi-agent tap`.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TapSection {
+    /// Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
+    pub enabled: bool,
+}
+
+impl Default for TapSection {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// The agent's own log.
@@ -2541,6 +2558,19 @@ sink:
                 limit_mb,
                 "{pipeline:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_tap_is_on_unless_turned_off() {
+        for (tap, enabled) in [
+            ("", true),
+            ("tap: { enabled: true }\n", true),
+            ("tap: { enabled: false }\n", false),
+        ] {
+            let config =
+                load(&GOOD.replace("state_dir:", &format!("{tap}state_dir:"))).expect("loads");
+            assert_eq!(config.tap.enabled, enabled, "{tap:?}");
         }
     }
 

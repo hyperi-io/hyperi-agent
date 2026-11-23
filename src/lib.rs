@@ -10,6 +10,8 @@
 
 #![forbid(unsafe_code)]
 
+mod tap;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
@@ -36,6 +38,7 @@ use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
+use agent_core::tap::{Request, Stage};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::time::Instant;
@@ -71,6 +74,21 @@ pub enum Command {
         /// Also print the sources that will run, and why each was chosen.
         #[arg(long)]
         explain: bool,
+    },
+    /// Watch records live as the running agent handles them, one JSON object a line. Needs root or the agent's own account, or an elevated prompt on Windows.
+    Tap {
+        /// Show records as the sources hand them over, rather than as they go to the sink.
+        #[arg(long)]
+        before_filter: bool,
+        /// Show only the records this CEL expression matches, written as a filter rule is, such as `event.message.contains("denied")`.
+        #[arg(long)]
+        filter: Option<String>,
+        /// Show only the records of the source of this name.
+        #[arg(long)]
+        source: Option<String>,
+        /// The config file, for the state folder the socket is in on Linux and macOS. Defaults to this OS's config path.
+        #[arg(short, long)]
+        config: Option<PathBuf>,
     },
     /// List the service catalogue, or print one service's definition.
     Services {
@@ -174,6 +192,24 @@ pub async fn dispatch(args: Args) -> Result<()> {
             Ok(())
         }
         Command::Services { action } => services(platform.as_ref(), action),
+        Command::Tap {
+            before_filter,
+            filter,
+            source,
+            config,
+        } => {
+            let stage = if before_filter {
+                Stage::Before
+            } else {
+                Stage::After
+            };
+            let request = Request {
+                stage,
+                filter,
+                source,
+            };
+            tap::view(platform.as_ref(), config, &request).await
+        }
         Command::Run {
             config,
             service: false,
@@ -553,6 +589,10 @@ struct Shared<'a> {
     /// When the agent started, so a restarted pipeline reports the agent's uptime.
     started: Instant,
     limits: Option<&'a str>,
+    /// The tap, opened once at boot so every pipeline a reload builds keeps its viewers.
+    tap: Option<Arc<agent_core::tap::Tap>>,
+    /// `tap.enabled` at boot, the value in force until the next restart.
+    tap_enabled: bool,
 }
 
 /// A pipeline, and the level control its default selection runs under.
@@ -606,13 +646,15 @@ fn assemble(
     )));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
+    let mut pipeline_config = setup.config.pipeline_config();
+    pipeline_config.tap.clone_from(&shared.tap);
     let pipeline = Pipeline::new(
         sources,
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
         start_record(&setup.host, &setup.agent, start, refused, shared.limits),
-        setup.config.pipeline_config(),
+        pipeline_config,
         Arc::clone(shared.stats),
     );
     Ok((pipeline, level))
@@ -655,6 +697,13 @@ fn reload_config(
             return None;
         }
     };
+    if built.setup.config.tap.enabled != shared.tap_enabled {
+        tracing::warn!(
+            running = shared.tap_enabled,
+            configured = built.setup.config.tap.enabled,
+            "tap.enabled changed; it takes effect at the next restart"
+        );
+    }
     let next = Current::of(&built.setup);
     if running.only_the_log_differs(&next) {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
@@ -692,11 +741,17 @@ async fn run(
     let _ =
         agent_core::heartbeat::INSTANCE.set(instance_id(&built.setup.state_dir, &built.setup.host));
     let counts = Arc::new(PipelineStats::default());
+    let tap_enabled = built.setup.config.tap.enabled;
+    let tap = tap_enabled
+        .then(|| tap::start(&built.setup.state_dir, &shutdown))
+        .flatten();
     let shared = Shared {
         platform,
         stats: &counts,
         started: Instant::now(),
         limits: limits.as_deref(),
+        tap,
+        tap_enabled,
     };
     let mut running = Current::of(&built.setup);
     logging::apply(running.log);
@@ -1156,6 +1211,8 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            tap: None,
+            tap_enabled: true,
         };
         let cases = [
             (
@@ -1218,6 +1275,72 @@ mod tests {
                 );
                 good = kept;
             }
+        }
+    }
+
+    /// Log lines written while a test holds the subscriber, as text.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_reload_that_changes_tap_enabled_warns_and_keeps_the_boot_tap() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state_dir, config) = (dir.path().join("state"), dir.path().join("agent.yaml"));
+        let platform = platform();
+        let write =
+            |extra: &str| std::fs::write(&config, reload_config_text(dir.path(), extra)).unwrap();
+        write("");
+        let (built, _) =
+            with_last_good(&state_dir, &config, |read| build(&platform, &config, read)).unwrap();
+        let mut running = Current::of(&built.setup);
+        let counts = Arc::new(PipelineStats::default());
+        let tap = Arc::new(agent_core::tap::Tap::default());
+        let shared = Shared {
+            platform: &platform,
+            stats: &counts,
+            started: Instant::now(),
+            limits: None,
+            tap: Some(Arc::clone(&tap)),
+            tap_enabled: true,
+        };
+        // (tap section written, warned)
+        for (extra, warned) in [
+            ("tap: { enabled: false }\n", true),
+            ("tap: { enabled: true }\n", false),
+        ] {
+            write(extra);
+            let logged = Logged::default();
+            let writer = logged.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .with_ansi(false)
+                .finish();
+            let reloaded = tracing::subscriber::with_default(subscriber, || {
+                reload_config(&platform, &config, &state_dir, &mut running, &shared)
+            });
+            let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(
+                text.contains("tap.enabled changed; it takes effect at the next restart"),
+                warned,
+                "{extra}: {text}"
+            );
+            let ((pipeline, _), next) = reloaded.expect("the reload builds a pipeline");
+            assert!(
+                pipeline.tap().is_some_and(|kept| Arc::ptr_eq(kept, &tap)),
+                "{extra}: the reloaded pipeline keeps the boot tap"
+            );
+            running = next;
         }
     }
 

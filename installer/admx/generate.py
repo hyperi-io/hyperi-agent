@@ -64,6 +64,7 @@ CATEGORIES = {
     "Discovery": "Service discovery",
     "Sources": "Sources",
     "Records": "Records",
+    "Tap": "Live view",
 }
 
 
@@ -160,6 +161,7 @@ CHOICES = (
     ),
     Choice("agent.tags", "Records", "Record tags", "Tags", example="site-syd"),
     Choice("pipeline.heartbeat_secs", "Records", "Heartbeat interval", "Seconds"),
+    Choice("tap.enabled", "Tap", "Let administrators watch records live"),
 )
 
 # Text read as a list or section, so its explanation says how to write one.
