@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
+use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
@@ -379,23 +380,31 @@ async fn run(
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     let path = path.unwrap_or_else(|| platform.paths().config);
-    let ((setup, mut sources, sink), refused) =
+    let ((setup, mut sources, sink, cert), refused) =
         with_last_good(&platform.paths().state, &path, |read| {
             let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
             let mut sources = setup.sources(platform)?;
             sources.extend(setup.services_source(platform)?);
             let sink = build_sink(&setup.config)?;
-            Ok((setup, sources, sink))
+            let cert = setup
+                .config
+                .client_identity()
+                .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
+            let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
+            Ok((setup, sources, sink, cert))
         })?;
     let stats = Arc::new(PipelineStats::default());
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
-        let beat = HeartbeatSource::new(
+        let mut beat = HeartbeatSource::new(
             every,
             Arc::clone(&stats),
             setup.host.clone(),
             setup.agent.clone(),
         );
+        if let Some(cert) = cert {
+            beat = beat.with_cert_watch(cert);
+        }
         sources.push(Arc::new(beat));
     }
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))

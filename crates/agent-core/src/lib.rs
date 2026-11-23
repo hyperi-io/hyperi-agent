@@ -16,6 +16,7 @@
 compile_error!("hyperi-agent needs panic = \"unwind\"");
 
 pub mod catalogue;
+pub mod cert_health;
 pub mod config;
 pub mod cursor;
 pub mod discover;

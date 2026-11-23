@@ -1411,6 +1411,18 @@ impl AgentConfig {
         Ok(())
     }
 
+    /// The sink's client certificate file, when it has one.
+    #[must_use]
+    pub fn client_identity(&self) -> Option<&Path> {
+        let tls = match &self.sink {
+            SinkSection::Http(s) => &s.tls,
+            SinkSection::Syslog(s) => &s.tls,
+            SinkSection::Grpc(s) => &s.tls,
+            SinkSection::File(_) => return None,
+        };
+        tls.client_identity.as_deref()
+    }
+
     /// The pipeline tuning.
     #[must_use]
     pub fn pipeline_config(&self) -> PipelineConfig {

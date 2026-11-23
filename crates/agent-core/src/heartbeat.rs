@@ -11,6 +11,7 @@
 //! Heartbeats are not replayed after a restart: each one describes the moment it was sent.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -18,6 +19,7 @@ use time::OffsetDateTime;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::cert_health::{CertWatch, ClockWatch};
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
@@ -33,6 +35,8 @@ pub struct HeartbeatSource {
     host: Host,
     agent: AgentInfo,
     started: Instant,
+    cert: Option<Arc<CertWatch>>,
+    clock_steps: Arc<AtomicU64>,
 }
 
 impl HeartbeatSource {
@@ -50,6 +54,38 @@ impl HeartbeatSource {
             host,
             agent,
             started: Instant::now(),
+            cert: None,
+            clock_steps: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Reports the client certificate's `not_after` and days left in each heartbeat, and logs
+    /// as it runs out.
+    #[must_use]
+    pub fn with_cert_watch(mut self, cert: Arc<CertWatch>) -> Self {
+        self.cert = Some(cert);
+        self
+    }
+
+    fn add_health(&self, event: &mut serde_json::Value, now: OffsetDateTime) {
+        event["clock_steps"] = self.clock_steps.load(Ordering::Relaxed).into();
+        if let Some(cert) = self.cert.as_ref().and_then(|c| c.fields(now)) {
+            event["client_cert"] = cert;
+        }
+    }
+
+    /// Logs a wall-clock step since the last beat and counts it, and checks the certificate.
+    fn check_health(&self, clock: &mut ClockWatch) {
+        let now = OffsetDateTime::now_utc();
+        if let Some(step) = clock.look(Instant::now(), now) {
+            self.clock_steps.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(
+                step_secs = step.whole_seconds(),
+                "the wall clock stepped by more than 5 minutes since the last heartbeat"
+            );
+        }
+        if let Some(cert) = &self.cert {
+            cert.report_daily(now);
         }
     }
 
@@ -66,6 +102,7 @@ impl HeartbeatSource {
         ) {
             fields.extend(counts);
         }
+        self.add_health(&mut event, now);
         let nanos = now.unix_timestamp_nanos().to_le_bytes();
         Record {
             id: derive_id(&[
@@ -103,11 +140,13 @@ impl Source for HeartbeatSource {
             let mut ticker = tokio::time::interval(me.interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut sequence: u64 = 0;
+            let mut clock = ClockWatch::new();
             loop {
                 tokio::select! {
                     () = ctx.shutdown.cancelled() => return Ok(()),
                     _ = ticker.tick() => {}
                 }
+                me.check_health(&mut clock);
                 sequence += 1;
                 let envelope = Envelope {
                     stream: StreamId(STREAM.into()),
@@ -150,5 +189,7 @@ mod tests {
         assert_eq!(beat.event["rejected"], 2);
         assert_eq!(beat.event["restarts"], 0);
         assert_eq!(beat.event["version"], "9.9.9");
+        assert_eq!(beat.event["clock_steps"], 0);
+        assert!(beat.event.get("client_cert").is_none());
     }
 }

@@ -38,6 +38,7 @@ tokio-rustls.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
 tracing.workspace = true
+x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
