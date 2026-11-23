@@ -55,7 +55,7 @@ On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and insta
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. An install never replaces an existing config, so a later `ENDPOINT` is ignored.
+The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. An install never replaces an existing config, so a later `ENDPOINT` is ignored. It fails with a message in the log when the drive holding `C:\ProgramData\HyperI\Agent\state` has less than 200 MB free beyond the program files.
 
 ```powershell
 msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
@@ -69,7 +69,7 @@ On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alo
 sudo sh install.sh
 ```
 
-The service starts once that config exists. Each build is a static binary that needs no system libraries, and `install.sh` falls back to its tarball where no package fits. Removing the package keeps the config, the state and the user.
+The service starts once that config exists. Each build is a static binary that needs no system libraries, and `install.sh` falls back to its tarball where no package fits. Removing the package keeps the config, the state and the user. The package refuses to install when the filesystem holding `/var/lib/hyperi-agent` has less than 200 MB free.
 
 ## Configuration
 

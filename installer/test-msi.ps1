@@ -176,6 +176,30 @@ foreach ($name in $Channels) {
     Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"
 }
 
+# A drive with less than the 200 MB of headroom the state folder needs refuses the install and
+# says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.
+$smallDisk = Join-Path $env:SystemDrive 'hyperi-agent-small.vhd'
+$smallLetter = [char[]](68..90) | Where-Object { -not (Test-Path ('{0}:\' -f $_)) } | Select-Object -Last 1
+function Invoke-Diskpart([string[]] $commands) {
+    $script = Join-Path $env:SystemDrive 'hyperi-agent-diskpart.txt'
+    $commands | Set-Content -Encoding ascii $script
+    & diskpart.exe /s $script | ForEach-Object { Write-Host "diskpart: $_" }
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $script -Force
+    if ($code -ne 0) { throw "diskpart exited $code" }
+}
+Invoke-Diskpart @("create vdisk file=`"$smallDisk`" maximum=100 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=HyperISmall', "assign letter=$smallLetter")
+try {
+    WaitFor { Test-Path ('{0}:\' -f $smallLetter) } 30 "the 100 MB drive $smallLetter is mounted"
+    $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) -Wait -PassThru
+    Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
+    Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern 'needs its program files plus 200 MB' -Quiet) 'the log says how much space the install needs'
+    Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the refused install left no service'
+} finally {
+    Invoke-Diskpart @("select vdisk file=`"$smallDisk`"", 'detach vdisk')
+    Remove-Item -LiteralPath $smallDisk -Force -ErrorAction SilentlyContinue
+}
+
 # The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
 # downgrade, a path as the MSI name, another channel and an expired feed, each with its reason in
 # the Application log, and installs a newer release from a feed signed by the key it was given.
@@ -360,7 +384,7 @@ Check (-not (Test-Path $Config)) 'an install without ENDPOINT writes no config'
 Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a config'
 Msiexec 'x' $First 'uninstall-no-config.log'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
-Write-Host 'MSI install, upgrade, uninstall, the update task and the written config all checked.'
+Write-Host 'MSI install, upgrade, uninstall, the disk-space check, the update task and the written config all checked.'
 
 # Every check above throws on failure, so reaching here passes, whatever the last native
 # command left in $LASTEXITCODE.
