@@ -209,6 +209,10 @@ async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
     assert_eq!(record.event["system"]["provider"], PROVIDER);
     assert_eq!(record.event["system"]["event_id"], 100);
     assert_eq!(record.event["system"]["channel"], "Application");
+    assert_eq!(
+        record.event["message"], first,
+        "a local event carries its rendered message"
+    );
     assert!(
         String::from_utf8_lossy(&last.cursor.0).contains("<BookmarkList"),
         "cursor is not a bookmark"

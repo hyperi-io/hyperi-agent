@@ -11,13 +11,13 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
-use agent_core::cursor::CursorStore;
+use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
@@ -159,7 +159,15 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Run {
             config,
             service: false,
-        } => run(&platform, config, scalo::shutdown::install_signal_handler()).await,
+        } => {
+            run(
+                &platform,
+                config,
+                scalo::shutdown::install_signal_handler(),
+                false,
+            )
+            .await
+        }
         Command::Run {
             config,
             service: true,
@@ -197,9 +205,16 @@ struct Setup {
 
 impl Setup {
     fn load(platform: &dyn Platform, path: Option<PathBuf>) -> Result<Self> {
+        let path = path.unwrap_or_else(|| platform.paths().config);
+        let read = path.clone();
+        Self::load_reading(platform, path, &read)
+    }
+
+    /// Loads the config held in `read` as the config at `path`, so `services.d` and the
+    /// logs name `path` whichever file was read.
+    fn load_reading(platform: &dyn Platform, path: PathBuf, read: &Path) -> Result<Self> {
         let defaults = platform.paths();
-        let path = path.unwrap_or(defaults.config);
-        let config = AgentConfig::load(&path)?;
+        let config = AgentConfig::load(read)?;
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -354,7 +369,7 @@ fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()>
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(run(&platform, path, shutdown))
+                .block_on(run(&platform, path, shutdown, true))
                 .map_err(|e| format!("{e:#}"))
         }),
     )
@@ -370,11 +385,21 @@ async fn run(
     platform: &Arc<dyn Platform>,
     path: Option<PathBuf>,
     shutdown: tokio_util::sync::CancellationToken,
+    service: bool,
 ) -> Result<()> {
-    let setup = Setup::load(platform.as_ref(), path)?;
+    let path = path.unwrap_or_else(|| platform.paths().config);
+    let ((setup, mut sources, sink), refused) =
+        with_last_good(&platform.paths().state, &path, |read| {
+            let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
+            let mut sources = setup.sources(platform)?;
+            sources.extend(setup.services_source(platform)?);
+            let sink = build_sink(&setup.config)?;
+            Ok((setup, sources, sink))
+        })?;
+    let limits = service
+        .then(|| limit_resources(setup.config.pipeline.cpu_cap_percent))
+        .flatten();
     let stats = Arc::new(PipelineStats::default());
-    let mut sources = setup.sources(platform)?;
-    sources.extend(setup.services_source(platform)?);
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let beat = HeartbeatSource::new(
@@ -385,7 +410,7 @@ async fn run(
         );
         sources.push(Arc::new(beat));
     }
-    let sink = build_sink(&setup.config)?;
+    let _ = agent_core::heartbeat::INSTANCE.set(instance_id(&setup.state_dir, &setup.host));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
     let pipeline = Pipeline::new(
@@ -393,7 +418,12 @@ async fn run(
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
-        start_record(&setup.host, &setup.agent),
+        start_record(
+            &setup.host,
+            &setup.agent,
+            refused.as_deref(),
+            limits.as_deref(),
+        ),
         setup.config.pipeline_config(),
         stats,
     );
@@ -402,6 +432,26 @@ async fn run(
     pipeline.run(shutdown).await.context("pipeline stopped")?;
     tracing::info!("agent stopped");
     Ok(())
+}
+
+/// Lowers the service's CPU and I/O priority and caps its CPU, and says what took effect for the
+/// start record. A failed step is logged and the agent runs without it.
+#[cfg(windows)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "other OSes apply no limits and return None"
+)]
+fn limit_resources(cpu_cap_percent: u8) -> Option<String> {
+    let applied = agent_windows::priority::apply(cpu_cap_percent);
+    for error in &applied.errors {
+        tracing::warn!(%error, "resource limit not applied");
+    }
+    Some(applied.to_string())
+}
+
+#[cfg(not(windows))]
+const fn limit_resources(_cpu_cap_percent: u8) -> Option<String> {
+    None
 }
 
 fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
@@ -425,9 +475,103 @@ fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
     })
 }
 
-fn start_record(host: &Host, agent: &AgentInfo) -> Record {
+/// The config the agent last started with, kept in the platform's state folder because a
+/// broken config can't say where its own `state_dir` is.
+const LAST_GOOD: &str = "last-good-config.yaml";
+
+/// This install's id, with the host id and name it was minted on.
+const INSTANCE: &str = "instance-id";
+
+/// This install's id, kept in `state`. A copy found on another host, by its host id or name,
+/// is replaced, since a cloned VM carries the state folder of the one it came from.
+fn instance_id(state: &Path, host: &Host) -> String {
+    let minted_on = format!("{} {}", host.id.as_deref().unwrap_or("-"), host.name);
+    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE))
+        && let Some((id, on)) = kept.trim_end().split_once(' ')
+    {
+        if on == minted_on {
+            return id.to_owned();
+        }
+        tracing::warn!(previous = id, was = on, now = %minted_on, "the state folder came from another host; this install gets its own id");
+    }
+    let id = new_id();
+    if let Err(e) = replace_private_file(state, INSTANCE, format!("{id} {minted_on}\n").as_bytes())
+    {
+        tracing::warn!(error = %e, "this install's id was not stored, so it changes at each start");
+    }
+    id
+}
+
+/// 128 random bits as hex, from the standard library's randomly keyed hasher.
+fn new_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let half = || RandomState::new().hash_one(std::time::SystemTime::now());
+    format!("{:016x}{:016x}", half(), half())
+}
+
+/// Builds from the config at `path`, keeping a copy of it once it builds. When it fails and a
+/// copy is kept, builds from the copy and returns why the config was refused.
+fn with_last_good<T>(
+    state: &Path,
+    path: &Path,
+    make: impl Fn(&Path) -> Result<T>,
+) -> Result<(T, Option<String>)> {
+    let copy = state.join(LAST_GOOD);
+    match make(path) {
+        Ok(built) => {
+            if let Err(e) = keep_copy(state, path, &copy) {
+                tracing::warn!(error = %e, "the config builds, but no copy of it was kept");
+            }
+            Ok((built, None))
+        }
+        Err(refused) if copy.exists() => {
+            let reason = format!("{refused:#}");
+            let built = make(&copy).map_err(|_| refused)?;
+            tracing::error!(
+                config = %path.display(),
+                error = %reason,
+                "config refused; running the last config that started"
+            );
+            Ok((built, Some(reason)))
+        }
+        Err(refused) => Err(refused),
+    }
+}
+
+fn keep_copy(state: &Path, path: &Path, copy: &Path) -> std::io::Result<()> {
+    let body = std::fs::read(path)?;
+    if std::fs::read(copy).is_ok_and(|kept| kept == body) {
+        return Ok(());
+    }
+    replace_private_file(state, LAST_GOOD, &body)
+}
+
+fn start_record(
+    host: &Host,
+    agent: &AgentInfo,
+    refused: Option<&str>,
+    limits: Option<&str>,
+) -> Record {
     let collected = time::OffsetDateTime::now_utc();
     let nanos = collected.unix_timestamp_nanos().to_le_bytes();
+    let mut event = refused.map_or_else(
+        || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
+        |reason| {
+            serde_json::json!({
+                "message": "agent started on its last good config",
+                "version": agent_core::VERSION,
+                "config_refused": reason,
+            })
+        },
+    );
+    if let (Some(limits), Some(map)) = (limits, event.as_object_mut()) {
+        map.insert("limits".into(), limits.into());
+    }
+    if let (Some(fields), Some(instance)) =
+        (event.as_object_mut(), agent_core::heartbeat::INSTANCE.get())
+    {
+        fields.insert("instance".into(), instance.as_str().into());
+    }
     Record {
         id: derive_id(&[host.name.as_bytes(), b"agent-start", &nanos]),
         time: Some(collected),
@@ -439,7 +583,7 @@ fn start_record(host: &Host, agent: &AgentInfo) -> Record {
             name: "start".into(),
         },
         labels: Labels::default(),
-        event: serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
+        event,
     }
 }
 
@@ -448,6 +592,78 @@ mod tests {
     use agent_core::config::FileSection;
 
     use super::*;
+
+    #[test]
+    fn the_install_id_is_kept_on_its_host_and_minted_again_on_a_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = |id: &str, name: &str| Host {
+            id: Some(id.into()),
+            name: name.into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let first = instance_id(dir.path(), &host("m1", "web1"));
+        assert_eq!(first.len(), 32);
+        // (host id, name, keeps the first id)
+        let cases = [
+            ("m1", "web1", true),
+            ("m1", "web2", false),
+            ("m2", "web1", false),
+        ];
+        for (id, name, kept) in cases {
+            let again = instance_id(dir.path(), &host("m1", "web1"));
+            assert_eq!(again, first, "back on the first host");
+            let other = instance_id(dir.path(), &host(id, name));
+            assert_eq!(other == first, kept, "{id} {name}");
+            std::fs::write(dir.path().join(INSTANCE), format!("{first} m1 web1\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_refused_config_runs_the_last_one_that_built_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let config = dir.path().join("agent.yaml");
+        let make = |p: &Path| -> Result<String> {
+            let text = std::fs::read_to_string(p)?;
+            if text.starts_with("good") {
+                Ok(text)
+            } else {
+                bail!("bad config: {text}")
+            }
+        };
+        let cases = [
+            ("bad with no copy kept", "bad 0", Err("bad config: bad 0")),
+            ("good is kept", "good 1", Ok(("good 1", None))),
+            (
+                "bad runs the copy",
+                "bad 2",
+                Ok(("good 1", Some("bad config: bad 2"))),
+            ),
+            ("good replaces the copy", "good 3", Ok(("good 3", None))),
+        ];
+        for (name, text, want) in cases {
+            std::fs::write(&config, text).unwrap();
+            let got = with_last_good(&state, &config, make);
+            match (got, want) {
+                (Ok((built, refused)), Ok((built_want, refused_want))) => {
+                    assert_eq!(built, built_want, "{name}");
+                    assert_eq!(refused.as_deref(), refused_want, "{name}");
+                }
+                (Err(e), Err(want)) => assert_eq!(e.to_string(), want, "{name}"),
+                (got, _) => panic!("{name}: {:?}", got.map(|(b, _)| b)),
+            }
+        }
+        std::fs::write(state.join(LAST_GOOD), "broken copy").unwrap();
+        std::fs::write(&config, "bad 4").unwrap();
+        assert_eq!(
+            with_last_good(&state, &config, make)
+                .unwrap_err()
+                .to_string(),
+            "bad config: bad 4",
+            "a copy that fails too gives the config's own error"
+        );
+    }
 
     #[test]
     fn a_discovered_source_a_listed_one_takes_is_not_counted() {

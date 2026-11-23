@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      .github/workflows/msi.yml
-# Purpose:   Builds the MSI, tests its install, upgrade and uninstall, and publishes a release
+# Purpose:   Builds the MSI and the Group Policy templates, tests the install, and publishes a release
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -125,6 +125,29 @@ jobs:
             *.log
           if-no-files-found: ignore
 
+
+  # The Group Policy templates, checked against the config schema and kept beside the MSI.
+  admx:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      - name: Install uv
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      - name: Check the templates match the schema
+        run: uv run installer/admx/generate.py --check
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admx${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+          path: |
+            installer/admx/hyperi-agent.admx
+            installer/admx/en-US/hyperi-agent.adml
+          if-no-files-found: error
 
   # Holds the signing key and runs nothing but the signing, on the MSI the msi job tested.
   sign:

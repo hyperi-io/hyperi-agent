@@ -49,6 +49,13 @@ const MIN_ATTEMPT_TIMEOUT_MS: u64 = 1;
 const MIN_BACKOFF_MAX_SECS: u64 = 1;
 /// Shortest wait between reads of a file, in milliseconds.
 const MIN_POLL_MS: u64 = 10;
+
+/// How long a file in the glob stays open with nothing new before it is closed.
+const CLOSE_IDLE_MS: u64 = 5 * 60 * 1000;
+
+fn close_after_idle_polls(poll_ms: u64) -> u32 {
+    u32::try_from(CLOSE_IDLE_MS / poll_ms.max(MIN_POLL_MS)).unwrap_or(u32::MAX)
+}
 /// Shortest wait between listings of a file source's paths, in milliseconds.
 const MIN_SCAN_MS: u64 = 10;
 /// Shortest line cut a file source may ask for, in bytes.
@@ -63,6 +70,7 @@ const MIN_MULTILINE_WAIT_MS: u64 = 10;
 const MIN_MESSAGE_BYTES: usize = 480;
 /// Highest syslog facility.
 const MAX_FACILITY: u8 = 23;
+const MAX_CPU_CAP_PERCENT: u8 = 100;
 
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -127,6 +135,9 @@ pub struct PipelineSection {
     pub backoff_max_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
+    pub cpu_cap_percent: u8,
 }
 
 impl Default for PipelineSection {
@@ -139,6 +150,7 @@ impl Default for PipelineSection {
             attempt_timeout_ms: duration_ms(d.attempt_timeout),
             backoff_max_secs: d.backoff_max.as_secs(),
             heartbeat_secs: 300,
+            cpu_cap_percent: 25,
         }
     }
 }
@@ -1191,7 +1203,17 @@ impl AgentConfig {
             "pipeline.backoff_max_secs",
             p.backoff_max_secs,
             MIN_BACKOFF_MAX_SECS,
-        )
+        )?;
+        if p.cpu_cap_percent > MAX_CPU_CAP_PERCENT {
+            return Err(check.invalid(
+                "pipeline.cpu_cap_percent",
+                format!(
+                    "{} is not a percentage: 0 to {MAX_CPU_CAP_PERCENT}",
+                    p.cpu_cap_percent
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn validate_sources(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -1635,6 +1657,7 @@ impl FileSection {
             },
             max_line_bytes: self.max_line_bytes.max(MIN_LINE_BYTES),
             release_after_idle_polls: 30,
+            close_after_idle_polls: close_after_idle_polls(self.poll_ms),
             links: if self.follow_symlinks {
                 Links::Follow
             } else {
@@ -1925,6 +1948,17 @@ sink:
         assert!(sink.gzip);
         assert_eq!(sink.proxy, ProxySetting::None);
         assert_eq!(config.pipeline_config().max_events, 500);
+        assert_eq!(
+            config.pipeline.cpu_cap_percent, 25,
+            "the cap is on by default"
+        );
+        for (set, want) in [("0", 0), ("60", 60), ("100", 100)] {
+            let text = GOOD.replace(
+                "state_dir:",
+                &format!("pipeline: {{ cpu_cap_percent: {set} }}\nstate_dir:"),
+            );
+            assert_eq!(load(&text).unwrap().pipeline.cpu_cap_percent, want);
+        }
         assert!(!config.discover.is_on(), "discovery is opt-in");
         assert_eq!(
             config.collection.level.start(),
@@ -2058,6 +2092,10 @@ sink:
             (
                 &GOOD.replace("state_dir:", "pipeline: { backoff_max_secs: 0 }\nstate_dir:"),
                 "pipeline.backoff_max_secs: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { cpu_cap_percent: 101 }\nstate_dir:"),
+                "pipeline.cpu_cap_percent: 101 is not a percentage: 0 to 100",
             ),
             (
                 &GOOD.replace(
