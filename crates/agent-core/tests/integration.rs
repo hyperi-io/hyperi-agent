@@ -22,5 +22,7 @@ mod http_sink;
 mod pipeline;
 #[path = "common/receiver.rs"]
 mod receiver;
+#[path = "integration/route.rs"]
+mod route;
 #[path = "integration/syslog_sink.rs"]
 mod syslog_sink;

@@ -211,7 +211,7 @@ fn header(value: &str, max: usize) -> String {
 }
 
 /// The OS's trust plus `extra_ca`, or `extra_ca` alone, and the client identity if set.
-fn client_config(settings: &TlsSettings) -> Result<ClientConfig, SyslogSinkError> {
+pub(crate) fn client_config(settings: &TlsSettings) -> Result<ClientConfig, SyslogSinkError> {
     let fail = |what: &str, e: &dyn std::fmt::Display| SyslogSinkError(format!("{what}: {e}"));
     let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let mut extra = Vec::new();

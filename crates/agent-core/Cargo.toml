@@ -22,6 +22,7 @@ file-id.workspace = true
 flate2.workspace = true
 glob.workspace = true
 hostname.workspace = true
+ipnet.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rustls-platform-verifier.workspace = true

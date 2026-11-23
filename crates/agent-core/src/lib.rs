@@ -28,6 +28,7 @@ pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;
 pub mod record;
+pub mod route;
 pub mod secret;
 pub mod sink;
 pub mod source;

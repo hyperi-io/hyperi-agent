@@ -1,0 +1,1032 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/route.rs
+// Purpose:   Location routes: send through the first route whose proof holds, else hold
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Location routes: ordered ways to reach one destination, each used only while its proof
+//! holds. With none proven the agent holds, and every cursor stays where it is.
+//!
+//! A `verified` proof is a TLS handshake that trusts the route's pinned CA files and nothing
+//! else, so a hijacked DNS answer, a captive portal or a TLS-inspecting proxy fails it. A
+//! `checked` proof is the default gateway's MAC and the host's subnet matching the config, plus
+//! a TCP connect the destination accepts. A `static` route is never probed.
+
+use std::collections::HashSet;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use ipnet::IpNet;
+use reqwest::Url;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio::net::TcpStream;
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::pki_types::ServerName;
+
+use crate::config::{Checker, ConfigError, SinkSection, SyslogTransport, TlsSection};
+use crate::http_sink::TlsSettings;
+use crate::pipeline::jittered;
+use crate::record::Record;
+use crate::sink::{Delivery, DeliveryFuture, ReadyFuture, Sink};
+use crate::syslog_sink::client_config;
+
+/// Ordered routes to one destination.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoutesSection {
+    /// Tried in order: records go through the first route whose proof holds, and with none the
+    /// agent holds.
+    pub routes: Vec<RouteSection>,
+}
+
+/// One way to reach the destination, and how it is proven.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RouteSection {
+    /// Names the route in the log and the heartbeat.
+    pub name: String,
+    /// The weakest proof the route accepts: `verified`, `checked` or `static`.
+    #[serde(default)]
+    pub proof: ProofLevel,
+    /// Absolute paths of PEM CA files a TLS proof trusts, and nothing else. Defaults to the
+    /// sink's `tls.extra_ca` when `tls.exclusive` is set.
+    #[serde(default)]
+    pub pin: Vec<PathBuf>,
+    /// A TLS port on the sink's host, proven in place of a plaintext sink.
+    pub beacon: Option<u16>,
+    /// The network a `checked` proof matches.
+    pub checked: Option<CheckedSection>,
+    /// Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.
+    pub sink: SinkSection,
+}
+
+/// How a route is proven, strongest first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofLevel {
+    /// A TLS handshake that trusts only the pinned CA files.
+    Verified,
+    /// A verified proof, else the gateway and subnet match and the TCP connect is accepted.
+    #[default]
+    Checked,
+    /// Never probed, for DMZ, VDI, OT and diode-fed hosts.
+    Static,
+}
+
+impl ProofLevel {
+    /// The name config uses.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Checked => "checked",
+            Self::Static => "static",
+        }
+    }
+}
+
+/// The network a `checked` proof matches.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedSection {
+    /// The default gateway's MAC address is one of these, as `00:11:22:33:44:55`.
+    pub gateway_mac: Vec<String>,
+    /// The host's address toward the gateway is in one of these, as `10.20.0.0/16`.
+    pub subnets: Vec<String>,
+}
+
+/// The default gateway, as the OS reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Gateway {
+    /// Its address.
+    pub address: IpAddr,
+    /// Its hardware address.
+    pub mac: [u8; 6],
+}
+
+/// What routes need from the OS.
+pub trait Net: Send + Sync + 'static {
+    /// The default gateway, for a `checked` proof.
+    fn gateway(&self) -> Option<Gateway>;
+
+    /// A value that changes when the network does, polled where [`Net::watch`] gives no signal.
+    fn fingerprint(&self) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(self.gateway())
+    }
+
+    /// Wakes `changed` on each network change and wake from sleep until the guard drops. `None`
+    /// where the OS gives no signal, and routes poll [`Net::fingerprint`] and the clock instead.
+    fn watch(&self, _changed: Arc<Notify>) -> Option<Box<dyn Send + Sync>> {
+        None
+    }
+
+    /// `host`'s addresses, in the order a connect tries them.
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> ResolveFuture<'a> {
+        Box::pin(async move { Ok(tokio::net::lookup_host((host, port)).await?.collect()) })
+    }
+}
+
+/// The addresses [`Net::resolve`] finds.
+pub type ResolveFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<Vec<SocketAddr>>> + Send + 'a>>;
+
+/// An OS that reports no gateway: only `verified` and `static` routes can be proven.
+#[derive(Debug, Default)]
+pub struct NoGateway;
+
+impl Net for NoGateway {
+    fn gateway(&self) -> Option<Gateway> {
+        None
+    }
+}
+
+/// How long and how often routes are proven.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// One proof's limit.
+    pub probe: Duration,
+    /// Quiet after a network change before proving again.
+    pub settle: Duration,
+    /// How long a higher route stays proven before records move up to it.
+    pub dwell: Duration,
+    /// How often proofs run while a route is chosen, and the longest wait during a hold.
+    pub recheck: Duration,
+    /// The first wait between proofs during a hold, doubling to `recheck`.
+    pub hold_first: Duration,
+    /// How often the network is polled where the OS gives no change signal.
+    pub poll: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            probe: Duration::from_secs(10),
+            settle: Duration::from_secs(2),
+            dwell: Duration::from_secs(30),
+            recheck: Duration::from_mins(5),
+            hold_first: Duration::from_secs(30),
+            poll: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Builds the sink a route sends through.
+pub type BuildSink<'a> = &'a dyn Fn(&SinkSection) -> Result<Arc<dyn Sink>, String>;
+
+/// Deliveries that fail in a row before a route counts as unproven.
+const FAILS_TO_DROP: u32 = 3;
+/// RFC 2439 damping: each flap adds a penalty that halves every `HALF_LIFE`. A route is
+/// passed over above `SUPPRESS` until it decays below `REUSE`.
+const FLAP: f64 = 1000.0;
+const SUPPRESS: f64 = 2000.0;
+const REUSE: f64 = 750.0;
+const HALF_LIFE: Duration = Duration::from_mins(15);
+
+/// Sends through the first route whose proof holds, and holds when none does.
+pub struct RoutedSink {
+    shared: Arc<Shared>,
+    choice: watch::Receiver<Choice>,
+    /// The choice the last delivery used.
+    seen: AtomicU64,
+    /// The OS's change signal, or the poll standing in for it.
+    watching: OnceLock<Box<dyn Send + Sync>>,
+}
+
+struct Shared {
+    routes: Vec<Route>,
+    net: Arc<dyn Net>,
+    timing: Timing,
+    state: Mutex<State>,
+    changed: Arc<Notify>,
+    recheck: Notify,
+    tx: watch::Sender<Choice>,
+}
+
+struct Route {
+    name: String,
+    floor: ProofLevel,
+    host: String,
+    port: u16,
+    proof_port: u16,
+    pin: Option<TlsConnector>,
+    checked: Option<Checked>,
+    sink: Arc<dyn Sink>,
+}
+
+struct Checked {
+    macs: Vec<[u8; 6]>,
+    subnets: Vec<IpNet>,
+}
+
+/// The route records go through. `version` counts changes, and 0 means no proof has finished.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Choice {
+    version: u64,
+    route: Option<usize>,
+    proof: Option<ProofLevel>,
+}
+
+/// The default gateway and the host's address toward it.
+#[derive(Debug, Clone, Copy)]
+struct Facts {
+    gateway: Gateway,
+    local: IpAddr,
+}
+
+impl RoutedSink {
+    /// Routes for `section`, each sink built by `build`. Reads every pinned CA file now and
+    /// starts nothing: proofs begin with the first delivery.
+    ///
+    /// # Errors
+    ///
+    /// A route config validation refuses, or a sink `build` cannot make.
+    pub fn new(
+        section: &RoutesSection,
+        build: BuildSink<'_>,
+        net: Arc<dyn Net>,
+        timing: Timing,
+    ) -> Result<Self, String> {
+        let mut routes = Vec::new();
+        for route in &section.routes {
+            let fail = |e: String| format!("route `{}`: {e}", route.name);
+            let end = endpoint(&route.sink).map_err(fail)?;
+            let pins = pins(route, &end);
+            let pin = if pins.is_empty() {
+                None
+            } else {
+                let settings = TlsSettings {
+                    extra_ca: pins,
+                    exclusive: true,
+                    client_identity: end.tls.and_then(|t| t.client_identity),
+                };
+                let config = client_config(&settings).map_err(|e| fail(e.to_string()))?;
+                Some(TlsConnector::from(Arc::new(config)))
+            };
+            let checked = route
+                .checked
+                .as_ref()
+                .map(Checked::parse)
+                .transpose()
+                .map_err(|(_, e)| fail(e))?;
+            routes.push(Route {
+                name: route.name.clone(),
+                floor: route.proof,
+                proof_port: route.beacon.unwrap_or(end.port),
+                port: end.port,
+                host: end.host,
+                pin,
+                checked,
+                sink: build(&route.sink).map_err(fail)?,
+            });
+        }
+        let (tx, choice) = watch::channel(Choice::default());
+        let names = routes.iter().map(|r| r.name.clone()).collect();
+        let state = State::new(names, timing.hold_first);
+        Ok(Self {
+            shared: Arc::new(Shared {
+                routes,
+                net,
+                timing,
+                state: Mutex::new(state),
+                changed: Arc::new(Notify::new()),
+                recheck: Notify::new(),
+                tx,
+            }),
+            choice,
+            seen: AtomicU64::new(0),
+            watching: OnceLock::new(),
+        })
+    }
+
+    /// The signal a network change or a wake from sleep fires, as the OS's watch does.
+    #[must_use]
+    pub fn changed(&self) -> Arc<Notify> {
+        Arc::clone(&self.shared.changed)
+    }
+
+    /// Starts proving routes, and the OS's change signal or a poll in its place.
+    fn start(&self) {
+        self.watching.get_or_init(|| {
+            tokio::spawn(prove_forever(Arc::clone(&self.shared)));
+            let (net, changed) = (&self.shared.net, &self.shared.changed);
+            net.watch(Arc::clone(changed)).unwrap_or_else(|| {
+                let poll = poll(
+                    Arc::clone(net),
+                    Arc::clone(changed),
+                    self.shared.timing.poll,
+                );
+                Box::new(AbortOnDrop(tokio::spawn(poll).abort_handle()))
+            })
+        });
+    }
+}
+
+impl Sink for RoutedSink {
+    fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+        Box::pin(async move {
+            self.start();
+            let mut choice = self.choice.clone();
+            let first = async { choice.wait_for(|c| c.version > 0).await.map(|c| *c) };
+            let Ok(Ok(now)) = tokio::time::timeout_at(deadline, first).await else {
+                return Delivery::Retry {
+                    after: None,
+                    reason: "routes: the first proofs have not finished".into(),
+                };
+            };
+            self.seen.store(now.version, Ordering::Relaxed);
+            let Some(i) = now.route else {
+                let why = lock(&self.shared.state).why.clone();
+                return Delivery::Retry {
+                    after: None,
+                    reason: format!("holding, no route proven: {why}"),
+                };
+            };
+            let answer = self.shared.routes[i].sink.deliver(batch, deadline).await;
+            let failed = lock(&self.shared.state).delivered(i, &answer, Instant::now());
+            if failed {
+                self.shared.recheck.notify_one();
+            }
+            answer
+        })
+    }
+
+    fn ready(&self) -> ReadyFuture<'_> {
+        let seen = self.seen.load(Ordering::Relaxed);
+        let mut choice = self.choice.clone();
+        Box::pin(async move {
+            if choice.wait_for(|c| c.version != seen).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
+    }
+
+    fn state(&self) -> Option<serde_json::Value> {
+        let choice = *self.choice.borrow();
+        let (holds, held, why) = {
+            let state = lock(&self.shared.state);
+            let now = state.held_since.map_or(Duration::ZERO, |t| t.elapsed());
+            (state.holds, state.held_before + now, state.why.clone())
+        };
+        Some(serde_json::json!({
+            "route": choice.route.map(|i| self.shared.routes[i].name.as_str()),
+            "proof": choice.proof,
+            "held": choice.route.is_none().then_some(why),
+            "holds": holds,
+            "held_secs": held.as_secs(),
+        }))
+    }
+}
+
+/// Proves every route in rounds, publishing each change, until the sink is dropped.
+async fn prove_forever(shared: Arc<Shared>) {
+    let timing = shared.timing;
+    loop {
+        let net = Arc::clone(&shared.net);
+        let facts = tokio::task::spawn_blocking(move || facts(net.as_ref()))
+            .await
+            .ok()
+            .flatten();
+        let proofs = prove_all(&shared, facts).await;
+        let (choice, why, wait) = lock(&shared.state).settle(proofs, Instant::now(), &timing);
+        let changed = shared.tx.send_if_modified(|c| {
+            let differs = (c.route, c.proof) != (choice.route, choice.proof) || c.version == 0;
+            if differs {
+                *c = Choice {
+                    version: c.version + 1,
+                    ..choice
+                };
+            }
+            differs
+        });
+        if changed {
+            log_choice(&shared, choice, &why);
+        }
+        tokio::select! {
+            () = shared.tx.closed() => return,
+            () = shared.changed.notified() => tokio::time::sleep(timing.settle).await,
+            () = shared.recheck.notified() => {}
+            () = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+fn log_choice(shared: &Shared, choice: Choice, why: &str) {
+    match (choice.route, choice.proof) {
+        (Some(i), Some(ProofLevel::Checked)) => tracing::warn!(
+            route = %shared.routes[i].name,
+            proof = "checked",
+            "sending through a route proven by its gateway and subnet, which nothing authenticates"
+        ),
+        (Some(i), proof) => tracing::info!(
+            route = %shared.routes[i].name,
+            proof = proof.map_or("", ProofLevel::as_str),
+            "sending through route"
+        ),
+        (None, _) => tracing::warn!(
+            reason = %why,
+            "holding: no route is proven, so every cursor stays put until one is"
+        ),
+    }
+}
+
+/// Every route's proof, run at once, each cut off at the probe limit.
+async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>) -> Vec<Result<ProofLevel, String>> {
+    let mut proofs = vec![Err("not proven".to_owned()); shared.routes.len()];
+    let mut running = JoinSet::new();
+    for i in 0..shared.routes.len() {
+        let shared = Arc::clone(shared);
+        running.spawn(async move {
+            let proof = prove(&shared.routes[i], shared.net.as_ref(), facts);
+            let limited = tokio::time::timeout(shared.timing.probe, proof).await;
+            (
+                i,
+                limited.unwrap_or_else(|_| Err("the proof timed out".into())),
+            )
+        });
+    }
+    while let Some(joined) = running.join_next().await {
+        if let Ok((i, proof)) = joined {
+            proofs[i] = proof;
+        }
+    }
+    proofs
+}
+
+/// The strongest proof `route` accepts and passes now, or why none passed.
+async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Result<ProofLevel, String> {
+    if route.floor == ProofLevel::Static {
+        return Ok(ProofLevel::Static);
+    }
+    let mut failed = Vec::new();
+    if let Some(tls) = &route.pin {
+        let port = route.proof_port;
+        match handshake(net, &route.host, port, tls).await {
+            Ok(()) => return Ok(ProofLevel::Verified),
+            Err(e) => failed.push(format!("TLS proof to {}:{port}: {e}", route.host)),
+        }
+    }
+    if route.floor == ProofLevel::Checked
+        && let Some(checked) = &route.checked
+    {
+        let proven = match checked.matches(facts) {
+            Ok(()) => connect(net, &route.host, route.port)
+                .await
+                .map(drop)
+                .map_err(|e| format!("TCP connect to {}:{}: {e}", route.host, route.port)),
+            Err(e) => Err(e),
+        };
+        match proven {
+            Ok(()) => return Ok(ProofLevel::Checked),
+            Err(e) => failed.push(format!("checked proof: {e}")),
+        }
+    }
+    Err(failed.join(", "))
+}
+
+/// A TLS handshake to `host`, trusting only `tls`'s roots.
+async fn handshake(net: &dyn Net, host: &str, port: u16, tls: &TlsConnector) -> io::Result<()> {
+    let name = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
+    let tcp = connect(net, host, port).await?;
+    tls.connect(name, tcp).await.map(drop)
+}
+
+/// A connection to the first of `host`'s addresses that accepts one, as the sink's own connect
+/// picks it. The proof judges that address, so a later one is never tried.
+async fn connect(net: &dyn Net, host: &str, port: u16) -> io::Result<TcpStream> {
+    let mut last = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
+    for address in net.resolve(host, port).await? {
+        match TcpStream::connect(address).await {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last = io::Error::new(e.kind(), format!("{address}: {e}")),
+        }
+    }
+    Err(last)
+}
+
+/// The gateway and the address the host would send to it from. A UDP connect sends nothing.
+fn facts(net: &dyn Net) -> Option<Facts> {
+    let gateway = net.gateway()?;
+    let any: IpAddr = match gateway.address {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let socket = std::net::UdpSocket::bind((any, 0)).ok()?;
+    socket.connect((gateway.address, 9)).ok()?;
+    let local = socket.local_addr().ok()?.ip();
+    Some(Facts { gateway, local })
+}
+
+/// Wakes `changed` when the network's fingerprint changes, or when the system time runs ahead
+/// of the monotonic clock, which stops while the host sleeps.
+async fn poll(net: Arc<dyn Net>, changed: Arc<Notify>, every: Duration) {
+    let read = |net: &Arc<dyn Net>| {
+        let net = Arc::clone(net);
+        async move {
+            tokio::task::spawn_blocking(move || net.fingerprint())
+                .await
+                .unwrap_or_default()
+        }
+    };
+    let mut last = read(&net).await;
+    let mut ticks = tokio::time::interval(every);
+    let (mut system, mut mono) = (SystemTime::now(), Instant::now());
+    loop {
+        ticks.tick().await;
+        let print = read(&net).await;
+        let ran = SystemTime::now().duration_since(system).unwrap_or_default();
+        let slept = ran.saturating_sub(mono.elapsed()) > every * 2;
+        (system, mono) = (SystemTime::now(), Instant::now());
+        if print != last || slept {
+            last = print;
+            changed.notify_one();
+        }
+    }
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the last proofs and deliveries said of each route, and the choice made from them.
+struct State {
+    health: Vec<Health>,
+    chosen: Option<usize>,
+    why: String,
+    hold_first: Duration,
+    hold_wait: Duration,
+    holds: u64,
+    held_since: Option<Instant>,
+    held_before: Duration,
+}
+
+struct Health {
+    name: String,
+    proof: Option<ProofLevel>,
+    why: String,
+    /// When the route was last proven after failing.
+    since: Instant,
+    fails: u32,
+    penalty: f64,
+    penalty_at: Instant,
+    suppressed: bool,
+}
+
+impl Health {
+    fn new(name: String, now: Instant) -> Self {
+        Self {
+            name,
+            proof: None,
+            why: "not proven yet".into(),
+            since: now,
+            fails: 0,
+            penalty: 0.0,
+            penalty_at: now,
+            suppressed: false,
+        }
+    }
+
+    fn record(&mut self, proof: Result<ProofLevel, String>, now: Instant) {
+        match proof {
+            Ok(level) => {
+                if self.proof.is_none() {
+                    self.since = now;
+                }
+                self.proof = Some(level);
+            }
+            Err(why) => self.fail(why, now),
+        }
+    }
+
+    fn fail(&mut self, why: String, now: Instant) {
+        if self.proof.take().is_some() {
+            self.decay(now);
+            self.penalty += FLAP;
+            self.suppressed |= self.penalty > SUPPRESS;
+        }
+        self.why = why;
+    }
+
+    fn decay(&mut self, now: Instant) {
+        let halves = now.duration_since(self.penalty_at).as_secs_f64() / HALF_LIFE.as_secs_f64();
+        self.penalty *= 0.5_f64.powf(halves);
+        self.penalty_at = now;
+        self.suppressed &= self.penalty >= REUSE;
+    }
+}
+
+impl State {
+    fn new(names: Vec<String>, hold_first: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            health: names.into_iter().map(|n| Health::new(n, now)).collect(),
+            chosen: None,
+            why: "not proven yet".into(),
+            hold_first,
+            hold_wait: hold_first,
+            holds: 0,
+            held_since: None,
+            held_before: Duration::ZERO,
+        }
+    }
+
+    /// Records a round of proofs and picks a route. Returns the choice, why it holds when it
+    /// does, and the wait before the next round.
+    fn settle(
+        &mut self,
+        proofs: Vec<Result<ProofLevel, String>>,
+        now: Instant,
+        timing: &Timing,
+    ) -> (Choice, String, Duration) {
+        for (health, proof) in self.health.iter_mut().zip(proofs) {
+            health.record(proof, now);
+            health.decay(now);
+        }
+        let (chosen, dwelling) = self.pick(now, timing.dwell);
+        self.chosen = chosen;
+        let wait = match chosen {
+            None => {
+                let wait = jittered(self.hold_wait);
+                self.hold_wait = (self.hold_wait * 2).min(timing.recheck);
+                wait
+            }
+            Some(_) if dwelling => timing.dwell,
+            Some(_) => timing.recheck,
+        };
+        match (chosen, self.held_since) {
+            (None, None) => {
+                self.holds += 1;
+                self.held_since = Some(now);
+            }
+            (Some(_), Some(since)) => {
+                self.held_before += now.duration_since(since);
+                self.held_since = None;
+            }
+            _ => {}
+        }
+        self.why = self
+            .health
+            .iter()
+            .map(|h| match (h.proof, h.suppressed) {
+                (Some(_), true) => format!("{}: flapping, held back while it settles", h.name),
+                _ => format!("{}: {}", h.name, h.why),
+            })
+            .collect::<Vec<String>>()
+            .join("; ");
+        let choice = Choice {
+            version: 0,
+            route: chosen,
+            proof: chosen.and_then(|i| self.health[i].proof),
+        };
+        (choice, self.why.clone(), wait)
+    }
+
+    /// The current route while it stays proven, a higher one once it has been proven for
+    /// `dwell`, else the first proven one. A suppressed route is passed over while another is
+    /// proven. Also says whether a higher route is waiting out its dwell.
+    fn pick(&self, now: Instant, dwell: Duration) -> (Option<usize>, bool) {
+        let current = self.chosen.filter(|&c| self.health[c].proof.is_some());
+        let mut dwelling = false;
+        for allow_suppressed in [false, true] {
+            for (i, health) in self.health.iter().enumerate() {
+                if health.proof.is_none() || (health.suppressed && !allow_suppressed) {
+                    continue;
+                }
+                match current {
+                    Some(c) if c == i => return (Some(i), dwelling),
+                    Some(c) if i < c && now.duration_since(health.since) < dwell => {
+                        dwelling = true;
+                    }
+                    _ => return (Some(i), dwelling),
+                }
+            }
+        }
+        (None, dwelling)
+    }
+
+    /// Counts a delivery on route `i`. True when it failed, so the routes are proven again.
+    /// Failing in a row moves records to the next proven route below, so this one comes back
+    /// only after its dwell.
+    fn delivered(&mut self, i: usize, answer: &Delivery, now: Instant) -> bool {
+        let health = &mut self.health[i];
+        match answer {
+            Delivery::Delivered => {
+                health.fails = 0;
+                self.hold_wait = self.hold_first;
+                false
+            }
+            Delivery::Reject { .. } => false,
+            Delivery::Retry { .. } | Delivery::Hold { .. } => {
+                health.fails += 1;
+                if health.fails >= FAILS_TO_DROP {
+                    health.fails = 0;
+                    health.fail(format!("{FAILS_TO_DROP} deliveries in a row failed"), now);
+                    if self.chosen == Some(i) {
+                        let below = self
+                            .health
+                            .iter()
+                            .skip(i + 1)
+                            .position(|h| h.proof.is_some());
+                        self.chosen = below.map(|j| i + 1 + j);
+                    }
+                }
+                true
+            }
+        }
+    }
+}
+
+/// Where a route's sink connects, and its TLS settings when it speaks TLS.
+struct Endpoint {
+    host: String,
+    port: u16,
+    tls: Option<TlsSettings>,
+}
+
+fn endpoint(sink: &SinkSection) -> Result<Endpoint, String> {
+    let from_url = |url: &str, tls: &TlsSection| -> Result<Endpoint, String> {
+        let parsed = Url::parse(url).map_err(|e| format!("`{url}`: {e}"))?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| format!("`{url}` has no host"))?;
+        Ok(Endpoint {
+            host: host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+            port: parsed
+                .port_or_known_default()
+                .ok_or_else(|| format!("`{url}` has no port"))?,
+            tls: (parsed.scheme() == "https").then(|| tls.to_settings()),
+        })
+    };
+    match sink {
+        SinkSection::Http(h) => {
+            let first = h.endpoints.first().ok_or("the sink has no endpoint")?;
+            from_url(&first.url, &h.tls)
+        }
+        SinkSection::Grpc(g) => from_url(&g.url, &g.tls),
+        SinkSection::Syslog(s) => {
+            let bad = || format!("`{}` is not host:port", s.address);
+            let (host, port) = s.address.rsplit_once(':').ok_or_else(bad)?;
+            Ok(Endpoint {
+                host: host
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_owned(),
+                port: port.parse().map_err(|_| bad())?,
+                tls: (s.transport == SyslogTransport::Tls).then(|| s.tls.to_settings()),
+            })
+        }
+        SinkSection::File(_) | SinkSection::Routes(_) => {
+            Err("a route sends to an http, syslog or grpc sink".into())
+        }
+    }
+}
+
+/// The CA files a TLS proof trusts: the route's `pin`, else the sink's own when it trusts
+/// nothing else.
+fn pins(route: &RouteSection, end: &Endpoint) -> Vec<PathBuf> {
+    match &end.tls {
+        Some(tls) if route.pin.is_empty() && tls.exclusive => tls.extra_ca.clone(),
+        _ => route.pin.clone(),
+    }
+}
+
+impl Checked {
+    /// The parsed section, or the key below `checked` at fault and why.
+    fn parse(section: &CheckedSection) -> Result<Self, (&'static str, String)> {
+        let macs = section
+            .gateway_mac
+            .iter()
+            .map(|m| {
+                parse_mac(m).ok_or_else(|| ("gateway_mac", format!("`{m}` is not a MAC address")))
+            })
+            .collect::<Result<Vec<[u8; 6]>, _>>()?;
+        let subnets = section
+            .subnets
+            .iter()
+            .map(|s| {
+                s.parse()
+                    .map_err(|_| ("subnets", format!("`{s}` is not a subnet")))
+            })
+            .collect::<Result<Vec<IpNet>, _>>()?;
+        if macs.is_empty() || subnets.is_empty() {
+            return Err(("", "needs a `gateway_mac` and a subnet".into()));
+        }
+        Ok(Self { macs, subnets })
+    }
+
+    fn matches(&self, facts: Option<Facts>) -> Result<(), String> {
+        let Facts { gateway, local } = facts.ok_or("the OS reports no default gateway")?;
+        if !self.macs.contains(&gateway.mac) {
+            let mac = gateway.mac.map(|b| format!("{b:02x}")).join(":");
+            return Err(format!(
+                "gateway {} is {mac}, not a listed MAC",
+                gateway.address
+            ));
+        }
+        if !self.subnets.iter().any(|net| net.contains(&local)) {
+            return Err(format!("{local} is in no listed subnet"));
+        }
+        Ok(())
+    }
+}
+
+/// A MAC address written as six hex pairs split by `:` or `-`.
+#[must_use]
+pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
+    let mut mac = [0u8; 6];
+    let mut parts = text.trim().split([':', '-']);
+    for byte in &mut mac {
+        let part = parts.next().filter(|p| p.len() == 2)?;
+        *byte = u8::from_str_radix(part, 16).ok()?;
+    }
+    parts.next().is_none().then_some(mac)
+}
+
+/// Checks what parsing cannot: unique names, a sink that can be routed, and a proof that can
+/// pass. `sink_ok` checks each route's sink as if it were the only one.
+pub(crate) fn validate(
+    check: &Checker<'_>,
+    key: &str,
+    section: &RoutesSection,
+    sink_ok: &dyn Fn(&str, &SinkSection) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    if section.routes.is_empty() {
+        return Err(check.invalid(format!("{key}.routes"), "at least one route is needed"));
+    }
+    let mut names = HashSet::new();
+    for (i, route) in section.routes.iter().enumerate() {
+        let key = format!("{key}.routes[{i}]");
+        if route.name.is_empty() || !names.insert(route.name.as_str()) {
+            let message = format!("`{}` is empty or used twice", route.name);
+            return Err(check.invalid(format!("{key}.name"), message));
+        }
+        sink_ok(&format!("{key}.sink"), &route.sink)?;
+        let end = endpoint(&route.sink).map_err(|e| check.invalid(format!("{key}.sink"), e))?;
+        check.ca_files(&format!("{key}.pin"), &route.pin)?;
+        if let Some(checked) = &route.checked {
+            Checked::parse(checked).map_err(|(field, message)| {
+                check.invalid(format!("{key}.checked.{field}"), message)
+            })?;
+        }
+        if let Some((field, message)) = unprovable(route, &end) {
+            return Err(check.invalid(format!("{key}{field}"), message));
+        }
+    }
+    Ok(())
+}
+
+/// Why a route could never be proven, or a setting its proof never uses.
+fn unprovable(route: &RouteSection, end: &Endpoint) -> Option<(&'static str, &'static str)> {
+    let pinned = !pins(route, end).is_empty();
+    let extras = !route.pin.is_empty() || route.beacon.is_some() || route.checked.is_some();
+    match route.proof {
+        ProofLevel::Static if extras => Some((
+            ".proof",
+            "a static route is never proven: remove `pin`, `beacon` and `checked`",
+        )),
+        ProofLevel::Static => None,
+        ProofLevel::Verified if !pinned => Some((".pin", "`verified` needs CA files to pin")),
+        ProofLevel::Verified if route.checked.is_some() => {
+            Some((".checked", "a `verified` route never uses a checked proof"))
+        }
+        ProofLevel::Checked if !pinned && route.checked.is_none() => Some((
+            "",
+            "nothing can prove this route: give `pin`, `checked`, or `proof: static`",
+        )),
+        _ if route.beacon.is_some() && !pinned => Some((
+            ".beacon",
+            "a beacon is proven against `pin`, which is empty",
+        )),
+        _ if pinned && end.tls.is_none() && route.beacon.is_none() => Some((
+            ".beacon",
+            "a plaintext sink can't prove itself over TLS: name a TLS port on its host",
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_addresses_take_colons_or_dashes_and_nothing_else() {
+        let cases = [
+            ("00:11:22:aa:BB:ff", Some([0, 0x11, 0x22, 0xaa, 0xbb, 0xff])),
+            ("00-11-22-33-44-55", Some([0, 0x11, 0x22, 0x33, 0x44, 0x55])),
+            ("00:11:22:33:44", None),
+            ("00:11:22:33:44:55:66", None),
+            ("0:11:22:33:44:55", None),
+            ("00:11:22:33:44:zz", None),
+            ("", None),
+        ];
+        for (text, want) in cases {
+            assert_eq!(parse_mac(text), want, "{text}");
+        }
+    }
+
+    const V: ProofLevel = ProofLevel::Verified;
+
+    fn down() -> Result<ProofLevel, String> {
+        Err("refused".into())
+    }
+
+    fn names(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("r{i}")).collect()
+    }
+
+    #[test]
+    fn moving_up_waits_out_the_dwell_and_moving_down_is_at_once() {
+        let timing = Timing::default();
+        let mut state = State::new(names(2), timing.hold_first);
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+
+        let (choice, _, _) = state.settle(vec![down(), Ok(V)], at(0), &timing);
+        assert_eq!(choice.route, Some(1), "the lower route, at once");
+
+        let (choice, _, wait) = state.settle(vec![Ok(V), Ok(V)], at(1), &timing);
+        assert_eq!(choice.route, Some(1), "the higher route has not dwelt");
+        assert_eq!(wait, timing.dwell, "the next round comes after the dwell");
+
+        let (choice, _, _) = state.settle(vec![Ok(V), Ok(V)], at(31), &timing);
+        assert_eq!(choice.route, Some(0), "dwelt, so it moves up");
+
+        let (choice, why, _) = state.settle(vec![down(), down()], at(32), &timing);
+        assert_eq!(choice.route, None, "nothing proven holds");
+        assert_eq!(why, "r0: refused; r1: refused");
+        assert_eq!((state.holds, state.held_since), (1, Some(at(32))));
+    }
+
+    #[test]
+    fn a_flapping_route_is_held_back_while_a_steady_one_is_proven() {
+        let timing = Timing::default();
+        let mut state = State::new(names(2), timing.hold_first);
+        let mut now = Instant::now();
+        for _ in 0..3 {
+            state.settle(vec![Ok(V), Ok(V)], now, &timing);
+            now += Duration::from_secs(60);
+            state.settle(vec![down(), Ok(V)], now, &timing);
+            now += Duration::from_secs(1);
+        }
+        assert!(state.health[0].suppressed, "three flaps in three minutes");
+        let later = now + timing.dwell;
+        let (choice, why, _) = state.settle(vec![Ok(V), Ok(V)], later, &timing);
+        assert_eq!(
+            choice.route,
+            Some(1),
+            "suppressed, so the steady route stays"
+        );
+        assert!(why.starts_with("r0: flapping"), "{why}");
+
+        let (choice, _, _) = state.settle(vec![Ok(V), down()], later, &timing);
+        assert_eq!(choice.route, Some(0), "a suppressed route beats a hold");
+
+        state.settle(vec![Ok(V), Ok(V)], later + HALF_LIFE * 3, &timing);
+        assert!(!state.health[0].suppressed, "decayed below the reuse limit");
+    }
+
+    #[test]
+    fn deliveries_that_fail_in_a_row_move_down_until_the_route_dwells_again() {
+        let timing = Timing::default();
+        let mut state = State::new(names(2), timing.hold_first);
+        let now = Instant::now();
+        state.settle(vec![Ok(V), Ok(V)], now, &timing);
+        let retry = Delivery::Retry {
+            after: None,
+            reason: String::new(),
+        };
+        assert!(state.delivered(0, &retry, now));
+        assert!(state.delivered(0, &retry, now));
+        assert!(!state.delivered(0, &Delivery::Delivered, now));
+        for _ in 0..FAILS_TO_DROP {
+            state.delivered(0, &retry, now);
+        }
+        assert_eq!(state.health[0].why, "3 deliveries in a row failed");
+        let (choice, _, _) = state.settle(vec![Ok(V), Ok(V)], now, &timing);
+        assert_eq!(choice.route, Some(1), "proven again, but not yet dwelt");
+        let (choice, _, _) = state.settle(vec![Ok(V), Ok(V)], now + timing.dwell, &timing);
+        assert_eq!(choice.route, Some(0));
+    }
+}

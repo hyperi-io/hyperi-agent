@@ -19,6 +19,7 @@ dependencies = [
  "fs-mistrust",
  "glob",
  "hostname",
+ "ipnet",
  "libc",
  "rcgen",
  "regex",

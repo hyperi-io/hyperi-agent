@@ -32,6 +32,8 @@ The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON b
 
 TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
 
+`sink.type: routes` lists ways to reach that one receiver in order, such as an internal collector and an external one. Records go through the first route whose proof holds. `verified` is a TLS handshake that trusts only the route's pinned CA files, `checked` is the default gateway's MAC and the host's subnet plus an accepted TCP connect, and `static` is never probed. With no route proven the agent holds and keeps every cursor where it is, then proves the routes again on a network change or a wake from sleep.
+
 ## Deployment variants
 
 One binary per OS, built from a shared core and one crate per OS. All three builds run the same pipeline and sinks. With no `sources` in the config, the Linux build reads `auth.log` or `secure`, else the journal's auth and authpriv entries through `journalctl`. The Windows build reads the Event Log selection the MSI installs as `queries.xml`, the same queries WEF uses in edge-integration-windows, with every channel but Security, System and Application optional. CAPI2/Operational and SMBClient/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security, so the MSI adds a read entry for the agent's own account to each and puts the original back on uninstall. The macOS build detects nothing, so its config lists its sources.
