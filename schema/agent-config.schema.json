@@ -210,6 +210,31 @@
         }
       ]
     },
+    "CheckedSection": {
+      "description": "The network a `checked` proof matches.",
+      "type": "object",
+      "properties": {
+        "gateway_mac": {
+          "description": "The default gateway's MAC address is one of these, as `00:11:22:33:44:55`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subnets": {
+          "description": "The host's address toward the gateway is in one of these, as `10.20.0.0/16`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "gateway_mac",
+        "subnets"
+      ]
+    },
     "CollectionSection": {
       "description": "How much the platform's default selection collects.",
       "type": "object",
@@ -613,6 +638,79 @@
       },
       "additionalProperties": false
     },
+    "ProofLevel": {
+      "description": "How a route is proven, strongest first.",
+      "oneOf": [
+        {
+          "description": "A TLS handshake that trusts only the pinned CA files.",
+          "type": "string",
+          "const": "verified"
+        },
+        {
+          "description": "A verified proof, else the gateway and subnet match and the TCP connect is accepted.",
+          "type": "string",
+          "const": "checked"
+        },
+        {
+          "description": "Never probed, for DMZ, VDI, OT and diode-fed hosts.",
+          "type": "string",
+          "const": "static"
+        }
+      ]
+    },
+    "RouteSection": {
+      "description": "One way to reach the destination, and how it is proven.",
+      "type": "object",
+      "properties": {
+        "beacon": {
+          "description": "A TLS port on the sink's host, proven in place of a plaintext sink.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "checked": {
+          "description": "The network a `checked` proof matches.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Names the route in the log and the heartbeat.",
+          "type": "string"
+        },
+        "pin": {
+          "description": "Absolute paths of PEM CA files a TLS proof trusts, and nothing else. Defaults to the\nsink's `tls.extra_ca` when `tls.exclusive` is set.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "proof": {
+          "description": "The weakest proof the route accepts: `verified`, `checked` or `static`.",
+          "$ref": "#/$defs/ProofLevel",
+          "default": "checked"
+        },
+        "sink": {
+          "description": "Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.",
+          "$ref": "#/$defs/SinkSection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sink"
+      ]
+    },
     "SelectionKeyword": {
       "description": "`none` or `all`.",
       "oneOf": [
@@ -853,6 +951,28 @@
           "required": [
             "type",
             "path"
+          ]
+        },
+        {
+          "description": "Ordered routes to one destination, each used while its proof holds: an internal\ncollector on the corporate network, an external one elsewhere, and a hold when neither\nis proven.",
+          "type": "object",
+          "properties": {
+            "routes": {
+              "description": "Tried in order: records go through the first route whose proof holds, and with none the\nagent holds.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RouteSection"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "routes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "routes"
           ]
         }
       ]

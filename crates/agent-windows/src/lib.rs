@@ -24,6 +24,8 @@ mod ffi;
 #[doc(hidden)]
 pub mod fuzz;
 #[cfg(windows)]
+pub mod net;
+#[cfg(windows)]
 pub mod priority;
 pub mod query;
 #[cfg(windows)]
@@ -115,6 +117,11 @@ impl Platform for WindowsPlatform {
             let _ = catalogue;
             Ok(Vec::new())
         }
+    }
+
+    #[cfg(windows)]
+    fn net(&self) -> Arc<dyn agent_core::route::Net> {
+        Arc::new(net::WindowsNet)
     }
 }
 

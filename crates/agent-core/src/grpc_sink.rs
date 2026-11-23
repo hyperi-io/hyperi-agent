@@ -10,13 +10,17 @@
 //!
 //! An `https://` receiver is reached over TLS. Plain `http://` is for a loopback address only.
 
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use reqwest::Url;
 use scalo::transport::vector_compat::{VectorCompatClient, VectorCompatTls};
 use tokio::time::Instant;
 
 use crate::http_sink::TlsSettings;
 use crate::record::Record;
+use crate::route::Proven;
 use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
@@ -38,8 +42,10 @@ pub struct GrpcSinkError(String);
 
 /// Sends each batch as one `PushEvents` call.
 pub struct GrpcSink {
-    client: VectorCompatClient,
-    url: String,
+    config: GrpcSinkConfig,
+    proven: Option<Proven>,
+    /// The client, and the proven address its URL names.
+    client: Mutex<(Option<SocketAddr>, Arc<VectorCompatClient>)>,
 }
 
 impl GrpcSink {
@@ -50,32 +56,74 @@ impl GrpcSink {
     /// Returns [`GrpcSinkError`] for a URL the client cannot use, a client identity others can
     /// read or change, or a trust or identity file that does not load.
     pub fn new(config: &GrpcSinkConfig) -> Result<Self, GrpcSinkError> {
-        let dial_ms = u64::try_from(config.connect_timeout.as_millis()).unwrap_or(u64::MAX);
-        let failed = |e: &dyn std::fmt::Display| GrpcSinkError(e.to_string());
-        let client = if config.url.starts_with("https://") {
-            let tls = &config.tls;
-            if let Some(identity) = &tls.client_identity {
-                read_trusted_file(identity, Readers::OwnerOnly).map_err(|e| failed(&e))?;
-            }
-            // One PEM file holds the identity: the certificate and the key are each read from it.
-            let settings = VectorCompatTls {
-                native_roots: !tls.exclusive,
-                extra_roots: tls.extra_ca.clone(),
-                exclusive: tls.exclusive,
-                domain: None,
-                client_cert: tls.client_identity.clone(),
-                client_key: tls.client_identity.clone(),
-            };
-            VectorCompatClient::connect_lazy_tls(&config.url, dial_ms, &settings)
-        } else {
-            VectorCompatClient::connect_lazy_within(&config.url, dial_ms)
-        }
-        .map_err(|e| failed(&e))?;
         Ok(Self {
-            client,
-            url: config.url.clone(),
+            config: config.clone(),
+            proven: None,
+            client: Mutex::new((None, Arc::new(client(config, None)?))),
         })
     }
+
+    /// A sink that connects only to `proven`'s address, keeping the URL's host for TLS.
+    ///
+    /// # Errors
+    ///
+    /// As [`GrpcSink::new`].
+    pub fn pinned(config: &GrpcSinkConfig, proven: Proven) -> Result<Self, GrpcSinkError> {
+        Ok(Self {
+            proven: Some(proven),
+            ..Self::new(config)?
+        })
+    }
+
+    /// The client for the proven address, built again when a proof moves it.
+    fn client(&self) -> Result<Arc<VectorCompatClient>, String> {
+        let mut current = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(proven) = &self.proven {
+            let at = proven.address().ok_or("the route has no proven address")?;
+            if current.0 != Some(at) {
+                let built = client(&self.config, Some((at, proven.host())));
+                *current = (Some(at), Arc::new(built.map_err(|e| e.to_string())?));
+            }
+        }
+        Ok(Arc::clone(&current.1))
+    }
+}
+
+/// The client for `config`, dialling `at` in place of the URL's host when given it.
+fn client(
+    config: &GrpcSinkConfig,
+    at: Option<(SocketAddr, &str)>,
+) -> Result<VectorCompatClient, GrpcSinkError> {
+    let dial_ms = u64::try_from(config.connect_timeout.as_millis()).unwrap_or(u64::MAX);
+    let failed = |e: &dyn std::fmt::Display| GrpcSinkError(e.to_string());
+    let mut url = config.url.clone();
+    if let Some((address, _)) = at {
+        let mut pinned = Url::parse(&url).map_err(|e| failed(&e))?;
+        pinned
+            .set_ip_host(address.ip())
+            .and_then(|()| pinned.set_port(Some(address.port())))
+            .map_err(|()| failed(&format!("`{url}` has no host to replace")))?;
+        url = pinned.to_string();
+    }
+    let client = if url.starts_with("https://") {
+        let tls = &config.tls;
+        if let Some(identity) = &tls.client_identity {
+            read_trusted_file(identity, Readers::OwnerOnly).map_err(|e| failed(&e))?;
+        }
+        // One PEM file holds the identity: the certificate and the key are each read from it.
+        let settings = VectorCompatTls {
+            native_roots: !tls.exclusive,
+            extra_roots: tls.extra_ca.clone(),
+            exclusive: tls.exclusive,
+            domain: at.map(|(_, host)| host.to_owned()),
+            client_cert: tls.client_identity.clone(),
+            client_key: tls.client_identity.clone(),
+        };
+        VectorCompatClient::connect_lazy_tls(&url, dial_ms, &settings)
+    } else {
+        VectorCompatClient::connect_lazy_within(&url, dial_ms)
+    };
+    client.map_err(|e| failed(&e))
 }
 
 impl Sink for GrpcSink {
@@ -91,14 +139,24 @@ impl Sink for GrpcSink {
                     };
                 }
             };
-            let sent = tokio::time::timeout_at(deadline, self.client.send_events_status(&values));
+            let url = &self.config.url;
+            let client = match self.client() {
+                Ok(client) => client,
+                Err(reason) => {
+                    return Delivery::Retry {
+                        after: None,
+                        reason: format!("{url}: {reason}"),
+                    };
+                }
+            };
+            let sent = tokio::time::timeout_at(deadline, client.send_events_status(&values));
             match sent.await {
                 Err(_) => Delivery::Retry {
                     after: None,
-                    reason: format!("{}: no answer by the attempt deadline", self.url),
+                    reason: format!("{url}: no answer by the attempt deadline"),
                 },
                 Ok(Ok(())) => Delivery::Delivered,
-                Ok(Err(status)) => classify(&self.url, &status),
+                Ok(Err(status)) => classify(url, &status),
             }
         })
     }
