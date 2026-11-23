@@ -7,7 +7,12 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
+
+use agent_core::memory::MemoryGate;
+use agent_core::pipeline::PipelineConfig;
+use scalo::memory::{MemoryGuard, MemoryGuardConfig, UsageSource};
 
 use crate::common::{Fixture, append, eventually, lines};
 
@@ -115,4 +120,58 @@ async fn the_start_record_goes_first_alone() {
         records.iter().filter(|r| r.source.kind == "agent").count(),
         1
     );
+}
+
+/// A process-status file reporting `kib` of resident memory.
+fn set_resident_kib(dir: &std::path::Path, kib: u64) {
+    std::fs::write(dir.join("status"), format!("VmRSS:\t{kib} kB\n")).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
+    let fixture = Fixture::new();
+    let proc_dir = tempfile::tempdir().unwrap();
+    set_resident_kib(proc_dir.path(), 4096);
+    let guard = MemoryGuard::with_usage_source(
+        MemoryGuardConfig {
+            limit_bytes: 2 << 20,
+            ..MemoryGuardConfig::default()
+        },
+        UsageSource::ProcStatus(proc_dir.path().to_path_buf()),
+    );
+    let config = PipelineConfig {
+        memory: Some(Arc::new(MemoryGate::with_guard(guard))),
+        ..crate::common::pipeline_config()
+    };
+    let written = lines("m", 0..30);
+    append(&fixture.log("app.log"), &written);
+
+    let sink = Arc::new(agent_core::file_sink::FileSink::new(
+        agent_core::file_sink::NdjsonFile::new(
+            fixture.out(),
+            agent_core::file_sink::Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        ),
+    ));
+    let running = fixture.start_with(fixture.tail_config("*.log"), sink, config);
+
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(
+        fixture.delivered().is_empty(),
+        "records were read while memory was over the limit"
+    );
+    assert!(
+        fixture.stored_streams().is_empty(),
+        "a cursor moved while paused"
+    );
+
+    set_resident_kib(proc_dir.path(), 0);
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.delivered().len() >= 30).await,
+        "reading did not resume"
+    );
+    running.stop().await;
+    assert_eq!(fixture.delivered(), written, "nothing lost or reordered");
 }

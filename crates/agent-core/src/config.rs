@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use regex::Regex;
@@ -33,6 +34,7 @@ use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
     Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
 };
+use crate::memory::MemoryGate;
 use crate::pipeline::PipelineConfig;
 use crate::record::{AgentInfo, Host, Labels};
 use crate::secret::{Readers, SecretFileError, read_secret_file, read_trusted_file};
@@ -130,6 +132,8 @@ pub struct PipelineSection {
     pub backoff_max_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
+    /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
+    pub memory_limit_mb: u64,
 }
 
 impl Default for PipelineSection {
@@ -142,6 +146,7 @@ impl Default for PipelineSection {
             attempt_timeout_ms: duration_ms(d.attempt_timeout),
             backoff_max_secs: d.backoff_max.as_secs(),
             heartbeat_secs: 300,
+            memory_limit_mb: 0,
         }
     }
 }
@@ -1427,6 +1432,7 @@ impl AgentConfig {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
             },
+            memory: (p.memory_limit_mb > 0).then(|| Arc::new(MemoryGate::new(p.memory_limit_mb))),
             ..PipelineConfig::default()
         }
     }
@@ -2105,6 +2111,24 @@ sink:
             panic!("not a parse error: {err}")
         };
         assert!(yaml.line.is_some(), "no line in {yaml}");
+    }
+
+    #[test]
+    fn the_memory_ceiling_is_off_unless_set() {
+        for (pipeline, limit_mb) in [
+            ("", None),
+            ("pipeline: { memory_limit_mb: 0 }\n", None),
+            ("pipeline: { memory_limit_mb: 512 }\n", Some(512)),
+        ] {
+            let config =
+                load(&GOOD.replace("state_dir:", &format!("{pipeline}state_dir:"))).expect("loads");
+            let gate = config.pipeline_config().memory;
+            assert_eq!(
+                gate.as_ref().map(|g| g.limit_mb()),
+                limit_mb,
+                "{pipeline:?}"
+            );
+        }
     }
 
     #[test]
