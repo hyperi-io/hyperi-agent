@@ -1,0 +1,29 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/nps.yaml
+# Purpose:   Network Policy Server: the accounting log folder, from ias.xml
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A fresh NPS has no ias.xml and logs to the default folder, which is also used when ias.xml
+# names none. A relative folder is under System32. The three log formats (IAS, ODBC, DTS) are
+# one record to a line, so each line is sent as it is.
+
+id: nps
+name: Network Policy Server
+os: windows
+installed:
+  - service: IAS
+config:
+  - optional_file: '%SystemRoot%\System32\ias\ias.xml'
+format: xml
+values:
+  root: { env: SystemRoot }
+  dir:
+    setting: Log_File_Directory
+    default: '{root}\System32\LogFiles'
+    expand_env: true
+    relative_to: '{root}\System32'
+logs:
+  - part: accounting
+    file: '{dir}\IN*.log'

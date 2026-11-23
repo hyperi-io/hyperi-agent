@@ -49,6 +49,8 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 mod container;
 mod dns;
 mod format;
+#[doc(hidden)]
+pub(crate) mod fuzz;
 
 use container::{Origin, Piece, Stream};
 pub use dns::DateOrder;
