@@ -283,7 +283,7 @@ impl Setup {
         let chosen = config.sources.as_ref().map_or_else(
             || {
                 platform
-                    .detect_sources(&facts)
+                    .detect_sources(&facts, &config.collection)
                     .into_iter()
                     .map(|Detected { section, reason }| (section, reason))
                     .collect()

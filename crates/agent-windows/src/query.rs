@@ -149,6 +149,36 @@ pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
     Ok(split)
 }
 
+/// One `QueryList` holding every `Query` of `lists`, as written, and how many there are.
+///
+/// # Errors
+///
+/// Returns [`QueryError`] for XML that does not parse or a root that is not `QueryList`.
+pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
+    let mut xml = String::from("<QueryList>\n");
+    let mut count = 0;
+    for text in lists {
+        let doc = roxmltree::Document::parse(text).map_err(|e| QueryError(e.to_string()))?;
+        let root = doc.root_element();
+        if root.tag_name().name() != "QueryList" {
+            return Err(QueryError(format!(
+                "the root element is {}, not QueryList",
+                root.tag_name().name()
+            )));
+        }
+        for query in root
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Query")
+        {
+            xml.push_str(&text[query.range()]);
+            xml.push('\n');
+            count += 1;
+        }
+    }
+    xml.push_str("</QueryList>");
+    Ok((xml, count))
+}
+
 /// Query ids are numbered again, because a WEF `QueryList` can repeat one.
 fn render(channel: &str, groups: &[Group]) -> String {
     let path = escape(channel);
@@ -189,7 +219,7 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_query_list, from_xpath};
+    use super::{from_query_list, from_xpath, merge};
 
     const WEF: &str = r#"<QueryList>
   <Query Id="0" Path="Security">
@@ -237,17 +267,61 @@ mod tests {
         );
     }
 
+    fn ids(text: &str) -> Vec<String> {
+        roxmltree::Document::parse(text)
+            .unwrap()
+            .root_element()
+            .children()
+            .filter_map(|n| n.attribute("Id"))
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[test]
-    fn the_shipped_default_selection_parses_and_covers_the_core_channels() {
-        let queries = from_query_list(include_str!("../assets/queries.xml")).unwrap();
-        let channels: Vec<&str> = queries.iter().map(|q| q.channel.as_str()).collect();
-        for wanted in ["Security", "System", "Application"] {
-            assert!(channels.contains(&wanted), "{wanted} missing: {channels:?}");
+    fn merging_keeps_every_query_of_each_list_and_refuses_a_bad_one() {
+        let one =
+            "<QueryList><Query Id=\"1\" Path=\"System\"><Select>*</Select></Query></QueryList>";
+        let two = "<!-- c --><QueryList>\n  <Query Id=\"2\" Path=\"Security\"><Select>*</Select></Query>\n</QueryList>";
+        let (merged, count) = merge(&[one, two]).unwrap();
+        assert_eq!(
+            (ids(&merged), count),
+            (vec!["1".to_owned(), "2".to_owned()], 2)
+        );
+        assert_eq!(from_query_list(&merged).unwrap().len(), 2);
+        assert!(merge(&[one, "<QueryList><Query"]).is_err());
+        assert!(
+            merge(&["<Queries/>"])
+                .unwrap_err()
+                .to_string()
+                .contains("not QueryList")
+        );
+    }
+
+    #[test]
+    fn each_shipped_level_parses_covers_the_core_channels_and_holds_the_level_below() {
+        let levels = [
+            include_str!("../assets/hyperi-wef-low.xml"),
+            include_str!("../assets/hyperi-wef-medium.xml"),
+            include_str!("../assets/hyperi-wef-high.xml"),
+        ];
+        let mut below: Vec<String> = Vec::new();
+        for text in levels {
+            let queries = from_query_list(text).unwrap();
+            let channels: Vec<&str> = queries.iter().map(|q| q.channel.as_str()).collect();
+            for wanted in ["Security", "System", "Application"] {
+                assert!(channels.contains(&wanted), "{wanted} missing: {channels:?}");
+            }
+            let mut sorted = channels.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), channels.len(), "a channel split twice");
+            let ids = ids(text);
+            assert!(
+                below.iter().all(|id| ids.contains(id)),
+                "a level drops a query below it"
+            );
+            below = ids;
         }
-        let mut sorted = channels.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), channels.len(), "a channel split twice");
     }
 
     #[test]
