@@ -27,6 +27,9 @@
     <category name="Records" displayName="$(string.Category_Records)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Tap" displayName="$(string.Category_Tap)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
   </categories>
   <policies>
     <policy name="SinkType" class="Machine" displayName="$(string.SinkType)" explainText="$(string.SinkType_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkType)">
@@ -152,6 +155,12 @@
       <elements>
         <decimal id="PipelineHeartbeatSecs" valueName="heartbeat_secs" required="true" minValue="0" maxValue="4294967295" />
       </elements>
+    </policy>
+    <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">
+      <parentCategory ref="Tap" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
     </policy>
   </policies>
 </policyDefinitions>

@@ -178,7 +178,7 @@ impl Descriptor {
 }
 
 /// Every allow entry that applies to the object itself, conditional ones included.
-fn allowed_entries(dacl: *mut ACL) -> Result<Vec<(String, u32)>, String> {
+pub(crate) fn allowed_entries(dacl: *mut ACL) -> Result<Vec<(String, u32)>, String> {
     let mut size = ACL_SIZE_INFORMATION {
         AceCount: 0,
         AclBytesInUse: 0,
@@ -256,7 +256,7 @@ fn sid_string(sid: PSID) -> Result<String, String> {
 
 /// The SID of the account this process runs as: the service's own account under the service,
 /// or the user who ran a command such as `validate`.
-fn process_user() -> Result<String, String> {
+pub(crate) fn process_user() -> Result<String, String> {
     let mut token: HANDLE = ptr::null_mut();
     #[allow(unsafe_code)]
     // SAFETY: GetCurrentProcess is a pseudo handle, and token is a local the call fills.

@@ -60,6 +60,13 @@
         "null"
       ],
       "default": null
+    },
+    "tap": {
+      "description": "The live local view, `hyperi-agent tap`.",
+      "$ref": "#/$defs/TapSection",
+      "default": {
+        "enabled": true
+      }
     }
   },
   "additionalProperties": false,
@@ -993,6 +1000,18 @@
           "const": "tcp"
         }
       ]
+    },
+    "TapSection": {
+      "description": "The live local view, `hyperi-agent tap`.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
     },
     "TlsSection": {
       "description": "Trust and identity.",

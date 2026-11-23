@@ -29,6 +29,8 @@ pub mod query;
 #[cfg(windows)]
 pub mod service;
 pub mod services;
+#[cfg(windows)]
+pub mod tap_pipe;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

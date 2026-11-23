@@ -32,6 +32,7 @@ use crate::memory::MemoryGate;
 use crate::record::{Labels, Record};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
+use crate::tap::{Stage, Tap};
 
 /// Tuning for one pipeline.
 #[derive(Debug, Clone)]
@@ -58,6 +59,8 @@ pub struct PipelineConfig {
     pub labels: Labels,
     /// Stops reading while process memory is over its limit. None means no ceiling.
     pub memory: Option<Arc<MemoryGate>>,
+    /// Where `hyperi-agent tap` viewers see records. None when the tap is off.
+    pub tap: Option<Arc<Tap>>,
 }
 
 impl Default for PipelineConfig {
@@ -74,6 +77,7 @@ impl Default for PipelineConfig {
             stop_grace: Duration::from_secs(5),
             labels: Labels::default(),
             memory: None,
+            tap: None,
         }
     }
 }
@@ -426,6 +430,9 @@ impl<'p> Batcher<'p> {
         if let Some(record) = &mut envelope.record {
             record.labels.clone_from(&self.config.labels);
         }
+        if let (Some(tap), Some(record)) = (&self.config.tap, &envelope.record) {
+            tap.offer(Stage::Before, record);
+        }
         let latest = self
             .latest_start
             .entry(envelope.stream.clone())
@@ -443,6 +450,9 @@ impl<'p> Batcher<'p> {
         if let Some(record) = &envelope.record {
             self.pending_records += 1;
             self.pending_bytes += estimate_bytes(record);
+            if let Some(tap) = &self.config.tap {
+                tap.offer(Stage::After, record);
+            }
         }
         self.first_at.get_or_insert_with(Instant::now);
         self.pending.push(envelope);

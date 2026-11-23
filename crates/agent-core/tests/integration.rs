@@ -26,3 +26,5 @@ mod pipeline;
 mod receiver;
 #[path = "integration/syslog_sink.rs"]
 mod syslog_sink;
+#[path = "integration/tap.rs"]
+mod tap;

@@ -12,6 +12,7 @@
       <string id="Category_Discovery">Service discovery</string>
       <string id="Category_Sources">Sources</string>
       <string id="Category_Records">Records</string>
+      <string id="Category_Tap">Live view</string>
       <string id="SinkType">Sink type</string>
       <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
 
@@ -174,6 +175,14 @@ Default: 300
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
+      <string id="TapEnabled">Let administrators watch records live</string>
+      <string id="TapEnabled_Help">Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither.
+
+Default: true
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\tap, value enabled (REG_SZ). Config key: tap.enabled.</string>
     </stringTable>
     <presentationTable>
       <presentation id="SinkType">

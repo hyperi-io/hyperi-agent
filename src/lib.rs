@@ -10,6 +10,8 @@
 
 #![forbid(unsafe_code)]
 
+mod tap;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +32,7 @@ use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id}
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
+use agent_core::tap::{Request, Stage};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
@@ -62,6 +65,21 @@ pub enum Command {
         /// Also print the sources that will run, and why each was chosen.
         #[arg(long)]
         explain: bool,
+    },
+    /// Watch records live as the running agent handles them, one JSON object a line. Needs root or the agent's own account, or an elevated prompt on Windows.
+    Tap {
+        /// Show records as the sources hand them over, rather than as they go to the sink.
+        #[arg(long)]
+        before_filter: bool,
+        /// Show only the records this CEL expression matches, written as a filter rule is, such as `event.message.contains("denied")`.
+        #[arg(long)]
+        filter: Option<String>,
+        /// Show only the records of the source of this name.
+        #[arg(long)]
+        source: Option<String>,
+        /// The config file, for the state folder the socket is in on Linux and macOS. Defaults to this OS's config path.
+        #[arg(short, long)]
+        config: Option<PathBuf>,
     },
     /// List the service catalogue, or print one service's definition.
     Services {
@@ -156,6 +174,24 @@ pub async fn dispatch(args: Args) -> Result<()> {
             Ok(())
         }
         Command::Services { action } => services(platform.as_ref(), action),
+        Command::Tap {
+            before_filter,
+            filter,
+            source,
+            config,
+        } => {
+            let stage = if before_filter {
+                Stage::Before
+            } else {
+                Stage::After
+            };
+            let request = Request {
+                stage,
+                filter,
+                source,
+            };
+            tap::view(platform.as_ref(), config, &request).await
+        }
         Command::Run {
             config,
             service: false,
@@ -413,6 +449,10 @@ async fn run(
     let _ = agent_core::heartbeat::INSTANCE.set(instance_id(&setup.state_dir, &setup.host));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
+    let mut pipeline_config = setup.config.pipeline_config();
+    if setup.config.tap.enabled {
+        pipeline_config.tap = tap::start(&setup.state_dir, &shutdown);
+    }
     let pipeline = Pipeline::new(
         sources,
         sink,
@@ -424,7 +464,7 @@ async fn run(
             refused.as_deref(),
             limits.as_deref(),
         ),
-        setup.config.pipeline_config(),
+        pipeline_config,
         stats,
     );
 
