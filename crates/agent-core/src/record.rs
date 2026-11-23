@@ -35,8 +35,23 @@ pub struct Record {
     /// Site tags and fields from the config, at the top level of the record.
     #[serde(flatten, default)]
     pub labels: Labels,
+    /// Where the record sits in its stream, stamped by the pipeline just before delivery.
+    #[serde(flatten, default)]
+    pub sequence: Option<Sequence>,
     /// The event in the source's own shape.
     pub event: serde_json::Value,
+}
+
+/// A record's place in its stream.
+///
+/// The first record of a stream is 1 and every record after it is one more, across restarts, so
+/// a receiver that sees a number missing knows a record was lost between the agent and itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sequence {
+    /// The stream the number counts, such as `journald:journal` or `file:logs:1-3`.
+    pub stream: String,
+    /// The record's number in that stream.
+    pub seq: u64,
 }
 
 /// Tags and static fields the config stamps on every record.
@@ -103,6 +118,37 @@ pub fn derive_id(parts: &[&[u8]]) -> String {
     hex
 }
 
+/// A record saying events may have been lost. `id` comes from where the loss happened, so a
+/// replayed gap keeps it. The keys of `detail`, an object, sit beside `message`, `gap` and
+/// `reason` in the event.
+#[must_use]
+pub fn gap_record(
+    id: String,
+    host: &Host,
+    agent: &AgentInfo,
+    source: SourceInfo,
+    message: &str,
+    reason: &str,
+    detail: serde_json::Value,
+) -> Record {
+    let now = OffsetDateTime::now_utc();
+    let mut event = serde_json::json!({ "message": message, "gap": true, "reason": reason });
+    if let (Some(fields), serde_json::Value::Object(extra)) = (event.as_object_mut(), detail) {
+        fields.extend(extra);
+    }
+    Record {
+        id,
+        time: Some(now),
+        collected: now,
+        host: host.clone(),
+        agent: agent.clone(),
+        source,
+        labels: Labels::default(),
+        sequence: None,
+        event,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
@@ -128,6 +174,7 @@ pub(crate) mod tests_support {
                 name: "test".into(),
             },
             labels: Labels::default(),
+            sequence: None,
             event: serde_json::json!({ "message": message }),
         }
     }
@@ -186,5 +233,60 @@ mod tests {
         assert_eq!(value["fields"]["team"], "soc");
         let back: Record = serde_json::from_str(&text).unwrap();
         assert_eq!(back, record);
+    }
+
+    #[test]
+    fn a_sequence_sits_flat_beside_the_labels_and_is_left_out_until_stamped() {
+        let mut record = tests_support::record("m");
+        record.labels.tags = vec!["site-a".into()];
+        let bare = serde_json::to_value(&record).unwrap();
+        assert!(bare.get("seq").is_none() && bare.get("stream").is_none());
+
+        record.sequence = Some(Sequence {
+            stream: "journald:journal".into(),
+            seq: 7,
+        });
+        let text = serde_json::to_string(&record).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["stream"], "journald:journal");
+        assert_eq!(value["seq"], 7);
+        assert_eq!(value["tags"], serde_json::json!(["site-a"]));
+        let back: Record = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, record);
+    }
+
+    #[test]
+    fn a_gap_record_carries_its_detail_and_keeps_the_id_it_was_given() {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "a".into(),
+        };
+        let source = SourceInfo {
+            kind: "file".into(),
+            name: "logs".into(),
+        };
+        let gap = gap_record(
+            "id-1".into(),
+            &host,
+            &agent,
+            source,
+            "possible gap in /x: rewritten",
+            "rewritten",
+            serde_json::json!({ "path": "/x", "lost_after_offset": 9 }),
+        );
+        assert_eq!(gap.id, "id-1");
+        assert_eq!(gap.time, Some(gap.collected));
+        assert_eq!(gap.event["gap"], true);
+        assert_eq!(gap.event["reason"], "rewritten");
+        assert_eq!(gap.event["message"], "possible gap in /x: rewritten");
+        assert_eq!(gap.event["path"], "/x");
+        assert_eq!(gap.event["lost_after_offset"], 9);
+        assert!(gap.sequence.is_none());
     }
 }

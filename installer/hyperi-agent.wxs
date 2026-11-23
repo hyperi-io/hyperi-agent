@@ -67,10 +67,13 @@
         </ServiceInstall>
         <ServiceControl Id="StopAndRemove" Name="$(ServiceName)" Stop="both" Remove="uninstall"
                         Wait="yes" />
-        <!-- scalo reads the app environment from APP_ENV alone, and an installed agent is a
-             production deployment. -->
+      </Component>
+
+      <!-- scalo reads the app environment from APP_ENV alone. Permanent, because removing the
+           value from a just-deleted running service's key fails the upgrade with error 1018. -->
+      <Component Id="ServiceEnvironment" Directory="INSTALLFOLDER" Permanent="yes">
         <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(ServiceName)"
-                       Name="Environment" Type="multiString">
+                       Name="Environment" Type="multiString" KeyPath="yes">
           <MultiStringValue Value="APP_ENV=production" />
         </RegistryValue>
       </Component>

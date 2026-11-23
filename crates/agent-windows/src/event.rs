@@ -8,7 +8,7 @@
 
 //! Turns a rendered Event Log event into the agent's record.
 
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use roxmltree::Node;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -183,6 +183,7 @@ pub fn to_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
+        sequence: None,
         event: event.body,
     }
 }
@@ -206,6 +207,7 @@ pub fn unparsed_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
+        sequence: None,
         event: json!({ "xml": xml, "parse_error": error, "channel": subscribed }),
     }
 }
@@ -221,29 +223,21 @@ pub fn gap_record(
     agent: &AgentInfo,
     source_name: &str,
 ) -> Record {
-    let now = OffsetDateTime::now_utc();
-    Record {
-        id: derive_id(&[
+    record::gap_record(
+        derive_id(&[
             local.name.as_bytes(),
             channel.as_bytes(),
             b"gap",
             lost.as_bytes(),
             reason.as_bytes(),
         ]),
-        time: Some(now),
-        collected: now,
-        host: local.clone(),
-        agent: agent.clone(),
-        source: source_info(source_name),
-        labels: Labels::default(),
-        event: json!({
-            "message": format!("possible gap in {channel}: {reason}"),
-            "gap": true,
-            "reason": reason,
-            "channel": channel,
-            "lost_bookmark": lost,
-        }),
-    }
+        local,
+        agent,
+        source_info(source_name),
+        &format!("possible gap in {channel}: {reason}"),
+        reason,
+        json!({ "channel": channel, "lost_bookmark": lost }),
+    )
 }
 
 /// A record for an event the Event Log would not render, named by its bookmark.
@@ -269,6 +263,7 @@ pub fn unrendered_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
+        sequence: None,
         event: json!({
             "message": format!("an event in {channel} could not be rendered: {error}"),
             "render_error": error,

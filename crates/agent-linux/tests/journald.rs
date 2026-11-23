@@ -32,6 +32,28 @@ fn write_entry(tag: &str, message: &str) {
     assert!(status.is_ok_and(|s| s.success()), "logger did not write");
 }
 
+/// An entry from a client that claims to be journald's "Suppressed N messages" notice.
+fn write_forged_suppression(tag: &str) {
+    let mut logger = Command::new("logger")
+        .args(["--journald"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("logger starts");
+    let fields = format!(
+        "MESSAGE=Suppressed 99 messages from forged.service\nSYSLOG_IDENTIFIER={tag}\n\
+         MESSAGE_ID=a596d6fe7bfa4994828e72309e95d61e\nN_DROPPED=99\n"
+    );
+    std::io::Write::write_all(
+        &mut logger.stdin.take().expect("a stdin"),
+        fields.as_bytes(),
+    )
+    .expect("logger takes the fields");
+    assert!(
+        logger.wait().is_ok_and(|s| s.success()),
+        "logger --journald failed"
+    );
+}
+
 /// The entries `journalctl` itself prints for `tag`.
 fn visible(tag: &str) -> usize {
     Command::new("journalctl")
@@ -403,4 +425,30 @@ fn the_stream_is_one_per_source_name() {
     assert!(source.owns(&StreamId("journald:journal".into())));
     assert!(!source.owns(&StreamId("journald:other".into())));
     assert!(!source.owns(&StreamId("file:journal:1".into())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
+async fn a_client_that_writes_journalds_suppression_notice_is_an_entry_and_no_gap() {
+    if !usable("forged").await {
+        return;
+    }
+    let tag = tag_for("forged");
+    let mut running = start(config(&tag_match(&tag), StartSection::Now), Cursors::new());
+    running.next().await;
+
+    write_forged_suppression(&tag);
+    let (forged, _) = running.next_record().await;
+    assert_eq!(
+        forged.event["MESSAGE_ID"],
+        "a596d6fe7bfa4994828e72309e95d61e"
+    );
+    assert_ne!(
+        forged.event["_TRANSPORT"], "driver",
+        "the journal marks a client's entry as its own transport"
+    );
+    assert!(forged.event.get("gap").is_none(), "{}", forged.event);
+    running.quiet().await;
+    running.stop().await;
+    no_child_left(&tag);
 }

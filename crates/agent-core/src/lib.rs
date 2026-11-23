@@ -16,11 +16,14 @@
 compile_error!("hyperi-agent needs panic = \"unwind\"");
 
 pub mod catalogue;
+pub mod cert_health;
 pub mod config;
 pub mod cursor;
 pub mod discover;
 pub mod file_sink;
 pub mod file_tail;
+#[cfg(feature = "fips")]
+pub mod fips;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod grpc_sink;
@@ -31,6 +34,7 @@ pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;
 pub mod record;
+pub mod route;
 pub mod secret;
 pub mod sink;
 pub mod source;

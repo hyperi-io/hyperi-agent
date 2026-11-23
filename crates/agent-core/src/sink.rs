@@ -45,9 +45,23 @@ pub enum Delivery {
 /// A boxed future, so `dyn Sink` needs no async-trait.
 pub type DeliveryFuture<'a> = Pin<Box<dyn Future<Output = Delivery> + Send + 'a>>;
 
+/// What [`Sink::ready`] returns.
+pub type ReadyFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
 /// Where records go.
 pub trait Sink: Send + Sync + 'static {
     /// Delivers a batch. The attempt must answer by `deadline`: the pipeline drops the
     /// future then and treats it as a retry.
     fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a>;
+
+    /// Resolves once the sink can deliver what it last refused, such as when a routed sink's
+    /// route changes, and the pipeline's wait between attempts ends early. Never, by default.
+    fn ready(&self) -> ReadyFuture<'_> {
+        Box::pin(std::future::pending())
+    }
+
+    /// What the heartbeat reports of the sink, if anything.
+    fn state(&self) -> Option<serde_json::Value> {
+        None
+    }
 }

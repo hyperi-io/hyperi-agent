@@ -43,7 +43,7 @@ use tokio::task::JoinHandle;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::parse_guard::catch_parse;
-use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 mod container;
@@ -1152,26 +1152,18 @@ impl Tail {
 
     /// A record saying lines may have been lost from a stream after `offset`.
     fn gap_record(&self, stream: &StreamId, path: &str, reason: &str, offset: u64) -> Record {
-        let now = OffsetDateTime::now_utc();
-        Record {
-            id: gap_id(&self.config.host.name, stream, reason, offset),
-            time: Some(now),
-            collected: now,
-            host: self.config.host.clone(),
-            agent: self.config.agent.clone(),
-            source: SourceInfo {
+        record::gap_record(
+            gap_id(&self.config.host.name, stream, reason, offset),
+            &self.config.host,
+            &self.config.agent,
+            SourceInfo {
                 kind: "file".into(),
                 name: self.config.name.clone(),
             },
-            labels: Labels::default(),
-            event: serde_json::json!({
-                "message": format!("possible gap in {path}: {reason}"),
-                "gap": true,
-                "reason": reason,
-                "path": path,
-                "lost_after_offset": offset,
-            }),
-        }
+            &format!("possible gap in {path}: {reason}"),
+            reason,
+            serde_json::json!({ "path": path, "lost_after_offset": offset }),
+        )
     }
 
     fn send_cursor(
@@ -1572,6 +1564,7 @@ impl Shaper<'_> {
                 name: self.config.name.clone(),
             },
             labels: Labels::default(),
+            sequence: None,
             event,
         };
         let upto = line.end.min(tracked.safe());

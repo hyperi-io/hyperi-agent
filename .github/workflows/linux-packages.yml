@@ -27,8 +27,10 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-latest
+            cdx-sha256: 2e4ef64a53c0a38d4b7d805c593b5f47ecd29821e98d81e484d03abaa0edb95f
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            cdx-sha256: 6931b234914fa9be8686f46bd1ce71358b4be6d4cd3ce6b7082bec2313e59a8e
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
@@ -66,6 +68,18 @@ jobs:
           bin=target/${{ matrix.arch }}-unknown-linux-musl/release/hyperi-agent
           if readelf -l "$bin" | grep -q INTERP; then echo "$bin is not static"; exit 1; fi
           mkdir -p dist && cp "$bin" dist/hyperi-agent-${{ matrix.arch }}
+
+      # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.
+      - name: Write the SBOM
+        env:
+          CDX_VERSION: 0.5.10
+          CDX_SHA256: ${{ matrix.cdx-sha256 }}
+        run: |
+          curl -fsSL -o cdx.tar.xz "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CDX_VERSION}/cargo-cyclonedx-${{ matrix.arch }}-unknown-linux-gnu.tar.xz"
+          echo "${CDX_SHA256}  cdx.tar.xz" | sha256sum -c -
+          mkdir cdx && tar -xJf cdx.tar.xz -C cdx --strip-components=1 && sudo install cdx/cargo-cyclonedx /usr/local/bin/
+          cargo cyclonedx --format json --spec-version 1.6 --features jemalloc --target ${{ matrix.arch }}-unknown-linux-musl
+          cp hyperi-agent.cdx.json dist/hyperi-agent-${{ matrix.arch }}.cdx.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

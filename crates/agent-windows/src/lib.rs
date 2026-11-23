@@ -16,6 +16,7 @@
 
 #[cfg(windows)]
 pub mod acl;
+pub mod audit;
 pub mod event;
 #[cfg(windows)]
 pub mod eventlog;
@@ -23,6 +24,8 @@ pub mod eventlog;
 mod ffi;
 #[doc(hidden)]
 pub mod fuzz;
+#[cfg(windows)]
+pub mod net;
 #[cfg(windows)]
 pub mod priority;
 pub mod query;
@@ -103,6 +106,21 @@ impl Platform for WindowsPlatform {
             let _ = catalogue;
             Ok(Vec::new())
         }
+    }
+
+    #[cfg(windows)]
+    fn audit(&self) -> Option<serde_json::Value> {
+        Some(audit::heartbeat())
+    }
+
+    #[cfg(windows)]
+    fn explain_audit(&self) -> Vec<String> {
+        audit::explain()
+    }
+
+    #[cfg(windows)]
+    fn net(&self) -> Arc<dyn agent_core::route::Net> {
+        Arc::new(net::WindowsNet)
     }
 }
 
