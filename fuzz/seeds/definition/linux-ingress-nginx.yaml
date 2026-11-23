@@ -1,0 +1,25 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/ingress-nginx.yaml
+# Purpose:   ingress-nginx: the controller pods' logs
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+# RKE2 runs it as the rke2-ingress-nginx-controller pods in kube-system.
+
+id: ingress-nginx
+name: ingress-nginx
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: controller
+    file:
+      - /var/log/pods/ingress-nginx_ingress-nginx-controller-*_*/controller/*.log
+      - /var/log/pods/kube-system_rke2-ingress-nginx-controller-*_*/rke2-ingress-nginx-controller/*.log
+    fields: cri

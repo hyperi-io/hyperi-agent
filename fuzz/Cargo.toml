@@ -1,0 +1,101 @@
+# Project:   hyperi-agent
+# File:      fuzz/Cargo.toml
+# Purpose:   cargo-fuzz targets for the parsers of untrusted input
+# Language:  TOML
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# Its own workspace, so nightly-only fuzz flags never reach the agent's build.
+[workspace]
+
+[package]
+name = "hyperi-agent-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+agent-core = { path = "../crates/agent-core" }
+agent-windows = { path = "../crates/agent-windows" }
+libfuzzer-sys = { version = ">=0.4.13, <0.5" }
+
+[[bin]]
+name = "event"
+path = "fuzz_targets/event.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns"
+path = "fuzz_targets/dns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "container"
+path = "fuzz_targets/container.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "position"
+path = "fuzz_targets/position.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cursor_file"
+path = "fuzz_targets/cursor_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lines"
+path = "fuzz_targets/lines.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fields"
+path = "fuzz_targets/fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "definition"
+path = "fuzz_targets/definition.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "conf"
+path = "fuzz_targets/conf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "retry_after"
+path = "fuzz_targets/retry_after.rs"
+test = false
+doc = false
+bench = false

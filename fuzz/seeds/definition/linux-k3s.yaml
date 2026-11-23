@@ -1,0 +1,21 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/k3s.yaml
+# Purpose:   k3s: its journal, and the bundled containerd's own log file
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The kubelet, the control plane and Flannel run inside the k3s process, so the journal holds
+# them. The containerd log is under the default data-dir, /var/lib/rancher/k3s.
+
+id: k3s
+name: k3s
+os: linux
+installed:
+  - unit: k3s.service
+  - unit: k3s-agent.service
+logs:
+  - part: journal
+    journal: true
+  - part: containerd
+    file: /var/lib/rancher/k3s/agent/containerd/containerd.log

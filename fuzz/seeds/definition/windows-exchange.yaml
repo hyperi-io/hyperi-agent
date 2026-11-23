@@ -1,0 +1,50 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/exchange.yaml
+# Purpose:   Exchange Server: the transport log folders under its install path
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Setup records the install folder, sometimes with a trailing \bin, and the V15 transport logs
+# sit at fixed places beneath it. A folder the host lacks is not read. Each file opens with #
+# directive lines, which are dropped.
+
+id: exchange
+name: Exchange Server
+os: windows
+installed:
+  - registry_value: { key: 'SOFTWARE\Microsoft\ExchangeServer\v15\Setup', name: MsiInstallPath }
+  - registry_value:
+      key: 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+      name: ExchangeInstallPath
+config:
+  - registry:
+      key: 'SOFTWARE\Microsoft\ExchangeServer\v15\Setup'
+      name: MsiInstallPath
+      strip_suffix: ['\bin']
+  - registry:
+      key: 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+      name: ExchangeInstallPath
+      strip_suffix: ['\bin']
+values:
+  tracking: { path: '{config}\TransportRoles\Logs\MessageTracking' }
+  connectivity: { path: '{config}\TransportRoles\Logs\Hub\Connectivity' }
+  receive: { path: '{config}\TransportRoles\Logs\Hub\ProtocolLog\SmtpReceive' }
+  send: { path: '{config}\TransportRoles\Logs\Hub\ProtocolLog\SmtpSend' }
+logs:
+  - part: messagetracking
+    when: [{ value: tracking, is: existing }]
+    file: '{tracking}\MSGTRK*.LOG'
+    exclude: ['^#']
+  - part: connectivity
+    when: [{ value: connectivity, is: existing }]
+    file: '{connectivity}\CONNECTLOG*.LOG'
+    exclude: ['^#']
+  - part: smtp-receive
+    when: [{ value: receive, is: existing }]
+    file: '{receive}\RECV*.LOG'
+    exclude: ['^#']
+  - part: smtp-send
+    when: [{ value: send, is: existing }]
+    file: '{send}\SEND*.LOG'
+    exclude: ['^#']

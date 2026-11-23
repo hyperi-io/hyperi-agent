@@ -1,0 +1,17 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/kubelet.yaml
+# Purpose:   kubelet: the node agent's own log, from the journal of its unit
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Under k3s and RKE2 the kubelet runs inside their process: see k3s.yaml and rke2.yaml.
+
+id: kubelet
+name: kubelet
+os: linux
+installed:
+  - unit: kubelet.service
+logs:
+  - part: journal
+    journal: true

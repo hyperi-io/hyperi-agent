@@ -1,0 +1,10 @@
+sources:
+  - type: file
+    name: app
+    paths: ['/var/log/app/*.log']
+    multiline: { start: '^\\d{4}-' }
+    format: w3c
+sink:
+  type: http
+  endpoints:
+    - url: https://hub.example/ingest

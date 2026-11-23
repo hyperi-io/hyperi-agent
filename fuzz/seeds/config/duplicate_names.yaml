@@ -1,0 +1,7 @@
+sources:
+  - type: file
+    name: a
+    paths: ['/x']
+  - type: file
+    name: a
+    paths: ['/y']

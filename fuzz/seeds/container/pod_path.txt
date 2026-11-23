@@ -1,0 +1,1 @@
+/var/log/pods/default_nginx-5d59d67564-x7p2k_6f9d2a3e-1111-2222-3333-444455556666/nginx/0.log

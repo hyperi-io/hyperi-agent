@@ -1033,7 +1033,7 @@ impl AgentConfig {
     }
 
     /// Checks what parsing cannot.
-    fn validate(&self, file: &str) -> Result<(), ConfigError> {
+    pub(crate) fn validate(&self, file: &str) -> Result<(), ConfigError> {
         let check = Checker { file };
         if let Some(dir) = &self.state_dir {
             check.absolute("state_dir", dir)?;

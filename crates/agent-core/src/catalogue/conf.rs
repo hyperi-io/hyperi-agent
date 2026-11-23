@@ -26,7 +26,7 @@ const MAX_DEPTH: usize = 16;
 /// Most files one include pattern may name.
 const MAX_MATCHES: usize = 500;
 /// Deepest block nesting parsed.
-const MAX_BLOCK_DEPTH: usize = 64;
+pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
 /// Lines of a `TAG:` block searched for its `Default:`.
 const TAG_LINES: usize = 400;
 

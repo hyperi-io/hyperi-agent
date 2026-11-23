@@ -1,0 +1,23 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/rancher.yaml
+# Purpose:   Rancher: the Rancher server pods' logs in cattle-system
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+# A single-node Rancher in Docker is read by docker.yaml.
+
+id: rancher
+name: Rancher
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: pods
+    file: /var/log/pods/cattle-system_rancher-*_*/rancher/*.log
+    fields: cri

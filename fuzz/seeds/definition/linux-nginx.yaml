@@ -1,0 +1,42 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/nginx.yaml
+# Purpose:   nginx: error_log and access_log from nginx.conf and what it includes
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The compiled-in default log paths are not read: a config naming no error_log has no error
+# source. A syslog target on unix:/dev/log or the journal's dev-log socket is read from the
+# journal. An if= condition on access_log is not evaluated.
+
+id: nginx
+name: nginx
+os: linux
+installed:
+  - unit: nginx.service
+  - file: /etc/nginx/nginx.conf
+  - file: /usr/local/nginx/conf/nginx.conf
+  - file: /usr/local/etc/nginx/nginx.conf
+config:
+  - unit_arg: { unit: nginx.service, flag: -c }
+  - file: /etc/nginx/nginx.conf
+  - file: /usr/local/nginx/conf/nginx.conf
+  - file: /usr/local/etc/nginx/nginx.conf
+format: nginx
+logs:
+  - part: error
+    each: { directive: error_log }
+    rules: &targets
+      - { match: "off", skip: true }
+      - { match: stderr, journal: true }
+      - { match: "syslog:*server=unix:/dev/log", journal: true }
+      - { match: "syslog:*server=unix:/dev/log,*", journal: true }
+      - { match: "syslog:*server=unix:/run/systemd/journal/dev-log", journal: true }
+      - { match: "syslog:*server=unix:/run/systemd/journal/dev-log,*", journal: true }
+      - { match: "syslog:*", skip: "goes to a syslog server the agent cannot read" }
+      - { match: "memory:*", skip: "is in memory" }
+      - { match: "/*", file: "{value}", variables: dollar }
+      - { skip: "is relative to nginx's prefix, which the config does not name" }
+  - part: access
+    each: { directive: access_log }
+    rules: *targets

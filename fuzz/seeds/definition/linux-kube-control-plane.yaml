@@ -1,0 +1,32 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/kube-control-plane.yaml
+# Purpose:   the kubeadm control plane static pods' logs
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+# Under k3s the control plane runs inside the k3s process, so k3s.yaml's journal holds it.
+
+id: kube-control-plane
+name: Kubernetes control plane
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: apiserver
+    file: /var/log/pods/kube-system_kube-apiserver-*_*/kube-apiserver/*.log
+    fields: cri
+  - part: controller-manager
+    file: /var/log/pods/kube-system_kube-controller-manager-*_*/kube-controller-manager/*.log
+    fields: cri
+  - part: scheduler
+    file: /var/log/pods/kube-system_kube-scheduler-*_*/kube-scheduler/*.log
+    fields: cri
+  - part: etcd
+    file: /var/log/pods/kube-system_etcd-*_*/etcd/*.log
+    fields: cri

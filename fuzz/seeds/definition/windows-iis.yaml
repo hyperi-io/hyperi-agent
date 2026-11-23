@@ -1,0 +1,18 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/iis.yaml
+# Purpose:   IIS: site logs from applicationHost.config, and the HTTP.sys error log
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The install folder is the config. The handler reads config\applicationHost.config under it
+# for each site's log folder and HTTP.sys's registry key for HTTPERR, which data cannot join.
+
+id: iis
+name: IIS
+os: windows
+installed:
+  - registry_value: { key: 'SOFTWARE\Microsoft\InetStp', name: InstallPath }
+config:
+  - registry: { key: 'SOFTWARE\Microsoft\InetStp', name: InstallPath }
+handler: iis
