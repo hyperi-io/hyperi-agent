@@ -13,7 +13,7 @@ name: MSI (pull request)
     paths:
       - "installer/**"
       - "crates/agent-windows/**"
-      - ".github/workflows/**"
+      - ".github/workflows/msi.yml"
 
 permissions:
   contents: read
@@ -24,5 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Only on the self-hosted Windows runner, so a pull request never spends GitHub-hosted minutes.
   msi:
+    if: ${{ !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '') }}
     uses: ./.github/workflows/msi.yml

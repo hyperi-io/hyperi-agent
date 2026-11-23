@@ -89,10 +89,11 @@ jobs:
       CONTAINER_MGT_APP_PRIVATE_KEY: ${{ secrets.CONTAINER_MGT_APP_PRIVATE_KEY }}
       GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
-  # Outside hyperi-ci: the Windows installer, built and installed on a runner. A pull request
-  # runs it from msi-pr.yml, only when installer or Windows code changes.
+  # Outside hyperi-ci: the Windows installer, built and installed on a runner. It runs only on the
+  # self-hosted runner GH_RUNNER_WINDOWS names, never on GitHub-hosted Windows; msi-pr.yml runs
+  # it for a pull request that changes installer or Windows code.
   msi:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '')
     uses: ./.github/workflows/msi.yml
 
   # A run that released builds the MSI from its tag and publishes it with the update feed.
@@ -109,7 +110,7 @@ jobs:
 
   # Outside hyperi-ci: the static Linux binaries and their packages, installed in containers.
   linux-packages:
-    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/linux-packages.yml
 
   # A run that released builds the packages from its tag. They stay workflow artifacts for now.
@@ -122,5 +123,5 @@ jobs:
 
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
-    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    if: github.event_name != 'pull_request' && !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '')
     uses: ./.github/workflows/fips.yml
