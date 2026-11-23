@@ -163,6 +163,15 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 for (section, reason) in &setup.chosen {
                     println!("{} ({}): {reason}", section.name(), section.kind());
                 }
+                if setup
+                    .chosen
+                    .iter()
+                    .any(|(section, _)| matches!(section, SourceSection::WindowsEventLog(_)))
+                {
+                    for line in platform.explain_audit() {
+                        println!("{line}");
+                    }
+                }
             }
             let heartbeat = match setup.config.pipeline.heartbeat_secs {
                 0 => String::new(),
@@ -447,12 +456,14 @@ async fn run(
     let stats = Arc::new(PipelineStats::default());
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
+        let audit = Arc::clone(platform);
         let mut beat = HeartbeatSource::new(
             every,
             Arc::clone(&stats),
             setup.host.clone(),
             setup.agent.clone(),
         )
+        .with_audit(move || audit.audit())
         .reporting(Arc::clone(&sink));
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
