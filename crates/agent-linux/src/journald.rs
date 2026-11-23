@@ -16,6 +16,11 @@
 //! libsystemd. Its stdout pipe is the only buffer: a stopped sink fills the channel, the thread
 //! blocks in `blocking_send`, and `journalctl` blocks on the full pipe. One entry is held at a
 //! time, and an entry over [`MAX_ENTRY_BYTES`] is dropped with a gap record.
+//!
+//! Some loss happens before the agent reads anything, and the journal says so itself: journald's
+//! "Suppressed N messages" for a unit over its rate limit, its "Missed N kernel messages", and
+//! the kernel's running `audit_lost` count. Each is sent as it is, with a gap record ahead of it
+//! saying what was lost.
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
@@ -26,7 +31,7 @@ use std::thread;
 use agent_core::config::{JournaldSection, StartSection};
 use agent_core::cursor::{Cursor, StreamId};
 use agent_core::platform::BuildError;
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use bytes::Bytes;
 use serde_json::Value;
@@ -46,6 +51,35 @@ const OLDEST: &[u8] = b"oldest";
 
 /// Journal cursors begin with the id of the journal file they were taken in.
 const CURSOR_PREFIX: &str = "s=";
+
+/// `MESSAGE_ID` of journald's "Suppressed N messages from UNIT".
+const MESSAGE_ID_SUPPRESSED: &str = "a596d6fe7bfa4994828e72309e95d61e";
+
+/// `MESSAGE_ID` of journald's "Missed N kernel messages".
+const MESSAGE_ID_KERNEL_MISSED: &str = "e9bf28e6e834481bb6f48f548ad13606";
+
+/// How the kernel's audit subsystem reports the events it dropped, as `audit_lost=<total>`.
+const AUDIT_LOST_PREFIX: &str = "audit: audit_lost=";
+
+/// The fields journald repeats as `OBJECT_<name>` on an entry it writes about another process,
+/// such as "Suppressed N messages from UNIT". `OBJECT_SYSTEMD_UNIT` names the unit suppressed.
+const OBJECT_FIELDS: &[&str] = &[
+    "_PID",
+    "_UID",
+    "_GID",
+    "_COMM",
+    "_EXE",
+    "_CMDLINE",
+    "_AUDIT_SESSION",
+    "_AUDIT_LOGINUID",
+    "_SYSTEMD_CGROUP",
+    "_SYSTEMD_OWNER_UID",
+    "_SYSTEMD_UNIT",
+    "_SYSTEMD_USER_UNIT",
+    "_SYSTEMD_SLICE",
+    "_SYSTEMD_USER_SLICE",
+    "_SYSTEMD_INVOCATION_ID",
+];
 
 /// One journald source's settings.
 #[derive(Debug, Clone)]
@@ -142,6 +176,7 @@ impl Source for JournaldSource {
             stream: self.stream.clone(),
             ctx,
             position: Position::Oldest,
+            audit_lost: None,
         };
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || run.run(&handle))
@@ -185,6 +220,7 @@ impl Position {
 }
 
 /// Why a run stopped before the journal's output ended.
+#[derive(Debug)]
 enum Halt {
     /// The pipeline closed: not an error, the source stops.
     Closed,
@@ -198,6 +234,8 @@ struct Run {
     ctx: SourceCtx,
     /// After the last entry sent.
     position: Position,
+    /// The kernel's `audit_lost` total in the boot last seen, to tell how much more was lost.
+    audit_lost: Option<(String, u64)>,
 }
 
 impl Run {
@@ -295,6 +333,7 @@ impl Run {
             "cursor_missing",
             &format!("possible gap in the journal: the stored cursor {lost} is no longer held"),
             &lost,
+            serde_json::json!({ "lost_after_cursor": lost }),
         );
         self.send(Some(gap), &Position::Oldest)?;
         Ok(Position::Oldest)
@@ -372,8 +411,78 @@ impl Run {
             }
         };
         let record = self.record(&entry);
+        if let Some(gap) = self.upstream_gap(&entry) {
+            // Sent at the position before the entry, so a crash between the two replays both and
+            // the gap, which keeps its id, is not lost.
+            self.send(Some(gap), &self.position)?;
+        }
         self.position = Position::After(entry.cursor);
         self.send(Some(record), &self.position)
+    }
+
+    /// The gap record for the loss `entry` reports, if it reports one.
+    fn upstream_gap(&mut self, entry: &Entry) -> Option<Record> {
+        let (reason, message, detail) = match upstream_loss(&entry.event)? {
+            Loss::Suppressed { unit, count } => {
+                let what = match (&unit, count) {
+                    (Some(unit), Some(count)) => format!("{count} messages from {unit}"),
+                    (Some(unit), None) => format!("messages from {unit}"),
+                    (None, Some(count)) => format!("{count} messages"),
+                    (None, None) => "messages".to_owned(),
+                };
+                (
+                    "journal_rate_limited",
+                    format!("possible gap in the journal: journald suppressed {what}"),
+                    serde_json::json!({ "unit": unit, "lost_count": count }),
+                )
+            }
+            Loss::KernelMissed { count } => (
+                "kernel_messages_missed",
+                format!(
+                    "possible gap in the journal: journald missed {} kernel messages",
+                    count.map_or_else(|| "some".to_owned(), |n| n.to_string())
+                ),
+                serde_json::json!({ "lost_count": count }),
+            ),
+            Loss::AuditLost { total } => {
+                let count = self.audit_lost_since_last(entry, total);
+                if count == Some(0) {
+                    return None;
+                }
+                (
+                    "audit_events_lost",
+                    format!(
+                        "possible gap in the audit log: the kernel has lost {total} audit events since boot"
+                    ),
+                    serde_json::json!({ "lost_total": total, "lost_count": count }),
+                )
+            }
+        };
+        let mut gap = self.gap_record(reason, &message, &entry.cursor, detail);
+        if let Some(fields) = gap.event.as_object_mut() {
+            fields.insert("lost_before_cursor".into(), entry.cursor.clone().into());
+            fields.retain(|_, value| !value.is_null());
+        }
+        gap.time = entry.time.or(gap.time);
+        Some(gap)
+    }
+
+    /// How many audit events the kernel lost since the last total seen in this boot, when one
+    /// was seen. A total that fell was reset by `auditctl --reset-lost`, so all of it is new.
+    fn audit_lost_since_last(&mut self, entry: &Entry, total: u64) -> Option<u64> {
+        let boot = entry
+            .event
+            .get("_BOOT_ID")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let count = match &self.audit_lost {
+            Some((last_boot, last)) if last_boot == boot => {
+                Some(if total >= *last { total - last } else { total })
+            }
+            _ => None,
+        };
+        self.audit_lost = Some((boot.to_owned(), total));
+        count
     }
 
     fn oversize(&self) -> Result<(), Halt> {
@@ -382,6 +491,7 @@ impl Run {
             "entry_too_long",
             &format!("a journal entry over {MAX_ENTRY_BYTES} bytes was dropped after {after}"),
             after,
+            serde_json::json!({ "lost_after_cursor": after }),
         );
         self.send(Some(gap), &self.position)
     }
@@ -405,31 +515,24 @@ impl Run {
         }
     }
 
-    /// A record saying entries may have been lost after the position `lost`.
-    fn gap_record(&self, reason: &str, message: &str, lost: &str) -> Record {
-        let now = OffsetDateTime::now_utc();
-        Record {
-            id: derive_id(&[
+    /// A record saying entries may have been lost at the position `lost`, which with the reason
+    /// gives it an id, so a replayed gap keeps it. The keys of `detail` join the event's.
+    fn gap_record(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
+        record::gap_record(
+            derive_id(&[
                 self.config.host.name.as_bytes(),
                 self.stream.0.as_bytes(),
                 b"gap",
                 reason.as_bytes(),
                 lost.as_bytes(),
             ]),
-            time: Some(now),
-            collected: now,
-            host: self.config.host.clone(),
-            agent: self.config.agent.clone(),
-            source: self.source_info(),
-            labels: Labels::default(),
-            sequence: None,
-            event: serde_json::json!({
-                "message": message,
-                "gap": true,
-                "reason": reason,
-                "lost_after_cursor": lost,
-            }),
-        }
+            &self.config.host,
+            &self.config.agent,
+            self.source_info(),
+            message,
+            reason,
+            detail,
+        )
     }
 
     fn source_info(&self) -> SourceInfo {
@@ -475,15 +578,86 @@ fn keep_stderr(mut stderr: ChildStderr) -> String {
 }
 
 /// `journalctl` arguments for `matches`, joined with `+` so an entry fits any of them.
+///
+/// A match on a field journald copies to an `OBJECT_` twin also reads journald's "Suppressed N
+/// messages" entry about what the match selects. That entry is written by journald itself, so
+/// the match alone would never see it.
 fn match_arguments(matches: &[String]) -> Vec<String> {
-    let mut args = Vec::with_capacity(matches.len() * 2);
-    for (i, entry) in matches.iter().enumerate() {
-        if i > 0 {
+    let mut args = Vec::with_capacity(matches.len() * 4);
+    let mut join = |terms: &[&str]| {
+        if !args.is_empty() {
             args.push("+".to_owned());
         }
-        args.push(entry.clone());
+        args.extend(terms.iter().map(|term| (*term).to_owned()));
+    };
+    for entry in matches {
+        join(&[entry]);
+    }
+    for entry in matches {
+        let object = entry
+            .split_once('=')
+            .filter(|(field, _)| OBJECT_FIELDS.contains(field))
+            .map(|(field, value)| format!("OBJECT{field}={value}"));
+        if let Some(object) = object {
+            join(&[&format!("MESSAGE_ID={MESSAGE_ID_SUPPRESSED}"), &object]);
+        }
     }
     args
+}
+
+/// Loss that happened before the agent read anything, as the journal reports it.
+#[derive(Debug, PartialEq, Eq)]
+enum Loss {
+    /// journald dropped messages from `unit` for going over its rate limit.
+    Suppressed {
+        unit: Option<String>,
+        count: Option<u64>,
+    },
+    /// journald missed kernel messages: the kernel's ring buffer wrapped before it read them.
+    KernelMissed { count: Option<u64> },
+    /// The kernel's audit subsystem has lost `total` events since boot.
+    AuditLost { total: u64 },
+}
+
+/// The loss `event` reports, if it reports one. journald's own messages carry
+/// `_TRANSPORT=driver` and the kernel's `_TRANSPORT=kernel`, which a client can't set, so a
+/// process that writes the same words is not taken for either.
+fn upstream_loss(event: &Value) -> Option<Loss> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str);
+    let message = field("MESSAGE").unwrap_or_default();
+    match (field("_TRANSPORT")?, field("MESSAGE_ID")) {
+        ("driver", Some(MESSAGE_ID_SUPPRESSED)) => {
+            let from_message = message
+                .strip_prefix("Suppressed ")
+                .and_then(|rest| rest.split_once(" messages from "));
+            let count = field("N_DROPPED")
+                .and_then(|n| n.parse().ok())
+                .or_else(|| from_message.and_then(|(n, _)| n.parse().ok()));
+            let unit = field("OBJECT_SYSTEMD_UNIT")
+                .or_else(|| from_message.map(|(_, unit)| unit))
+                .filter(|unit| !unit.is_empty() && *unit != "n/a")
+                .map(str::to_owned);
+            Some(Loss::Suppressed { unit, count })
+        }
+        ("driver", Some(MESSAGE_ID_KERNEL_MISSED)) => {
+            let count = field("N_DROPPED").and_then(|n| n.parse().ok()).or_else(|| {
+                message
+                    .strip_prefix("Missed ")?
+                    .strip_suffix(" kernel messages")?
+                    .parse()
+                    .ok()
+            });
+            Some(Loss::KernelMissed { count })
+        }
+        ("kernel", _) => {
+            let rest = message.strip_prefix(AUDIT_LOST_PREFIX)?;
+            let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+            Some(Loss::AuditLost {
+                total: digits.parse().ok()?,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Whether the first line of `output`, the first entry `--cursor` printed, is the entry
@@ -675,6 +849,266 @@ mod tests {
             args(&["A=1", "B=2", "A=3"]),
             ["A=1", "+", "B=2", "+", "A=3"]
         );
+    }
+
+    #[test]
+    fn a_unit_match_also_reads_what_journald_suppressed_for_that_unit() {
+        let args =
+            |m: &[&str]| match_arguments(&m.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert_eq!(
+            args(&["_SYSTEMD_UNIT=nginx.service", "SYSLOG_FACILITY=4"]),
+            [
+                "_SYSTEMD_UNIT=nginx.service",
+                "+",
+                "SYSLOG_FACILITY=4",
+                "+",
+                "MESSAGE_ID=a596d6fe7bfa4994828e72309e95d61e",
+                "OBJECT_SYSTEMD_UNIT=nginx.service",
+            ],
+            "the unit has an OBJECT_ twin and the facility has none"
+        );
+    }
+
+    /// What journald 259 wrote when `user@1000.service` went over its rate limit.
+    const SUPPRESSED: &str = r#"{"__CURSOR":"s=64ef;i=140d15;b=d571;m=9d5d;t=65e6;x=2d8d","__REALTIME_TIMESTAMP":"1792617235229574","_TRANSPORT":"driver","_BOOT_ID":"d571585ee8714543b1a43a3979a59f84","_SYSTEMD_UNIT":"systemd-journald.service","MESSAGE":"Suppressed 133323 messages from user@1000.service","MESSAGE_ID":"a596d6fe7bfa4994828e72309e95d61e","N_DROPPED":"133323","OBJECT_SYSTEMD_UNIT":"user@1000.service","OBJECT_PID":"11242"}"#;
+
+    fn event(json: &str) -> Value {
+        parse_entry(json.as_bytes()).unwrap().event
+    }
+
+    fn kernel(message: &str, boot: &str) -> String {
+        let message = serde_json::to_string(message).unwrap();
+        format!(
+            r#"{{"__CURSOR":"s=a;i={n}","_TRANSPORT":"kernel","_BOOT_ID":"{boot}","MESSAGE":{message}}}"#,
+            n = message.len()
+        )
+    }
+
+    #[test]
+    fn the_losses_the_journal_reports_are_told_from_ordinary_entries() {
+        let suppressed = Loss::Suppressed {
+            unit: Some("user@1000.service".into()),
+            count: Some(133_323),
+        };
+        assert_eq!(upstream_loss(&event(SUPPRESSED)), Some(suppressed));
+
+        let without_fields = r#"{"__CURSOR":"s=a","_TRANSPORT":"driver","MESSAGE_ID":"a596d6fe7bfa4994828e72309e95d61e","MESSAGE":"Suppressed 12 messages from cron.service"}"#;
+        assert_eq!(
+            upstream_loss(&event(without_fields)),
+            Some(Loss::Suppressed {
+                unit: Some("cron.service".into()),
+                count: Some(12)
+            }),
+            "the count and unit come from the text when the fields are missing"
+        );
+        let no_unit = without_fields.replace("cron.service", "n/a");
+        assert_eq!(
+            upstream_loss(&event(&no_unit)),
+            Some(Loss::Suppressed {
+                unit: None,
+                count: Some(12)
+            })
+        );
+
+        let missed = r#"{"__CURSOR":"s=a","_TRANSPORT":"driver","MESSAGE_ID":"e9bf28e6e834481bb6f48f548ad13606","MESSAGE":"Missed 47 kernel messages"}"#;
+        assert_eq!(
+            upstream_loss(&event(missed)),
+            Some(Loss::KernelMissed { count: Some(47) })
+        );
+
+        let audit = kernel(
+            "audit: audit_lost=1500 audit_rate_limit=0 audit_backlog_limit=8192",
+            "b",
+        );
+        assert_eq!(
+            upstream_loss(&event(&audit)),
+            Some(Loss::AuditLost { total: 1500 })
+        );
+
+        for (what, line) in [
+            (
+                "a client forging the id",
+                SUPPRESSED.replace("driver", "journal"),
+            ),
+            (
+                "no transport",
+                SUPPRESSED.replace(r#""_TRANSPORT":"driver","#, ""),
+            ),
+            (
+                "another audit line",
+                kernel("audit: backlog limit exceeded", "b"),
+            ),
+            (
+                "a backlog warning",
+                kernel("audit: audit_backlog=9 > audit_backlog_limit=8", "b"),
+            ),
+            (
+                "a client writing the kernel's words",
+                kernel("audit: audit_lost=9", "b").replace("kernel", "syslog"),
+            ),
+            (
+                "an audit_lost with no number",
+                kernel("audit: audit_lost=x", "b"),
+            ),
+            ("an ordinary entry", ENTRY.to_owned()),
+        ] {
+            assert_eq!(upstream_loss(&event(&line)), None, "{what}");
+        }
+    }
+
+    fn run(
+        position: Position,
+    ) -> (
+        Run,
+        tokio::sync::mpsc::Receiver<agent_core::source::Envelope>,
+    ) {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "a".into(),
+        };
+        let section = JournaldSection {
+            name: "journal".into(),
+            matches: Vec::new(),
+            units: Vec::new(),
+            start: StartSection::Now,
+        };
+        let (out, receiver) = tokio::sync::mpsc::channel(16);
+        let run = Run {
+            config: Arc::new(JournaldConfig::from_section(&section, &host, &agent)),
+            stream: StreamId("journald:journal".into()),
+            ctx: SourceCtx {
+                cursors: agent_core::cursor::Cursors::new(),
+                out,
+                shutdown: tokio_util::sync::CancellationToken::new(),
+                start_no: 1,
+            },
+            position,
+            audit_lost: None,
+        };
+        (run, receiver)
+    }
+
+    fn sent(
+        receiver: &mut tokio::sync::mpsc::Receiver<agent_core::source::Envelope>,
+    ) -> Vec<agent_core::source::Envelope> {
+        std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn a_suppression_sends_a_gap_ahead_of_its_own_entry_at_the_position_before_it() {
+        let (mut run, mut receiver) = run(Position::After("s=a;i=1".into()));
+        let before = run.position.encode();
+        run.entry(SUPPRESSED.as_bytes()).unwrap();
+        let envelopes = sent(&mut receiver);
+        assert_eq!(envelopes.len(), 2);
+
+        let gap = envelopes[0].record.as_ref().unwrap();
+        assert_eq!(
+            envelopes[0].cursor, before,
+            "a crash replays the entry and its gap"
+        );
+        assert_eq!(gap.event["gap"], true);
+        assert_eq!(gap.event["reason"], "journal_rate_limited");
+        assert_eq!(gap.event["unit"], "user@1000.service");
+        assert_eq!(gap.event["lost_count"], 133_323);
+        assert_eq!(
+            gap.event["lost_before_cursor"],
+            "s=64ef;i=140d15;b=d571;m=9d5d;t=65e6;x=2d8d"
+        );
+        assert_eq!(
+            gap.event["message"],
+            "possible gap in the journal: journald suppressed 133323 messages from user@1000.service"
+        );
+        assert_eq!(
+            gap.time,
+            OffsetDateTime::from_unix_timestamp_nanos(1_792_617_235_229_574_000).ok(),
+            "stamped when journald dropped them, not when the agent read it"
+        );
+
+        let entry = envelopes[1].record.as_ref().unwrap();
+        assert_eq!(
+            entry.event["MESSAGE_ID"],
+            "a596d6fe7bfa4994828e72309e95d61e"
+        );
+        assert_eq!(
+            envelopes[1].cursor.0.as_ref(),
+            b"s=64ef;i=140d15;b=d571;m=9d5d;t=65e6;x=2d8d"
+        );
+        assert_ne!(gap.id, entry.id);
+
+        let (mut again, mut replay) = run_again();
+        again.entry(SUPPRESSED.as_bytes()).unwrap();
+        assert_eq!(
+            sent(&mut replay)[0].record.as_ref().unwrap().id,
+            gap.id,
+            "a replayed gap keeps its id"
+        );
+    }
+
+    fn run_again() -> (
+        Run,
+        tokio::sync::mpsc::Receiver<agent_core::source::Envelope>,
+    ) {
+        run(Position::After("s=a;i=1".into()))
+    }
+
+    #[test]
+    fn an_audit_total_that_rises_is_a_gap_of_the_difference_and_a_first_total_has_none() {
+        let (mut run, mut receiver) = run(Position::Oldest);
+        let lines = [
+            (
+                "b1",
+                "audit: audit_lost=1500 audit_rate_limit=0 audit_backlog_limit=8192",
+                Some(None),
+            ),
+            (
+                "b1",
+                "audit: audit_lost=1800 audit_rate_limit=0 audit_backlog_limit=8192",
+                Some(Some(300)),
+            ),
+            (
+                "b1",
+                "audit: audit_lost=1800 audit_rate_limit=0 audit_backlog_limit=8192",
+                None,
+            ),
+            (
+                "b1",
+                "audit: audit_lost=20 audit_rate_limit=0 audit_backlog_limit=8192",
+                Some(Some(20)),
+            ),
+            (
+                "b2",
+                "audit: audit_lost=7 audit_rate_limit=0 audit_backlog_limit=8192",
+                Some(None),
+            ),
+        ];
+        for (boot, message, expected) in lines {
+            run.entry(kernel(message, boot).as_bytes()).unwrap();
+            let envelopes = sent(&mut receiver);
+            let gap = envelopes
+                .first()
+                .and_then(|e| e.record.as_ref())
+                .filter(|r| r.event["gap"] == true);
+            match expected {
+                None => assert_eq!(envelopes.len(), 1, "{message}: no new loss"),
+                Some(count) => {
+                    let gap = gap.unwrap_or_else(|| panic!("{message}: a gap"));
+                    assert_eq!(gap.event["reason"], "audit_events_lost");
+                    assert_eq!(
+                        gap.event["lost_count"],
+                        count.map_or(Value::Null, Into::into),
+                        "{boot} {message}"
+                    );
+                    assert_eq!(envelopes.len(), 2);
+                }
+            }
+        }
     }
 
     #[test]
