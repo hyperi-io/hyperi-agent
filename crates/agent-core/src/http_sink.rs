@@ -245,10 +245,12 @@ impl HttpSink {
             headers.insert(name, value);
         }
 
+        // HTTP/2 is built in for DNS over HTTPS, and intakes stay on the HTTP/1.1 they expect.
         let mut builder = Client::builder()
             .user_agent(concat!("hyperi-agent/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
+            .http1_only()
             .connect_timeout(Duration::from_secs(10));
 
         let mut roots = Vec::new();
@@ -365,7 +367,7 @@ impl reqwest::dns::Resolve for ProvenResolver {
 }
 
 /// An error and its causes, with the URL left out: the caller names the endpoint.
-fn describe(error: reqwest::Error) -> String {
+pub(crate) fn describe(error: reqwest::Error) -> String {
     let error = error.without_url();
     let mut text = error.to_string();
     let mut cause = error.source();

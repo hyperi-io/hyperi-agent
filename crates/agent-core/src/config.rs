@@ -89,6 +89,9 @@ pub struct AgentConfig {
     /// Batching and retry tuning.
     #[serde(default)]
     pub pipeline: PipelineSection,
+    /// The agent's own log.
+    #[serde(default)]
+    pub log: LogSection,
     /// What to read. Left out, the platform detects what this host has.
     #[serde(default)]
     pub sources: Option<Vec<SourceSection>>,
@@ -119,6 +122,47 @@ pub struct AgentSection {
     pub fields: BTreeMap<String, serde_json::Value>,
 }
 
+/// The agent's own log.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogSection {
+    /// The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment
+    /// overrides it. A reload applies a change at once, with no restart.
+    pub level: LogLevel,
+}
+
+/// How severe a message must be to be logged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// Failures only.
+    Error,
+    /// Failures and things that need attention.
+    Warn,
+    /// Also what the agent is doing.
+    #[default]
+    Info,
+    /// Also the detail used to diagnose a fault.
+    Debug,
+    /// Everything, dependencies included.
+    Trace,
+}
+
+impl LogLevel {
+    /// The `tracing` filter that lets this level and every more severe one through.
+    #[must_use]
+    pub const fn filter(self) -> tracing::level_filters::LevelFilter {
+        use tracing::level_filters::LevelFilter;
+        match self {
+            Self::Error => LevelFilter::ERROR,
+            Self::Warn => LevelFilter::WARN,
+            Self::Info => LevelFilter::INFO,
+            Self::Debug => LevelFilter::DEBUG,
+            Self::Trace => LevelFilter::TRACE,
+        }
+    }
+}
+
 /// Batching and retry tuning.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -137,11 +181,13 @@ pub struct PipelineSection {
     /// Longest wait between attempts, in seconds. At least 1.
     #[schemars(range(min = MIN_BACKOFF_MAX_SECS))]
     pub backoff_max_secs: u64,
+    /// Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.
+    pub sink_failing_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
     /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
     pub memory_limit_mb: u64,
-    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.
     #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
     pub cpu_cap_percent: u8,
 }
@@ -155,6 +201,7 @@ impl Default for PipelineSection {
             max_wait_ms: duration_ms(d.max_wait),
             attempt_timeout_ms: duration_ms(d.attempt_timeout),
             backoff_max_secs: d.backoff_max.as_secs(),
+            sink_failing_secs: d.sink_failing_after.as_secs(),
             heartbeat_secs: 300,
             memory_limit_mb: 0,
             cpu_cap_percent: 25,
@@ -1667,6 +1714,7 @@ impl AgentConfig {
                 p.attempt_timeout_ms.max(MIN_ATTEMPT_TIMEOUT_MS),
             ),
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
+            sink_failing_after: Duration::from_secs(p.sink_failing_secs),
             labels: Labels {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),

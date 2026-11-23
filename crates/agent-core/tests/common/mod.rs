@@ -167,6 +167,17 @@ impl Fixture {
             .collect()
     }
 
+    /// The offset each stored cursor stands at: the first 8 bytes of a file tail cursor.
+    pub fn stored_offsets(&self) -> Vec<u64> {
+        CursorStore::open(self.dir.path().join("state").join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .into_values()
+            .filter_map(|c| Some(u64::from_le_bytes(*c.0.first_chunk::<8>()?)))
+            .collect()
+    }
+
     /// The messages the sink wrote for file records, in order, start records left out.
     pub fn delivered(&self) -> Vec<String> {
         read_records(&self.out())

@@ -15,6 +15,7 @@ ConditionPathExists=/etc/hyperi-agent/agent.yaml
 [Service]
 Type=notify
 ExecStart=/usr/bin/hyperi-agent run
+ExecReload=/bin/kill -HUP $MAINPID
 # scalo's production safety checks, as the MSI sets.
 Environment=APP_ENV=production
 User=hyperi-agent
