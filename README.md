@@ -22,6 +22,8 @@ On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds 
 
 On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
 
+The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH` and writes only `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
+
 On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
 
 Every service it finds is a YAML definition, and a site adds its own the same way with no code: [docs/services.md](docs/services.md). `hyperi-agent services list` prints the catalogue, and `services show <id>` prints a definition to start from.
@@ -60,6 +62,14 @@ msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest
 ```
 
 A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json` carries a valid signature from that key, names the MSI's channel, has not expired, and the MSI matches its SHA-256. The task reads its feed and keys from `update-settings.json` beside it at every run, so an upgrade can replace the package's default key while a site's own `UPDATEFEED` and `UPDATEKEY` are kept.
+
+On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, and install the package for the distro, or let `install.sh` pick it from `/etc/os-release`:
+
+```bash
+sudo sh install.sh
+```
+
+The service starts once that config exists. Each build is a static binary that needs no system libraries, and `install.sh` falls back to its tarball where no package fits. Removing the package keeps the config, the state and the user.
 
 ## Configuration
 

@@ -1,0 +1,47 @@
+# Project:   hyperi-agent
+# File:      installer/linux/nfpm.yaml
+# Purpose:   The one spec nfpm builds the deb, rpm and apk from
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# VERSION and ARCH (amd64 or arm64) come from the environment. pack.sh puts the binary in place.
+name: hyperi-agent
+version: ${VERSION}
+arch: ${ARCH}
+platform: linux
+maintainer: HYPERI PTY LIMITED <support@hyperi.io>
+vendor: HYPERI PTY LIMITED
+homepage: https://github.com/hyperi-io/hyperi-agent
+license: Apache-2.0
+description: Collects a host's logs and ships them over HTTPS
+
+contents:
+  - src: target/package/hyperi-agent
+    dst: /usr/bin/hyperi-agent
+    file_info:
+      mode: 0755
+  - src: installer/linux/hyperi-agent.service
+    dst: /usr/lib/systemd/system/hyperi-agent.service
+    packager: deb
+  - src: installer/linux/hyperi-agent.service
+    dst: /usr/lib/systemd/system/hyperi-agent.service
+    packager: rpm
+  - src: installer/linux/hyperi-agent.openrc
+    dst: /etc/init.d/hyperi-agent
+    packager: apk
+    file_info:
+      mode: 0755
+  # The site's config goes here. Only root writes it, which the agent's trust check needs.
+  - dst: /etc/hyperi-agent
+    type: dir
+    file_info:
+      mode: 0755
+
+scripts:
+  postinstall: installer/linux/postinstall.sh
+  preremove: installer/linux/preremove.sh
+
+apk:
+  scripts:
+    postupgrade: installer/linux/postinstall.sh

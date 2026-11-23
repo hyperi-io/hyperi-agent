@@ -11,6 +11,10 @@
 //! Delivery is at-least-once. A stream's cursor is stored only once every record before it
 //! is delivered, or rejected and written to the reject file. A crash replays from the last
 //! stored cursor.
+//!
+//! Each record leaves numbered in its stream. The number is stored with the stream's cursor, so
+//! a replay after a crash numbers the same records the same way, and a receiver that sees a
+//! number missing knows a record was lost on the way to it.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -28,7 +32,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
-use crate::record::{Labels, Record};
+use crate::memory::MemoryGate;
+use crate::record::{Labels, Record, Sequence};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
 
@@ -55,6 +60,8 @@ pub struct PipelineConfig {
     pub stop_grace: Duration,
     /// Stamped on every record, the start record included.
     pub labels: Labels,
+    /// Stops reading while process memory is over its limit. None means no ceiling.
+    pub memory: Option<Arc<MemoryGate>>,
 }
 
 impl Default for PipelineConfig {
@@ -70,9 +77,13 @@ impl Default for PipelineConfig {
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
             labels: Labels::default(),
+            memory: None,
         }
     }
 }
+
+/// How often a paused pipeline checks memory again.
+const MEMORY_RECHECK: Duration = Duration::from_secs(1);
 
 /// Errors that stop the pipeline.
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +104,10 @@ pub struct PipelineStats {
     pub retries: AtomicU64,
     /// Source restarts after a failure.
     pub restarts: AtomicU64,
+    /// Times reading paused because memory reached its limit.
+    pub memory_pauses: AtomicU64,
+    /// Whether reading is paused for memory now.
+    pub memory_paused: AtomicBool,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -106,6 +121,10 @@ pub struct StatsSnapshot {
     pub retries: u64,
     /// Source restarts after a failure.
     pub restarts: u64,
+    /// Times reading paused because memory reached its limit.
+    pub memory_pauses: u64,
+    /// Whether reading is paused for memory now.
+    pub memory_paused: bool,
 }
 
 impl PipelineStats {
@@ -117,6 +136,8 @@ impl PipelineStats {
             rejected: self.rejected.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
             restarts: self.restarts.load(Ordering::Relaxed),
+            memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
+            memory_paused: self.memory_paused.load(Ordering::Relaxed),
         }
     }
 }
@@ -164,6 +185,7 @@ impl Pipeline {
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
         let acked = Arc::new(Mutex::new(self.store.load()?));
+        let sequences = self.store.sequences()?;
         let (tx, mut rx) = mpsc::channel(self.config.channel_capacity.max(1));
         let start_counter = Arc::new(AtomicU32::new(0));
 
@@ -181,7 +203,7 @@ impl Pipeline {
         }
         drop(tx);
 
-        let mut batcher = Batcher::new(&self, Arc::clone(&acked), shutdown.clone());
+        let mut batcher = Batcher::new(&self, Arc::clone(&acked), sequences, shutdown.clone());
         batcher.run(&mut rx).await;
 
         rx.close();
@@ -264,6 +286,8 @@ struct Batcher<'p> {
     config: &'p PipelineConfig,
     stats: &'p PipelineStats,
     acked: Arc<Mutex<Cursors>>,
+    /// The number of the last record each stream sent, stored with its cursor.
+    sequences: HashMap<StreamId, u64>,
     shutdown: CancellationToken,
     pending: Vec<Envelope>,
     pending_bytes: usize,
@@ -275,6 +299,7 @@ struct Batcher<'p> {
     /// Whether the last cursor commit failed, so a failure is logged once and its end noted.
     store_failing: AtomicBool,
     backoff: Backoff,
+    memory_paused: bool,
 }
 
 /// Delivery stopped because the pipeline is shutting down.
@@ -284,6 +309,7 @@ impl<'p> Batcher<'p> {
     fn new(
         pipeline: &'p Pipeline,
         acked: Arc<Mutex<Cursors>>,
+        sequences: HashMap<StreamId, u64>,
         shutdown: CancellationToken,
     ) -> Self {
         let config = &pipeline.config;
@@ -295,6 +321,7 @@ impl<'p> Batcher<'p> {
             config,
             stats: &pipeline.stats,
             acked,
+            sequences,
             shutdown,
             pending: Vec::new(),
             pending_bytes: 0,
@@ -305,6 +332,7 @@ impl<'p> Batcher<'p> {
             rejects_in_a_row: 0,
             store_failing: AtomicBool::new(false),
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
+            memory_paused: false,
         }
     }
 
@@ -317,6 +345,7 @@ impl<'p> Batcher<'p> {
         }
         loop {
             let flush_at = self.first_at.map(|at| at + self.config.max_wait);
+            let held = self.check_memory();
             tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => return,
@@ -325,7 +354,8 @@ impl<'p> Batcher<'p> {
                         return;
                     }
                 }
-                received = rx.recv() => {
+                () = tokio::time::sleep(MEMORY_RECHECK), if held => {}
+                received = rx.recv(), if !held => {
                     let Some(envelope) = received else { return };
                     self.accept(envelope).await;
                     let full = self.pending_records >= self.config.max_events
@@ -336,6 +366,34 @@ impl<'p> Batcher<'p> {
                 }
             }
         }
+    }
+
+    /// Whether reading is paused for memory. A pause leaves the channel to fill, so sources
+    /// block on it and no cursor moves. The pending batch still flushes, which frees memory.
+    fn check_memory(&mut self) -> bool {
+        let Some(gate) = &self.config.memory else {
+            return false;
+        };
+        let paused = gate.paused(self.memory_paused);
+        if paused != self.memory_paused {
+            self.memory_paused = paused;
+            self.stats.memory_paused.store(paused, Ordering::Relaxed);
+            if paused {
+                self.stats.memory_pauses.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(
+                    used_mb = gate.used_mb(),
+                    limit_mb = gate.limit_mb(),
+                    "memory at its limit; reading paused"
+                );
+            } else {
+                tracing::info!(
+                    used_mb = gate.used_mb(),
+                    limit_mb = gate.limit_mb(),
+                    "memory back under its limit; reading resumed"
+                );
+            }
+        }
+        paused
     }
 
     /// Stores a new stream's starting position at once, and adds anything else to the batch.
@@ -349,7 +407,7 @@ impl<'p> Batcher<'p> {
                 return;
             }
             let marker = HashMap::from([(envelope.stream.clone(), envelope.cursor.clone())]);
-            if self.commit(marker).await {
+            if self.commit(marker, HashMap::new()).await {
                 return;
             }
         }
@@ -407,10 +465,11 @@ impl<'p> Batcher<'p> {
 
     /// Resolves every record in the pending batch, then stores its cursors.
     async fn flush(&mut self) -> Result<(), Stopped> {
-        let pending = std::mem::take(&mut self.pending);
+        let mut pending = std::mem::take(&mut self.pending);
         self.pending_records = 0;
         self.pending_bytes = 0;
         self.first_at = None;
+        self.number(&mut pending);
 
         let records: Vec<Record> = pending.iter().filter_map(|e| e.record.clone()).collect();
         if !records.is_empty() {
@@ -421,8 +480,32 @@ impl<'p> Batcher<'p> {
         for envelope in pending {
             last.insert(envelope.stream, envelope.cursor);
         }
-        self.commit(last).await;
+        for stream in last.iter().filter(|(_, c)| c.is_forget()).map(|(s, _)| s) {
+            self.sequences.remove(stream);
+        }
+        let sequences = last
+            .keys()
+            .filter_map(|s| self.sequences.get(s).map(|n| (s.clone(), *n)))
+            .collect();
+        self.commit(last, sequences).await;
         Ok(())
+    }
+
+    /// Numbers each record in its stream, in the order the stream sent them. Done as a batch
+    /// leaves rather than as an envelope arrives, so envelopes dropped for a source restart
+    /// take no number.
+    fn number(&mut self, pending: &mut [Envelope]) {
+        for envelope in pending {
+            let Some(record) = &mut envelope.record else {
+                continue;
+            };
+            let seq = self.sequences.entry(envelope.stream.clone()).or_insert(0);
+            *seq += 1;
+            record.sequence = Some(Sequence {
+                stream: envelope.stream.0.clone(),
+                seq: *seq,
+            });
+        }
     }
 
     /// Delivers `records`, narrowing a rejected batch down to the record at fault.
@@ -520,7 +603,7 @@ impl<'p> Batcher<'p> {
         let shutdown = self.shutdown.clone();
         let mut work = pin!(work);
         loop {
-            let room = self.has_room();
+            let room = self.has_room() && !self.check_memory();
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
@@ -565,18 +648,30 @@ impl<'p> Batcher<'p> {
         after: Option<Duration>,
         rx: Option<&mut mpsc::Receiver<Envelope>>,
     ) -> Result<(), Stopped> {
-        let pause = self.backoff.next(after);
-        self.receiving(tokio::time::sleep(pause), rx).await
+        let (pause, sink) = (self.backoff.next(after), self.sink);
+        let wait = async move {
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = sink.ready() => {}
+            }
+        };
+        self.receiving(wait, rx).await
     }
 
-    /// Stores `cursors` and records them as acknowledged. False when any was not stored.
-    async fn commit(&self, cursors: HashMap<StreamId, Cursor>) -> bool {
+    /// Stores `cursors` with the record numbers they stand at and records them as acknowledged.
+    /// False when any was not stored.
+    async fn commit(
+        &self,
+        cursors: HashMap<StreamId, Cursor>,
+        sequences: HashMap<StreamId, u64>,
+    ) -> bool {
         if cursors.is_empty() {
             return true;
         }
         let store = self.store.clone();
         let to_save = cursors.clone();
-        let stored = tokio::task::spawn_blocking(move || store.commit(&to_save)).await;
+        let stored =
+            tokio::task::spawn_blocking(move || store.commit_sequenced(&to_save, &sequences)).await;
         let failed: HashSet<StreamId> = match stored {
             Ok(Ok(())) => {
                 if self.store_failing.swap(false, Ordering::Relaxed) {
@@ -685,7 +780,7 @@ impl Backoff {
 }
 
 /// A wait between half of `step` and all of it, so agents that failed together retry apart.
-fn jittered(step: Duration) -> Duration {
+pub(crate) fn jittered(step: Duration) -> Duration {
     let half = step / 2;
     let spread = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
     if spread == 0 {
