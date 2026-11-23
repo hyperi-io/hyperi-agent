@@ -116,3 +116,7 @@ jobs:
     uses: ./.github/workflows/linux-packages.yml
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
+
+  # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
+  fips:
+    uses: ./.github/workflows/fips.yml

@@ -88,6 +88,8 @@ license = "Apache-2.0"
 default = []
 # hyperi-ci builds every leg with this on. It is a no-op on msvc, where jemalloc does not build.
 jemalloc = ["dep:tikv-jemallocator"]
+# Runs TLS on aws-lc-rs's FIPS 140-3 module, and refuses to start on any other provider.
+fips = ["agent-core/fips"]
 
 [dependencies]
 agent-core.workspace = true
