@@ -1347,3 +1347,65 @@ async fn a_windows_dns_debug_log_makes_a_record_of_each_packet_line_and_drops_th
     running.stop().await;
     assert_eq!(fixture.delivered().len(), 4);
 }
+
+/// Handles this process holds on `path`, where the OS lists them.
+fn handles_on(path: &std::path::Path) -> Option<usize> {
+    let fds = fs::read_dir("/proc/self/fd").ok()?;
+    Some(
+        fds.filter_map(Result::ok)
+            .filter(|fd| fs::read_link(fd.path()).is_ok_and(|target| target == path))
+            .count(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_quiet_file_is_closed_and_a_line_finished_after_it_arrives_whole_once() {
+    use std::io::Write as _;
+
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    append(&log, &lines("a", 0..3));
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .unwrap()
+        .write_all(b"half")
+        .unwrap();
+    let mut config = fixture.tail_config("*.log");
+    config.close_after_idle_polls = 3;
+    let running = fixture.start(config);
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.delivered().len() == 3).await,
+        "the three whole lines arrive"
+    );
+    if handles_on(&log).is_some() {
+        assert!(
+            eventually(Duration::from_secs(10), || handles_on(&log) == Some(0)).await,
+            "the quiet file is closed"
+        );
+    }
+
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .unwrap()
+        .write_all(b" done\n")
+        .unwrap();
+    append(&log, &lines("b", 0..2));
+    let all_in = eventually(Duration::from_secs(10), || fixture.delivered().len() >= 6).await;
+    running.stop().await;
+
+    assert!(all_in, "the reopened file is read");
+    assert_eq!(
+        fixture.delivered(),
+        vec![
+            "a-00000",
+            "a-00001",
+            "a-00002",
+            "half done",
+            "b-00000",
+            "b-00001"
+        ],
+        "the finished line arrives whole, and nothing twice"
+    );
+}
