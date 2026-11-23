@@ -74,6 +74,12 @@ impl Code {
         )
     }
 
+    /// The events asked for don't fit in one read (`RPC_S_INVALID_BOUND`), so ask for fewer.
+    #[must_use]
+    pub const fn is_too_many(self) -> bool {
+        self.0 == 1734
+    }
+
     /// The service account may not read the channel.
     #[must_use]
     pub const fn is_denied(self) -> bool {
