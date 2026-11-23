@@ -8,6 +8,7 @@
 
 # Run from the repo root with nfpm on the path: pack.sh <version> <binary folder> <out folder>.
 # The binaries are named hyperi-agent-x86_64 and hyperi-agent-aarch64, and either may be absent.
+# Each has an SBOM beside it, hyperi-agent-<arch>.cdx.json, which is copied out with the packages.
 set -eu
 
 version="${1:?the version}"
@@ -40,6 +41,7 @@ for arch in x86_64 aarch64; do
 	cp target/package/hyperi-agent "${tmp}/"
 	cp "${here}/hyperi-agent.service" "${here}/hyperi-agent.openrc" "${here}/postinstall.sh" "${tmp}/"
 	tar -czf "${out}/hyperi-agent-linux-${arch}.tar.gz" -C "${tmp}" .
+	cp "${bin}/hyperi-agent-${arch}.cdx.json" "${out}/hyperi-agent-linux-${arch}.cdx.json"
 	rm -rf "${tmp}"
 done
 sed "s|@BASE_URL@|https://downloads.hyperi.io/${prefix}/latest|" "${here}/install.sh" >"${out}/install.sh"

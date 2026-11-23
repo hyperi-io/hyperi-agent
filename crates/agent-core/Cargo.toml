@@ -16,6 +16,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Runs TLS on aws-lc-rs's FIPS 140-3 module. It builds with CMake and Go.
+fips = ["tokio-rustls/fips"]
+
 [dependencies]
 bytes.workspace = true
 file-id.workspace = true

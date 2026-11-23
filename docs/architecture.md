@@ -40,6 +40,10 @@ One binary per OS, built from a shared core and one crate per OS. All three buil
 
 On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is not read until it grows past that.
 
+Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary, written by cargo-cyclonedx in CI: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, and `hyperi-agent-<version>.cdx.json` beside the MSI, which also goes to the update feed's folder.
+
+`cargo build --features fips` runs TLS on aws-lc-rs's FIPS 140-3 module for the HTTPS, gRPC and syslog sinks alike. It is off by default. The agent logs `crypto: FIPS 140-3 module` at start and exits if the provider is not in FIPS mode. It builds with CMake and Go. Windows adds Perl, NASM and libclang, and its module is a DLL (`aws_lc_fips_<version>_crypto.dll`, in the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`. The MSI does not carry it. `fips.yml` builds both OS versions and starts them on each CI run, and no release artefact uses the feature.
+
 ## Design considerations
 
 - No network port. The agent connects out. The one way in is `hyperi-agent tap`, and only from the same host: on Unix a socket with mode 0600 in `<state_dir>/tap`, a folder with mode 0700, which admits a connection only when its peer credentials are root or the agent's account. On Windows the named pipe `\\.\pipe\hyperi-agent-tap`, whose DACL grants SYSTEM, Administrators and the agent's account and which rejects remote clients. A viewer that falls behind misses records and is told how many, so the pipeline never waits on it. `tap.enabled: false` opens neither.
