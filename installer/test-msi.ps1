@@ -173,7 +173,15 @@ foreach ($name in $Channels) {
     Check ($count -eq 1) "the upgrade kept one read entry on $name (found $count)"
 }
 
-Msiexec 'x' $Second 'uninstall.log'
+# An older MSI is refused over a newer agent, unless ALLOWDOWNGRADE=1, which keeps the config.
+$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'downgrade-refused.log') -Wait -PassThru
+Check ($p.ExitCode -eq 1603) "an older MSI over a newer agent fails (exit $($p.ExitCode))"
+Check (Select-String -Path 'downgrade-refused.log' -SimpleMatch -Pattern 'A newer HyperI Agent is already installed' -Quiet) 'the log says a newer agent is installed'
+Msiexec 'i' $First 'downgrade.log' @('ALLOWDOWNGRADE=1')
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a downgrade with ALLOWDOWNGRADE=1'
+Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the downgrade kept the config'
+
+Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
 Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
 Check (-not (Test-Path (Join-Path $Data 'hyperi-wef-*.xml'))) 'the uninstall removed what it installed'
@@ -212,10 +220,12 @@ try {
 
 # The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
 # downgrade, a path as the MSI name, another channel and an expired feed, each with its reason in
-# the Application log, and installs a newer release from a feed signed by the key it was given.
-# The keys are throwaway.
+# the Application log. It leaves a held release and one this host's ring isn't offered yet, puts
+# the previous release back when the new one stops in its health window, then skips that version.
+# Below minimum_safe it installs past the ring wait. The keys are throwaway.
 $SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
-$feedDir = Join-Path $env:SystemDrive 'hyperi-agent-feed'
+$feedRoot = Join-Path $env:SystemDrive 'hyperi-agent-feed'
+$feedDir = Join-Path $feedRoot 'latest'
 New-Item -ItemType Directory -Force $feedDir | Out-Null
 $updateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $otherKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
@@ -224,23 +234,32 @@ Copy-Item $Second $release
 $releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
 $UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
 $SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
-$LatestVersionFile = Join-Path $env:ProgramFiles 'HyperI\Agent\latest-version'
+$StatusFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-status.json'
+$UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+function UtcIn([double] $days) { [DateTime]::UtcNow.AddDays($days).ToString($UtcFormat, [Globalization.CultureInfo]::InvariantCulture) }
+
+function Write-SignedJson([string] $path, $fields, $signer) {
+    $fields | ConvertTo-Json -Depth 4 | Set-Content -Encoding ascii $path
+    Remove-Item -LiteralPath "$path.sig" -ErrorAction SilentlyContinue
+    if ($signer) {
+        $signature = $signer.SignData([IO.File]::ReadAllBytes($path), 'SHA256')
+        [IO.File]::WriteAllText("$path.sig", [Convert]::ToBase64String($signature))
+    }
+}
 
 # A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
 function Write-Feed($signer, [hashtable] $change = @{}) {
-    $feed = Join-Path $feedDir 'feed.json'
-    $signatureFile = "$feed.sig"
-    $fields = @{
-        version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $releaseHash
-        channel = $channel; expires = [DateTime]::UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-    }
+    $fields = @{ version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $releaseHash; channel = $channel; expires = UtcIn 1 }
     foreach ($name in $change.Keys) { $fields[$name] = $change[$name] }
-    $fields | ConvertTo-Json | Set-Content -Encoding ascii $feed
-    Remove-Item -LiteralPath $signatureFile -ErrorAction SilentlyContinue
-    if ($signer) {
-        $signature = $signer.SignData([IO.File]::ReadAllBytes($feed), 'SHA256')
-        [IO.File]::WriteAllText($signatureFile, [Convert]::ToBase64String($signature))
-    }
+    Write-SignedJson (Join-Path $feedDir 'feed.json') $fields $signer
+}
+
+function Get-UpdateStatus { Get-Content -Raw $StatusFile | ConvertFrom-Json }
+
+function Set-UpdateSetting([string] $name, $value) {
+    $current = Get-Content -Raw $SettingsFile | ConvertFrom-Json
+    $current.$name = $value
+    $current | ConvertTo-Json | Set-Content -Encoding utf8 $SettingsFile
 }
 
 function Get-AgentVersion {
@@ -251,15 +270,21 @@ function Get-AgentVersion {
     return ''
 }
 
-function Invoke-UpdateTask {
+function Start-UpdateTask {
     $before = (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastRunTime
     Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+    return $before
+}
+
+function Wait-UpdateTask($before) {
     WaitFor {
         $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
         $info.LastRunTime -ne $before -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
-    } 600 'the update task ran'
+    } 900 'the update task ran'
     return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult
 }
+
+function Invoke-UpdateTask { Wait-UpdateTask (Start-UpdateTask) }
 
 # What the agent wrote to the Application log since `$since`, its strings and its message.
 function Get-AgentEventText([datetime] $since) {
@@ -268,7 +293,7 @@ function Get-AgentEventText([datetime] $since) {
 }
 
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
-Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEKEY=$modulus")
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEKEY=$modulus", 'UPDATERING=50')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
@@ -277,7 +302,19 @@ Check ($task.Actions[0].Arguments -notmatch 'Feed|UpdateKey') 'the task carries 
 $settings = Get-Content -Raw $SettingsFile | ConvertFrom-Json
 $channel = $settings.channel
 Check ($channel -and (@($settings.keys) -contains $modulus) -and $settings.feed -eq $feedDir) 'the settings hold the site''s feed and key and the build''s channel'
+Check ($settings.ring -eq 50) "the settings hold UPDATERING (found $($settings.ring))"
+Check ((Resolve-Path $settings.stateFolder).Path.TrimEnd('\') -eq (Join-Path $Data 'state')) "the settings name the state folder (found $($settings.stateFolder))"
+Check ($settings.healthWindowSeconds -eq 900) "the health window is 15 minutes (found $($settings.healthWindowSeconds))"
+Set-UpdateSetting 'healthWindowSeconds' 45
 $firstVersion = Get-AgentVersion
+# The installed release, published beside latest/ as a release is, for the rollback to fetch.
+$previousDir = Join-Path $feedRoot "v$firstVersion"
+New-Item -ItemType Directory -Force $previousDir | Out-Null
+Copy-Item $First (Join-Path $previousDir 'hyperi-agent-first.msi')
+Write-SignedJson (Join-Path $previousDir 'feed.json') @{
+    version = $firstVersion; msi = 'hyperi-agent-first.msi'; channel = $channel; expires = UtcIn -1
+    sha256 = (Get-FileHash -LiteralPath $First -Algorithm SHA256).Hash
+} $updateKey
 
 # A registration given no feed or key keeps the site's, and takes the package's new defaults,
 # as an upgrade that ships a new key does.
@@ -306,13 +343,60 @@ foreach ($case in @(
     Check ($said -like "*$($case.reason)*") "$($case.what) is refused for its reason, '$($case.reason)': $said"
 }
 
-Write-Feed $updateKey
+Write-Feed $updateKey @{ hold = 'a bad release under test' }
+$started = Get-Date
+$result = Invoke-UpdateTask
+Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a held release is not installed (task result $result)"
+Check ((Get-UpdateStatus).state -eq 'held' -and (Get-UpdateStatus).latest -eq $SecondVersion) 'the status says held, with the feed''s version'
+Check ((Get-AgentEventText $started) -like '*a bad release under test*') 'the hold''s reason is in the Application log'
+
+# Bucket 50 waits while the stage reached offers 50 percent, whatever a later stage offers.
+$stages = @(@{ from = (UtcIn -2); percent = 10 }, @{ from = (UtcIn -1); percent = 50 }, @{ from = (UtcIn 1); percent = 100 })
+Write-Feed $updateKey @{ rollout = $stages }
+$result = Invoke-UpdateTask
+Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a release not offered to this bucket yet is not installed (task result $result)"
+Check ((Get-UpdateStatus).state -eq 'waiting') "the status says waiting (found $((Get-UpdateStatus).state))"
+
+# A release that stops in its health window is replaced by the one before, which comes back with
+# its state, and is skipped from then on.
+Set-UpdateSetting 'ring' 0
+Write-Feed $updateKey @{ rollout = $stages }
+$started = Get-Date
+$before = Start-UpdateTask
+try {
+    WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion for bucket 0"
+} catch {
+    $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
+    Write-Host "task: last run $($info.LastRunTime), result $($info.LastTaskResult), installed $(Get-AgentVersion), service $((Get-Service $Service -ErrorAction SilentlyContinue).Status)"
+    Write-Host "status: $(Get-Content -Raw $StatusFile -ErrorAction SilentlyContinue)"
+    Write-Host "the update task said: $(Get-AgentEventText $started)"
+    throw
+}
+Stop-Service $Service
+$result = Wait-UpdateTask $before
+if ((Get-AgentVersion) -ne $firstVersion) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
+Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a release that stops in its health window is rolled back to $firstVersion (task result $result, found $(Get-AgentVersion))"
+WaitFor { (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 60 'the service runs after the rollback'
+$status = Get-UpdateStatus
+Check ($status.state -eq 'rolled_back' -and $status.rolled_back_from -eq $SecondVersion) "the status says rolled back from $SecondVersion"
+Check ((Get-AgentEventText $started) -like "*Rolled $SecondVersion back to $firstVersion*") 'the rollback is in the Application log'
+Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the rollback kept the cursors'
+$result = Invoke-UpdateTask
+Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion -and (Get-UpdateStatus).state -eq 'rolled_back') "the rolled-back release is skipped (task result $result)"
+
+# Below minimum_safe the release goes in past the ring wait. The status file stands in for a feed
+# that names a later release, which ends the skip.
+Remove-Item -LiteralPath $StatusFile
+Set-UpdateSetting 'ring' 99
+Write-Feed $updateKey @{ rollout = $stages; minimum_safe = $SecondVersion }
 $started = Get-Date
 $result = Invoke-UpdateTask
 if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
-Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
+Check ($result -eq 0) "a host below minimum_safe takes the release past its ring (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
-Check ((Get-Content -Raw $LatestVersionFile).Trim() -eq $SecondVersion) 'the update task left the feed''s version for the heartbeat'
+Check ((Get-AgentEventText $started) -like "*below the minimum safe version $SecondVersion*") 'being below minimum_safe is in the Application log'
+$status = Get-UpdateStatus
+Check ($status.state -eq 'current' -and $status.latest -eq $SecondVersion -and -not $status.below_minimum_safe) 'the status says current, with the feed''s version, for the heartbeat'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
@@ -322,7 +406,7 @@ Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $m
 Msiexec 'x' $release 'uninstall-task.log'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
-Check (-not (Test-Path $LatestVersionFile)) 'the uninstall removed the latest version'
+Check (-not (Test-Path $StatusFile)) 'the uninstall removed the update status'
 
 # ENDPOINT and TOKENFILE write a config when there is none, and the service ships with it. The
 # intake is a listener on loopback, which the agent accepts over plain http.

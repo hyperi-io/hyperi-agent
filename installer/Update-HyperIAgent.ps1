@@ -12,17 +12,26 @@
 <#
 .SYNOPSIS
 Installs a newer HyperI Agent from the release feed when the feed's signature and the MSI's hash
-check out.
+check out, and puts the previous release back when the new one is unhealthy.
 
 .DESCRIPTION
 Reads the feed and the pinned update keys from update-settings.json beside this script, which
 only SYSTEM and Administrators can write. Fetches feed.json and feed.json.sig into a staging
 folder only they can write, holds them open against change, and checks the signature against the
 pinned keys before reading the feed. The feed must name this install's channel and not have
-expired. When it names a newer version than the one installed, the script fetches and holds the
-MSI, checks its SHA-256 against the feed, then hands it to Windows Installer. A feed older than
-the installed version is refused. Exits non-zero on any refusal, after writing the reason to the
-Application log.
+expired. A feed older than the installed version is refused.
+
+A newer release is installed when the feed holds no `hold`, it is not the version this task last
+rolled back, and this host's ring bucket (0-99, from the MachineGuid or UPDATERING) is below the
+percent of the latest `rollout` stage reached. A host below the feed's `minimum_safe` skips the
+ring wait. Before installing, the script fetches the installed release from the feed's
+v<installed> folder and checks it the same way, and copies the cursors and the last good config.
+For healthWindowSeconds after the install it watches for a crash, a refused config, or a sink that
+starts failing. An unhealthy release is replaced by the previous one with ALLOWDOWNGRADE=1, and
+skipped until the feed names another.
+
+Each run writes update-status.json beside this script, which the agent's heartbeat reports. A
+refusal or failure exits non-zero after writing the reason to the Application log.
 
 -Register writes the settings and adds the daily scheduled task that runs this script as
 SYSTEM. -Unregister removes both. Every install and upgrade runs -Register, so the settings
@@ -45,6 +54,13 @@ Register: the keys this package was built with, used while the site has set none
 
 .PARAMETER Channel
 Register: the release channel this package was built on. A feed for another channel is refused.
+
+.PARAMETER Ring
+Register: this host's ring bucket, 0 to 99, where 0 installs first. Empty keeps the site's
+earlier bucket, else the one derived from the MachineGuid.
+
+.PARAMETER StateFolder
+Register: the agent's state folder, whose cursors and last good config a rollback restores.
 #>
 [CmdletBinding()]
 param(
@@ -54,7 +70,9 @@ param(
     [AllowEmptyString()] [AllowEmptyCollection()] [string[]] $UpdateKey = @(),
     [AllowEmptyString()] [string] $DefaultFeed = '',
     [AllowEmptyString()] [AllowEmptyCollection()] [string[]] $DefaultUpdateKey = @(),
-    [string] $Channel = ''
+    [string] $Channel = '',
+    [AllowEmptyString()] [string] $Ring = '',
+    [AllowEmptyString()] [string] $StateFolder = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,12 +82,28 @@ $ProgressPreference = 'SilentlyContinue'
 $TaskPath = '\HyperI\'
 $TaskName = 'Agent update'
 $ProductName = 'HyperI Agent'
+$ServiceName = 'HyperIAgent'
 $SettingsFile = Join-Path $PSScriptRoot 'update-settings.json'
-# The newest release the feed has offered, for the agent's heartbeat.
-$LatestVersionFile = Join-Path $PSScriptRoot 'latest-version'
+# What the task last found, for the agent's heartbeat.
+$StatusFile = Join-Path $PSScriptRoot 'update-status.json'
+$DefaultHealthWindowSeconds = 900
+$UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
 
 function ConvertTo-KeyList([string[]] $Keys) {
     return @($Keys | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'none' })
+}
+
+function Get-OptionalField($Object, [string] $Name) {
+    if (-not $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($property) { return $property.Value }
+    return $null
+}
+
+function Write-JsonFile([string] $Path, $Value) {
+    $pending = "$Path.new"
+    [IO.File]::WriteAllText($pending, (ConvertTo-Json -InputObject $Value -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $pending -Destination $Path -Force
 }
 
 # The site's values from an earlier registration stand until new ones are given, and the
@@ -87,16 +121,29 @@ function Save-UpdateSettings {
     $defaultKeys = ConvertTo-KeyList $DefaultUpdateKey
     if (-not ($siteFeed -or $DefaultFeed)) { throw 'No update feed given (UPDATEFEED).' }
     if (-not ($siteKeys -or $defaultKeys)) { throw 'No update key given (UPDATEKEY), so no feed could pass the signature check.' }
-    $settings = [ordered]@{
+    $siteRing = $null
+    if ($Ring) {
+        $parsed = 0
+        if (-not [int]::TryParse($Ring, [ref] $parsed) -or $parsed -lt 0 -or $parsed -gt 99) {
+            throw "UPDATERING is $Ring, and it takes a whole number from 0 to 99."
+        }
+        $siteRing = $parsed
+    } else {
+        $siteRing = Get-OptionalField $previous 'ring'
+    }
+    $state = if ($StateFolder) { $StateFolder } else { [string](Get-OptionalField $previous 'stateFolder') }
+    $window = Get-OptionalField $previous 'healthWindowSeconds'
+    if ($null -eq $window) { $window = $DefaultHealthWindowSeconds }
+    Write-JsonFile $SettingsFile ([ordered]@{
         channel = $Channel
         feed = $siteFeed
         keys = @($siteKeys)
         defaultFeed = $DefaultFeed
         defaultKeys = @($defaultKeys)
-    }
-    $pending = "$SettingsFile.new"
-    [IO.File]::WriteAllText($pending, (ConvertTo-Json -InputObject $settings), (New-Object Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $pending -Destination $SettingsFile -Force
+        ring = $siteRing
+        stateFolder = $state
+        healthWindowSeconds = [int]$window
+    })
 }
 
 function Get-UpdateSettings {
@@ -105,7 +152,15 @@ function Get-UpdateSettings {
     $keys = if (@($settings.keys).Count) { @($settings.keys) } else { @($settings.defaultKeys) }
     if (-not $feed) { throw "$SettingsFile names no feed." }
     if (-not $keys) { throw "$SettingsFile names no update key, so no feed could pass the signature check." }
-    return @{ Feed = $feed; Keys = $keys; Channel = [string]$settings.channel }
+    $window = Get-OptionalField $settings 'healthWindowSeconds'
+    return @{
+        Feed = $feed
+        Keys = $keys
+        Channel = [string]$settings.channel
+        Ring = Get-OptionalField $settings 'ring'
+        StateFolder = [string](Get-OptionalField $settings 'stateFolder')
+        HealthWindowSeconds = if ($null -ne $window) { [int]$window } else { $DefaultHealthWindowSeconds }
+    }
 }
 
 function Register-UpdateTask {
@@ -137,14 +192,23 @@ function New-StagingDirectory {
     return $path
 }
 
-function Get-FeedFile([string] $Name, [string] $Target) {
-    if ($Feed -match '^https://') {
+# The folder a release was published to, beside the feed's own: latest/ and v<version>/ share a parent.
+function Get-ReleaseBase([string] $Base, [version] $Version) {
+    if ($Base -match '^https://') {
+        $trimmed = $Base.TrimEnd('/')
+        return $trimmed.Substring(0, $trimmed.LastIndexOf('/')) + "/v$Version"
+    }
+    return Join-Path (Split-Path $Base.TrimEnd('\', '/')) "v$Version"
+}
+
+function Get-FeedFile([string] $Base, [string] $Name, [string] $Target) {
+    if ($Base -match '^https://') {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri ($Feed.TrimEnd('/') + '/' + $Name) -OutFile $Target -UseBasicParsing
-    } elseif ($Feed -match '^[a-z]+://') {
-        throw "The feed $Feed is not https://."
+        Invoke-WebRequest -Uri ($Base.TrimEnd('/') + '/' + $Name) -OutFile $Target -UseBasicParsing
+    } elseif ($Base -match '^[a-z]+://') {
+        throw "The feed $Base is not https://."
     } else {
-        Copy-Item -LiteralPath (Join-Path $Feed $Name) -Destination $Target
+        Copy-Item -LiteralPath (Join-Path $Base $Name) -Destination $Target
     }
 }
 
@@ -179,14 +243,187 @@ function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Key
 }
 
 function Get-FeedField($Release, [string] $Name) {
-    $property = $Release.PSObject.Properties[$Name]
-    if (-not $property -or -not $property.Value) { throw "feed.json has no $Name." }
-    return [string]$property.Value
+    $value = Get-OptionalField $Release $Name
+    if (-not $value) { throw "feed.json has no $Name." }
+    return [string]$value
+}
+
+function ConvertFrom-UtcTime([string] $Text, [string] $What) {
+    $time = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParseExact($Text, $UtcFormat, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $time)) {
+        throw "feed.json $What $Text, which is not a UTC time such as 2026-01-31T00:00:00Z."
+    }
+    return $time
+}
+
+# Fetches feed.json and its signature from `$Base` into `$Dir`, holds both, and returns the feed
+# once its signature and channel check out.
+function Read-SignedFeed([string] $Base, [string] $Dir, $Settings, [Collections.ArrayList] $Locks) {
+    New-Item -ItemType Directory -Force $Dir | Out-Null
+    $feedFile = Join-Path $Dir 'feed.json'
+    $signatureFile = Join-Path $Dir 'feed.json.sig'
+    Get-FeedFile $Base 'feed.json' $feedFile
+    Get-FeedFile $Base 'feed.json.sig' $signatureFile
+    [void]$Locks.Add((Lock-File $feedFile))
+    [void]$Locks.Add((Lock-File $signatureFile))
+    # The bytes checked are the bytes read, so nothing can change the feed between the two.
+    $feedBytes = [IO.File]::ReadAllBytes($feedFile)
+    $signature = [Convert]::FromBase64String(([IO.File]::ReadAllText($signatureFile)).Trim())
+    if (-not (Test-FeedSignature $feedBytes $signature $Settings.Keys)) {
+        throw "$Base/feed.json is not signed by a pinned update key."
+    }
+    $release = [Text.Encoding]::UTF8.GetString($feedBytes) | ConvertFrom-Json
+    $releaseChannel = Get-FeedField $release 'channel'
+    if ($releaseChannel -ne $Settings.Channel) {
+        throw "feed.json is for the $releaseChannel channel, and this install follows $($Settings.Channel)."
+    }
+    return $release
+}
+
+# Fetches the MSI `$Release` names into `$Dir`, holds it, and returns its path once its SHA-256
+# matches the feed.
+function Get-ReleaseMsi([string] $Base, $Release, [string] $Dir, [Collections.ArrayList] $Locks) {
+    $msiName = Get-FeedField $Release 'msi'
+    if ($msiName -notmatch '^[A-Za-z0-9._-]+\.msi$') {
+        throw "The feed names $msiName, which is not a plain MSI file name."
+    }
+    $msi = Join-Path $Dir $msiName
+    Get-FeedFile $Base $msiName $msi
+    [void]$Locks.Add((Lock-File $msi))
+    Assert-MsiHash $msi $Release
+    return $msi
+}
+
+function Assert-MsiHash([string] $Msi, $Release) {
+    $hash = (Get-FileHash -LiteralPath $Msi -Algorithm SHA256).Hash
+    $feedHash = Get-FeedField $Release 'sha256'
+    if ($hash -ne $feedHash.ToUpperInvariant()) {
+        throw "$(Split-Path $Msi -Leaf) has SHA-256 $hash, and the feed says $feedHash."
+    }
+}
+
+# This host's place in the rollout, 0 to 99: the site's UPDATERING, else from the MachineGuid,
+# so it stays the same across releases.
+function Get-RingBucket($Settings) {
+    if ($null -ne $Settings.Ring) { return [int]$Settings.Ring }
+    $guid = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid).MachineGuid
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($guid.ToLowerInvariant()))
+    } finally {
+        $sha.Dispose()
+    }
+    return [int]([BitConverter]::ToUInt64($digest, 0) % 100)
+}
+
+# The percent of hosts the release is offered to now: the latest `rollout` stage reached, 0
+# before the first, and 100 with no rollout.
+function Get-RolloutPercent($Release) {
+    $rollout = Get-OptionalField $Release 'rollout'
+    if ($null -eq $rollout) { return 100 }
+    $percent = 0
+    $latest = [DateTimeOffset]::MinValue
+    foreach ($stage in @($rollout)) {
+        $from = ConvertFrom-UtcTime ([string](Get-OptionalField $stage 'from')) 'rollout stage starts at'
+        $stagePercent = Get-OptionalField $stage 'percent'
+        if ($stagePercent -isnot [int] -and $stagePercent -isnot [long] -or $stagePercent -lt 0 -or $stagePercent -gt 100) {
+            throw "feed.json has a rollout stage of $stagePercent percent, and it takes 0 to 100."
+        }
+        if ($from -le [DateTimeOffset]::UtcNow -and $from -ge $latest) {
+            $latest = $from
+            $percent = [int]$stagePercent
+        }
+    }
+    return $percent
+}
+
+function Write-AgentEvent([int] $Id, [string] $Type, [string] $Message) {
+    # The MSI registers the source.
+    [Diagnostics.EventLog]::WriteEntry($ServiceName, $Message, $Type, $Id)
+}
+
+function Write-UpdateStatus([string] $State, $Latest, $MinimumSafe, [bool] $Below, $RolledBackFrom) {
+    Write-JsonFile $StatusFile ([ordered]@{
+        state = $State
+        latest = if ($Latest) { [string]$Latest } else { $null }
+        minimum_safe = if ($MinimumSafe) { [string]$MinimumSafe } else { $null }
+        below_minimum_safe = $Below
+        rolled_back_from = if ($RolledBackFrom) { [string]$RolledBackFrom } else { $null }
+        checked = [DateTimeOffset]::UtcNow.ToString($UtcFormat, [Globalization.CultureInfo]::InvariantCulture)
+    })
+}
+
+function Get-PreviousRollback {
+    if (-not (Test-Path -LiteralPath $StatusFile)) { return $null }
+    try {
+        $value = Get-OptionalField ([IO.File]::ReadAllText($StatusFile) | ConvertFrom-Json) 'rolled_back_from'
+        if ($value) { return [version]$value }
+    } catch {
+        return $null
+    }
+    return $null
+}
+
+function Get-AgentEvents([string] $Log, [string] $Provider, [int[]] $Ids, [datetime] $Since) {
+    return @(Get-WinEvent -FilterHashtable @{ LogName = $Log; ProviderName = $Provider; Id = $Ids; StartTime = $Since } -ErrorAction SilentlyContinue)
+}
+
+# Why the release installed at `$Since` is unhealthy, or $null once it has run for `$Seconds`
+# without a crash, an error stop or a refused config, has the service running, and has not
+# started failing its sink when it wasn't failing before.
+function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [bool] $SinkFailedBefore) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    do {
+        $crash = Get-AgentEvents 'System' 'Service Control Manager' @(7031, 7034) $Since |
+            Where-Object { $_.Properties.Count -gt 0 -and $_.Properties[0].Value -eq $ProductName }
+        if ($crash) { return "the service terminated unexpectedly (event $(@($crash)[0].Id))" }
+        $failed = Get-AgentEvents 'Application' $ServiceName @(3, 30) $Since
+        if ($failed) { return "the agent wrote event $(@($failed)[0].Id): $(@($failed)[0].Message)" }
+        Start-Sleep -Seconds 10
+    } while ((Get-Date) -lt $until)
+    if ((Get-Service $ServiceName -ErrorAction SilentlyContinue).Status -ne 'Running') {
+        return "the service is not running $Seconds s after the install"
+    }
+    if (-not $SinkFailedBefore) {
+        $failing = Get-AgentEvents 'Application' $ServiceName @(10) $Since | Sort-Object TimeCreated | Select-Object -Last 1
+        $recovered = Get-AgentEvents 'Application' $ServiceName @(11) $Since | Sort-Object TimeCreated | Select-Object -Last 1
+        if ($failing -and (-not $recovered -or $recovered.TimeCreated -lt $failing.TimeCreated)) {
+            return 'the sink started failing after the install (event 10)'
+        }
+    }
+    return $null
+}
+
+# Runs Windows Installer on `$Msi`, waiting out another install (1618) for up to 10 minutes.
+function Invoke-Msiexec([string] $Msi, [string] $Log, [string[]] $Properties = @()) {
+    $until = (Get-Date).AddMinutes(10)
+    do {
+        $arguments = @('/i', "`"$Msi`"", '/qn', '/norestart', '/l*v', "`"$Log`"") + $Properties
+        $process = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+        if ($process.ExitCode -ne 1618) { break }
+        Start-Sleep -Seconds 15
+    } while ((Get-Date) -lt $until)
+    if ($process.ExitCode -notin 0, 3010) {
+        $tail = if (Test-Path -LiteralPath $Log) { (Get-Content -LiteralPath $Log -Tail 20) -join "`n" } else { 'It wrote no log.' }
+        throw "Windows Installer exited $($process.ExitCode) installing $(Split-Path $Msi -Leaf). The end of its log:`n$tail"
+    }
+}
+
+# The cursors and the last good config, which an older agent needs back because it refuses a
+# newer cursor format.
+function Get-StateFiles($Settings) {
+    if (-not $Settings.StateFolder) { return @() }
+    return @(
+        (Join-Path $Settings.StateFolder 'cursors\cursors.json'),
+        (Join-Path $Settings.StateFolder 'last-good-config.yaml')
+    ) | Where-Object { Test-Path -LiteralPath $_ }
 }
 
 if ($Unregister) {
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $SettingsFile, $LatestVersionFile -Force -ErrorAction SilentlyContinue
+    # latest-version is what releases before update-status.json wrote.
+    Remove-Item -LiteralPath $SettingsFile, $StatusFile, (Join-Path $PSScriptRoot 'latest-version') -Force -ErrorAction SilentlyContinue
     exit 0
 }
 if ($Register) {
@@ -195,34 +432,12 @@ if ($Register) {
 }
 
 $staging = $null
-$locks = @()
+$locks = New-Object Collections.ArrayList
 try {
     $settings = Get-UpdateSettings
-    $Feed = $settings.Feed
     $staging = New-StagingDirectory
-    $feedFile = Join-Path $staging 'feed.json'
-    $signatureFile = Join-Path $staging 'feed.json.sig'
-    Get-FeedFile 'feed.json' $feedFile
-    Get-FeedFile 'feed.json.sig' $signatureFile
-    $locks += Lock-File $feedFile
-    $locks += Lock-File $signatureFile
-    # The bytes checked are the bytes read, so nothing can change the feed between the two.
-    $feedBytes = [IO.File]::ReadAllBytes($feedFile)
-    $signature = [Convert]::FromBase64String(([IO.File]::ReadAllText($signatureFile)).Trim())
-    if (-not (Test-FeedSignature $feedBytes $signature $settings.Keys)) {
-        throw 'feed.json is not signed by a pinned update key.'
-    }
-    $release = [Text.Encoding]::UTF8.GetString($feedBytes) | ConvertFrom-Json
-    $channel = Get-FeedField $release 'channel'
-    if ($channel -ne $settings.Channel) {
-        throw "feed.json is for the $channel channel, and this install follows $($settings.Channel)."
-    }
-    $expires = [DateTimeOffset]::MinValue
-    $expiresText = Get-FeedField $release 'expires'
-    if (-not [DateTimeOffset]::TryParseExact($expiresText, "yyyy-MM-dd'T'HH:mm:ss'Z'",
-            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $expires)) {
-        throw "feed.json expires at $expiresText, which is not a UTC time such as 2026-01-31T00:00:00Z."
-    }
+    $release = Read-SignedFeed $settings.Feed (Join-Path $staging 'latest') $settings $locks
+    $expires = ConvertFrom-UtcTime (Get-FeedField $release 'expires') 'expires at'
     if ($expires -le [DateTimeOffset]::UtcNow) {
         throw "feed.json expired at $($expires.ToString('u'))."
     }
@@ -231,43 +446,102 @@ try {
     if ($installed -and $wanted -lt $installed) {
         throw "feed.json offers $wanted, which is older than the installed $installed."
     }
-    $latestPending = "$LatestVersionFile.new"
-    [IO.File]::WriteAllText($latestPending, "$wanted`n", (New-Object Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $latestPending -Destination $LatestVersionFile -Force
+    $minimumSafe = $null
+    $minimumText = Get-OptionalField $release 'minimum_safe'
+    if ($minimumText -and -not [version]::TryParse([string]$minimumText, [ref] $minimumSafe)) {
+        throw "feed.json has minimum_safe $minimumText, which is not a version."
+    }
+    $below = [bool]($installed -and $minimumSafe -and $installed -lt $minimumSafe)
+    if ($below) {
+        Write-AgentEvent 43 'Warning' "The installed agent $installed is below the minimum safe version $minimumSafe on its channel."
+    }
+    $rolledBack = Get-PreviousRollback
     if ($installed -and $wanted -eq $installed) {
+        Write-UpdateStatus 'current' $wanted $minimumSafe $below $null
         Write-Output "Up to date: $installed installed, the feed has $wanted."
         exit 0
     }
-    $msiName = Get-FeedField $release 'msi'
-    if ($msiName -notmatch '^[A-Za-z0-9._-]+\.msi$') {
-        throw "The feed names $msiName, which is not a plain MSI file name."
+    $hold = Get-OptionalField $release 'hold'
+    if ($hold) {
+        Write-UpdateStatus 'held' $wanted $minimumSafe $below $rolledBack
+        Write-AgentEvent 42 'Warning' "The release $wanted is held, so it was not installed: $hold"
+        exit 0
     }
-    $msi = Join-Path $staging $msiName
-    Get-FeedFile $msiName $msi
-    $locks += Lock-File $msi
-    $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
-    $feedHash = Get-FeedField $release 'sha256'
-    if ($hash -ne $feedHash.ToUpperInvariant()) {
-        throw "$msiName has SHA-256 $hash, and the feed says $feedHash."
+    if ($rolledBack -and $rolledBack -eq $wanted) {
+        Write-UpdateStatus 'rolled_back' $wanted $minimumSafe $below $rolledBack
+        Write-Output "Skipped: $wanted was rolled back on this host, and the feed names no other release."
+        exit 0
     }
-    # In the staging folder, which only SYSTEM and Administrators can write.
-    $log = Join-Path $staging 'msiexec.log'
-    # 1618: another installation is running. It is waited out for up to 10 minutes.
-    $until = (Get-Date).AddMinutes(10)
-    do {
-        $process = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru
-        if ($process.ExitCode -ne 1618) { break }
-        Start-Sleep -Seconds 15
-    } while ((Get-Date) -lt $until)
-    if ($process.ExitCode -notin 0, 3010) {
-        $tail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 20) -join "`n" } else { 'It wrote no log.' }
-        throw "Windows Installer exited $($process.ExitCode) installing $wanted. The end of its log:`n$tail"
+    if (-not $below) {
+        $bucket = Get-RingBucket $settings
+        $percent = Get-RolloutPercent $release
+        if ($bucket -ge $percent) {
+            Write-UpdateStatus 'waiting' $wanted $minimumSafe $below $null
+            Write-Output "Waiting: $wanted is offered to $percent% of hosts, and this host's bucket is $bucket."
+            exit 0
+        }
     }
-    Write-Output "Installed $wanted over $installed."
+
+    $msi = Get-ReleaseMsi $settings.Feed $release (Join-Path $staging 'latest') $locks
+    # The release to go back to, checked as the new one was, except that its feed may have
+    # expired. Without it the update still goes ahead, and an unhealthy release stays.
+    $previous = $null
+    $previousNote = ''
+    if ($installed) {
+        try {
+            $previousBase = Get-ReleaseBase $settings.Feed $installed
+            $previousFeed = Read-SignedFeed $previousBase (Join-Path $staging 'previous') $settings $locks
+            if ([version](Get-FeedField $previousFeed 'version') -ne $installed) {
+                throw "its feed names $(Get-FeedField $previousFeed 'version'), not $installed"
+            }
+            $previous = @{
+                Release = $previousFeed
+                Msi = Get-ReleaseMsi $previousBase $previousFeed (Join-Path $staging 'previous') $locks
+            }
+        } catch {
+            $previousNote = " The installed $installed could not be fetched to go back to, so there is no rollback: $($_.Exception.Message)"
+        }
+    }
+    $snapshot = Join-Path $staging 'snapshot'
+    New-Item -ItemType Directory -Force $snapshot | Out-Null
+    $saved = @{}
+    foreach ($file in Get-StateFiles $settings) {
+        $copy = Join-Path $snapshot (Split-Path $file -Leaf)
+        Copy-Item -LiteralPath $file -Destination $copy
+        $saved[$file] = $copy
+    }
+    $sinkFailedBefore = @(Get-AgentEvents 'Application' $ServiceName @(10) (Get-Date).AddHours(-24)).Count -gt 0
+
+    $since = Get-Date
+    Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
+    $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $sinkFailedBefore
+    if (-not $unhealthy) {
+        Write-UpdateStatus 'current' $wanted $minimumSafe ([bool]($minimumSafe -and $wanted -lt $minimumSafe)) $null
+        Write-AgentEvent 41 'Information' "Installed $wanted over $installed.$previousNote"
+        Write-Output "Installed $wanted over $installed."
+        exit 0
+    }
+    if (-not $previous) {
+        Write-UpdateStatus 'current' $wanted $minimumSafe $false $null
+        throw "$wanted is unhealthy: $unhealthy.$previousNote"
+    }
+    Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
+    # Written into the file in place, so it keeps the access the agent's account has to it.
+    foreach ($file in $saved.Keys) { [IO.File]::WriteAllBytes($file, [IO.File]::ReadAllBytes($saved[$file])) }
+    Assert-MsiHash $previous.Msi $previous.Release
+    try {
+        Invoke-Msiexec $previous.Msi (Join-Path $staging 'rollback.log') @('ALLOWDOWNGRADE=1')
+    } catch {
+        Write-UpdateStatus 'current' $wanted $minimumSafe $false $null
+        throw "$wanted is unhealthy ($unhealthy), and putting $installed back failed, so $wanted stays: $($_.Exception.Message)"
+    }
+    Write-UpdateStatus 'rolled_back' $wanted $minimumSafe $below $wanted
+    Write-AgentEvent 44 'Warning' "Rolled $wanted back to $installed, because $unhealthy. $wanted is skipped until the feed names another release."
+    Write-Output "Rolled $wanted back to $installed."
 } catch {
     # A scheduled task's output goes nowhere, so a refusal or failure is written where an
-    # admin looks, under event id 40. The MSI registers the source.
-    [Diagnostics.EventLog]::WriteEntry('HyperIAgent', "The update task stopped: $($_.Exception.Message)", 'Error', 40)
+    # admin looks, under event id 40.
+    Write-AgentEvent 40 'Error' "The update task stopped: $($_.Exception.Message)"
     throw
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }

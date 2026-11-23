@@ -17,7 +17,11 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 | 20 | Warning | An Event Log channel refuses the agent. The agent looks again every 60 seconds and warns again only if the cause changes. |
 | 21 | Warning | Events may have been lost between two reads of a channel, such as when the log was cleared or wrapped. |
 | 30 | Error | The config was refused. The text says whether the agent runs the last config that started, or has none to run. |
-| 40 | Error | The update task stopped. Written by `Update-HyperIAgent.ps1`. |
+| 40 | Error | The update task stopped. Written by `Update-HyperIAgent.ps1`, as are 41 to 44. |
+| 41 | Information | The update task installed a release, and it stayed healthy for 15 minutes. |
+| 42 | Warning | The feed's release is held, so it was not installed. The text gives the hold's reason. |
+| 43 | Warning | The installed agent is below the feed's `minimum_safe` version. Written at each run until it isn't. |
+| 44 | Warning | A release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another. |
 
 A call site in the agent logs at most 5 of these events a minute, and all of them together at most 60. The ones over the cap are counted and reported once the minute ends, as a record.
 
