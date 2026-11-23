@@ -90,9 +90,8 @@ impl Drop for ServiceLog {
 
 /// Writes the events the agent tags with a [`Kind`] to the Application log, under the kind's id.
 /// Set on the outbox the log layer fills.
-#[must_use]
 pub fn event_log_writer() -> LocalWriter {
-    Box::new(|kind, severity, text| report(kind, severity, text))
+    Box::new(report)
 }
 
 /// Sends what the log writer itself traces straight to the Application log, because stderr is
@@ -202,9 +201,10 @@ fn report(kind: Kind, severity: Severity, message: &str) {
     write_event(SERVICE_NAME, kind, severity, message);
 }
 
-/// Writes `message` to the Application log under `source` and `kind`'s id. The MSI registers
-/// the source with a message file that shows the string as the event's text, and an
-/// unregistered source still logs the string, under a note that the description can't be found.
+/// Writes `message` to the Application log under `source` and `kind`'s id.
+///
+/// The MSI registers the source with a message file that shows the string as the event's text.
+/// An unregistered source still logs the string, under a note that the description can't be found.
 pub fn write_event(source: &str, kind: Kind, severity: Severity, message: &str) {
     use windows_sys::Win32::System::EventLog::{
         DeregisterEventSource, EVENTLOG_ERROR_TYPE, EVENTLOG_INFORMATION_TYPE,
