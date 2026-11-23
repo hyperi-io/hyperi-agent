@@ -1,0 +1,16 @@
+state_dir: /var/lib/hyperi-agent
+sources:
+  - type: file
+    name: syslog
+    paths: ['/var/log/*.log']
+    exclude: ['^debug']
+  - type: windows_event_log
+    name: default
+    query_list: 'C:\\ProgramData\\HyperI\\Agent\\queries.xml'
+    optional_channels: ['Microsoft-Windows-Sysmon/Operational', 'ForwardedEvents']
+sink:
+  type: http
+  endpoints:
+    - url: https://hub.example/ingest
+      auth: { type: bearer, token: abc }
+    - url: https://backup.example/ingest

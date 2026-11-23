@@ -1,0 +1,44 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/samba.yaml
+# Purpose:   Samba: log file and logging from the [global] section of smb.conf
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A % substitution in log file is read as a pattern. A logging target of syslog or systemd, or
+# syslog only, is read from the journal by the unit, and so is a config that names no log file. The
+# server counts as installed only when one of its units is present, because samba-common ships
+# smb.conf to client hosts. The log directory a daemon is given with -l on its command line is
+# not read.
+
+id: samba
+name: Samba
+os: linux
+installed:
+  - unit: smbd.service
+  - unit: nmbd.service
+  - unit: winbind.service
+  - unit: samba-ad-dc.service
+  - unit: smb.service
+  - unit: nmb.service
+  - unit: samba.service
+config:
+  - unit_arg:
+      unit: [smbd.service, nmbd.service, winbind.service, samba-ad-dc.service, smb.service, nmb.service, samba.service]
+      flag: [-s, --configfile]
+  - file: /etc/samba/smb.conf
+format: ini
+logs:
+  - part: log
+    each: { setting: log file, section: global, variables: percent }
+    rules:
+      - { match: "", skip: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: journal
+    when_any:
+      - { setting: syslog only, section: global, is: on }
+      - { setting: logging, section: global, contains: syslog }
+      - { setting: logging, section: global, contains: systemd }
+      - { setting: log file, section: global, is: unset }
+    journal: true

@@ -1,0 +1,15 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/keepalived.yaml
+# Purpose:   keepalived: the virtual IP daemon's log, from the journal of its unit
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+id: keepalived
+name: keepalived
+os: linux
+installed:
+  - unit: keepalived.service
+logs:
+  - part: journal
+    journal: true

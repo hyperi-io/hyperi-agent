@@ -1,0 +1,22 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/traefik.yaml
+# Purpose:   Traefik: the ingress pods' logs, as k3s deploys them
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+
+id: traefik
+name: Traefik
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: pods
+    file: /var/log/pods/kube-system_traefik-*_*/traefik/*.log
+    fields: cri

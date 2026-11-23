@@ -1,0 +1,46 @@
+# Project:   hyperi-agent
+# File:      installer/linux/hyperi-agent.service
+# Purpose:   systemd unit: the agent as its own user, able to read every log and write little else
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+[Unit]
+Description=HyperI Agent
+Documentation=https://github.com/hyperi-io/hyperi-agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/hyperi-agent/agent.yaml
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/hyperi-agent run
+# scalo's production safety checks, as the MSI sets.
+Environment=APP_ENV=production
+User=hyperi-agent
+Group=hyperi-agent
+WatchdogSec=60
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+StateDirectory=hyperi-agent
+StateDirectoryMode=0700
+LogsDirectory=hyperi-agent
+LogsDirectoryMode=0750
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

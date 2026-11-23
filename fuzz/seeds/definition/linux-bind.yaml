@@ -1,0 +1,23 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/bind.yaml
+# Purpose:   BIND: the logging channels named.conf routes categories to
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Code: a channel is read only when a category sends to it, which joins two blocks of the config.
+
+id: bind
+name: BIND
+os: linux
+installed:
+  - unit: named.service
+  - unit: bind9.service
+  - unit: named-chroot.service
+  - file: /etc/bind/named.conf
+  - file: /etc/named.conf
+config:
+  - unit_arg: { unit: [named.service, bind9.service, named-chroot.service], flag: -c }
+  - file: /etc/bind/named.conf
+  - file: /etc/named.conf
+handler: bind

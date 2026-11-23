@@ -21,9 +21,12 @@ pub mod cursor;
 pub mod discover;
 pub mod file_sink;
 pub mod file_tail;
+#[doc(hidden)]
+pub mod fuzz;
 pub mod grpc_sink;
 pub mod heartbeat;
 pub mod http_sink;
+pub mod memory;
 pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;

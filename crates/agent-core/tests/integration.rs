@@ -16,6 +16,8 @@ mod discover;
 mod file_tail;
 #[path = "integration/file_tail_model.rs"]
 mod file_tail_model;
+#[path = "integration/fuzz_seeds.rs"]
+mod fuzz_seeds;
 #[path = "integration/grpc_sink.rs"]
 mod grpc_sink;
 #[path = "integration/http_sink.rs"]

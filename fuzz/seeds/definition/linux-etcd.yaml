@@ -1,0 +1,17 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/etcd.yaml
+# Purpose:   etcd run as a systemd unit: its log goes to stderr, so the journal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# etcd run as a static pod is read by kube-control-plane.yaml.
+
+id: etcd
+name: etcd
+os: linux
+installed:
+  - unit: etcd.service
+logs:
+  - part: journal
+    journal: true

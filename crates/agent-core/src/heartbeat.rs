@@ -156,6 +156,8 @@ mod tests {
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
         assert_eq!(beat.event["restarts"], 0);
+        assert_eq!(beat.event["memory_pauses"], 0);
+        assert_eq!(beat.event["memory_paused"], false);
         assert_eq!(beat.event["version"], "9.9.9");
     }
 }

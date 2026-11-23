@@ -1,0 +1,21 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/docker.yaml
+# Purpose:   Docker: the daemon's journal, and each container's json-file log
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A single-node Rancher runs as a Docker container, so its log is among these. The container
+# logs are under the default data-root, /var/lib/docker.
+
+id: docker
+name: Docker
+os: linux
+installed:
+  - unit: docker.service
+logs:
+  - part: journal
+    journal: true
+  - part: containers
+    file: /var/lib/docker/containers/*/*-json.log
+    fields: docker-json
