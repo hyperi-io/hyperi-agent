@@ -53,7 +53,13 @@ On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and insta
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-The service starts once that config exists. A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json` carries a valid signature from that key, names the MSI's channel, has not expired, and the MSI matches its SHA-256. The task reads its feed and keys from `update-settings.json` beside it at every run, so an upgrade can replace the package's default key while a site's own `UPDATEFEED` and `UPDATEKEY` are kept.
+The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. An install never replaces an existing config, so a later `ENDPOINT` is ignored.
+
+```powershell
+msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
+```
+
+A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json` carries a valid signature from that key, names the MSI's channel, has not expired, and the MSI matches its SHA-256. The task reads its feed and keys from `update-settings.json` beside it at every run, so an upgrade can replace the package's default key while a site's own `UPDATEFEED` and `UPDATEKEY` are kept.
 
 ## Configuration
 
