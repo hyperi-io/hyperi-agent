@@ -1,0 +1,84 @@
+#!/bin/sh
+# Project:   hyperi-agent
+# File:      installer/linux/test-package.sh
+# Purpose:   Installs the package in a disposable container, then tests the service and the removal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# POSIX sh, as Alpine has no bash. Runs as root in a privileged container with systemd as PID 1, or
+# OpenRC installed. $1 is the folder holding install.sh and the packages.
+set -eu
+
+pkgs="${1:?the package folder}"
+out=/var/log/hyperi-agent/out.ndjson
+
+fail() {
+	echo "FAIL: $1" >&2
+	if [ -d /run/systemd/system ]; then journalctl -u hyperi-agent --no-pager | tail -n 30 >&2; fi
+	exit 1
+}
+
+# Waits up to 30 s for a command to succeed.
+wait_for() {
+	n=0
+	until eval "$1" >/dev/null 2>&1; do
+		n=$((n + 1))
+		[ "${n}" -le 30 ] || fail "$2"
+		sleep 1
+	done
+	echo "ok: $2"
+}
+
+agent_pid() {
+	if [ -d /run/systemd/system ]; then
+		systemctl show -p MainPID --value hyperi-agent
+	else
+		pidof hyperi-agent || echo 0
+	fi
+}
+
+# The site's config, placed before the install as a deployment tool would.
+mkdir -p /etc/hyperi-agent
+# A log only root can read, which the agent reads through CAP_DAC_READ_SEARCH.
+log=/var/log/hyperi-agent-test.log
+echo "only root reads this" >"${log}"
+chmod 0600 "${log}"
+printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >/etc/hyperi-agent/agent.yaml
+if [ -d /run/systemd/system ]; then
+	# A short watchdog, so the test outlasts it.
+	mkdir -p /run/systemd/system/hyperi-agent.service.d
+	printf '[Service]\nWatchdogSec=4\n' >/run/systemd/system/hyperi-agent.service.d/test.conf
+fi
+
+HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh"
+# systemd holds a Type=notify unit at activating until the agent sends READY=1.
+# shellcheck disable=SC2016 # wait_for evaluates it.
+wait_for '[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }' \
+	"the service runs after the install"
+pid=$(agent_pid)
+grep -q '^Uid:.*[[:space:]]0[[:space:]]' "/proc/${pid}/status" && fail "the agent runs as root"
+grep -q '^CapAmb:[[:space:]]*0000000000000004$' "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
+echo "ok: the agent runs as $(stat -c %U "/proc/${pid}") with CAP_DAC_READ_SEARCH alone"
+wait_for "grep -q 'only root reads this' ${out}" "the agent reads a root-only log"
+
+if [ -d /run/systemd/system ]; then
+	sleep 10
+	[ "$(agent_pid)" = "${pid}" ] || fail "the watchdog restarted the agent"
+	echo "ok: the watchdog kept the agent through 10 s"
+fi
+
+kill -9 "${pid}"
+wait_for "p=\$(agent_pid); [ \"\$p\" -gt 0 ] && [ \"\$p\" != ${pid} ]" "the service restarts a killed agent"
+
+if command -v dpkg >/dev/null; then
+	dpkg -r hyperi-agent
+elif command -v rpm >/dev/null; then
+	rpm -e hyperi-agent
+else
+	apk del hyperi-agent
+fi
+[ ! -e /usr/bin/hyperi-agent ] || fail "the removal left the binary"
+pidof hyperi-agent >/dev/null && fail "the removal left the agent running"
+[ -f /etc/hyperi-agent/agent.yaml ] || fail "the removal took the site config"
+echo "ok: the removal stopped the agent and kept the config"

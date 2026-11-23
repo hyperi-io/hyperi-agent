@@ -1,0 +1,34 @@
+#!/sbin/openrc-run
+# Project:   hyperi-agent
+# File:      installer/linux/hyperi-agent.openrc
+# Purpose:   OpenRC service: the agent as its own user, able to read every log, respawned if it dies
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# shellcheck disable=SC2034 # openrc-run reads these.
+description="HyperI Agent"
+supervisor=supervise-daemon
+command=/usr/bin/hyperi-agent
+command_args="run"
+command_user="hyperi-agent:hyperi-agent"
+# scalo's production safety checks, as the MSI sets.
+supervise_daemon_args="--env APP_ENV=production"
+capabilities="^cap_dac_read_search"
+no_new_privs=yes
+respawn_delay=5
+respawn_max=0
+rc_ulimit="-n 65536"
+output_logger="logger -t hyperi-agent -p daemon.info"
+error_logger="logger -t hyperi-agent -p daemon.err"
+required_files=/etc/hyperi-agent/agent.yaml
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	checkpath -d -m 0700 -o hyperi-agent:hyperi-agent /var/lib/hyperi-agent
+	checkpath -d -m 0750 -o hyperi-agent:hyperi-agent /var/log/hyperi-agent
+}
