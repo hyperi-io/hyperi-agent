@@ -83,6 +83,7 @@ impl Fixture {
             release_after_idle_polls: 5,
             close_after_idle_polls: u32::MAX,
             links: Links::Skip,
+            max_events_per_sec: None,
             ignore_older: None,
             clean_removed: Duration::from_secs(3600),
             encoding: Encoding::Auto,
@@ -163,6 +164,17 @@ impl Fixture {
             .unwrap()
             .into_keys()
             .map(|s| s.0)
+            .collect()
+    }
+
+    /// The offset each stored cursor stands at: the first 8 bytes of a file tail cursor.
+    pub fn stored_offsets(&self) -> Vec<u64> {
+        CursorStore::open(self.dir.path().join("state").join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .into_values()
+            .filter_map(|c| Some(u64::from_le_bytes(*c.0.first_chunk::<8>()?)))
             .collect()
     }
 

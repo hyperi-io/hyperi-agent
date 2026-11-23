@@ -20,6 +20,7 @@ pub mod cert_health;
 pub mod config;
 pub mod cursor;
 pub mod discover;
+pub mod dns;
 pub mod file_sink;
 pub mod file_tail;
 #[cfg(feature = "fips")]
@@ -30,15 +31,18 @@ pub mod grpc_sink;
 pub mod heartbeat;
 pub mod http_sink;
 pub mod memory;
+pub mod own_events;
 pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;
 pub mod record;
+pub mod reload;
 pub mod route;
 pub mod secret;
 pub mod sink;
 pub mod source;
 pub mod syslog_sink;
+mod throttle;
 
 /// The agent's version, from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

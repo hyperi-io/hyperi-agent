@@ -15,6 +15,7 @@
 )]
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -39,8 +40,12 @@ fn write_config(dir: &Path, sources: &str) -> String {
 
 /// `identity: native`, as Windows fingerprints by default and waits for 1024 bytes.
 fn file_source(dir: &Path) -> String {
+    source_with_identity(dir, "native")
+}
+
+fn source_with_identity(dir: &Path, identity: &str) -> String {
     format!(
-        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    identity: native\n    \
+        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    identity: {identity}\n    \
          paths: ['{}']\n",
         dir.join("*.log").display()
     )
@@ -248,6 +253,203 @@ fn run_ships_a_tailed_line_to_the_sink() {
     );
 }
 
+/// The `cursors.json` the v0.2.0 release left after shipping the first 40 lines of the log
+/// [`upgrade_line`] makes. It has no `format` or `seq` field.
+const PREVIOUS_CURSORS: &str = include_str!("fixtures/cursors-v0.2.0.json");
+
+/// Line `i` of the log behind the fixture. The fingerprint stream id hashes its first 1024 bytes,
+/// so the fixture holds only while these bytes stay as they are.
+fn upgrade_line(i: usize) -> String {
+    format!(
+        "{i:03} fixture line for the upgrade test, long enough that the first ten fill the 1024 bytes a fingerprint hashes"
+    )
+}
+
+/// The lines `range` names, each ended by a newline.
+fn upgrade_log(range: std::ops::Range<usize>) -> String {
+    let mut log = range.map(upgrade_line).collect::<Vec<_>>().join("\n");
+    log.push('\n');
+    log
+}
+
+fn stored_cursors(dir: &Path) -> Vec<serde_json::Value> {
+    let file = dir.join("state").join("cursors").join("cursors.json");
+    serde_json::from_str(&fs::read_to_string(file).unwrap_or_default()).unwrap_or_default()
+}
+
+/// How far the log's stream has read: the 8 bytes, little-endian, that open its `cursor_hex`.
+fn stored_offset(dir: &Path) -> Option<u64> {
+    let entries = stored_cursors(dir);
+    let hex = entries.iter().find(|e| {
+        e["stream"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("file:logs:"))
+    })?["cursor_hex"]
+        .as_str()?;
+    Some(u64::from_str_radix(hex.get(..16)?, 16).ok()?.swap_bytes())
+}
+
+/// The numbers of the lines [`upgrade_line`] makes that the sink holds, in order.
+fn shipped_numbers(dir: &Path) -> Vec<usize> {
+    fs::read_to_string(dir.join("out.ndjson"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|r| r["source"]["type"] == "file")
+        .filter_map(|r| r["event"]["message"].as_str()?.get(..3)?.parse().ok())
+        .collect()
+}
+
+/// Runs the agent until `done` holds, then kills it as a crash would, and says whether `done`
+/// held within 20 s. What the agent logged goes to `agent.stderr` in `dir`.
+fn run_until(dir: &Path, config: &str, mut done: impl FnMut() -> bool) -> bool {
+    let log = fs::File::create(dir.join("agent.stderr")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["run", "--config", config])
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut reached = false;
+    while Instant::now() < until && !reached {
+        reached = done();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    reached
+}
+
+/// What a failed wait needs to be read from: the lines shipped, the cursors and the agent's log.
+fn state_of(dir: &Path) -> String {
+    format!(
+        "shipped {:?}\nsink {}\ncursors {:?}\nlog {}",
+        shipped_numbers(dir).len(),
+        fs::read_to_string(dir.join("out.ndjson"))
+            .unwrap_or_default()
+            .chars()
+            .take(600)
+            .collect::<String>(),
+        stored_cursors(dir),
+        fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default()
+    )
+}
+
+#[test]
+fn an_agent_resumes_from_the_state_the_previous_release_left() {
+    assert!(
+        !PREVIOUS_CURSORS.contains("format") && !PREVIOUS_CURSORS.contains("seq"),
+        "the fixture is not the previous layout"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("app.log");
+    let whole = upgrade_log(0..60);
+    fs::write(&log, &whole).unwrap();
+    let cursors = dir.path().join("state").join("cursors");
+    fs::create_dir_all(&cursors).unwrap();
+    fs::write(cursors.join("cursors.json"), PREVIOUS_CURSORS).unwrap();
+    let config = write_config(dir.path(), &source_with_identity(dir.path(), "fingerprint"));
+
+    let end = u64::try_from(whole.len()).unwrap();
+    let reached = run_until(dir.path(), &config, || {
+        shipped_numbers(dir.path()).len() >= 20 && stored_offset(dir.path()) == Some(end)
+    });
+    assert!(
+        reached,
+        "the agent did not read on from the old cursor\n{}",
+        state_of(dir.path())
+    );
+    assert_eq!(
+        shipped_numbers(dir.path()),
+        (40..60).collect::<Vec<_>>(),
+        "each line after the old cursor once, and none before it"
+    );
+    let state = dir.path().join("state");
+    assert!(
+        fs::read_to_string(state.join("instance-id")).is_ok_and(|id| !id.trim().is_empty()),
+        "no install id was minted"
+    );
+    let entries = stored_cursors(dir.path());
+    assert!(
+        entries.iter().all(|e| e["format"] == 1),
+        "cursors not rewritten in the current layout: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|e| e["stream"] == "agent:heartbeat"),
+        "the heartbeat's cursor was dropped: {entries:?}"
+    );
+
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    file.write_all(upgrade_log(60..65).as_bytes()).unwrap();
+    drop(file);
+    let end = fs::metadata(&log).unwrap().len();
+    let reached = run_until(dir.path(), &config, || {
+        shipped_numbers(dir.path()).len() >= 25 && stored_offset(dir.path()) == Some(end)
+    });
+    assert!(
+        reached,
+        "the second start did not ship the new lines\n{}",
+        state_of(dir.path())
+    );
+    assert_eq!(
+        shipped_numbers(dir.path()),
+        (40..65).collect::<Vec<_>>(),
+        "the restart repeated or skipped a line"
+    );
+}
+
+#[test]
+fn an_agent_refuses_a_cursor_file_from_a_newer_agent_and_leaves_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = upgrade_log(0..60);
+    fs::write(dir.path().join("app.log"), whole).unwrap();
+    let mut entries: Vec<serde_json::Value> = serde_json::from_str(PREVIOUS_CURSORS).unwrap();
+    for entry in &mut entries {
+        entry["format"] = 2.into();
+    }
+    let newer = serde_json::to_string(&entries).unwrap();
+    let cursors = dir.path().join("state").join("cursors");
+    fs::create_dir_all(&cursors).unwrap();
+    fs::write(cursors.join("cursors.json"), &newer).unwrap();
+    let config = write_config(dir.path(), &source_with_identity(dir.path(), "fingerprint"));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["run", "--config", &config])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut status = None;
+    while Instant::now() < until && status.is_none() {
+        status = child.try_wait().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(status) = status else {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        panic!("the agent kept running over a cursor file it cannot read");
+    };
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+
+    assert!(!status.success(), "exited {status}: {stderr}");
+    assert!(
+        stderr.contains("newer agent (cursor format 2)"),
+        "the reason is not given: {stderr}"
+    );
+    assert!(
+        shipped_numbers(dir.path()).is_empty(),
+        "lines were shipped from a reset position"
+    );
+    assert_eq!(
+        fs::read_to_string(cursors.join("cursors.json")).unwrap(),
+        newer,
+        "the newer agent's cursors were changed"
+    );
+}
+
 #[test]
 fn the_socket_check_sees_a_listener() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -427,6 +629,61 @@ fn the_service_control_manager_restarts_the_agent_after_a_crash() {
     );
 }
 
+/// A parameter change, as `sc control <service> paramchange` sends it, makes the service re-read
+/// its config: a good change restarts the pipeline from its cursors, and one the agent refuses
+/// leaves it running on the last good config, with the reason in its log.
+#[cfg(windows)]
+#[test]
+fn a_parameter_change_reloads_the_config_and_a_refused_one_keeps_the_last() {
+    let dir = service_dir().unwrap();
+    let log = dir.path().join("app.log");
+    fs::write(&log, "before the reload\n").unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let service = ScService::install("Reload", &config);
+    service.sc("start");
+    service.wait_for("RUNNING");
+    assert!(wait_until(15, || shipped(dir.path(), "before the reload")));
+    let paramchange = || sc_exe(&["control", &service.0, "paramchange"]);
+    let append = |text: &str| {
+        let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+    };
+
+    let good = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{good}pipeline:\n  max_events: 9\n")).unwrap();
+    let sent = paramchange();
+    assert!(
+        !sent.contains("FAILED"),
+        "the service refused the control: {sent}"
+    );
+    assert!(
+        wait_until(15, || shipped(dir.path(), "agent config reloaded")),
+        "the pipeline did not restart: {}",
+        last_service_error(service.2)
+    );
+    append("after the reload\n");
+    assert!(wait_until(15, || shipped(dir.path(), "after the reload")));
+
+    let logged = fs::metadata(service_log()).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
+    fs::write(&config, format!("{good}no_such_key: 1\n")).unwrap();
+    paramchange();
+    assert!(
+        wait_until(15, || {
+            let text = fs::read(service_log()).unwrap_or_default();
+            String::from_utf8_lossy(text.get(logged..).unwrap_or_default())
+                .contains("config reload refused")
+        }),
+        "the refusal was not logged"
+    );
+    assert_eq!(
+        sc_word(&service.sc("queryex"), "STATE", 1),
+        Some("RUNNING"),
+        "a refused config stopped the service"
+    );
+    append("after the refusal\n");
+    assert!(wait_until(15, || shipped(dir.path(), "after the refusal")));
+}
+
 /// With the sink holding a batch unanswered, a stop still ends inside the 20 s the
 /// service tells the service control manager to wait, and reports no failure.
 #[cfg(windows)]
@@ -531,7 +788,6 @@ fn shipped(dir: &Path, text: &str) -> bool {
 }
 
 /// Polls `done` for up to `secs` seconds.
-#[cfg(windows)]
 fn wait_until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
@@ -644,6 +900,261 @@ fn sc_word<'a>(text: &'a str, name: &str, n: usize) -> Option<&'a str> {
         .find(|l| l.starts_with(name))
         .and_then(|l| l.split_once(':'))
         .and_then(|(_, value)| value.split_whitespace().nth(n))
+}
+
+/// A config tailing `*.log` in `dir` into `out.ndjson`, with no heartbeat, and `extra` after it.
+#[cfg(unix)]
+fn reload_config_text(dir: &Path, extra: &str) -> String {
+    format!(
+        "state_dir: '{state}'\npipeline:\n  heartbeat_secs: 0\n  max_wait_ms: 50\n{extra}sources:\n{sources}sink:\n  type: file\n  path: '{out}'\n",
+        state = dir.join("state").display(),
+        sources = file_source(dir),
+        out = dir.join("out.ndjson").display(),
+    )
+}
+
+/// The `message` of each record in `out.ndjson`, in order.
+#[cfg(unix)]
+fn messages(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join("out.ndjson"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|record| record["event"]["message"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[cfg(unix)]
+fn append_lines(dir: &Path, prefix: &str, count: usize) {
+    use std::io::Write as _;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("app.log"))
+        .unwrap();
+    for i in 0..count {
+        writeln!(file, "{prefix}-{i:03}").unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn shipped_lines(dir: &Path, prefix: &str, count: usize) -> bool {
+    let have = messages(dir);
+    (0..count).all(|i| have.contains(&format!("{prefix}-{i:03}")))
+}
+
+/// How many times the pipeline has been restarted by a reload.
+#[cfg(unix)]
+fn reloads(dir: &Path) -> usize {
+    messages(dir)
+        .iter()
+        .filter(|m| *m == "agent config reloaded")
+        .count()
+}
+
+/// A running agent that logs to a file, and is killed when dropped.
+#[cfg(unix)]
+struct Agent {
+    child: std::process::Child,
+    log: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl Agent {
+    /// Starts `run` on `config` in `dir`, telling systemd's socket `dir/notify` where there is one.
+    fn start(dir: &Path, config: &str) -> Self {
+        let log = dir.join("agent.err");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"));
+        command
+            .args(["run", "--config", &dir.join(config).display().to_string()])
+            .env_remove("LOG_LEVEL")
+            .env_remove("RUST_LOG")
+            .env("LOG_FORMAT", "json")
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&log).unwrap());
+        if dir.join("notify").exists() {
+            command.env("NOTIFY_SOCKET", dir.join("notify"));
+        }
+        Self {
+            child: command.spawn().unwrap(),
+            log,
+        }
+    }
+
+    /// Sends SIGHUP.
+    fn hup(&self) {
+        let sent = Command::new("kill")
+            .args(["-HUP", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    fn logged(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn alive(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(unix)]
+fn write_reload_config(dir: &Path, extra: &str) {
+    fs::write(dir.join("agent.yaml"), reload_config_text(dir, extra)).unwrap();
+}
+
+/// A SIGHUP with a changed config stops the pipeline and starts one from the stored cursors:
+/// every line is delivered once, and systemd is told in order.
+#[cfg(unix)]
+#[test]
+fn sighup_restarts_the_pipeline_from_its_cursors_and_loses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 20);
+    #[cfg(target_os = "linux")]
+    let notify = {
+        let socket = std::os::unix::net::UnixDatagram::bind(dir.join("notify")).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        socket
+    };
+    let agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(15, || shipped_lines(dir, "a", 20)),
+        "{}",
+        agent.logged()
+    );
+
+    write_reload_config(dir, "  max_events: 9\n");
+    agent.hup();
+    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    append_lines(dir, "b", 20);
+    assert!(
+        wait_until(15, || shipped_lines(dir, "b", 20)),
+        "{}",
+        agent.logged()
+    );
+    assert!(
+        agent
+            .logged()
+            .contains("restarting from the stored cursors")
+    );
+
+    let all = messages(dir);
+    for prefix in ["a", "b"] {
+        for i in 0..20 {
+            let line = format!("{prefix}-{i:03}");
+            assert_eq!(all.iter().filter(|m| **m == line).count(), 1, "{line}");
+        }
+    }
+    drop(agent);
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut told = Vec::new();
+        let mut buf = [0_u8; 64];
+        while let Ok(n) = notify.recv(&mut buf) {
+            told.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+        assert_eq!(told, ["READY=1", "RELOADING=1", "READY=1"]);
+    }
+}
+
+/// A config the agent refuses leaves it running on the one it has, with the reason logged, and
+/// a later good one takes over.
+#[cfg(unix)]
+#[test]
+fn sighup_with_a_refused_config_keeps_running_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 5);
+    let mut agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(15, || shipped_lines(dir, "a", 5)),
+        "{}",
+        agent.logged()
+    );
+
+    write_reload_config(dir, "  no_such_key: 1\n");
+    agent.hup();
+    assert!(
+        wait_until(15, || agent.logged().contains("config reload refused")),
+        "{}",
+        agent.logged()
+    );
+    assert!(agent.logged().contains("no_such_key"), "{}", agent.logged());
+    append_lines(dir, "b", 5);
+    assert!(
+        wait_until(15, || shipped_lines(dir, "b", 5)),
+        "{}",
+        agent.logged()
+    );
+    assert!(agent.alive());
+    assert_eq!(reloads(dir), 0, "a refused config restarted the pipeline");
+
+    write_reload_config(dir, "  max_events: 9\n");
+    agent.hup();
+    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+}
+
+/// A reload that changes only `log.level` restarts nothing, and the level holds: at `error` the
+/// restart a later reload makes is not logged at info.
+#[cfg(unix)]
+#[test]
+fn sighup_with_only_a_log_level_change_does_not_restart_and_applies_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 5);
+    let mut agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(15, || shipped_lines(dir, "a", 5)),
+        "{}",
+        agent.logged()
+    );
+
+    fs::write(
+        dir.join("agent.yaml"),
+        format!("log:\n  level: error\n{}", reload_config_text(dir, "")),
+    )
+    .unwrap();
+    agent.hup();
+    assert!(
+        wait_until(15, || agent.logged().contains("only the log level changed")),
+        "{}",
+        agent.logged()
+    );
+    append_lines(dir, "b", 5);
+    assert!(
+        wait_until(15, || shipped_lines(dir, "b", 5)),
+        "{}",
+        agent.logged()
+    );
+    assert_eq!(reloads(dir), 0, "a log level change restarted the pipeline");
+
+    // The same config again restarts the pipeline, which logs its restart at info.
+    agent.hup();
+    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    assert!(
+        !agent
+            .logged()
+            .contains("restarting from the stored cursors"),
+        "info was logged at the error level: {}",
+        agent.logged()
+    );
+    assert!(agent.alive());
 }
 
 /// The "agents are a last resort" banner is shared word for word with edge-integration-windows,

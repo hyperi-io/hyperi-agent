@@ -15,7 +15,13 @@ out=/var/log/hyperi-agent/out.ndjson
 
 fail() {
 	echo "FAIL: $1" >&2
-	if [ -d /run/systemd/system ]; then journalctl -u hyperi-agent --no-pager | tail -n 30 >&2; fi
+	if [ -d /run/systemd/system ]; then
+		systemctl is-system-running >&2 || true
+		systemctl --no-pager status hyperi-agent >&2 || true
+		systemctl --no-pager list-jobs >&2 || true
+		systemctl --no-pager --failed >&2 || true
+		journalctl -u hyperi-agent --no-pager | tail -n 30 >&2
+	fi
 	exit 1
 }
 
@@ -49,6 +55,27 @@ if [ -d /run/systemd/system ]; then
 	# A short watchdog, so the test outlasts it.
 	mkdir -p /run/systemd/system/hyperi-agent.service.d
 	printf '[Service]\nWatchdogSec=4\n' >/run/systemd/system/hyperi-agent.service.d/test.conf
+fi
+
+# A state folder on 64 MB refuses a first install and leaves nothing behind. The tmpfs is the whole
+# state folder's filesystem, as a small /var would be. apk unpacks before it runs pre-install, so
+# its package has no such script and an Alpine install is not checked.
+if command -v dpkg >/dev/null || command -v rpm >/dev/null; then
+	mkdir -p /var/lib/hyperi-agent
+	mount -t tmpfs -o size=64m tmpfs /var/lib/hyperi-agent
+	refusal=$(mktemp)
+	if HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" >"${refusal}" 2>&1; then
+		fail "the install went ahead with 64 MB free for its state"
+	fi
+	grep -q 'agent needs 200 MB for its state' "${refusal}" || fail "the refusal does not say what it needs: $(cat "${refusal}")"
+	[ ! -e /usr/bin/hyperi-agent ] || fail "the refused install left the binary"
+	sh "$(dirname "$0")/preinstall.sh" upgrade || fail "an upgrade was refused for space"
+	umount /var/lib/hyperi-agent
+	rmdir /var/lib/hyperi-agent
+	rm -f "${refusal}"
+	echo "ok: a first install is refused with 64 MB free for its state, and an upgrade is not"
+else
+	echo "skip: apk runs pre-install after it unpacks, so the space check is not tested on Alpine"
 fi
 
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh"

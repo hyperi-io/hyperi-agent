@@ -69,6 +69,7 @@ function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityD
 $OriginalAccess = @{}
 foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 
+$BeforeInstall = Get-Date
 Msiexec 'i' $First 'install.log'
 $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
 Check ($selection -eq 4) "the install placed the three levels and the dc overlay (found $selection)"
@@ -85,6 +86,14 @@ Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName
 Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
 $serviceEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" -Name Environment -ErrorAction SilentlyContinue).Environment
 Check (@($serviceEnv) -contains 'APP_ENV=production') 'the service runs with APP_ENV=production'
+$EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$Service"
+$eventSource = Get-ItemProperty $EventSourceKey -ErrorAction SilentlyContinue
+Check ($eventSource -and $eventSource.EventMessageFile -like '*\EventCreate.exe' -and $eventSource.TypesSupported -eq 7) 'the install registers the agent''s Application log source'
+# The message file is what makes Event Viewer show the string as the text, so read it back rendered.
+WaitFor {
+    @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $Service; Id = 1; StartTime = $BeforeInstall } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -like 'the service started, version *' }).Count -gt 0
+} 30 'Event Viewer shows the start event (id 1) with its text'
 $ServiceLog = Join-Path $Data 'state\agent.log'
 WaitFor { (Test-Path $ServiceLog) -and (Select-String -Path $ServiceLog -Pattern 'agent starting' -Quiet) } 30 'the service writes its log to state\agent.log'
 # Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
@@ -132,10 +141,32 @@ try {
     throw
 }
 
+# The upgrade runs over cursors the service stored. An account made while the service is stopped
+# is an event it has not read, so it must arrive after the upgrade, and no record it had already
+# shipped may arrive again.
+$Cursors = Join-Path $Data 'state\cursors\cursors.json'
+function Get-StoredStreams { @((Get-Content -Raw $Cursors | ConvertFrom-Json).stream) }
+function Get-RecordIds { @(Get-Content $Out | ForEach-Object { if ($_ -match '^\{"id":"([0-9a-f]+)"') { $Matches[1] } }) }
+WaitFor { (Test-Path $Cursors) -and (Get-StoredStreams).Count -gt 0 } 60 'the service stored its cursors'
+Stop-Service $Service -ErrorAction Stop
+WaitFor { (Get-Service $Service).Status -eq 'Stopped' } 60 'the service stops before the upgrade'
+$streamsBefore = Get-StoredStreams
+$idsBefore = @(Get-RecordIds)
+$shipped = @{}
+foreach ($id in $idsBefore) { $shipped[$id] = $true }
+$gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
+& net.exe user $gapUser $password /add | Out-Null
+& net.exe user $gapUser /delete | Out-Null
+
 Msiexec 'i' $Second 'upgrade.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
-Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the upgrade kept the cursors'
+Check (Test-Path $Cursors) 'the upgrade kept the cursors'
+WaitFor { Select-String -Path $Out -SimpleMatch -Pattern $gapUser -Quiet } 90 'an account made while the service was down is read after the upgrade'
+$kept = Get-StoredStreams
+Check (@($streamsBefore | Where-Object { $kept -notcontains $_ }).Count -eq 0) 'every stream stored before the upgrade is still stored'
+$replayed = @(Get-RecordIds | Select-Object -Skip $idsBefore.Count | Where-Object { $shipped.ContainsKey($_) })
+Check ($replayed.Count -eq 0) "the upgrade shipped no record again (found $($replayed.Count))"
 Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
 foreach ($name in $Channels) {
     $count = ([regex]::Matches((ChannelAccess $name), [regex]::Escape($ChannelEntry))).Count
@@ -154,6 +185,31 @@ foreach ($name in $Channels) {
     Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"
 }
 
+# A drive with less than the 200 MB of headroom the state folder needs refuses the install and
+# says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.
+$smallDisk = Join-Path $env:SystemDrive 'hyperi-agent-small.vhd'
+$smallLetter = [char[]](68..90) | Where-Object { -not (Test-Path ('{0}:\' -f $_)) } | Select-Object -Last 1
+function Invoke-Diskpart([string[]] $commands) {
+    $script = Join-Path $env:SystemDrive 'hyperi-agent-diskpart.txt'
+    $commands | Set-Content -Encoding ascii $script
+    & diskpart.exe /s $script | ForEach-Object { Write-Host "diskpart: $_" }
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $script -Force
+    if ($code -ne 0) { throw "diskpart exited $code" }
+}
+Invoke-Diskpart @("create vdisk file=`"$smallDisk`" maximum=100 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=HyperISmall', "assign letter=$smallLetter")
+try {
+    WaitFor { Test-Path ('{0}:\' -f $smallLetter) } 30 "the 100 MB drive $smallLetter is mounted"
+    $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) -Wait -PassThru
+    Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
+    $said = "Volume: '${smallLetter}:'; required space: 204,800 KB"
+    Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern $said -Quiet) "the log names the drive and the 200 MB it needs ($said)"
+    Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the refused install left no service'
+} finally {
+    Invoke-Diskpart @("select vdisk file=`"$smallDisk`"", 'detach vdisk')
+    Remove-Item -LiteralPath $smallDisk -Force -ErrorAction SilentlyContinue
+}
+
 # The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
 # downgrade, a path as the MSI name, another channel and an expired feed, each with its reason in
 # the Application log, and installs a newer release from a feed signed by the key it was given.
@@ -168,6 +224,7 @@ Copy-Item $Second $release
 $releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
 $UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
 $SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
+$LatestVersionFile = Join-Path $env:ProgramFiles 'HyperI\Agent\latest-version'
 
 # A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
 function Write-Feed($signer, [hashtable] $change = @{}) {
@@ -255,6 +312,7 @@ $result = Invoke-UpdateTask
 if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
 Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
+Check ((Get-Content -Raw $LatestVersionFile).Trim() -eq $SecondVersion) 'the update task left the feed''s version for the heartbeat'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
@@ -264,6 +322,7 @@ Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $m
 Msiexec 'x' $release 'uninstall-task.log'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
+Check (-not (Test-Path $LatestVersionFile)) 'the uninstall removed the latest version'
 
 # ENDPOINT and TOKENFILE write a config when there is none, and the service ships with it. The
 # intake is a listener on loopback, which the agent accepts over plain http.
@@ -337,8 +396,9 @@ Msiexec 'i' $First 'install-no-config.log'
 Check (-not (Test-Path $Config)) 'an install without ENDPOINT writes no config'
 Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a config'
 Msiexec 'x' $First 'uninstall-no-config.log'
+Check (-not (Test-Path $EventSourceKey)) 'the uninstall removes the Application log source'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
-Write-Host 'MSI install, upgrade, uninstall, the update task and the written config all checked.'
+Write-Host 'MSI install, upgrade, uninstall, the disk-space check, the update task and the written config all checked.'
 
 # Every check above throws on failure, so reaching here passes, whatever the last native
 # command left in $LASTEXITCODE.

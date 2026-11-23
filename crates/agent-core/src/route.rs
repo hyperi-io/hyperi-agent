@@ -13,6 +13,11 @@
 //! else, so a hijacked DNS answer, a captive portal or a TLS-inspecting proxy fails it. A
 //! `checked` proof is the default gateway's MAC and the host's subnet matching the config, plus
 //! a TCP connect the destination accepts. A `static` route is never probed.
+//!
+//! When a TLS proof fails and no route is `verified`, the route's name is looked up again over
+//! DNS over HTTPS. A different address that passes the proof is used and the hijack logged. The
+//! same address means the path is intercepted, and no answer means a captive portal, so the
+//! route holds.
 
 use std::collections::HashSet;
 use std::io;
@@ -31,9 +36,11 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::RootCertStore;
 use tokio_rustls::rustls::pki_types::ServerName;
 
 use crate::config::{Checker, ConfigError, SinkSection, SyslogTransport, TlsSection};
+use crate::dns::{self, Doh};
 use crate::http_sink::TlsSettings;
 use crate::pipeline::jittered;
 use crate::record::Record;
@@ -47,6 +54,88 @@ pub struct RoutesSection {
     /// Tried in order: records go through the first route whose proof holds, and with none the
     /// agent holds.
     pub routes: Vec<RouteSection>,
+    /// On a network the OS reports as metered: `hold` keeps bulk records until it is not, while
+    /// heartbeats and the gap records in the held batch still go, and `send` sends everything.
+    #[serde(default)]
+    pub metered: MeteredPolicy,
+}
+
+/// What a metered network does to bulk records.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MeteredPolicy {
+    /// Bulk records wait for a network that is not metered.
+    #[default]
+    Hold,
+    /// Every record goes.
+    Send,
+}
+
+/// Where a route's host is looked up, and the cross-check when its TLS proof fails.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DnsSection {
+    /// DNS servers asked for the route's host in place of the OS resolver, as `10.0.0.53` or
+    /// `10.0.0.53:53`, for split-horizon names and split-tunnel VPNs.
+    #[serde(default)]
+    pub servers: Vec<String>,
+    /// DNS over HTTPS resolvers asked when a TLS proof fails and no route is `verified`, each an
+    /// `https` URL with an IP for its host. `[]` turns the cross-check off.
+    #[serde(default = "default_fallback")]
+    pub fallback: Vec<String>,
+}
+
+impl Default for DnsSection {
+    fn default() -> Self {
+        Self {
+            servers: Vec::new(),
+            fallback: default_fallback(),
+        }
+    }
+}
+
+fn default_fallback() -> Vec<String> {
+    dns::FALLBACK.iter().map(|&r| r.to_owned()).collect()
+}
+
+/// A route's DNS servers, and its DNS over HTTPS resolvers.
+type Lookups = (Vec<SocketAddr>, Vec<Url>);
+
+impl DnsSection {
+    /// The servers and resolvers, or the key below `dns` at fault and why.
+    fn parse(&self) -> Result<Lookups, (&'static str, String)> {
+        let servers = self
+            .servers
+            .iter()
+            .map(|s| {
+                let ip = s
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<IpAddr>();
+                s.parse::<SocketAddr>()
+                    .or_else(|_| ip.map(|ip| SocketAddr::new(ip, 53)))
+                    .map_err(|_| ("servers", format!("`{s}` is not an IP or IP:port")))
+            })
+            .collect::<Result<_, _>>()?;
+        let fallback = self
+            .fallback
+            .iter()
+            .map(|r| {
+                Url::parse(r)
+                    .ok()
+                    .filter(|u| u.scheme() == "https" && u.host_str().is_some_and(is_ip))
+                    .ok_or_else(|| ("fallback", format!("`{r}` is not an https URL to an IP")))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((servers, fallback))
+    }
+}
+
+fn is_ip(host: &str) -> bool {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .is_ok()
 }
 
 /// One way to reach the destination, and how it is proven.
@@ -66,6 +155,9 @@ pub struct RouteSection {
     pub beacon: Option<u16>,
     /// The network a `checked` proof matches.
     pub checked: Option<CheckedSection>,
+    /// Where the host is looked up, and the DNS over HTTPS cross-check.
+    #[serde(default)]
+    pub dns: DnsSection,
     /// Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.
     pub sink: SinkSection,
 }
@@ -149,10 +241,43 @@ impl Proven {
     }
 }
 
+/// What the OS says of the network as a whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Link {
+    /// Whether the network is metered, or `None` where the OS doesn't say.
+    pub metered: Option<bool>,
+    /// The OS facility the network's facts came from, for the heartbeat.
+    pub source: &'static str,
+    /// How far the OS says the network reaches.
+    pub reach: Reach,
+}
+
+/// How far the OS says the network reaches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// The OS doesn't say.
+    #[default]
+    Unknown,
+    /// No network.
+    None,
+    /// The local network only.
+    Local,
+    /// A captive portal stands between the host and the internet.
+    Captive,
+    /// The internet.
+    Internet,
+}
+
 /// What routes need from the OS.
 pub trait Net: Send + Sync + 'static {
     /// The default gateway, for a `checked` proof.
     fn gateway(&self) -> Option<Gateway>;
+
+    /// Whether the network is metered and how far it reaches. Called from a blocking thread.
+    fn link(&self) -> Link {
+        Link::default()
+    }
 
     /// A value that changes when the network does, polled where [`Net::watch`] gives no signal.
     fn fingerprint(&self) -> u64 {
@@ -221,7 +346,23 @@ impl Default for Timing {
 pub type BuildSink<'a> = &'a dyn Fn(&SinkSection, Option<Proven>) -> Result<Arc<dyn Sink>, String>;
 
 /// A proof's level, and for a probed route the address it checked at the sink's port.
-type Proof = Result<(ProofLevel, Option<SocketAddr>), String>;
+type Proof = Result<(ProofLevel, Option<SocketAddr>), Failed>;
+
+/// Why a proof failed, and the address a TLS handshake failed at after its connect was accepted.
+#[derive(Debug, Clone)]
+struct Failed {
+    why: String,
+    tls_at: Option<SocketAddr>,
+}
+
+impl Failed {
+    fn new(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            tls_at: None,
+        }
+    }
+}
 
 /// Deliveries that fail in a row before a route counts as unproven.
 const FAILS_TO_DROP: u32 = 3;
@@ -250,6 +391,14 @@ struct Shared {
     changed: Arc<Notify>,
     recheck: Notify,
     tx: watch::Sender<Choice>,
+    doh: Doh,
+    metered: MeteredPolicy,
+    /// What the last round read of the network.
+    link: Mutex<Link>,
+    /// Ids of the records already sent past a metered hold.
+    past_hold: Mutex<HashSet<String>>,
+    /// Each route's last DNS over HTTPS finding, logged when it changes.
+    findings: Mutex<Vec<Option<String>>>,
 }
 
 struct Route {
@@ -260,8 +409,24 @@ struct Route {
     proof_port: u16,
     pin: Option<TlsConnector>,
     checked: Option<Checked>,
+    /// DNS servers asked in place of the OS resolver.
+    servers: Vec<SocketAddr>,
+    /// DNS over HTTPS resolvers for the cross-check.
+    fallback: Vec<Url>,
     proven: Option<Proven>,
     sink: Arc<dyn Sink>,
+}
+
+impl Route {
+    /// Where the sink connects once a proof passed at `at`: a beacon proves the host, and the
+    /// sink keeps its own port there.
+    const fn sink_address(&self, at: SocketAddr) -> SocketAddr {
+        if self.proof_port == self.port {
+            at
+        } else {
+            SocketAddr::new(at.ip(), self.port)
+        }
+    }
 }
 
 struct Checked {
@@ -275,6 +440,8 @@ struct Choice {
     version: u64,
     route: Option<usize>,
     proof: Option<ProofLevel>,
+    /// The network is metered, so only heartbeats and gap records go.
+    bulk_held: bool,
 }
 
 /// The default gateway and the host's address toward it.
@@ -325,6 +492,7 @@ impl RoutedSink {
                 .map(Checked::parse)
                 .transpose()
                 .map_err(|(_, e)| fail(e))?;
+            let (servers, fallback) = route.dns.parse().map_err(|(_, e)| fail(e))?;
             routes.push(Route {
                 name: route.name.clone(),
                 floor: route.proof,
@@ -333,6 +501,8 @@ impl RoutedSink {
                 host: end.host,
                 pin,
                 checked,
+                servers,
+                fallback,
                 sink: build(&route.sink, proven.clone()).map_err(fail)?,
                 proven,
             });
@@ -340,6 +510,7 @@ impl RoutedSink {
         let (tx, choice) = watch::channel(Choice::default());
         let names = routes.iter().map(|r| r.name.clone()).collect();
         let state = State::new(names, timing.hold_first);
+        let findings = Mutex::new(vec![None; routes.len()]);
         Ok(Self {
             shared: Arc::new(Shared {
                 routes,
@@ -349,11 +520,28 @@ impl RoutedSink {
                 changed: Arc::new(Notify::new()),
                 recheck: Notify::new(),
                 tx,
+                doh: Doh::builtin().map_err(|e| format!("the DNS over HTTPS client: {e}"))?,
+                metered: section.metered,
+                link: Mutex::default(),
+                past_hold: Mutex::default(),
+                findings,
             }),
             choice,
             seen: AtomicU64::new(0),
             watching: OnceLock::new(),
         })
+    }
+
+    /// Trusts `roots` for the DNS over HTTPS cross-check in place of the built-in roots, for a
+    /// resolver of the site's own.
+    ///
+    /// # Errors
+    ///
+    /// The client could not be built, or proofs have started.
+    pub fn with_doh_roots(mut self, roots: RootCertStore) -> Result<Self, String> {
+        let shared = Arc::get_mut(&mut self.shared).ok_or("the routes are being proven")?;
+        shared.doh = Doh::trusting(roots)?;
+        Ok(self)
     }
 
     /// The signal a network change or a wake from sleep fires, as the OS's watch does.
@@ -362,21 +550,46 @@ impl RoutedSink {
         Arc::clone(&self.shared.changed)
     }
 
-    /// Starts proving routes, and the OS's change signal or a poll in its place.
+    /// Starts proving routes, and the OS's change signal or a poll in its place. The poll still
+    /// runs beside a signal, watching the clock for a wake the OS may not report.
     fn start(&self) {
         self.watching.get_or_init(|| {
             tokio::spawn(prove_forever(Arc::clone(&self.shared)));
             let (net, changed) = (&self.shared.net, &self.shared.changed);
-            net.watch(Arc::clone(changed)).unwrap_or_else(|| {
-                let poll = poll(
-                    Arc::clone(net),
-                    Arc::clone(changed),
-                    self.shared.timing.poll,
-                );
-                Box::new(AbortOnDrop(tokio::spawn(poll).abort_handle()))
-            })
+            let watch = net.watch(Arc::clone(changed));
+            let poll = poll(
+                Arc::clone(net),
+                Arc::clone(changed),
+                self.shared.timing.poll,
+                watch.is_none(),
+            );
+            Box::new((watch, AbortOnDrop(tokio::spawn(poll).abort_handle())))
         });
     }
+
+    /// On a metered network: sends the heartbeats and gap records in `batch` not sent yet, and
+    /// holds the batch.
+    async fn send_essential(&self, route: &Route, batch: &[Record], deadline: Instant) -> Delivery {
+        let fresh: Vec<Record> = {
+            let sent = lock(&self.shared.past_hold);
+            let unsent = batch
+                .iter()
+                .filter(|r| essential(r) && !sent.contains(&r.id));
+            unsent.cloned().collect()
+        };
+        if !fresh.is_empty() && route.sink.deliver(&fresh, deadline).await == Delivery::Delivered {
+            lock(&self.shared.past_hold).extend(fresh.into_iter().map(|r| r.id));
+        }
+        Delivery::Retry {
+            after: None,
+            reason: "the network is metered, so bulk records wait for one that is not".into(),
+        }
+    }
+}
+
+/// A record that still goes on a metered network: the agent's own, and gap records.
+fn essential(record: &Record) -> bool {
+    record.source.kind == "agent" || record.event.get("gap") == Some(&serde_json::Value::Bool(true))
 }
 
 impl Sink for RoutedSink {
@@ -400,6 +613,9 @@ impl Sink for RoutedSink {
                 };
             };
             let route = &self.shared.routes[i];
+            if now.bulk_held && !batch.iter().all(essential) {
+                return self.send_essential(route, batch, deadline).await;
+            }
             let answer = route.sink.deliver(batch, deadline).await;
             let failed = lock(&self.shared.state).delivered(i, &answer, Instant::now());
             if failed {
@@ -429,6 +645,16 @@ impl Sink for RoutedSink {
         })
     }
 
+    fn deliver_past_hold<'a>(
+        &'a self,
+        batch: &'a [Record],
+        deadline: Instant,
+    ) -> Option<DeliveryFuture<'a>> {
+        let choice = *self.choice.borrow();
+        let i = choice.route.filter(|_| choice.bulk_held)?;
+        Some(self.shared.routes[i].sink.deliver(batch, deadline))
+    }
+
     fn state(&self) -> Option<serde_json::Value> {
         let choice = *self.choice.borrow();
         let (holds, held, why) = {
@@ -436,12 +662,23 @@ impl Sink for RoutedSink {
             let now = state.held_since.map_or(Duration::ZERO, |t| t.elapsed());
             (state.holds, state.held_before + now, state.why.clone())
         };
+        let link = *lock(&self.shared.link);
+        let findings = lock(&self.shared.findings).clone();
+        let findings: serde_json::Map<String, serde_json::Value> = (self.shared.routes.iter())
+            .zip(findings)
+            .filter_map(|(r, f)| Some((r.name.clone(), f?.into())))
+            .collect();
         Some(serde_json::json!({
+            "dns_findings": (!findings.is_empty()).then_some(findings),
             "route": choice.route.map(|i| self.shared.routes[i].name.as_str()),
             "proof": choice.proof,
             "held": choice.route.is_none().then_some(why),
             "holds": holds,
             "held_secs": held.as_secs(),
+            "metered": link.metered,
+            "network_source": (!link.source.is_empty()).then_some(link.source),
+            "reach": link.reach,
+            "bulk_held": choice.bulk_held,
         }))
     }
 }
@@ -451,21 +688,31 @@ async fn prove_forever(shared: Arc<Shared>) {
     let timing = shared.timing;
     loop {
         let net = Arc::clone(&shared.net);
-        let facts = tokio::task::spawn_blocking(move || facts(net.as_ref()))
+        let (facts, link) = tokio::task::spawn_blocking(move || (facts(net.as_ref()), net.link()))
             .await
-            .ok()
-            .flatten();
-        let proofs = prove_all(&shared, facts).await;
+            .unwrap_or_default();
+        *lock(&shared.link) = link;
+        let proofs = prove_all(&shared, facts, link).await;
         for (route, proof) in shared.routes.iter().zip(&proofs) {
             if let Some(proven) = &route.proven {
                 proven.set(proof.as_ref().ok().and_then(|&(_, at)| at));
             }
         }
-        let levels = proofs.into_iter().map(|p| p.map(|(level, _)| level));
+        let levels = proofs
+            .into_iter()
+            .map(|p| p.map(|(level, _)| level).map_err(|f| f.why));
         let levels = levels.collect();
-        let (choice, why, wait) = lock(&shared.state).settle(levels, Instant::now(), &timing);
+        let (mut choice, why, wait) = lock(&shared.state).settle(levels, Instant::now(), &timing);
+        choice.bulk_held = choice.route.is_some()
+            && shared.metered == MeteredPolicy::Hold
+            && link.metered == Some(true);
+        if !choice.bulk_held {
+            lock(&shared.past_hold).clear();
+        }
         let changed = shared.tx.send_if_modified(|c| {
-            let differs = (c.route, c.proof) != (choice.route, choice.proof) || c.version == 0;
+            let differs = (c.route, c.proof, c.bulk_held)
+                != (choice.route, choice.proof, choice.bulk_held)
+                || c.version == 0;
             if differs {
                 *c = Choice {
                     version: c.version + 1,
@@ -475,7 +722,7 @@ async fn prove_forever(shared: Arc<Shared>) {
             differs
         });
         if changed {
-            log_choice(&shared, choice, &why);
+            log_choice(&shared, choice, &why, link);
         }
         tokio::select! {
             () = shared.tx.closed() => return,
@@ -486,8 +733,13 @@ async fn prove_forever(shared: Arc<Shared>) {
     }
 }
 
-fn log_choice(shared: &Shared, choice: Choice, why: &str) {
+fn log_choice(shared: &Shared, choice: Choice, why: &str, link: Link) {
     match (choice.route, choice.proof) {
+        (Some(i), _) if choice.bulk_held => tracing::warn!(
+            route = %shared.routes[i].name,
+            source = link.source,
+            "the network is metered: bulk records wait for one that is not, and heartbeats and gap records still go"
+        ),
         (Some(i), Some(ProofLevel::Checked)) => tracing::warn!(
             route = %shared.routes[i].name,
             proof = "checked",
@@ -505,19 +757,19 @@ fn log_choice(shared: &Shared, choice: Choice, why: &str) {
     }
 }
 
-/// Every route's proof, run at once, each cut off at the probe limit.
-async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>) -> Vec<Proof> {
-    let mut proofs: Vec<Proof> = vec![Err("not proven".to_owned()); shared.routes.len()];
+/// Every route's proof, run at once, each cut off at the probe limit. With no route
+/// `verified`, each TLS proof that failed after its connect is cross-checked over DNS over
+/// HTTPS, unless the OS reports a captive portal.
+async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>, link: Link) -> Vec<Proof> {
+    let mut proofs: Vec<Proof> = vec![Err(Failed::new("not proven")); shared.routes.len()];
     let mut running = JoinSet::new();
     for i in 0..shared.routes.len() {
         let shared = Arc::clone(shared);
         running.spawn(async move {
             let proof = prove(&shared.routes[i], shared.net.as_ref(), facts);
             let limited = tokio::time::timeout(shared.timing.probe, proof).await;
-            (
-                i,
-                limited.unwrap_or_else(|_| Err("the proof timed out".into())),
-            )
+            let timed_out = || Err(Failed::new("the proof timed out"));
+            (i, limited.unwrap_or_else(|_| timed_out()))
         });
     }
     while let Some(joined) = running.join_next().await {
@@ -525,7 +777,133 @@ async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>) -> Vec<Proof> {
             proofs[i] = proof;
         }
     }
+    let verified = proofs
+        .iter()
+        .any(|p| matches!(p, Ok((ProofLevel::Verified, _))));
+    let mut findings = vec![None; proofs.len()];
+    let mut checks = JoinSet::new();
+    for (i, proof) in proofs.iter_mut().enumerate() {
+        let route = &shared.routes[i];
+        let (Err(failed), Some(tls)) = (proof, &route.pin) else {
+            continue;
+        };
+        let Some(at) = failed
+            .tls_at
+            .filter(|_| !verified && !route.fallback.is_empty())
+        else {
+            continue;
+        };
+        if link.reach == Reach::Captive {
+            let finding = "the OS reports a captive portal, so the DNS over HTTPS cross-check \
+                           waits for it to clear";
+            failed.why = format!("{}, and {finding}", failed.why);
+            findings[i] = Some(finding.to_owned());
+            continue;
+        }
+        let (shared, tls) = (Arc::clone(shared), tls.clone());
+        checks.spawn(async move {
+            let check = cross_check(&shared.routes[i], &shared.doh, &tls, at);
+            let limited = tokio::time::timeout(shared.timing.probe, check).await;
+            let timed_out = || {
+                let why = "the DNS over HTTPS cross-check timed out";
+                (Err(Failed::new(why)), Some(why.to_owned()))
+            };
+            (i, limited.unwrap_or_else(|_| timed_out()))
+        });
+    }
+    while let Some(joined) = checks.join_next().await {
+        let Ok((i, (proof, finding))) = joined else {
+            continue;
+        };
+        proofs[i] = match (proof, &proofs[i]) {
+            (Err(checked), Err(first)) => {
+                Err(Failed::new(format!("{}, and {}", first.why, checked.why)))
+            }
+            (proof, _) => proof,
+        };
+        findings[i] = finding;
+    }
+    log_findings(shared, findings);
     proofs
+}
+
+/// Logs each route's cross-check finding when it differs from the round before.
+fn log_findings(shared: &Shared, findings: Vec<Option<String>>) {
+    let mut last = lock(&shared.findings);
+    for ((route, finding), last) in shared.routes.iter().zip(findings).zip(last.iter_mut()) {
+        if finding != *last {
+            if let Some(text) = &finding {
+                tracing::warn!(route = %route.name, "{text}");
+            }
+            *last = finding;
+        }
+    }
+}
+
+/// The DNS over HTTPS cross-check after `route`'s TLS proof failed at `at`, the address its
+/// own lookup gave: the proof it leads to, and what it found.
+async fn cross_check(
+    route: &Route,
+    doh: &Doh,
+    tls: &TlsConnector,
+    at: SocketAddr,
+) -> (Proof, Option<String>) {
+    let held = |why: String| (Err(Failed::new(why.clone())), Some(why));
+    let host = &route.host;
+    let answer = match doh.lookup(&route.fallback, host).await {
+        Ok(answer) => answer,
+        Err(e) => {
+            return held(format!(
+                "captive portal suspected: the TLS proof failed at {at} and no DNS over HTTPS \
+                 resolver answered: {e}"
+            ));
+        }
+    };
+    let resolver = &answer.resolver;
+    let public: Vec<SocketAddr> = answer
+        .addresses
+        .iter()
+        .map(|&ip| SocketAddr::new(ip, route.proof_port))
+        .collect();
+    for &candidate in public.iter().filter(|&&a| a != at) {
+        let Ok(tcp) = TcpStream::connect(candidate).await else {
+            continue;
+        };
+        if handshake(tcp, host, tls).await.is_ok() {
+            let finding = (!public.contains(&at)).then(|| {
+                format!(
+                    "DNS hijack: {host} resolved locally to {} and failed the TLS proof, and \
+                     {resolver} answered {}, which passed it, so records go there",
+                    at.ip(),
+                    candidate.ip()
+                )
+            });
+            return (
+                Ok((ProofLevel::Verified, Some(route.sink_address(candidate)))),
+                finding,
+            );
+        }
+    }
+    held(if public.is_empty() {
+        format!(
+            "DNS hijack suspected: {host} resolved locally to {}, which failed the TLS proof, \
+             and {resolver} says the name has no public address",
+            at.ip()
+        )
+    } else if public.contains(&at) {
+        format!(
+            "TLS intercepted: {} is a public address of {host} and fails the TLS proof",
+            at.ip()
+        )
+    } else {
+        let list: Vec<String> = answer.addresses.iter().map(ToString::to_string).collect();
+        format!(
+            "TLS intercepted: every address of {host} fails the TLS proof, the local answer {} \
+             and {} from {resolver}",
+            at.ip(),
+            list.join(", ")
+        )
+    })
 }
 
 /// The strongest proof `route` accepts and passes now, or why none passed.
@@ -534,27 +912,22 @@ async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Proof {
         return Ok((ProofLevel::Static, None));
     }
     let mut failed = Vec::new();
+    let mut tls_at = None;
     if let Some(tls) = &route.pin {
         let port = route.proof_port;
-        match handshake(net, &route.host, port, tls).await {
-            Ok(at) => {
-                // A beacon proves the host, and the sink keeps its own port there.
-                let beacon = route.proof_port != route.port;
-                let at = if beacon {
-                    SocketAddr::new(at.ip(), route.port)
-                } else {
-                    at
-                };
-                return Ok((ProofLevel::Verified, Some(at)));
+        match tls_proof(route, net, tls).await {
+            Ok(at) => return Ok((ProofLevel::Verified, Some(route.sink_address(at)))),
+            Err((e, at)) => {
+                tls_at = at;
+                failed.push(format!("TLS proof to {}:{port}: {e}", route.host));
             }
-            Err(e) => failed.push(format!("TLS proof to {}:{port}: {e}", route.host)),
         }
     }
     if route.floor == ProofLevel::Checked
         && let Some(checked) = &route.checked
     {
         let proven = match checked.matches(facts) {
-            Ok(()) => connect(net, &route.host, route.port)
+            Ok(()) => connect(route, net, route.port)
                 .await
                 .and_then(|stream| stream.peer_addr())
                 .map_err(|e| format!("TCP connect to {}:{}: {e}", route.host, route.port)),
@@ -565,21 +938,35 @@ async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Proof {
             Err(e) => failed.push(format!("checked proof: {e}")),
         }
     }
-    Err(failed.join(", "))
+    Err(Failed {
+        why: failed.join(", "),
+        tls_at,
+    })
 }
 
-/// A TLS handshake to `host`, trusting only `tls`'s roots. Returns the address it reached.
-async fn handshake(
+/// A TLS proof at the first of the host's addresses to accept a connection, trusting only
+/// `tls`'s roots. Returns the address it reached, or why it failed and, when the handshake
+/// failed after the connect, where.
+async fn tls_proof(
+    route: &Route,
     net: &dyn Net,
-    host: &str,
-    port: u16,
     tls: &TlsConnector,
-) -> io::Result<SocketAddr> {
-    let name = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
-    let tcp = connect(net, host, port).await?;
-    let at = tcp.peer_addr()?;
-    tls.connect(name, tcp).await?;
+) -> Result<SocketAddr, (io::Error, Option<SocketAddr>)> {
+    let tcp = connect(route, net, route.proof_port)
+        .await
+        .map_err(|e| (e, None))?;
+    let at = tcp.peer_addr().map_err(|e| (e, None))?;
+    handshake(tcp, &route.host, tls)
+        .await
+        .map_err(|e| (e, Some(at)))?;
     Ok(at)
+}
+
+/// A TLS handshake over `tcp` that `host`'s certificate must pass.
+async fn handshake(tcp: TcpStream, host: &str, tls: &TlsConnector) -> io::Result<()> {
+    let name = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
+    tls.connect(name, tcp).await?;
+    Ok(())
 }
 
 /// Whether `address` accepts a TCP connect by `by`.
@@ -590,11 +977,11 @@ async fn accepts(address: SocketAddr, by: Instant) -> bool {
     )
 }
 
-/// A connection to the first of `host`'s addresses that accepts one, as the sink's own connect
-/// picks it. The proof judges that address, so a later one is never tried.
-async fn connect(net: &dyn Net, host: &str, port: u16) -> io::Result<TcpStream> {
+/// A connection to the first of the host's addresses that accepts one, as the sink's own
+/// connect picks it. The proof judges that address, so a later one is never tried.
+async fn connect(route: &Route, net: &dyn Net, port: u16) -> io::Result<TcpStream> {
     let mut last = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
-    for address in net.resolve(host, port).await? {
+    for address in lookup(route, net, port).await? {
         match TcpStream::connect(address).await {
             Ok(stream) => return Ok(stream),
             Err(e) => last = io::Error::new(e.kind(), format!("{address}: {e}")),
@@ -603,25 +990,48 @@ async fn connect(net: &dyn Net, host: &str, port: u16) -> io::Result<TcpStream> 
     Err(last)
 }
 
-/// The gateway and the address the host would send to it from. A UDP connect sends nothing.
+/// The host's addresses at `port`, from the route's DNS servers when it lists any, else the OS.
+async fn lookup(route: &Route, net: &dyn Net, port: u16) -> io::Result<Vec<SocketAddr>> {
+    if route.servers.is_empty() {
+        return net.resolve(&route.host, port).await;
+    }
+    if let Ok(ip) = route.host.parse() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let found = dns::ask_servers(&route.servers, &route.host).await?;
+    Ok(found
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, port))
+        .collect())
+}
+
+/// The gateway and the address the host sends from through it. A UDP connect sends nothing.
 fn facts(net: &dyn Net) -> Option<Facts> {
     let gateway = net.gateway()?;
-    let any: IpAddr = match gateway.address {
-        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
-        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    // An IPv6 gateway's link-local address needs its interface to connect to, so an off-link
+    // documentation address stands in: it takes the default route too.
+    let (any, toward): (IpAddr, IpAddr) = match gateway.address {
+        IpAddr::V4(address) => (Ipv4Addr::UNSPECIFIED.into(), address.into()),
+        IpAddr::V6(_) => (
+            Ipv6Addr::UNSPECIFIED.into(),
+            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
+        ),
     };
     let socket = std::net::UdpSocket::bind((any, 0)).ok()?;
-    socket.connect((gateway.address, 9)).ok()?;
+    socket.connect((toward, 9)).ok()?;
     let local = socket.local_addr().ok()?.ip();
     Some(Facts { gateway, local })
 }
 
-/// Wakes `changed` when the network's fingerprint changes, or when the system time runs ahead
-/// of the monotonic clock, which stops while the host sleeps.
-async fn poll(net: Arc<dyn Net>, changed: Arc<Notify>, every: Duration) {
+/// Wakes `changed` when the system time runs ahead of the monotonic clock, which stops while
+/// the host sleeps, and with `fingerprints` when the network's fingerprint changes.
+async fn poll(net: Arc<dyn Net>, changed: Arc<Notify>, every: Duration, fingerprints: bool) {
     let read = |net: &Arc<dyn Net>| {
         let net = Arc::clone(net);
         async move {
+            if !fingerprints {
+                return 0;
+            }
             tokio::task::spawn_blocking(move || net.fingerprint())
                 .await
                 .unwrap_or_default()
@@ -651,8 +1061,8 @@ impl Drop for AbortOnDrop {
     }
 }
 
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the last proofs and deliveries said of each route, and the choice made from them.
@@ -784,6 +1194,7 @@ impl State {
             version: 0,
             route: chosen,
             proof: chosen.and_then(|i| self.health[i].proof),
+            bulk_held: false,
         };
         (choice, self.why.clone(), wait)
     }
@@ -1008,6 +1419,10 @@ pub(crate) fn validate(
                 check.invalid(format!("{key}.checked.{field}"), message)
             })?;
         }
+        route
+            .dns
+            .parse()
+            .map_err(|(field, message)| check.invalid(format!("{key}.dns.{field}"), message))?;
         if let Some((field, message)) = unprovable(route, &end) {
             return Err(check.invalid(format!("{key}{field}"), message));
         }
@@ -1018,11 +1433,14 @@ pub(crate) fn validate(
 /// Why a route could never be proven, or a setting its proof never uses.
 fn unprovable(route: &RouteSection, end: &Endpoint) -> Option<(&'static str, &'static str)> {
     let pinned = !pins(route, end).is_empty();
-    let extras = !route.pin.is_empty() || route.beacon.is_some() || route.checked.is_some();
+    let extras = !route.pin.is_empty()
+        || route.beacon.is_some()
+        || route.checked.is_some()
+        || !route.dns.servers.is_empty();
     match route.proof {
         ProofLevel::Static if extras => Some((
             ".proof",
-            "a static route is never proven: remove `pin`, `beacon` and `checked`",
+            "a static route is never proven: remove `pin`, `beacon`, `checked` and `dns.servers`",
         )),
         ProofLevel::Static => None,
         ProofLevel::Verified if !pinned => Some((".pin", "`verified` needs CA files to pin")),

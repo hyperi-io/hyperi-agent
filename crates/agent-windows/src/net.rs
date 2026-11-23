@@ -1,29 +1,37 @@
 // Project:   hyperi-agent
 // File:      crates/agent-windows/src/net.rs
-// Purpose:   The default gateway and the network change and resume signals, for location routes
+// Purpose:   The default gateway, the network's facts and its change signals, for location routes
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! The default gateway from the IP Helper API, and the signals that prove location routes
-//! again: a route or address change, and a resume from sleep.
+//! The default gateway and the network's facts from the IP Helper API, and the signals that
+//! prove location routes again: a route, address or connectivity change, and a resume from
+//! sleep.
 
 use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr};
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use agent_core::route::{Gateway, Net};
+use agent_core::route::{Gateway, Link, Net, Reach};
 use tokio::sync::Notify;
-use windows_sys::Win32::Foundation::{HANDLE, NO_ERROR};
+use windows_sys::Win32::Foundation::{HANDLE, NO_ERROR, WIN32_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     CancelMibChangeNotify2, GetBestRoute2, GetIpNetEntry2, MIB_IPFORWARD_ROW2, MIB_IPNET_ROW2,
     MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyRouteChange2,
-    NotifyUnicastIpAddressChange,
+    NotifyUnicastIpAddressChange, PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK,
 };
 use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_UNSPEC, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_INET,
+    AF_INET, AF_UNSPEC, IN_ADDR, IN_ADDR_0, NL_NETWORK_CONNECTIVITY_HINT,
+    NetworkConnectivityCostHintFixed, NetworkConnectivityCostHintUnrestricted,
+    NetworkConnectivityCostHintVariable, NetworkConnectivityLevelHintConstrainedInternetAccess,
+    NetworkConnectivityLevelHintInternetAccess, NetworkConnectivityLevelHintLocalAccess,
+    NetworkConnectivityLevelHintNone, SOCKADDR_IN, SOCKADDR_INET,
+};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows_sys::Win32::System::Power::{
     DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, PowerRegisterSuspendResumeNotification,
@@ -80,6 +88,21 @@ impl Net for WindowsNet {
         })
     }
 
+    fn link(&self) -> Link {
+        let Some(hints) = hints() else {
+            return Link::default();
+        };
+        let mut hint = NL_NETWORK_CONNECTIVITY_HINT::default();
+        #[allow(unsafe_code)]
+        // SAFETY: hint is a local the call fills.
+        let status = unsafe { (hints.get)(&raw mut hint) };
+        if status == NO_ERROR {
+            link_of(hint)
+        } else {
+            Link::default()
+        }
+    }
+
     fn watch(&self, changed: Arc<Notify>) -> Option<Box<dyn Send + Sync>> {
         match Watch::start(changed) {
             Ok(watch) => Some(Box::new(watch)),
@@ -115,10 +138,89 @@ fn ipv4_of(address: SOCKADDR_INET) -> Option<Ipv4Addr> {
     }
 }
 
-/// Route, address and resume registrations, each waking one `Notify`. Cancelled on drop.
+/// What a connectivity hint says of the network. A data plan, a per-byte charge or roaming is
+/// metered.
+const fn link_of(hint: NL_NETWORK_CONNECTIVITY_HINT) -> Link {
+    #[allow(non_upper_case_globals)]
+    let metered = match hint.ConnectivityCost {
+        NetworkConnectivityCostHintUnrestricted => Some(hint.Roaming || hint.OverDataLimit),
+        NetworkConnectivityCostHintFixed | NetworkConnectivityCostHintVariable => Some(true),
+        _ => None,
+    };
+    #[allow(non_upper_case_globals)]
+    let reach = match hint.ConnectivityLevel {
+        NetworkConnectivityLevelHintNone => Reach::None,
+        NetworkConnectivityLevelHintLocalAccess => Reach::Local,
+        NetworkConnectivityLevelHintConstrainedInternetAccess => Reach::Captive,
+        NetworkConnectivityLevelHintInternetAccess => Reach::Internet,
+        _ => Reach::Unknown,
+    };
+    Link {
+        metered,
+        source: "GetNetworkConnectivityHint",
+        reach,
+    }
+}
+
+type GetHint = unsafe extern "system" fn(*mut NL_NETWORK_CONNECTIVITY_HINT) -> WIN32_ERROR;
+type NotifyHint = unsafe extern "system" fn(
+    PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK,
+    *const c_void,
+    bool,
+    *mut HANDLE,
+) -> WIN32_ERROR;
+
+/// The connectivity hint calls.
+struct Hints {
+    get: GetHint,
+    notify: NotifyHint,
+}
+
+/// The connectivity hint calls, which Windows has from build 19041: Windows 10 2004 and Server
+/// 2022. They are looked up as the agent runs, so it still starts on Server 2016 and 2019,
+/// which report no metered network.
+fn hints() -> Option<&'static Hints> {
+    static HINTS: OnceLock<Option<Hints>> = OnceLock::new();
+    HINTS
+        .get_or_init(|| {
+            #[allow(unsafe_code)]
+            // SAFETY: the name is a constant, and the search stays in System32.
+            let module = unsafe {
+                LoadLibraryExW(
+                    windows_sys::w!("iphlpapi.dll"),
+                    ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+            };
+            if module.is_null() {
+                return None;
+            }
+            #[allow(unsafe_code)]
+            // SAFETY: the module stays loaded, the names are constants, and each export has the
+            // signature netioapi.h declares for it.
+            unsafe {
+                let get = GetProcAddress(module, c"GetNetworkConnectivityHint".as_ptr().cast())?;
+                let notify = GetProcAddress(
+                    module,
+                    c"NotifyNetworkConnectivityHintChange".as_ptr().cast(),
+                )?;
+                Some(Hints {
+                    get: std::mem::transmute::<unsafe extern "system" fn() -> isize, GetHint>(get),
+                    notify: std::mem::transmute::<unsafe extern "system" fn() -> isize, NotifyHint>(
+                        notify,
+                    ),
+                })
+            }
+        })
+        .as_ref()
+}
+
+/// Route, address, connectivity and resume registrations, each waking one `Notify`. Cancelled
+/// on drop.
 struct Watch {
     route: HANDLE,
     address: HANDLE,
+    connectivity: HANDLE,
     power: HPOWERNOTIFY,
 }
 
@@ -141,6 +243,7 @@ impl Watch {
         let mut watch = Self {
             route: ptr::null_mut(),
             address: ptr::null_mut(),
+            connectivity: ptr::null_mut(),
             power: 0,
         };
         #[allow(unsafe_code)]
@@ -173,6 +276,23 @@ impl Watch {
                 "NotifyUnicastIpAddressChange failed: error {status}"
             ));
         }
+        if let Some(hints) = hints() {
+            #[allow(unsafe_code)]
+            // SAFETY: as above.
+            let status = unsafe {
+                (hints.notify)(
+                    Some(on_connectivity),
+                    context,
+                    false,
+                    &raw mut watch.connectivity,
+                )
+            };
+            if status != NO_ERROR {
+                return Err(format!(
+                    "NotifyNetworkConnectivityHintChange failed: error {status}"
+                ));
+            }
+        }
         let recipient: HANDLE = ptr::from_mut(params).cast();
         let mut power: *mut c_void = ptr::null_mut();
         #[allow(unsafe_code)]
@@ -196,7 +316,7 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        for handle in [self.route, self.address] {
+        for handle in [self.route, self.address, self.connectivity] {
             if !handle.is_null() {
                 #[allow(unsafe_code)]
                 // SAFETY: the handle came from its Notify call and is cancelled once.
@@ -234,6 +354,14 @@ unsafe extern "system" fn on_address(
 }
 
 #[allow(unsafe_code)]
+unsafe extern "system" fn on_connectivity(
+    context: *const c_void,
+    _hint: NL_NETWORK_CONNECTIVITY_HINT,
+) {
+    wake(context);
+}
+
+#[allow(unsafe_code)]
 unsafe extern "system" fn on_power(context: *const c_void, kind: u32, _: *const c_void) -> u32 {
     if kind == PBT_APMRESUMEAUTOMATIC || kind == PBT_APMRESUMESUSPEND {
         wake(context);
@@ -259,6 +387,57 @@ mod tests {
     fn this_host_has_a_default_gateway_with_a_mac() {
         let gateway = WindowsNet.gateway();
         assert!(gateway.is_some_and(|g| g.mac != [0; 6]), "{gateway:?}");
+    }
+
+    /// Server 2016 and 2019 lack the hint, and report nothing.
+    #[test]
+    fn the_connectivity_hint_names_its_source_where_windows_has_it() {
+        let link = WindowsNet.link();
+        if hints().is_none() {
+            assert_eq!(link, Link::default());
+            return;
+        }
+        assert_eq!(link.source, "GetNetworkConnectivityHint");
+        assert_ne!(link.reach, Reach::None, "this host is online: {link:?}");
+    }
+
+    #[test]
+    fn a_costed_or_roaming_network_is_metered_and_a_portal_is_captive() {
+        let hint = |level, cost, roaming| NL_NETWORK_CONNECTIVITY_HINT {
+            ConnectivityLevel: level,
+            ConnectivityCost: cost,
+            Roaming: roaming,
+            ..NL_NETWORK_CONNECTIVITY_HINT::default()
+        };
+        let internet = NetworkConnectivityLevelHintInternetAccess;
+        let free = NetworkConnectivityCostHintUnrestricted;
+        let cases = [
+            (hint(internet, free, false), Some(false), Reach::Internet),
+            (hint(internet, free, true), Some(true), Reach::Internet),
+            (
+                hint(
+                    NetworkConnectivityLevelHintConstrainedInternetAccess,
+                    NetworkConnectivityCostHintFixed,
+                    false,
+                ),
+                Some(true),
+                Reach::Captive,
+            ),
+            (
+                hint(
+                    NetworkConnectivityLevelHintLocalAccess,
+                    NetworkConnectivityCostHintVariable,
+                    false,
+                ),
+                Some(true),
+                Reach::Local,
+            ),
+            (hint(0, 0, false), None, Reach::Unknown),
+        ];
+        for (hint, metered, reach) in cases {
+            let link = link_of(hint);
+            assert_eq!((link.metered, link.reach), (metered, reach));
+        }
     }
 
     /// Adds and removes a host route through the gateway, which needs an elevated session.
