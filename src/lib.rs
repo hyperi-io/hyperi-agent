@@ -603,12 +603,23 @@ async fn run(
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
-    use agent_core::config::{AgentConfig, LogLevel, SinkSection, SourceSection};
+    let state_dir = platform.paths().state;
+    let (built, refused) = with_last_good(&state_dir, &path, |read| build(platform, &path, read))?;
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
         .flatten();
-    let state_dir = platform.paths().state;
-    let (built, refused) = with_last_good(&state_dir, &path, |read| build(platform, &path, read))?;
+    let _ =
+        agent_core::heartbeat::INSTANCE.set(instance_id(&built.setup.state_dir, &built.setup.host));
+    let counts = Arc::new(PipelineStats::default());
+    let shared = Shared {
+        stats: &counts,
+        started: Instant::now(),
+        limits: limits.as_deref(),
+    };
+    let mut running = Current::of(&built.setup);
+    logging::apply(running.log);
+    let config = built.setup.path.display().to_string();
+    let mut pipeline = assemble(built, &shared, Start::Boot, refused.as_deref())?;
 
     tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
     #[cfg(target_os = "linux")]
