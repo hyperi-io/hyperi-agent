@@ -1,0 +1,14 @@
+options {
+	directory "/var/cache/bind";
+	dnssec-validation auto;
+};
+
+logging {
+	channel default_file { file "/var/log/named/default.log" versions 3 size 5m; severity dynamic; };
+	channel query_file { file "queries.log"; print-time yes; };
+	channel unused_file { file "/var/log/named/unused.log"; };
+	channel to_syslog { syslog daemon; };
+	category default { default_file; };
+	category queries { query_file; };
+	category security { to_syslog; null; };
+};

@@ -1,0 +1,1 @@
+<Event><System><Provider Name='Service Control Manager'/><EventID Qualifiers='16384'>7036</EventID><EventRecordID>9</EventRecordID><Channel>System</Channel></System><EventData><Data>Windows Update</Data><Data>running</Data><Binary>0A0B</Binary></EventData></Event>

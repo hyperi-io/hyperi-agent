@@ -23,6 +23,7 @@ use crate::cert_health::{CertWatch, ClockWatch};
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::sink::Sink;
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// This install's own id, set once at start, in the start record and every heartbeat. It
@@ -41,6 +42,7 @@ pub struct HeartbeatSource {
     started: Instant,
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
+    sink: Option<Arc<dyn Sink>>,
 }
 
 impl HeartbeatSource {
@@ -60,6 +62,7 @@ impl HeartbeatSource {
             started: Instant::now(),
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
+            sink: None,
         }
     }
 
@@ -93,6 +96,13 @@ impl HeartbeatSource {
         }
     }
 
+    /// Also reports `sink`'s state, under `sink`.
+    #[must_use]
+    pub fn reporting(mut self, sink: Arc<dyn Sink>) -> Self {
+        self.sink = Some(sink);
+        self
+    }
+
     fn record(&self, sequence: u64) -> Record {
         let now = OffsetDateTime::now_utc();
         let mut event = serde_json::json!({
@@ -110,6 +120,12 @@ impl HeartbeatSource {
             fields.extend(counts);
         }
         self.add_health(&mut event, now);
+        if let (Some(fields), Some(state)) = (
+            event.as_object_mut(),
+            self.sink.as_ref().and_then(|s| s.state()),
+        ) {
+            fields.insert("sink".into(), state);
+        }
         let nanos = now.unix_timestamp_nanos().to_le_bytes();
         Record {
             id: derive_id(&[
@@ -195,6 +211,8 @@ mod tests {
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
         assert_eq!(beat.event["restarts"], 0);
+        assert_eq!(beat.event["memory_pauses"], 0);
+        assert_eq!(beat.event["memory_paused"], false);
         assert_eq!(beat.event["version"], "9.9.9");
         assert_eq!(beat.event["clock_steps"], 0);
         assert!(beat.event.get("client_cert").is_none());

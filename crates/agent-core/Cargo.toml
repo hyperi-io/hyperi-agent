@@ -22,12 +22,13 @@ file-id.workspace = true
 flate2.workspace = true
 glob.workspace = true
 hostname.workspace = true
+ipnet.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rustls-platform-verifier.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "transport-grpc-vector-compat", "yaml"] }
+scalo = { workspace = true, features = ["config", "memory", "transport-grpc-vector-compat", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -46,6 +47,7 @@ fs-mistrust.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+proptest.workspace = true
 rcgen.workspace = true
 syslog_rfc5424.workspace = true
 regex.workspace = true

@@ -49,6 +49,8 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 mod container;
 mod dns;
 mod format;
+#[doc(hidden)]
+pub(crate) mod fuzz;
 
 use container::{Origin, Piece, Stream};
 pub use dns::DateOrder;
@@ -610,7 +612,18 @@ struct Tail {
     canonical: HashMap<PathBuf, PathBuf>,
     /// Fixed prefixes refused for a link nobody trustworthy owns, so each is reported once.
     refused: HashSet<PathBuf>,
+    /// Listed files that would not open, with why, so each is reported once a cause.
+    unopened: HashMap<PathBuf, io::ErrorKind>,
     last_scan: Option<Instant>,
+}
+
+/// Records why `path` would not open. Returns whether that cause is new for it.
+fn note_unopened(
+    unopened: &mut HashMap<PathBuf, io::ErrorKind>,
+    path: &Path,
+    kind: io::ErrorKind,
+) -> bool {
+    unopened.insert(path.to_path_buf(), kind) != Some(kind)
 }
 
 /// The pipeline has closed. Not an error: the source stops.
@@ -645,6 +658,7 @@ impl Tail {
             closed: HashMap::new(),
             canonical: HashMap::new(),
             refused: HashSet::new(),
+            unopened: HashMap::new(),
             last_scan: None,
         }
     }
@@ -704,7 +718,9 @@ impl Tail {
 
         let network = network_mounts();
         let mut seen = HashSet::new();
-        for (path, real) in self.discover() {
+        let listed = self.discover();
+        self.unopened.retain(|path, _| listed.contains_key(path));
+        for (path, real) in listed {
             let fingerprint = match self.config.identity {
                 Identity::Native => false,
                 Identity::Fingerprint => true,
@@ -849,7 +865,7 @@ impl Tail {
     /// identity is read from the open file, so it cannot name a different file than the one
     /// read.
     fn identify(
-        &self,
+        &mut self,
         path: &Path,
         real: &Path,
         fingerprint: bool,
@@ -866,9 +882,18 @@ impl Tail {
             }
         }
         let mut file = match open_file(path, self.config.links, real) {
-            Ok(file) => file,
+            Ok(file) => {
+                if self.unopened.remove(path).is_some() {
+                    tracing::info!(path = %path.display(), "file opens now");
+                }
+                file
+            }
             Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry");
+                if note_unopened(&mut self.unopened, path, e.kind()) {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry, and warn again only if the cause changes");
+                } else {
+                    tracing::debug!(path = %path.display(), error = %e, "cannot open file; will retry");
+                }
                 return None;
             }
         };
@@ -2286,6 +2311,21 @@ fn format_file_id(id: FileId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unopened_file_is_reported_once_a_cause() {
+        let mut unopened = HashMap::new();
+        let path = Path::new("/var/log/app.log");
+        let cases = [
+            (io::ErrorKind::PermissionDenied, true),
+            (io::ErrorKind::PermissionDenied, false),
+            (io::ErrorKind::NotFound, true),
+            (io::ErrorKind::NotFound, false),
+        ];
+        for (kind, new) in cases {
+            assert_eq!(note_unopened(&mut unopened, path, kind), new, "{kind:?}");
+        }
+    }
 
     const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 

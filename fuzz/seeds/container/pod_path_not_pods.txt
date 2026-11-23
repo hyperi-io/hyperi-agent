@@ -1,0 +1,1 @@
+/var/log/containers/default_nginx_uid/nginx/0.log

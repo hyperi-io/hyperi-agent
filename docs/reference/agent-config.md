@@ -27,10 +27,12 @@
 - [3. Property `AgentConfig > pipeline`](#pipeline)
   - [3.1. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
   - [3.2. Property `AgentConfig > pipeline > backoff_max_secs`](#pipeline_backoff_max_secs)
-  - [3.3. Property `AgentConfig > pipeline > heartbeat_secs`](#pipeline_heartbeat_secs)
-  - [3.4. Property `AgentConfig > pipeline > max_bytes`](#pipeline_max_bytes)
-  - [3.5. Property `AgentConfig > pipeline > max_events`](#pipeline_max_events)
-  - [3.6. Property `AgentConfig > pipeline > max_wait_ms`](#pipeline_max_wait_ms)
+  - [3.3. Property `AgentConfig > pipeline > cpu_cap_percent`](#pipeline_cpu_cap_percent)
+  - [3.4. Property `AgentConfig > pipeline > heartbeat_secs`](#pipeline_heartbeat_secs)
+  - [3.5. Property `AgentConfig > pipeline > max_bytes`](#pipeline_max_bytes)
+  - [3.6. Property `AgentConfig > pipeline > max_events`](#pipeline_max_events)
+  - [3.7. Property `AgentConfig > pipeline > max_wait_ms`](#pipeline_max_wait_ms)
+  - [3.8. Property `AgentConfig > pipeline > memory_limit_mb`](#pipeline_memory_limit_mb)
 - [4. Property `AgentConfig > sink`](#sink)
   - [4.1. Property `AgentConfig > sink > oneOf > item 0`](#sink_oneOf_i0)
     - [4.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`](#sink_oneOf_i0_body)
@@ -91,6 +93,26 @@
     - [4.4.2. Property `AgentConfig > sink > oneOf > item 3 > max_bytes`](#sink_oneOf_i3_max_bytes)
     - [4.4.3. Property `AgentConfig > sink > oneOf > item 3 > path`](#sink_oneOf_i3_path)
     - [4.4.4. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
+  - [4.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
+    - [4.5.1. Property `AgentConfig > sink > oneOf > item 4 > routes`](#sink_oneOf_i4_routes)
+      - [4.5.1.1. AgentConfig > sink > oneOf > item 4 > routes > RouteSection](#sink_oneOf_i4_routes_items)
+        - [4.5.1.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > beacon`](#sink_oneOf_i4_routes_items_beacon)
+        - [4.5.1.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked`](#sink_oneOf_i4_routes_items_checked)
+          - [4.5.1.1.2.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > CheckedSection`](#sink_oneOf_i4_routes_items_checked_anyOf_i0)
+            - [4.5.1.1.2.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac`](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac)
+              - [4.5.1.1.2.1.1.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac_items)
+            - [4.5.1.1.2.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets`](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets)
+              - [4.5.1.1.2.1.2.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets_items)
+          - [4.5.1.1.2.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 1`](#sink_oneOf_i4_routes_items_checked_anyOf_i1)
+        - [4.5.1.1.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > name`](#sink_oneOf_i4_routes_items_name)
+        - [4.5.1.1.4. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > pin`](#sink_oneOf_i4_routes_items_pin)
+          - [4.5.1.1.4.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > pin > pin items](#sink_oneOf_i4_routes_items_pin_items)
+        - [4.5.1.1.5. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof`](#sink_oneOf_i4_routes_items_proof)
+          - [4.5.1.1.5.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 0`](#sink_oneOf_i4_routes_items_proof_oneOf_i0)
+          - [4.5.1.1.5.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 1`](#sink_oneOf_i4_routes_items_proof_oneOf_i1)
+          - [4.5.1.1.5.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 2`](#sink_oneOf_i4_routes_items_proof_oneOf_i2)
+        - [4.5.1.1.6. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > sink`](#sink_oneOf_i4_routes_items_sink)
+    - [4.5.2. Property `AgentConfig > sink > oneOf > item 4 > type`](#sink_oneOf_i4_type)
 - [5. Property `AgentConfig > sources`](#sources)
   - [5.1. AgentConfig > sources > SourceSection](#sources_items)
     - [5.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`](#sources_items_oneOf_i0)
@@ -504,24 +526,26 @@ Specific value: `"all"`
 
 ## <a name="pipeline"></a>3. Property `AgentConfig > pipeline`
 
-|                           |                                                                                                                                               |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                                                                                      |
-| **Required**              | No                                                                                                                                            |
-| **Additional properties** | Not allowed                                                                                                                                   |
-| **Default**               | `{"attempt_timeout_ms": 30000, "backoff_max_secs": 300, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000}` |
-| **Defined in**            | #/$defs/PipelineSection                                                                                                                       |
+|                           |                                                                                                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                                                                                                                   |
+| **Required**              | No                                                                                                                                                                                         |
+| **Additional properties** | Not allowed                                                                                                                                                                                |
+| **Default**               | `{"attempt_timeout_ms": 30000, "backoff_max_secs": 300, "cpu_cap_percent": 25, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000, "memory_limit_mb": 0}` |
+| **Defined in**            | #/$defs/PipelineSection                                                                                                                                                                    |
 
 **Description:** Batching and retry tuning.
 
-| Property                                              | Pattern | Type    | Deprecated | Definition | Title/Description                                       |
-| ----------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------- |
-| - [attempt_timeout_ms](#pipeline_attempt_timeout_ms ) | No      | integer | No         | -          | Milliseconds one delivery attempt may take. At least 1. |
-| - [backoff_max_secs](#pipeline_backoff_max_secs )     | No      | integer | No         | -          | Longest wait between attempts, in seconds. At least 1.  |
-| - [heartbeat_secs](#pipeline_heartbeat_secs )         | No      | integer | No         | -          | Seconds between heartbeat records. 0 turns them off.    |
-| - [max_bytes](#pipeline_max_bytes )                   | No      | integer | No         | -          | Bytes per batch, at most (estimated). At least 1.       |
-| - [max_events](#pipeline_max_events )                 | No      | integer | No         | -          | Records per batch, at most. At least 1.                 |
-| - [max_wait_ms](#pipeline_max_wait_ms )               | No      | integer | No         | -          | Milliseconds a batch waits to fill.                     |
+| Property                                              | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                              |
+| ----------------------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [attempt_timeout_ms](#pipeline_attempt_timeout_ms ) | No      | integer | No         | -          | Milliseconds one delivery attempt may take. At least 1.                                                                                        |
+| - [backoff_max_secs](#pipeline_backoff_max_secs )     | No      | integer | No         | -          | Longest wait between attempts, in seconds. At least 1.                                                                                         |
+| - [cpu_cap_percent](#pipeline_cpu_cap_percent )       | No      | integer | No         | -          | Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own \`CPUQuota\`. |
+| - [heartbeat_secs](#pipeline_heartbeat_secs )         | No      | integer | No         | -          | Seconds between heartbeat records. 0 turns them off.                                                                                           |
+| - [max_bytes](#pipeline_max_bytes )                   | No      | integer | No         | -          | Bytes per batch, at most (estimated). At least 1.                                                                                              |
+| - [max_events](#pipeline_max_events )                 | No      | integer | No         | -          | Records per batch, at most. At least 1.                                                                                                        |
+| - [max_wait_ms](#pipeline_max_wait_ms )               | No      | integer | No         | -          | Milliseconds a batch waits to fill.                                                                                                            |
+| - [memory_limit_mb](#pipeline_memory_limit_mb )       | No      | integer | No         | -          | Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.                                        |
 
 ### <a name="pipeline_attempt_timeout_ms"></a>3.1. Property `AgentConfig > pipeline > attempt_timeout_ms`
 
@@ -553,7 +577,23 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_heartbeat_secs"></a>3.3. Property `AgentConfig > pipeline > heartbeat_secs`
+### <a name="pipeline_cpu_cap_percent"></a>3.3. Property `AgentConfig > pipeline > cpu_cap_percent`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint8`   |
+| **Default**  | `25`      |
+
+**Description:** Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 0   |
+| **Maximum**  | &le; 100 |
+
+### <a name="pipeline_heartbeat_secs"></a>3.4. Property `AgentConfig > pipeline > heartbeat_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -568,7 +608,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="pipeline_max_bytes"></a>3.4. Property `AgentConfig > pipeline > max_bytes`
+### <a name="pipeline_max_bytes"></a>3.5. Property `AgentConfig > pipeline > max_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -583,7 +623,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_max_events"></a>3.5. Property `AgentConfig > pipeline > max_events`
+### <a name="pipeline_max_events"></a>3.6. Property `AgentConfig > pipeline > max_events`
 
 |              |           |
 | ------------ | --------- |
@@ -598,7 +638,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_max_wait_ms"></a>3.6. Property `AgentConfig > pipeline > max_wait_ms`
+### <a name="pipeline_max_wait_ms"></a>3.7. Property `AgentConfig > pipeline > max_wait_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -608,6 +648,21 @@ Specific value: `"all"`
 | **Default**  | `5000`    |
 
 **Description:** Milliseconds a batch waits to fill.
+
+| Restrictions |        |
+| ------------ | ------ |
+| **Minimum**  | &ge; 0 |
+
+### <a name="pipeline_memory_limit_mb"></a>3.8. Property `AgentConfig > pipeline > memory_limit_mb`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint64`  |
+| **Default**  | `0`       |
+
+**Description:** Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
 
 | Restrictions |        |
 | ------------ | ------ |
@@ -630,6 +685,7 @@ Specific value: `"all"`
 | [item 1](#sink_oneOf_i1) |
 | [item 2](#sink_oneOf_i2) |
 | [item 3](#sink_oneOf_i3) |
+| [item 4](#sink_oneOf_i4) |
 
 ### <a name="sink_oneOf_i0"></a>4.1. Property `AgentConfig > sink > oneOf > item 0`
 
@@ -1396,6 +1452,284 @@ Specific value: `"grpc"`
 | **Required** | Yes     |
 
 Specific value: `"file"`
+
+### <a name="sink_oneOf_i4"></a>4.5. Property `AgentConfig > sink > oneOf > item 4`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** Ordered routes to one destination, each used while its proof holds: an internal
+collector on the corporate network, an external one elsewhere, and a hold when neither
+is proven.
+
+| Property                           | Pattern | Type  | Deprecated | Definition | Title/Description                                                                                         |
+| ---------------------------------- | ------- | ----- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------- |
+| + [routes](#sink_oneOf_i4_routes ) | No      | array | No         | -          | Tried in order: records go through the first route whose proof holds, and with none the<br />agent holds. |
+| + [type](#sink_oneOf_i4_type )     | No      | const | No         | -          | -                                                                                                         |
+
+#### <a name="sink_oneOf_i4_routes"></a>4.5.1. Property `AgentConfig > sink > oneOf > item 4 > routes`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `array` |
+| **Required** | Yes     |
+
+**Description:** Tried in order: records go through the first route whose proof holds, and with none the
+agent holds.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be             | Description                                             |
+| ------------------------------------------- | ------------------------------------------------------- |
+| [RouteSection](#sink_oneOf_i4_routes_items) | One way to reach the destination, and how it is proven. |
+
+##### <a name="sink_oneOf_i4_routes_items"></a>4.5.1.1. AgentConfig > sink > oneOf > item 4 > routes > RouteSection
+
+|                           |                      |
+| ------------------------- | -------------------- |
+| **Type**                  | `object`             |
+| **Required**              | No                   |
+| **Additional properties** | Not allowed          |
+| **Defined in**            | #/$defs/RouteSection |
+
+**Description:** One way to reach the destination, and how it is proven.
+
+| Property                                          | Pattern | Type            | Deprecated | Definition             | Title/Description                                                                                                                                |
+| ------------------------------------------------- | ------- | --------------- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| - [beacon](#sink_oneOf_i4_routes_items_beacon )   | No      | integer or null | No         | -                      | A TLS port on the sink's host, proven in place of a plaintext sink.                                                                              |
+| - [checked](#sink_oneOf_i4_routes_items_checked ) | No      | Combination     | No         | -                      | The network a \`checked\` proof matches.                                                                                                         |
+| + [name](#sink_oneOf_i4_routes_items_name )       | No      | string          | No         | -                      | Names the route in the log and the heartbeat.                                                                                                    |
+| - [pin](#sink_oneOf_i4_routes_items_pin )         | No      | array of string | No         | -                      | Absolute paths of PEM CA files a TLS proof trusts, and nothing else. Defaults to the<br />sink's \`tls.extra_ca\` when \`tls.exclusive\` is set. |
+| - [proof](#sink_oneOf_i4_routes_items_proof )     | No      | object          | No         | In #/$defs/ProofLevel  | The weakest proof the route accepts: \`verified\`, \`checked\` or \`static\`.                                                                    |
+| + [sink](#sink_oneOf_i4_routes_items_sink )       | No      | object          | No         | Same as [sink](#sink ) | Where records go while this route is chosen: an \`http\`, \`syslog\` or \`grpc\` sink.                                                           |
+
+###### <a name="sink_oneOf_i4_routes_items_beacon"></a>4.5.1.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > beacon`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `integer or null` |
+| **Required** | No                |
+| **Format**   | `uint16`          |
+
+**Description:** A TLS port on the sink's host, proven in place of a plaintext sink.
+
+| Restrictions |            |
+| ------------ | ---------- |
+| **Minimum**  | &ge; 0     |
+| **Maximum**  | &le; 65535 |
+
+###### <a name="sink_oneOf_i4_routes_items_checked"></a>4.5.1.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** The network a `checked` proof matches.
+
+| Any of(Option)                                                 |
+| -------------------------------------------------------------- |
+| [CheckedSection](#sink_oneOf_i4_routes_items_checked_anyOf_i0) |
+| [item 1](#sink_oneOf_i4_routes_items_checked_anyOf_i1)         |
+
+###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0"></a>4.5.1.1.2.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > CheckedSection`
+
+|                           |                        |
+| ------------------------- | ---------------------- |
+| **Type**                  | `object`               |
+| **Required**              | No                     |
+| **Additional properties** | Not allowed            |
+| **Defined in**            | #/$defs/CheckedSection |
+
+**Description:** The network a `checked` proof matches.
+
+| Property                                                                   | Pattern | Type            | Deprecated | Definition | Title/Description                                                              |
+| -------------------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------------------------------------ |
+| + [gateway_mac](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac ) | No      | array of string | No         | -          | The default gateway's MAC address is one of these, as \`00:11:22:33:44:55\`.   |
+| + [subnets](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets )         | No      | array of string | No         | -          | The host's address toward the gateway is in one of these, as \`10.20.0.0/16\`. |
+
+###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac"></a>4.5.1.1.2.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | Yes               |
+
+**Description:** The default gateway's MAC address is one of these, as `00:11:22:33:44:55`.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                     | Description |
+| ----------------------------------------------------------------------------------- | ----------- |
+| [gateway_mac items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac_items) | -           |
+
+###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac_items"></a>4.5.1.1.2.1.1.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets"></a>4.5.1.1.2.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | Yes               |
+
+**Description:** The host's address toward the gateway is in one of these, as `10.20.0.0/16`.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                             | Description |
+| --------------------------------------------------------------------------- | ----------- |
+| [subnets items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets_items) | -           |
+
+###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets_items"></a>4.5.1.1.2.1.2.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i1"></a>4.5.1.1.2.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="sink_oneOf_i4_routes_items_name"></a>4.5.1.1.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Names the route in the log and the heartbeat.
+
+###### <a name="sink_oneOf_i4_routes_items_pin"></a>4.5.1.1.4. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > pin`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Absolute paths of PEM CA files a TLS proof trusts, and nothing else. Defaults to the
+sink's `tls.extra_ca` when `tls.exclusive` is set.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                    | Description |
+| -------------------------------------------------- | ----------- |
+| [pin items](#sink_oneOf_i4_routes_items_pin_items) | -           |
+
+###### <a name="sink_oneOf_i4_routes_items_pin_items"></a>4.5.1.1.4.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > pin > pin items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="sink_oneOf_i4_routes_items_proof"></a>4.5.1.1.5. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof`
+
+|                           |                    |
+| ------------------------- | ------------------ |
+| **Type**                  | `combining`        |
+| **Required**              | No                 |
+| **Additional properties** | Any type allowed   |
+| **Default**               | `"checked"`        |
+| **Defined in**            | #/$defs/ProofLevel |
+
+**Description:** The weakest proof the route accepts: `verified`, `checked` or `static`.
+
+| One of(Option)                                       |
+| ---------------------------------------------------- |
+| [item 0](#sink_oneOf_i4_routes_items_proof_oneOf_i0) |
+| [item 1](#sink_oneOf_i4_routes_items_proof_oneOf_i1) |
+| [item 2](#sink_oneOf_i4_routes_items_proof_oneOf_i2) |
+
+###### <a name="sink_oneOf_i4_routes_items_proof_oneOf_i0"></a>4.5.1.1.5.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** A TLS handshake that trusts only the pinned CA files.
+
+Specific value: `"verified"`
+
+###### <a name="sink_oneOf_i4_routes_items_proof_oneOf_i1"></a>4.5.1.1.5.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** A verified proof, else the gateway and subnet match and the TCP connect is accepted.
+
+Specific value: `"checked"`
+
+###### <a name="sink_oneOf_i4_routes_items_proof_oneOf_i2"></a>4.5.1.1.5.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Never probed, for DMZ, VDI, OT and diode-fed hosts.
+
+Specific value: `"static"`
+
+###### <a name="sink_oneOf_i4_routes_items_sink"></a>4.5.1.1.6. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > sink`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | Yes              |
+| **Additional properties** | Any type allowed |
+| **Same definition as**    | [sink](#sink)    |
+
+**Description:** Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.
+
+#### <a name="sink_oneOf_i4_type"></a>4.5.2. Property `AgentConfig > sink > oneOf > item 4 > type`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | Yes     |
+
+Specific value: `"routes"`
 
 ## <a name="sources"></a>5. Property `AgentConfig > sources`
 
