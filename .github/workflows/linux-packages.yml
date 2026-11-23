@@ -169,10 +169,11 @@ jobs:
           docker run -d -t $INIT --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
             --security-opt apparmor=unconfined --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD/dist:/pkgs:ro" -v "$PWD:/src:ro" "$IMAGE" sh -c "$BOOT"
-          for _ in $(seq 60); do
+          # Ubuntu's boot installs systemd from the mirror, which takes 3 minutes or more than 5.
+          for _ in $(seq 120); do
             docker exec host sh -c "$READY" >/dev/null 2>&1 && break
             sleep 5
           done
-          # The loop above ends after 5 minutes whether or not the host is ready, and a host still booting fails the install on a package manager lock.
-          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 5 minutes"; docker top host; exit 1; }
+          # The loop ends after 10 minutes whether or not the host is ready, and a host still booting fails the install on a package manager lock.
+          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker top host; exit 1; }
           docker exec host sh /src/installer/linux/test-package.sh /pkgs
