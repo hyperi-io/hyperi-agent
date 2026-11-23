@@ -11,9 +11,9 @@ hyperi-agent tails a host's log files and delivers every line at least once to a
 
 Each step is a box or arrow in Figure 1.
 
-1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log locations from it, and starts a source for each log: a File tail, a journal read or an Event Log channel. It looks again every `discover.rescan_secs`.
+1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log locations from it, and starts a source for each log: a File tail, a journal read or an Event Log channel. It looks again every `discover.rescan_secs`. A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a line whose bytes changed gets a different one.
-3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
+3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, numbers each in its stream (`stream` and `seq`, from 1, stored with the stream's cursor so a restart carries on from it), and hands the batch to the Sink. A receiver that finds a `seq` missing has lost a record between the agent and itself. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
 4. Sink answers delivered, retry, hold or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds, up to an hour. A hold (a redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong) waits the longest backoff and never rejects. A reject is split in halves until the one rejected record is left, which goes to the reject file.
 5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's last position to one cursor file: temp file, sync, rename, once per flush however many streams moved, and not at all when none did. A crash before that resends the batch. A graceful stop gives the batch in hand up to 5 seconds to finish first.
 
@@ -39,6 +39,10 @@ TLS trust comes from the OS certificate store, so an enterprise's roots and inte
 One binary per OS, built from a shared core and one crate per OS. All three builds run the same pipeline and sinks. With no `sources` in the config, the Linux build reads `auth.log` or `secure`, else the journal's auth and authpriv entries through `journalctl`. The Windows build reads the Event Log selection the MSI installs as `queries.xml`, the same queries WEF uses in edge-integration-windows, with every channel but Security, System and Application optional. CAPI2/Operational and SMBClient/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security, so the MSI adds a read entry for the agent's own account to each and puts the original back on uninstall. The macOS build detects nothing, so its config lists its sources.
 
 On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is not read until it grows past that.
+
+Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary, written by cargo-cyclonedx in CI: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, and `hyperi-agent-<version>.cdx.json` beside the MSI, which also goes to the update feed's folder.
+
+`cargo build --features fips` runs TLS on aws-lc-rs's FIPS 140-3 module for the HTTPS, gRPC and syslog sinks alike. It is off by default. The agent logs `crypto: FIPS 140-3 module` at start and exits if the provider is not in FIPS mode. It builds with CMake and Go. Windows adds Perl, NASM and libclang, and its module is a DLL (`aws_lc_fips_<version>_crypto.dll`, in the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`. The MSI does not carry it. `fips.yml` builds both OS versions and starts them on each CI run, and no release artefact uses the feature.
 
 ## Design considerations
 

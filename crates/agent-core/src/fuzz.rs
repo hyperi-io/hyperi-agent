@@ -27,7 +27,7 @@ use crate::http_sink::retry_after as parse_retry_after;
 /// The bytes of the cursor store's file.
 pub fn cursor_file(data: &[u8]) {
     if let Some(Ok(cursors)) = parse_file(data) {
-        for (_, cursor) in cursors {
+        for (_, cursor, _) in cursors {
             assert_eq!(from_hex(&to_hex(&cursor.0)).as_deref(), Some(&cursor.0[..]));
         }
     }

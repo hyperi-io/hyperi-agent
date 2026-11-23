@@ -277,6 +277,7 @@ fn start_record() -> Record {
             name: "start".into(),
         },
         labels: Labels::default(),
+        sequence: None,
         event: serde_json::json!({ "message": "agent started" }),
     }
 }

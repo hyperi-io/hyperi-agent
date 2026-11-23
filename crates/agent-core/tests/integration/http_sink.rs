@@ -64,6 +64,7 @@ fn records(n: usize) -> Vec<Record> {
                 name: "t".into(),
             },
             labels: Labels::default(),
+            sequence: None,
             event: serde_json::json!({ "message": format!("m{i}") }),
         })
         .collect()

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
+use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::config::{AgentConfig, LogLevel, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
@@ -412,6 +413,8 @@ struct Built {
     setup: Setup,
     sources: Vec<Arc<dyn Source>>,
     sink: Arc<dyn Sink>,
+    /// Watches the client certificate's expiry, when the sink has one.
+    cert: Option<Arc<CertWatch>>,
 }
 
 /// Reads the config in `read` as the config at `path`, and builds its sources and sink.
@@ -420,10 +423,16 @@ fn build(platform: &Arc<dyn Platform>, path: &Path, read: &Path) -> Result<Built
     let mut sources = setup.sources(platform)?;
     sources.extend(setup.services_source(platform)?);
     let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
+    let cert = setup
+        .config
+        .client_identity()
+        .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
+    let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
     Ok(Built {
         setup,
         sources,
         sink,
+        cert,
     })
 }
 
@@ -495,6 +504,7 @@ fn assemble(
         setup,
         mut sources,
         sink,
+        cert,
     } = built;
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
@@ -506,6 +516,9 @@ fn assemble(
         )
         .since(shared.started)
         .reporting(Arc::clone(&sink));
+        if let Some(cert) = cert {
+            beat = beat.with_cert_watch(cert);
+        }
         if let Some(file) = latest_version_file() {
             beat = beat.latest_version_file(file);
         }
@@ -587,24 +600,15 @@ async fn run(
     service: bool,
     reload: ReloadRequest,
 ) -> Result<()> {
+    #[cfg(feature = "fips")]
+    agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
-    let state_dir = platform.paths().state;
-    let (built, refused) = with_last_good(&state_dir, &path, |read| build(platform, &path, read))?;
+    use agent_core::config::{AgentConfig, LogLevel, SinkSection, SourceSection};
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
         .flatten();
-    let _ =
-        agent_core::heartbeat::INSTANCE.set(instance_id(&built.setup.state_dir, &built.setup.host));
-    let counts = Arc::new(PipelineStats::default());
-    let shared = Shared {
-        stats: &counts,
-        started: Instant::now(),
-        limits: limits.as_deref(),
-    };
-    let mut running = Current::of(&built.setup);
-    logging::apply(running.log);
-    let config = built.setup.path.display().to_string();
-    let mut pipeline = assemble(built, &shared, Start::Boot, refused.as_deref())?;
+    let state_dir = platform.paths().state;
+    let (built, refused) = with_last_good(&state_dir, &path, |read| build(platform, &path, read))?;
 
     tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
     #[cfg(target_os = "linux")]
@@ -842,6 +846,7 @@ fn start_record(
             name: "start".into(),
         },
         labels: Labels::default(),
+        sequence: None,
         event,
     }
 }

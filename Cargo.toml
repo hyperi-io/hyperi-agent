@@ -60,6 +60,7 @@ tracing-subscriber = { version = ">=0.3.23, <0.4", features = ["json", "time"] }
 windows-registry = { version = ">=0.6.1, <0.7" }
 windows-service = { version = ">=0.8.1, <0.9" }
 windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_EventLog", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+x509-parser = { version = ">=0.18.1, <0.19", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -91,6 +92,8 @@ license = "Apache-2.0"
 default = []
 # hyperi-ci builds every leg with this on. It is a no-op on msvc, where jemalloc does not build.
 jemalloc = ["dep:tikv-jemallocator"]
+# Runs TLS on aws-lc-rs's FIPS 140-3 module, and refuses to start on any other provider.
+fips = ["agent-core/fips"]
 
 [dependencies]
 agent-core.workspace = true

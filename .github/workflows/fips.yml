@@ -1,0 +1,83 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/fips.yml
+# Purpose:   Builds the agent with the fips feature and checks it starts on the FIPS module
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: FIPS
+
+"on":
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # aws-lc-fips-sys builds its module with CMake and Go. On Windows it also needs Perl, NASM and
+  # libclang for bindgen, and builds the module as a DLL that has to sit on the PATH.
+  fips:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-latest
+            features: jemalloc,fips
+            exe: target/release/hyperi-agent
+          - os: windows
+            runner: windows-2025
+            features: fips
+            exe: target/release/hyperi-agent.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # scalo's gRPC build needs protoc.
+      - name: Install protoc
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+
+      - name: Install protoc
+        if: matrix.os == 'windows'
+        run: choco install protoc --version 36.2.0 -y --no-progress
+
+      - name: Show the FIPS module's build tools
+        shell: bash
+        run: |
+          cmake --version | head -n 1
+          go version
+          perl -v | sed -n 2p
+          nasm -v || true
+
+      - name: Build the agent
+        shell: bash
+        run: cargo build --release --locked --features ${{ matrix.features }}
+
+      - name: Put the FIPS module's DLL on the PATH
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          dll=$(find target/release/build -name 'aws_lc_fips_*_crypto.dll' | head -n 1)
+          test -n "$dll"
+          cygpath -w "$(dirname "$dll")" >> "$GITHUB_PATH"
+
+      # The test asserts the provider is in FIPS mode and has no ChaCha20 suite.
+      - name: Test the provider
+        shell: bash
+        run: cargo test --locked -p agent-core --features fips --lib fips
+
+      # The agent reads a file and writes it back out for a few seconds, and logs which module it runs on.
+      - name: Check the start line
+        shell: bash
+        run: |
+          here=$(pwd -W 2>/dev/null || pwd)
+          printf 'hello\n' > in.log
+          printf 'sources:\n  - type: file\n    name: test\n    paths: [%s/in.log]\n    start: oldest\nsink:\n  type: file\n  path: %s/out.ndjson\nstate_dir: %s/state\n' "$here" "$here" "$here" > agent.yaml
+          timeout 10 "${{ matrix.exe }}" run --config agent.yaml > start.log 2>&1 || true
+          cat start.log
+          grep -q 'crypto: FIPS 140-3 module' start.log
