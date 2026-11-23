@@ -12,7 +12,7 @@ use std::time::Duration;
 use agent_core::config::{CollectionSection, Level};
 use agent_core::cursor::{Cursor, Cursors, StreamId};
 use agent_core::level::{
-    BuildLevel, LevelControl, LeveledSource, STEP_DOWN_AFTER, STEP_UP_AFTER, WINDOW,
+    BuildLevel, LevelControl, LeveledSource, STEP_DOWN_AFTER, STEP_UP_AFTER, Selection, WINDOW,
 };
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
@@ -106,7 +106,7 @@ fn fake_at(level: Level) -> Arc<dyn Source> {
 async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
     let collection: CollectionSection =
         serde_json::from_value(serde_json::json!({ "budget": { "eps": 10 } })).unwrap();
-    let control = LevelControl::new(&collection);
+    let control = LevelControl::new(&collection, Selection::ByLevel);
     let build: BuildLevel = Arc::new(|level| Ok(vec![fake_at(level)]));
     let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::Medium)]);
     let shutdown = CancellationToken::new();
@@ -175,7 +175,7 @@ async fn a_pinned_level_over_budget_never_steps_and_reports_it() {
     let collection: CollectionSection =
         serde_json::from_value(serde_json::json!({ "level": "medium", "budget": { "eps": 10 } }))
             .unwrap();
-    let control = LevelControl::new(&collection);
+    let control = LevelControl::new(&collection, Selection::ByLevel);
     let build: BuildLevel = Arc::new(|level| Ok(vec![fake_at(level)]));
     let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::Medium)]);
     let shutdown = CancellationToken::new();
@@ -199,6 +199,47 @@ async fn a_pinned_level_over_budget_never_steps_and_reports_it() {
     let eps = report["eps"].as_u64().unwrap();
     assert!((18..=20).contains(&eps), "{eps} eps");
     assert!(report["last_step"].is_null());
+
+    shutdown.cancel();
+    running.await.unwrap().unwrap();
+    drained.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_level_whose_sources_cannot_be_built_keeps_the_level_running() {
+    let collection: CollectionSection =
+        serde_json::from_value(serde_json::json!({ "budget": { "eps": 10 } })).unwrap();
+    let control = LevelControl::new(&collection, Selection::ByLevel);
+    let build: BuildLevel = Arc::new(|level| match level {
+        Level::Low => Err("no level file".into()),
+        Level::Medium | Level::High => Ok(vec![fake_at(level)]),
+    });
+    let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::Medium)]);
+    let shutdown = CancellationToken::new();
+    let (tx, mut rx) = mpsc::channel::<Envelope>(1024);
+    let drained = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    control.spawn(shutdown.clone());
+    let running = source.spawn(SourceCtx {
+        cursors: Cursors::default(),
+        out: tx,
+        shutdown: shutdown.clone(),
+        start_no: 1,
+    });
+
+    tokio::time::sleep(STEP_DOWN_AFTER + Duration::from_secs(30)).await;
+    let report = control.report();
+    assert_eq!(
+        report["level"], "medium",
+        "the heartbeat names the level running"
+    );
+    assert_eq!(report["over_budget"], true);
+    assert!(
+        report["last_step"]["reason"]
+            .as_str()
+            .unwrap()
+            .ends_with("not applied: its sources could not be built")
+    );
+    assert_eq!(*control.subscribe().borrow(), Level::Medium);
 
     shutdown.cancel();
     running.await.unwrap().unwrap();

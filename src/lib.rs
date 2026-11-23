@@ -25,7 +25,7 @@ use agent_core::file_tail::FileTailSource;
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
-use agent_core::level::{BuildLevel, LevelControl, LeveledSource};
+use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
@@ -307,7 +307,12 @@ impl Setup {
         if sources.is_empty() {
             return None;
         }
-        let control = LevelControl::new(&self.config.collection);
+        let selection = if platform.levels_change_selection() {
+            Selection::ByLevel
+        } else {
+            Selection::Fixed
+        };
+        let control = LevelControl::new(&self.config.collection, selection);
         let (platform, facts, host, agent) = (
             Arc::clone(platform),
             self.facts.clone(),

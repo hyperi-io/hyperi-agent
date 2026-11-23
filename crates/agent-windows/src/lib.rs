@@ -83,6 +83,10 @@ impl Platform for WindowsPlatform {
             .collect()
     }
 
+    fn levels_change_selection(&self) -> bool {
+        true
+    }
+
     fn build_source(
         &self,
         section: &SourceSection,

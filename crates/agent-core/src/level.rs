@@ -70,11 +70,21 @@ pub enum Change {
     },
 }
 
+/// Whether this platform's default selection changes with the level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    /// Each level detects different sources, so the budget can step.
+    ByLevel,
+    /// Every level detects the same sources, so the budget only reports.
+    Fixed,
+}
+
 /// When the level steps, decided from one measured rate after another.
 #[derive(Debug, Clone)]
 pub struct Steps {
     level: Level,
     pinned: bool,
+    selection: Selection,
     budget: Option<u64>,
     over_since: Option<Instant>,
     told: bool,
@@ -83,12 +93,14 @@ pub struct Steps {
 }
 
 impl Steps {
-    /// Steps for `setting` under `budget` events per second. No budget never steps.
+    /// Steps for `setting` under `budget` events per second. No budget, or a [`Selection::Fixed`]
+    /// selection, never steps.
     #[must_use]
-    pub const fn new(setting: LevelSetting, budget: Option<u64>) -> Self {
+    pub const fn new(setting: LevelSetting, budget: Option<u64>, selection: Selection) -> Self {
         Self {
             level: setting.start(),
             pinned: !matches!(setting, LevelSetting::Auto),
+            selection,
             budget,
             over_since: None,
             told: false,
@@ -103,10 +115,17 @@ impl Steps {
         self.level
     }
 
+    /// Goes back to `level` after a step whose sources could not run, and starts both holds again.
+    pub const fn keep(&mut self, level: Level) {
+        self.level = level;
+        self.over_since = None;
+        self.headroom_since = None;
+    }
+
     /// Takes the rate measured at `now`, and says what changed.
     pub fn observe(&mut self, now: Instant, eps: u64) -> Option<Change> {
         let budget = self.budget?;
-        if self.pinned {
+        if self.pinned || self.selection == Selection::Fixed {
             return None;
         }
         if eps > budget {
@@ -248,10 +267,16 @@ pub struct LevelControl {
 }
 
 impl LevelControl {
-    /// The control for `collection`, at its start level.
+    /// The control for `collection` on a platform whose default selection is `selection`, at its
+    /// start level.
     #[must_use]
-    pub fn new(collection: &CollectionSection) -> Arc<Self> {
-        let steps = Steps::new(collection.level, collection.budget.eps);
+    pub fn new(collection: &CollectionSection, selection: Selection) -> Arc<Self> {
+        let steps = Steps::new(collection.level, collection.budget.eps, selection);
+        if selection == Selection::Fixed && collection.budget.eps.is_some() {
+            tracing::warn!(
+                "collection.budget cannot step the level here: this platform detects the same sources at every level, so the heartbeat only reports the volume"
+            );
+        }
         let report = Report {
             level: steps.level().to_string(),
             pinned: steps.pinned,
@@ -286,6 +311,23 @@ impl LevelControl {
     pub fn report(&self) -> serde_json::Value {
         let report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
         serde_json::to_value(&*report).unwrap_or_default()
+    }
+
+    /// Puts back `level` after a step to another level failed to build its sources, so the
+    /// heartbeat reports the level running.
+    fn keep(&self, level: Level) {
+        self.steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keep(level);
+        let mut report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
+        report.level = level.to_string();
+        if let Some(step) = &mut report.last_step {
+            step.reason
+                .push_str(", not applied: its sources could not be built");
+        }
+        drop(report);
+        self.level.send_replace(level);
     }
 
     /// Measures every [`SAMPLE`] and steps the level until `shutdown`.
@@ -407,6 +449,7 @@ impl Source for LeveledSource {
         let run = Run {
             build: Arc::clone(&self.build),
             built: Arc::clone(&self.built),
+            control: Arc::clone(&self.control),
             meter: self.control.meter(),
             cursors: ctx.cursors,
             out: ctx.out,
@@ -425,6 +468,7 @@ struct Closed;
 struct Run {
     build: BuildLevel,
     built: Built,
+    control: Arc<LevelControl>,
     meter: Arc<Meter>,
     /// The last cursor sent on each stream, which the next level's sources resume from.
     cursors: Cursors,
@@ -456,11 +500,13 @@ impl Run {
                     let next = match self.sources_at(to) {
                         Ok(next) if !next.is_empty() => next,
                         Ok(_) => {
-                            tracing::warn!(level = %to, "level change skipped: it detects no sources");
+                            tracing::warn!(level = %to, kept = %at, "level change skipped: it detects no sources");
+                            self.control.keep(at);
                             continue;
                         }
                         Err(why) => {
-                            tracing::warn!(level = %to, %why, "level change skipped: its sources cannot be built");
+                            tracing::warn!(level = %to, kept = %at, %why, "level change skipped: its sources cannot be built");
+                            self.control.keep(at);
                             continue;
                         }
                     };
@@ -589,10 +635,10 @@ mod tests {
 
     const MIN: Duration = Duration::from_mins(1);
 
-    /// A name, the setting, the budget, the rates, and the level and change after each.
+    /// A name, the setting and the platform's selection, the budget, the rates, and the level and change after each.
     type Case = (
         &'static str,
-        LevelSetting,
+        (LevelSetting, Selection),
         Option<u64>,
         Vec<(Duration, u64)>,
         Vec<(Level, Option<Change>)>,
@@ -600,11 +646,11 @@ mod tests {
 
     /// Rates measured one after another, each `after` the one before.
     fn run(
-        setting: LevelSetting,
+        (setting, selection): (LevelSetting, Selection),
         budget: Option<u64>,
         rates: &[(Duration, u64)],
     ) -> Vec<(Level, Option<Change>)> {
-        let mut steps = Steps::new(setting, budget);
+        let mut steps = Steps::new(setting, budget, selection);
         let mut now = Instant::now();
         rates
             .iter()
@@ -623,10 +669,10 @@ mod tests {
         let over = 2000;
         let under = 900;
         let roomy = 400;
-        let cases: [Case; 8] = [
+        let cases: [Case; 9] = [
             (
                 "over past the hold steps down, warning first",
-                LevelSetting::Auto,
+                (LevelSetting::Auto, Selection::ByLevel),
                 Some(1000),
                 vec![(MIN, over), (9 * MIN, over), (MIN, over)],
                 vec![
@@ -643,7 +689,7 @@ mod tests {
             ),
             (
                 "never below low",
-                LevelSetting::Auto,
+                (LevelSetting::Auto, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -666,7 +712,7 @@ mod tests {
             ),
             (
                 "dipping under restarts the hold",
-                LevelSetting::Auto,
+                (LevelSetting::Auto, Selection::ByLevel),
                 Some(1000),
                 vec![(MIN, over), (8 * MIN, under), (MIN, over), (8 * MIN, over)],
                 vec![
@@ -678,7 +724,7 @@ mod tests {
             ),
             (
                 "an hour of headroom steps back up, to medium and no higher",
-                LevelSetting::Auto,
+                (LevelSetting::Auto, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -709,7 +755,7 @@ mod tests {
             ),
             (
                 "under budget but over half is not headroom",
-                LevelSetting::Auto,
+                (LevelSetting::Auto, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -732,7 +778,7 @@ mod tests {
             ),
             (
                 "a pinned level never steps",
-                LevelSetting::High,
+                (LevelSetting::High, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -744,17 +790,34 @@ mod tests {
             ),
             (
                 "pinned low never steps up",
-                LevelSetting::Low,
+                (LevelSetting::Low, Selection::ByLevel),
                 Some(1000),
                 vec![(MIN, roomy), (120 * MIN, roomy)],
                 vec![(Low, None), (Low, None)],
             ),
             (
                 "no budget never steps",
-                LevelSetting::Auto,
+                (LevelSetting::Auto, Selection::ByLevel),
                 None,
                 vec![(MIN, over), (60 * MIN, over)],
                 vec![(Medium, None), (Medium, None)],
+            ),
+            (
+                "a platform that detects the same sources at every level never steps",
+                (LevelSetting::Auto, Selection::Fixed),
+                Some(1000),
+                vec![
+                    (MIN, over),
+                    (60 * MIN, over),
+                    (MIN, roomy),
+                    (120 * MIN, roomy),
+                ],
+                vec![
+                    (Medium, None),
+                    (Medium, None),
+                    (Medium, None),
+                    (Medium, None),
+                ],
             ),
         ];
         for (name, setting, budget, rates, want) in cases {
