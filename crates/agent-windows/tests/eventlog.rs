@@ -76,18 +76,30 @@ fn write_event(text: &str) {
         .output()
         .unwrap();
     if !output.status.success() {
-        let access = Command::new("wevtutil")
-            .args(["gl", "Application"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
         panic!(
-            "eventcreate failed: {}\nstdout: {}\nstderr: {}\nApplication: {access}",
+            "eventcreate failed writing {text}: {}\nstdout: {}\nstderr: {}\nhost state: {}",
             output.status,
             String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&output.stderr),
+            host_state()
         );
     }
+}
+
+/// What the Event Log holds when `eventcreate` is refused: the account, the service, the
+/// test logs and sources registered, and the tools running beside it.
+fn host_state() -> String {
+    let script = "whoami; (Get-Service EventLog).Status; \
+        $k='HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog'; \
+        'logs: ' + ((Get-ChildItem $k | Where-Object { $_.PSChildName -like 'Hyper*' }).PSChildName -join ','); \
+        'sources: ' + ((Get-ChildItem \"$k\\Application\" | Where-Object { $_.PSChildName -like 'Hyper*' }).PSChildName -join ','); \
+        'running: ' + ((Get-Process eventcreate,wevtutil,powershell -ErrorAction SilentlyContinue).Name -join ','); \
+        wevtutil gl Application | Select-String 'channelAccess'";
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 fn token(label: &str) -> String {
@@ -107,9 +119,23 @@ fn powershell(script: &str, may_fail: bool) {
     assert!(may_fail || status.success(), "{script}: {status}");
 }
 
+/// Removes the classic event log `log`. A log the Event Log service still holds open fails
+/// `Remove-EventLog` with "The handle is invalid", so its registry key goes instead, which
+/// lets the next run create the log again.
+fn remove_log(log: &str) {
+    powershell(
+        &format!(
+            "try {{ Remove-EventLog -LogName {log} -ErrorAction Stop }} catch {{ \
+             Remove-Item 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\{log}' \
+             -Recurse -Force -ErrorAction SilentlyContinue }}"
+        ),
+        true,
+    );
+}
+
 /// Makes the classic event log `log`, with a source of the same name.
 fn new_log(log: &str) {
-    powershell(&format!("Remove-EventLog -LogName {log}"), true);
+    remove_log(log);
     powershell(&format!("New-EventLog -LogName {log} -Source {log}"), false);
 }
 
@@ -339,7 +365,7 @@ async fn a_restart_after_the_log_was_cleared_sends_a_gap_then_reads_what_is_new(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_optional_channel_installed_after_start_is_read_at_the_next_retry() {
     let later = "HyperLaterTest";
-    powershell(&format!("Remove-EventLog -LogName {later}"), true);
+    remove_log(later);
     let source = build(&section(later, None, &[later])).unwrap();
     let marker = token("installed-later");
     let reading = {
@@ -352,7 +378,7 @@ async fn an_optional_channel_installed_after_start_is_read_at_the_next_retry() {
     new_log(later);
     write_to_log(later, &marker);
     let seen = reading.await.unwrap();
-    powershell(&format!("Remove-EventLog -LogName {later}"), true);
+    remove_log(later);
     assert!(
         texts(&seen).last().is_some_and(|t| t.contains(&marker)),
         "{:?}",
@@ -365,7 +391,7 @@ fn remove_denied_log(log: &str) {
     let _ = Command::new("wevtutil")
         .args(["sl", log, "/ca:O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)"])
         .output();
-    powershell(&format!("Remove-EventLog -LogName {log}"), true);
+    remove_log(log);
 }
 
 /// Removes the denied log however the test ends.
