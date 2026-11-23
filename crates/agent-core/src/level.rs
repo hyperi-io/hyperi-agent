@@ -1,0 +1,779 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/level.rs
+// Purpose:   The collection level at run time, stepped by the load budget
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The collection level at run time, stepped by the load budget.
+//!
+//! [`LevelControl`] measures what the default selection sends and decides the level. It
+//! publishes the level on a watch channel, and [`LeveledSource`] rebuilds the default selection
+//! when it changes. A level change keeps every stream's position: the next sources resume from
+//! the last cursor the previous ones sent.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde::Serialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::sync::{mpsc, watch};
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::config::{CollectionSection, Level, LevelSetting};
+use crate::cursor::{Cursor, Cursors, StreamId};
+use crate::source::{Envelope, Source, SourceCtx, SourceError};
+
+/// How far back the measured rate looks.
+pub const WINDOW: Duration = Duration::from_mins(5);
+/// How often the rate is measured.
+pub const SAMPLE: Duration = Duration::from_secs(10);
+/// How long the rate stays over budget before the level steps down.
+pub const STEP_DOWN_AFTER: Duration = Duration::from_mins(10);
+/// How long the rate stays under [`HEADROOM_PERCENT`] of the budget before the level steps up.
+pub const STEP_UP_AFTER: Duration = Duration::from_hours(1);
+/// The share of the budget the rate must stay under to step up. Stepping up can double the
+/// rate, so it waits until the higher level would fit.
+pub const HEADROOM_PERCENT: u64 = 50;
+/// The highest level the budget steps up to: the level `auto` starts at.
+const CEILING: Level = LevelSetting::Auto.start();
+/// Streams the heartbeat lists, busiest first.
+const TOP_STREAMS: usize = 10;
+/// Envelopes buffered between the default selection's sources and the pipeline.
+const CHILD_CHANNEL: usize = 64;
+
+/// What one measurement changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// The rate went over the budget.
+    Over,
+    /// The rate stayed over the budget, and the level stepped down.
+    Down {
+        /// The level before.
+        from: Level,
+        /// The level now.
+        to: Level,
+    },
+    /// The rate stayed over the budget at `low`, with no level left to step to.
+    AtLowest,
+    /// The rate stayed well under the budget, and the level stepped up.
+    Up {
+        /// The level before.
+        from: Level,
+        /// The level now.
+        to: Level,
+    },
+}
+
+/// When the level steps, decided from one measured rate after another.
+#[derive(Debug, Clone)]
+pub struct Steps {
+    level: Level,
+    pinned: bool,
+    budget: Option<u64>,
+    over_since: Option<Instant>,
+    told: bool,
+    told_lowest: bool,
+    headroom_since: Option<Instant>,
+}
+
+impl Steps {
+    /// Steps for `setting` under `budget` events per second. No budget never steps.
+    #[must_use]
+    pub const fn new(setting: LevelSetting, budget: Option<u64>) -> Self {
+        Self {
+            level: setting.start(),
+            pinned: !matches!(setting, LevelSetting::Auto),
+            budget,
+            over_since: None,
+            told: false,
+            told_lowest: false,
+            headroom_since: None,
+        }
+    }
+
+    /// The level in force.
+    #[must_use]
+    pub const fn level(&self) -> Level {
+        self.level
+    }
+
+    /// Takes the rate measured at `now`, and says what changed.
+    pub fn observe(&mut self, now: Instant, eps: u64) -> Option<Change> {
+        let budget = self.budget?;
+        if self.pinned {
+            return None;
+        }
+        if eps > budget {
+            self.headroom_since = None;
+            let since = *self.over_since.get_or_insert(now);
+            if !self.told {
+                self.told = true;
+                return Some(Change::Over);
+            }
+            if now.duration_since(since) < STEP_DOWN_AFTER {
+                return None;
+            }
+            let Some(to) = self.level.lower() else {
+                let first = !self.told_lowest;
+                self.told_lowest = true;
+                return first.then_some(Change::AtLowest);
+            };
+            let from = std::mem::replace(&mut self.level, to);
+            self.over_since = Some(now);
+            return Some(Change::Down { from, to });
+        }
+        self.over_since = None;
+        self.told = false;
+        self.told_lowest = false;
+        let roomy = eps.saturating_mul(100) < budget.saturating_mul(HEADROOM_PERCENT);
+        if !roomy || self.level >= CEILING {
+            self.headroom_since = None;
+            return None;
+        }
+        let since = *self.headroom_since.get_or_insert(now);
+        if now.duration_since(since) < STEP_UP_AFTER {
+            return None;
+        }
+        let to = self.level.higher()?;
+        let from = std::mem::replace(&mut self.level, to);
+        self.headroom_since = Some(now);
+        Some(Change::Up { from, to })
+    }
+}
+
+/// Records the default selection sent, per stream, since start.
+#[derive(Debug, Default)]
+pub struct Meter {
+    counts: Mutex<HashMap<StreamId, u64>>,
+}
+
+impl Meter {
+    /// Counts one record on `stream`.
+    pub fn add(&self, stream: &StreamId) {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(stream) {
+            *count += 1;
+        } else {
+            counts.insert(stream.clone(), 1);
+        }
+    }
+
+    fn snapshot(&self) -> HashMap<StreamId, u64> {
+        self.counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Counts taken over the last [`WINDOW`].
+#[derive(Debug, Default)]
+struct Window {
+    samples: VecDeque<(Instant, HashMap<StreamId, u64>)>,
+}
+
+impl Window {
+    /// Adds the counts at `now`, and returns the total rate and the busiest streams' rates.
+    fn push(&mut self, now: Instant, counts: HashMap<StreamId, u64>) -> (u64, Vec<(String, u64)>) {
+        self.samples.push_back((now, counts));
+        while self
+            .samples
+            .get(1)
+            .is_some_and(|(at, _)| now.duration_since(*at) >= WINDOW)
+        {
+            self.samples.pop_front();
+        }
+        let (Some((first_at, first)), Some((_, last))) =
+            (self.samples.front(), self.samples.back())
+        else {
+            return (0, Vec::new());
+        };
+        let millis = u64::try_from(now.duration_since(*first_at).as_millis()).unwrap_or(u64::MAX);
+        if millis == 0 {
+            return (0, Vec::new());
+        }
+        let rate = |sent: u64| sent.saturating_mul(1000) / millis;
+        let mut streams: Vec<(String, u64)> = last
+            .iter()
+            .map(|(stream, n)| {
+                let sent = n.saturating_sub(first.get(stream).copied().unwrap_or(0));
+                (stream.0.clone(), sent)
+            })
+            .collect();
+        let total = rate(streams.iter().map(|(_, sent)| sent).sum());
+        streams.retain(|(_, sent)| *sent > 0);
+        streams.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        streams.truncate(TOP_STREAMS);
+        let streams = streams
+            .into_iter()
+            .map(|(stream, sent)| (stream, rate(sent)))
+            .collect();
+        (total, streams)
+    }
+}
+
+/// The last level step, for the heartbeat.
+#[derive(Debug, Clone, Serialize)]
+struct LastStep {
+    from: String,
+    to: String,
+    at: String,
+    reason: String,
+}
+
+/// The heartbeat's `collection` field.
+#[derive(Debug, Clone, Serialize)]
+struct Report {
+    level: String,
+    pinned: bool,
+    budget_eps: Option<u64>,
+    eps: u64,
+    over_budget: bool,
+    streams: BTreeMap<String, u64>,
+    last_step: Option<LastStep>,
+}
+
+/// Measures the default selection and decides its level.
+pub struct LevelControl {
+    level: watch::Sender<Level>,
+    meter: Arc<Meter>,
+    report: Mutex<Report>,
+    steps: Mutex<Steps>,
+}
+
+impl LevelControl {
+    /// The control for `collection`, at its start level.
+    #[must_use]
+    pub fn new(collection: &CollectionSection) -> Arc<Self> {
+        let steps = Steps::new(collection.level, collection.budget.eps);
+        let report = Report {
+            level: steps.level().to_string(),
+            pinned: steps.pinned,
+            budget_eps: collection.budget.eps,
+            eps: 0,
+            over_budget: false,
+            streams: BTreeMap::new(),
+            last_step: None,
+        };
+        Arc::new(Self {
+            level: watch::Sender::new(steps.level()),
+            meter: Arc::default(),
+            report: Mutex::new(report),
+            steps: Mutex::new(steps),
+        })
+    }
+
+    /// Follows the level in force.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<Level> {
+        self.level.subscribe()
+    }
+
+    /// Where the default selection's records are counted.
+    #[must_use]
+    pub fn meter(&self) -> Arc<Meter> {
+        Arc::clone(&self.meter)
+    }
+
+    /// The level, whether it is pinned, the budget, the measured rates and the last step.
+    #[must_use]
+    pub fn report(&self) -> serde_json::Value {
+        let report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
+        serde_json::to_value(&*report).unwrap_or_default()
+    }
+
+    /// Measures every [`SAMPLE`] and steps the level until `shutdown`.
+    pub fn spawn(self: &Arc<Self>, shutdown: CancellationToken) -> JoinHandle<()> {
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut window = Window::default();
+            let mut ticker = tokio::time::interval(SAMPLE);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    () = shutdown.cancelled() => return,
+                    now = ticker.tick() => me.measure(&mut window, now),
+                }
+            }
+        })
+    }
+
+    fn measure(&self, window: &mut Window, now: Instant) {
+        let (eps, streams) = window.push(now, self.meter.snapshot());
+        let mut steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
+        let change = steps.observe(now, eps);
+        let level = steps.level();
+        let budget = steps.budget;
+        drop(steps);
+        let mut report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
+        report.eps = eps;
+        report.over_budget = budget.is_some_and(|b| eps > b);
+        report.streams = streams.into_iter().collect();
+        report.level = level.to_string();
+        let budget = budget.unwrap_or_default();
+        let reason = match change {
+            None => return,
+            Some(Change::Over) => {
+                tracing::warn!(eps, budget_eps = budget, %level, "collection is over its load budget; the level steps down if it stays over for 10 minutes");
+                return;
+            }
+            Some(Change::AtLowest) => {
+                tracing::warn!(
+                    eps,
+                    budget_eps = budget,
+                    "collection is over its load budget at level low, the lowest"
+                );
+                return;
+            }
+            Some(Change::Down { from, to }) => {
+                tracing::warn!(%from, %to, eps, budget_eps = budget, "collection level stepped down: over the load budget for 10 minutes");
+                (
+                    from,
+                    to,
+                    format!("{eps} eps over the budget of {budget} for 10 minutes"),
+                )
+            }
+            Some(Change::Up { from, to }) => {
+                tracing::info!(%from, %to, eps, budget_eps = budget, "collection level stepped up: under half the load budget for 1 hour");
+                (
+                    from,
+                    to,
+                    format!("{eps} eps under half the budget of {budget} for 1 hour"),
+                )
+            }
+        };
+        let (from, to, reason) = reason;
+        report.last_step = Some(LastStep {
+            from: from.to_string(),
+            to: to.to_string(),
+            at: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_default(),
+            reason,
+        });
+        drop(report);
+        self.level.send_replace(to);
+    }
+}
+
+/// Builds the default selection's sources at a level.
+pub type BuildLevel = Arc<dyn Fn(Level) -> Result<Vec<Arc<dyn Source>>, String> + Send + Sync>;
+
+/// The sources of each level run so far.
+type Built = Arc<Mutex<BTreeMap<Level, Vec<Arc<dyn Source>>>>>;
+
+/// The default selection, rebuilt at each level [`LevelControl`] sets.
+pub struct LeveledSource {
+    control: Arc<LevelControl>,
+    build: BuildLevel,
+    /// The sources of each level run so far. A stream none of them owns starts fresh.
+    built: Built,
+}
+
+impl LeveledSource {
+    /// The default selection under `control`, given its sources at the start level.
+    #[must_use]
+    pub fn new(control: Arc<LevelControl>, build: BuildLevel, start: Vec<Arc<dyn Source>>) -> Self {
+        let level = *control.subscribe().borrow();
+        Self {
+            control,
+            build,
+            built: Arc::new(Mutex::new(BTreeMap::from([(level, start)]))),
+        }
+    }
+}
+
+impl Source for LeveledSource {
+    fn name(&self) -> &'static str {
+        "default"
+    }
+
+    fn owns(&self, stream: &StreamId) -> bool {
+        self.built
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .flatten()
+            .any(|s| s.owns(stream))
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        let run = Run {
+            build: Arc::clone(&self.build),
+            built: Arc::clone(&self.built),
+            meter: self.control.meter(),
+            cursors: ctx.cursors,
+            out: ctx.out,
+            start_no: ctx.start_no,
+            shutdown: ctx.shutdown,
+        };
+        let level = self.control.subscribe();
+        tokio::spawn(run.run(level))
+    }
+}
+
+/// The pipeline went away.
+struct Closed;
+
+/// One start of a [`LeveledSource`].
+struct Run {
+    build: BuildLevel,
+    built: Built,
+    meter: Arc<Meter>,
+    /// The last cursor sent on each stream, which the next level's sources resume from.
+    cursors: Cursors,
+    out: mpsc::Sender<Envelope>,
+    start_no: u32,
+    shutdown: CancellationToken,
+}
+
+impl Run {
+    async fn run(mut self, mut level: watch::Receiver<Level>) -> Result<(), SourceError> {
+        let mut at = *level.borrow_and_update();
+        let mut sources = self.sources_at(at).map_err(|message| failed(&message))?;
+        let (tx, mut rx) = mpsc::channel(CHILD_CHANNEL);
+        let mut stop = self.shutdown.child_token();
+        let mut children = self.start(&sources, &tx, &stop);
+        let outcome = loop {
+            tokio::select! {
+                () = self.shutdown.cancelled() => break Ok(()),
+                Some(envelope) = rx.recv() => {
+                    if self.forward(envelope).await.is_err() {
+                        break Ok(());
+                    }
+                }
+                Ok(()) = level.changed() => {
+                    let to = *level.borrow_and_update();
+                    if to == at {
+                        continue;
+                    }
+                    let next = match self.sources_at(to) {
+                        Ok(next) if !next.is_empty() => next,
+                        Ok(_) => {
+                            tracing::warn!(level = %to, "level change skipped: it detects no sources");
+                            continue;
+                        }
+                        Err(why) => {
+                            tracing::warn!(level = %to, %why, "level change skipped: its sources cannot be built");
+                            continue;
+                        }
+                    };
+                    stop.cancel();
+                    if self.drain(&mut rx, &mut children).await.is_err() {
+                        break Ok(());
+                    }
+                    tracing::info!(from = %at, %to, sources = next.len(), "default selection restarted at the new level");
+                    (at, sources) = (to, next);
+                    stop = self.shutdown.child_token();
+                    children = self.start(&sources, &tx, &stop);
+                }
+                Some(ended) = children.join_next() => {
+                    if self.shutdown.is_cancelled() {
+                        break Ok(());
+                    }
+                    break Err(match ended {
+                        Ok(Err(e)) => e,
+                        Ok(Ok(())) => failed("a source of the default selection stopped on its own"),
+                        Err(e) => failed(&format!("a source of the default selection ended abnormally: {e}")),
+                    });
+                }
+            }
+        };
+        stop.cancel();
+        drop(rx);
+        while children.join_next().await.is_some() {}
+        outcome
+    }
+
+    /// The sources at `level`, built the first time it runs.
+    fn sources_at(&self, level: Level) -> Result<Vec<Arc<dyn Source>>, String> {
+        if let Some(sources) = self
+            .built
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&level)
+        {
+            return Ok(sources.clone());
+        }
+        let sources = (self.build)(level)?;
+        if !sources.is_empty() {
+            self.built
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(level, sources.clone());
+        }
+        Ok(sources)
+    }
+
+    fn start(
+        &self,
+        sources: &[Arc<dyn Source>],
+        tx: &mpsc::Sender<Envelope>,
+        stop: &CancellationToken,
+    ) -> JoinSet<Result<(), SourceError>> {
+        let mut children = JoinSet::new();
+        for source in sources {
+            let ctx = SourceCtx {
+                cursors: self
+                    .cursors
+                    .iter()
+                    .filter(|(stream, _)| source.owns(stream))
+                    .map(|(s, c)| (s.clone(), c.clone()))
+                    .collect(),
+                out: tx.clone(),
+                shutdown: stop.clone(),
+                start_no: self.start_no,
+            };
+            let handle = source.spawn(ctx);
+            children
+                .spawn(async move { handle.await.unwrap_or_else(|e| Err(failed(&e.to_string()))) });
+        }
+        children
+    }
+
+    /// Sends what the stopping sources still send, until every one has stopped.
+    async fn drain(
+        &mut self,
+        rx: &mut mpsc::Receiver<Envelope>,
+        children: &mut JoinSet<Result<(), SourceError>>,
+    ) -> Result<(), Closed> {
+        loop {
+            tokio::select! {
+                Some(envelope) = rx.recv() => self.forward(envelope).await?,
+                ended = children.join_next() => match ended {
+                    None => break,
+                    Some(Ok(Err(e))) => tracing::warn!(error = %e, "a source failed as it stopped for a level change"),
+                    Some(_) => {}
+                },
+            }
+        }
+        while let Ok(envelope) = rx.try_recv() {
+            self.forward(envelope).await?;
+        }
+        Ok(())
+    }
+
+    async fn forward(&mut self, envelope: Envelope) -> Result<(), Closed> {
+        if envelope.record.is_some() {
+            self.meter.add(&envelope.stream);
+        }
+        remember(&mut self.cursors, &envelope.stream, &envelope.cursor);
+        self.out.send(envelope).await.map_err(|_| Closed)
+    }
+}
+
+fn remember(cursors: &mut Cursors, stream: &StreamId, cursor: &Cursor) {
+    if let Some(kept) = cursors.get_mut(stream) {
+        kept.clone_from(cursor);
+    } else {
+        cursors.insert(stream.clone(), cursor.clone());
+    }
+}
+
+fn failed(message: &str) -> SourceError {
+    SourceError {
+        source_name: "default".into(),
+        message: message.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: Duration = Duration::from_mins(1);
+
+    /// A name, the setting, the budget, the rates, and the level and change after each.
+    type Case = (
+        &'static str,
+        LevelSetting,
+        Option<u64>,
+        Vec<(Duration, u64)>,
+        Vec<(Level, Option<Change>)>,
+    );
+
+    /// Rates measured one after another, each `after` the one before.
+    fn run(
+        setting: LevelSetting,
+        budget: Option<u64>,
+        rates: &[(Duration, u64)],
+    ) -> Vec<(Level, Option<Change>)> {
+        let mut steps = Steps::new(setting, budget);
+        let mut now = Instant::now();
+        rates
+            .iter()
+            .map(|&(after, eps)| {
+                now += after;
+                let change = steps.observe(now, eps);
+                (steps.level(), change)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_level_steps_as_the_design_says() {
+        use Change::{AtLowest, Down, Over, Up};
+        use Level::{High, Low, Medium};
+        let over = 2000;
+        let under = 900;
+        let roomy = 400;
+        let cases: [Case; 8] = [
+            (
+                "over past the hold steps down, warning first",
+                LevelSetting::Auto,
+                Some(1000),
+                vec![(MIN, over), (9 * MIN, over), (MIN, over)],
+                vec![
+                    (Medium, Some(Over)),
+                    (Medium, None),
+                    (
+                        Low,
+                        Some(Down {
+                            from: Medium,
+                            to: Low,
+                        }),
+                    ),
+                ],
+            ),
+            (
+                "never below low",
+                LevelSetting::Auto,
+                Some(1000),
+                vec![
+                    (MIN, over),
+                    (10 * MIN, over),
+                    (10 * MIN, over),
+                    (10 * MIN, over),
+                ],
+                vec![
+                    (Medium, Some(Over)),
+                    (
+                        Low,
+                        Some(Down {
+                            from: Medium,
+                            to: Low,
+                        }),
+                    ),
+                    (Low, Some(AtLowest)),
+                    (Low, None),
+                ],
+            ),
+            (
+                "dipping under restarts the hold",
+                LevelSetting::Auto,
+                Some(1000),
+                vec![(MIN, over), (8 * MIN, under), (MIN, over), (8 * MIN, over)],
+                vec![
+                    (Medium, Some(Over)),
+                    (Medium, None),
+                    (Medium, Some(Over)),
+                    (Medium, None),
+                ],
+            ),
+            (
+                "an hour of headroom steps back up, to medium and no higher",
+                LevelSetting::Auto,
+                Some(1000),
+                vec![
+                    (MIN, over),
+                    (10 * MIN, over),
+                    (MIN, roomy),
+                    (60 * MIN, roomy),
+                    (60 * MIN, roomy),
+                ],
+                vec![
+                    (Medium, Some(Over)),
+                    (
+                        Low,
+                        Some(Down {
+                            from: Medium,
+                            to: Low,
+                        }),
+                    ),
+                    (Low, None),
+                    (
+                        Medium,
+                        Some(Up {
+                            from: Low,
+                            to: Medium,
+                        }),
+                    ),
+                    (Medium, None),
+                ],
+            ),
+            (
+                "under budget but over half is not headroom",
+                LevelSetting::Auto,
+                Some(1000),
+                vec![
+                    (MIN, over),
+                    (10 * MIN, over),
+                    (MIN, under),
+                    (60 * MIN, under),
+                ],
+                vec![
+                    (Medium, Some(Over)),
+                    (
+                        Low,
+                        Some(Down {
+                            from: Medium,
+                            to: Low,
+                        }),
+                    ),
+                    (Low, None),
+                    (Low, None),
+                ],
+            ),
+            (
+                "a pinned level never steps",
+                LevelSetting::High,
+                Some(1000),
+                vec![
+                    (MIN, over),
+                    (60 * MIN, over),
+                    (MIN, roomy),
+                    (120 * MIN, roomy),
+                ],
+                vec![(High, None), (High, None), (High, None), (High, None)],
+            ),
+            (
+                "pinned low never steps up",
+                LevelSetting::Low,
+                Some(1000),
+                vec![(MIN, roomy), (120 * MIN, roomy)],
+                vec![(Low, None), (Low, None)],
+            ),
+            (
+                "no budget never steps",
+                LevelSetting::Auto,
+                None,
+                vec![(MIN, over), (60 * MIN, over)],
+                vec![(Medium, None), (Medium, None)],
+            ),
+        ];
+        for (name, setting, budget, rates, want) in cases {
+            assert_eq!(run(setting, budget, &rates), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_rate_is_over_the_window_and_per_stream() {
+        let start = Instant::now();
+        let mut window = Window::default();
+        let counts =
+            |a: u64, b: u64| HashMap::from([(StreamId("a".into()), a), (StreamId("b".into()), b)]);
+        assert_eq!(window.push(start, counts(0, 0)), (0, Vec::new()));
+        let (total, streams) = window.push(start + Duration::from_secs(10), counts(1000, 10));
+        assert_eq!(total, 101);
+        assert_eq!(streams, vec![("a".to_owned(), 100), ("b".to_owned(), 1)]);
+        // Past the window, the oldest sample drops out: 6000 more over 5 minutes from 10 s.
+        let (total, _) = window.push(start + WINDOW + Duration::from_secs(10), counts(31_000, 10));
+        assert_eq!(total, 100);
+    }
+}

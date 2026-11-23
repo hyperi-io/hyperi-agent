@@ -25,6 +25,7 @@ use agent_core::file_tail::FileTailSource;
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
+use agent_core::level::{BuildLevel, LevelControl, LeveledSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
@@ -289,6 +290,47 @@ impl Setup {
         Ok(sources)
     }
 
+    /// Puts the default selection in `sources` under a [`LevelControl`], so the load budget can
+    /// step its level. None when the config lists its sources, as levels apply to the default
+    /// selection alone.
+    fn leveled(
+        &self,
+        platform: &Arc<dyn Platform>,
+        sources: &mut Vec<Arc<dyn Source>>,
+    ) -> Option<Arc<LevelControl>> {
+        if self.config.sources.is_some() {
+            if self.config.collection.budget.eps.is_some() {
+                tracing::warn!("collection.budget has no effect: the config lists its sources");
+            }
+            return None;
+        }
+        if sources.is_empty() {
+            return None;
+        }
+        let control = LevelControl::new(&self.config.collection);
+        let (platform, facts, host, agent) = (
+            Arc::clone(platform),
+            self.facts.clone(),
+            self.host.clone(),
+            self.agent.clone(),
+        );
+        let collection = self.config.collection.clone();
+        let build: BuildLevel = Arc::new(move |level| {
+            platform
+                .detect_sources(&facts, &collection.at(level))
+                .iter()
+                .map(|d| build_source(platform.as_ref(), &d.section, &host, &agent))
+                .collect()
+        });
+        let start = std::mem::take(sources);
+        sources.push(Arc::new(LeveledSource::new(
+            Arc::clone(&control),
+            build,
+            start,
+        )));
+        Some(control)
+    }
+
     /// Source names the config already uses: an explicit source wins over a discovered one.
     fn taken(&self) -> HashSet<String> {
         self.chosen
@@ -401,10 +443,11 @@ async fn run(
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
-    let ((setup, mut sources, sink, cert), refused) =
+    let ((setup, mut sources, sink, cert, level), refused) =
         with_last_good(&platform.paths().state, &path, |read| {
             let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
             let mut sources = setup.sources(platform)?;
+            let level = setup.leveled(platform, &mut sources);
             sources.extend(setup.services_source(platform)?);
             let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
             let cert = setup
@@ -412,7 +455,7 @@ async fn run(
                 .client_identity()
                 .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
             let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
-            Ok((setup, sources, sink, cert))
+            Ok((setup, sources, sink, cert, level))
         })?;
     let limits = service
         .then(|| limit_resources(setup.config.pipeline.cpu_cap_percent))
@@ -431,6 +474,10 @@ async fn run(
         .reporting(Arc::clone(&sink));
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
+        }
+        if let Some(level) = &level {
+            let level = Arc::clone(level);
+            beat = beat.with_collection(move || Some(level.report()));
         }
         sources.push(Arc::new(beat));
     }
@@ -455,7 +502,11 @@ async fn run(
     tracing::info!(config = %setup.path.display(), version = agent_core::VERSION, "agent starting");
     #[cfg(target_os = "linux")]
     agent_linux::notify::started();
+    let measuring = level.map(|level| level.spawn(shutdown.clone()));
     pipeline.run(shutdown).await.context("pipeline stopped")?;
+    if let Some(measuring) = measuring {
+        measuring.abort();
+    }
     tracing::info!("agent stopped");
     Ok(())
 }

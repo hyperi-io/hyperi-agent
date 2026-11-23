@@ -8,21 +8,23 @@
   - [1.3. Property `AgentConfig > agent > tags`](#agent_tags)
     - [1.3.1. AgentConfig > agent > tags > tags items](#agent_tags_items)
 - [2. Property `AgentConfig > collection`](#collection)
-  - [2.1. Property `AgentConfig > collection > level`](#collection_level)
-    - [2.1.1. Property `AgentConfig > collection > level > oneOf > item 0`](#collection_level_oneOf_i0)
-    - [2.1.2. Property `AgentConfig > collection > level > oneOf > item 1`](#collection_level_oneOf_i1)
-    - [2.1.3. Property `AgentConfig > collection > level > oneOf > item 2`](#collection_level_oneOf_i2)
-    - [2.1.4. Property `AgentConfig > collection > level > oneOf > item 3`](#collection_level_oneOf_i3)
-  - [2.2. Property `AgentConfig > collection > overlays`](#collection_overlays)
-    - [2.2.1. Property `AgentConfig > collection > overlays > add`](#collection_overlays_add)
-      - [2.2.1.1. AgentConfig > collection > overlays > add > Overlay](#collection_overlays_add_items)
-        - [2.2.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
-        - [2.2.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
-        - [2.2.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
-        - [2.2.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`](#collection_overlays_add_items_oneOf_i3)
-        - [2.2.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`](#collection_overlays_add_items_oneOf_i4)
-    - [2.2.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
-      - [2.2.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
+  - [2.1. Property `AgentConfig > collection > budget`](#collection_budget)
+    - [2.1.1. Property `AgentConfig > collection > budget > eps`](#collection_budget_eps)
+  - [2.2. Property `AgentConfig > collection > level`](#collection_level)
+    - [2.2.1. Property `AgentConfig > collection > level > oneOf > item 0`](#collection_level_oneOf_i0)
+    - [2.2.2. Property `AgentConfig > collection > level > oneOf > item 1`](#collection_level_oneOf_i1)
+    - [2.2.3. Property `AgentConfig > collection > level > oneOf > item 2`](#collection_level_oneOf_i2)
+    - [2.2.4. Property `AgentConfig > collection > level > oneOf > item 3`](#collection_level_oneOf_i3)
+  - [2.3. Property `AgentConfig > collection > overlays`](#collection_overlays)
+    - [2.3.1. Property `AgentConfig > collection > overlays > add`](#collection_overlays_add)
+      - [2.3.1.1. AgentConfig > collection > overlays > add > Overlay](#collection_overlays_add_items)
+        - [2.3.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
+        - [2.3.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
+        - [2.3.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
+        - [2.3.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`](#collection_overlays_add_items_oneOf_i3)
+        - [2.3.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`](#collection_overlays_add_items_oneOf_i4)
+    - [2.3.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
+      - [2.3.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
 - [3. Property `AgentConfig > discover`](#discover)
   - [3.1. Property `AgentConfig > discover > definitions`](#discover_definitions)
     - [3.1.1. AgentConfig > discover > definitions > definitions items](#discover_definitions_items)
@@ -296,22 +298,54 @@
 
 ## <a name="collection"></a>2. Property `AgentConfig > collection`
 
-|                           |                                                            |
-| ------------------------- | ---------------------------------------------------------- |
-| **Type**                  | `object`                                                   |
-| **Required**              | No                                                         |
-| **Additional properties** | Not allowed                                                |
-| **Default**               | `{"level": "auto", "overlays": {"add": [], "remove": []}}` |
-| **Defined in**            | #/$defs/CollectionSection                                  |
+|                           |                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                            |
+| **Required**              | No                                                                                  |
+| **Additional properties** | Not allowed                                                                         |
+| **Default**               | `{"budget": {"eps": null}, "level": "auto", "overlays": {"add": [], "remove": []}}` |
+| **Defined in**            | #/$defs/CollectionSection                                                           |
 
 **Description:** How much the platform's default selection collects, when `sources` is left out.
 
 | Property                            | Pattern | Type   | Deprecated | Definition                 | Title/Description                                                               |
 | ----------------------------------- | ------- | ------ | ---------- | -------------------------- | ------------------------------------------------------------------------------- |
+| - [budget](#collection_budget )     | No      | object | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.    |
 | - [level](#collection_level )       | No      | object | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level. |
 | - [overlays](#collection_overlays ) | No      | object | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.            |
 
-### <a name="collection_level"></a>2.1. Property `AgentConfig > collection > level`
+### <a name="collection_budget"></a>2.1. Property `AgentConfig > collection > budget`
+
+|                           |                       |
+| ------------------------- | --------------------- |
+| **Type**                  | `object`              |
+| **Required**              | No                    |
+| **Additional properties** | Not allowed           |
+| **Default**               | `{"eps": null}`       |
+| **Defined in**            | #/$defs/BudgetSection |
+
+**Description:** A load budget that steps an `auto` level down and back up. Off unless set.
+
+| Property                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------- | ------- | --------------- | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [eps](#collection_budget_eps ) | No      | integer or null | No         | -          | Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an \`auto\` level steps down one level, never below \`low\`. It steps back up after an hour under half of it, never above \`medium\`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps. |
+
+#### <a name="collection_budget_eps"></a>2.1.1. Property `AgentConfig > collection > budget > eps`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `integer or null` |
+| **Required** | No                |
+| **Format**   | `uint64`          |
+| **Default**  | `null`            |
+
+**Description:** Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.
+
+| Restrictions |        |
+| ------------ | ------ |
+| **Minimum**  | &ge; 1 |
+
+### <a name="collection_level"></a>2.2. Property `AgentConfig > collection > level`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -330,7 +364,7 @@
 | [item 2](#collection_level_oneOf_i2) |
 | [item 3](#collection_level_oneOf_i3) |
 
-#### <a name="collection_level_oneOf_i0"></a>2.1.1. Property `AgentConfig > collection > level > oneOf > item 0`
+#### <a name="collection_level_oneOf_i0"></a>2.2.1. Property `AgentConfig > collection > level > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -341,7 +375,7 @@
 
 Specific value: `"auto"`
 
-#### <a name="collection_level_oneOf_i1"></a>2.1.2. Property `AgentConfig > collection > level > oneOf > item 1`
+#### <a name="collection_level_oneOf_i1"></a>2.2.2. Property `AgentConfig > collection > level > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -352,7 +386,7 @@ Specific value: `"auto"`
 
 Specific value: `"low"`
 
-#### <a name="collection_level_oneOf_i2"></a>2.1.3. Property `AgentConfig > collection > level > oneOf > item 2`
+#### <a name="collection_level_oneOf_i2"></a>2.2.3. Property `AgentConfig > collection > level > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -363,7 +397,7 @@ Specific value: `"low"`
 
 Specific value: `"medium"`
 
-#### <a name="collection_level_oneOf_i3"></a>2.1.4. Property `AgentConfig > collection > level > oneOf > item 3`
+#### <a name="collection_level_oneOf_i3"></a>2.2.4. Property `AgentConfig > collection > level > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -374,7 +408,7 @@ Specific value: `"medium"`
 
 Specific value: `"high"`
 
-### <a name="collection_overlays"></a>2.2. Property `AgentConfig > collection > overlays`
+### <a name="collection_overlays"></a>2.3. Property `AgentConfig > collection > overlays`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -391,7 +425,7 @@ Specific value: `"high"`
 | - [add](#collection_overlays_add )       | No      | array | No         | -          | Overlays to turn on whatever the host's roles.       |
 | - [remove](#collection_overlays_remove ) | No      | array | No         | -          | Overlays to leave off, even where a role picks them. |
 
-#### <a name="collection_overlays_add"></a>2.2.1. Property `AgentConfig > collection > overlays > add`
+#### <a name="collection_overlays_add"></a>2.3.1. Property `AgentConfig > collection > overlays > add`
 
 |              |         |
 | ------------ | ------- |
@@ -413,7 +447,7 @@ Specific value: `"high"`
 | ----------------------------------------- | ------------------------------------------------- |
 | [Overlay](#collection_overlays_add_items) | Extra rules for a host role, on top of the level. |
 
-##### <a name="collection_overlays_add_items"></a>2.2.1.1. AgentConfig > collection > overlays > add > Overlay
+##### <a name="collection_overlays_add_items"></a>2.3.1.1. AgentConfig > collection > overlays > add > Overlay
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -432,7 +466,7 @@ Specific value: `"high"`
 | [item 3](#collection_overlays_add_items_oneOf_i3) |
 | [item 4](#collection_overlays_add_items_oneOf_i4) |
 
-###### <a name="collection_overlays_add_items_oneOf_i0"></a>2.2.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
+###### <a name="collection_overlays_add_items_oneOf_i0"></a>2.3.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -443,7 +477,7 @@ Specific value: `"high"`
 
 Specific value: `"dc"`
 
-###### <a name="collection_overlays_add_items_oneOf_i1"></a>2.2.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`
+###### <a name="collection_overlays_add_items_oneOf_i1"></a>2.3.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -454,7 +488,7 @@ Specific value: `"dc"`
 
 Specific value: `"webserver"`
 
-###### <a name="collection_overlays_add_items_oneOf_i2"></a>2.2.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`
+###### <a name="collection_overlays_add_items_oneOf_i2"></a>2.3.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -465,7 +499,7 @@ Specific value: `"webserver"`
 
 Specific value: `"sql"`
 
-###### <a name="collection_overlays_add_items_oneOf_i3"></a>2.2.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`
+###### <a name="collection_overlays_add_items_oneOf_i3"></a>2.3.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -476,7 +510,7 @@ Specific value: `"sql"`
 
 Specific value: `"edge"`
 
-###### <a name="collection_overlays_add_items_oneOf_i4"></a>2.2.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`
+###### <a name="collection_overlays_add_items_oneOf_i4"></a>2.3.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`
 
 |              |         |
 | ------------ | ------- |
@@ -487,7 +521,7 @@ Specific value: `"edge"`
 
 Specific value: `"container-host"`
 
-#### <a name="collection_overlays_remove"></a>2.2.2. Property `AgentConfig > collection > overlays > remove`
+#### <a name="collection_overlays_remove"></a>2.3.2. Property `AgentConfig > collection > overlays > remove`
 
 |              |         |
 | ------------ | ------- |
@@ -509,7 +543,7 @@ Specific value: `"container-host"`
 | -------------------------------------------- | ------------------------------------------------- |
 | [Overlay](#collection_overlays_remove_items) | Extra rules for a host role, on top of the level. |
 
-##### <a name="collection_overlays_remove_items"></a>2.2.2.1. AgentConfig > collection > overlays > remove > Overlay
+##### <a name="collection_overlays_remove_items"></a>2.3.2.1. AgentConfig > collection > overlays > remove > Overlay
 
 |                           |                                                                 |
 | ------------------------- | --------------------------------------------------------------- |

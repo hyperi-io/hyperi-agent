@@ -32,8 +32,8 @@ pub static INSTANCE: OnceLock<String> = OnceLock::new();
 
 const STREAM: &str = "agent:heartbeat";
 
-/// Reads the host's audit settings each time a heartbeat is built.
-type AuditReader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
+/// Reads one field each time a heartbeat is built.
+type Reader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
 
 /// Sends a heartbeat record every `interval`.
 #[derive(Clone)]
@@ -43,7 +43,8 @@ pub struct HeartbeatSource {
     host: Host,
     agent: AgentInfo,
     started: Instant,
-    audit: Option<AuditReader>,
+    audit: Option<Reader>,
+    collection: Option<Reader>,
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
@@ -65,6 +66,7 @@ impl HeartbeatSource {
             agent,
             started: Instant::now(),
             audit: None,
+            collection: None,
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
@@ -78,6 +80,16 @@ impl HeartbeatSource {
         read: impl Fn() -> Option<serde_json::Value> + Send + Sync + 'static,
     ) -> Self {
         self.audit = Some(Arc::new(read));
+        self
+    }
+
+    /// Adds the collection level and the load budget to each heartbeat as `collection`.
+    #[must_use]
+    pub fn with_collection(
+        mut self,
+        read: impl Fn() -> Option<serde_json::Value> + Send + Sync + 'static,
+    ) -> Self {
+        self.collection = Some(Arc::new(read));
         self
     }
 
@@ -140,6 +152,12 @@ impl HeartbeatSource {
             self.audit.as_ref().and_then(|read| read()),
         ) {
             fields.insert("audit".into(), audit);
+        }
+        if let (Some(fields), Some(collection)) = (
+            event.as_object_mut(),
+            self.collection.as_ref().and_then(|read| read()),
+        ) {
+            fields.insert("collection".into(), collection);
         }
         if let (Some(fields), Some(state)) = (
             event.as_object_mut(),

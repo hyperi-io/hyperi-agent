@@ -278,11 +278,50 @@ impl DiscoverSection {
 pub struct CollectionSection {
     /// `auto` starts at `medium`. `low`, `medium` or `high` pins that level.
     pub level: LevelSetting,
+    /// A load budget that steps an `auto` level down and back up. Off unless set.
+    pub budget: BudgetSection,
     /// Overlays to add to, or remove from, the ones this host's roles pick.
     pub overlays: OverlaysSection,
+    /// The level the budget stepped to, which detection uses in place of `level`'s start.
+    #[serde(skip)]
+    stepped: Option<Level>,
+}
+
+/// The load budget of the default selection.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BudgetSection {
+    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.
+    #[schemars(range(min = 1))]
+    pub eps: Option<u64>,
 }
 
 impl CollectionSection {
+    /// This section with `level` in force, as the budget stepped it.
+    #[must_use]
+    pub fn at(&self, level: Level) -> Self {
+        Self {
+            stepped: Some(level),
+            ..self.clone()
+        }
+    }
+
+    /// The level detection collects at.
+    #[must_use]
+    pub fn current(&self) -> Level {
+        self.stepped.unwrap_or_else(|| self.level.start())
+    }
+
+    /// Why detection collects at [`Self::current`], for the logs and `validate --explain`.
+    #[must_use]
+    pub const fn why(&self) -> &'static str {
+        match (self.stepped, self.level) {
+            (Some(_), _) => "stepped by collection.budget",
+            (None, LevelSetting::Auto) => "auto starts at medium",
+            (None, _) => "pinned by collection.level",
+        }
+    }
+
     /// The overlays that apply on a host with `roles`, each with why it is on.
     #[must_use]
     pub fn overlays(&self, roles: &BTreeSet<Role>) -> Vec<(Overlay, &'static str)> {
@@ -340,6 +379,28 @@ pub enum Level {
     Medium,
     /// The most events.
     High,
+}
+
+impl Level {
+    /// The level below, if any.
+    #[must_use]
+    pub const fn lower(self) -> Option<Self> {
+        match self {
+            Self::Low => None,
+            Self::Medium => Some(Self::Low),
+            Self::High => Some(Self::Medium),
+        }
+    }
+
+    /// The level above, if any.
+    #[must_use]
+    pub const fn higher(self) -> Option<Self> {
+        match self {
+            Self::Low => Some(Self::Medium),
+            Self::Medium => Some(Self::High),
+            Self::High => None,
+        }
+    }
 }
 
 impl fmt::Display for Level {
@@ -1200,6 +1261,9 @@ impl AgentConfig {
         self.validate_pipeline(&check)?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
+        if let Some(eps) = self.collection.budget.eps {
+            check.at_least("collection.budget.eps", eps, 1)?;
+        }
         let overlays = &self.collection.overlays;
         if let Some(both) = overlays.add.iter().find(|o| overlays.remove.contains(o)) {
             return Err(check.invalid(
@@ -2043,6 +2107,15 @@ sink:
             Level::Medium,
             "auto starts at medium"
         );
+        assert_eq!(
+            config.collection.budget.eps, None,
+            "the budget is off by default"
+        );
+        let stepped = config.collection.at(Level::Low);
+        assert_eq!(
+            (stepped.current(), stepped.why()),
+            (Level::Low, "stepped by collection.budget")
+        );
         assert_eq!(config.discover.rescan_secs, 300);
 
         let listed = load(&GOOD.replace(
@@ -2307,6 +2380,10 @@ sink:
                     "collection: { overlays: { add: [sql], remove: [sql] } }\nstate_dir:",
                 ),
                 "collection.overlays: `sql` is in both `add` and `remove`",
+            ),
+            (
+                &GOOD.replace("state_dir:", "collection: { budget: { eps: 0 } }\nstate_dir:"),
+                "collection.budget.eps: 0 is below the minimum, 1",
             ),
             (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),
