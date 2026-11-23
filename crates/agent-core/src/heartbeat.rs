@@ -90,6 +90,7 @@ impl HeartbeatSource {
                 name: "heartbeat".into(),
             },
             labels: Labels::default(),
+            sequence: None,
             event,
         }
     }

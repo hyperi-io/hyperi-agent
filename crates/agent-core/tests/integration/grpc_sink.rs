@@ -91,6 +91,7 @@ fn records(n: usize) -> Vec<Record> {
                 name: "logs".into(),
             },
             labels: Labels::default(),
+            sequence: None,
             event: serde_json::json!({ "message": format!("line {i}") }),
         })
         .collect()

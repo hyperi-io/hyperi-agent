@@ -400,6 +400,7 @@ impl Run {
             agent: self.config.agent.clone(),
             source: self.source_info(),
             labels: Labels::default(),
+            sequence: None,
             event: entry.event.clone(),
         }
     }
@@ -421,6 +422,7 @@ impl Run {
             agent: self.config.agent.clone(),
             source: self.source_info(),
             labels: Labels::default(),
+            sequence: None,
             event: serde_json::json!({
                 "message": message,
                 "gap": true,

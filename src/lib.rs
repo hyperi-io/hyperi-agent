@@ -585,6 +585,7 @@ fn start_record(
             name: "start".into(),
         },
         labels: Labels::default(),
+        sequence: None,
         event,
     }
 }
