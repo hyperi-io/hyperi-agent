@@ -43,8 +43,6 @@ scripts:
   postinstall: installer/linux/postinstall.sh
   preremove: installer/linux/preremove.sh
 
-# apk runs its upgrade scripts in place of the install ones.
 apk:
   scripts:
-    preupgrade: installer/linux/preinstall.sh
     postupgrade: installer/linux/postinstall.sh

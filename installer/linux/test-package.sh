@@ -51,7 +51,7 @@ if [ -d /run/systemd/system ]; then
 	printf '[Service]\nWatchdogSec=4\n' >/run/systemd/system/hyperi-agent.service.d/test.conf
 fi
 
-# A state folder on 64 MB refuses the install and leaves nothing behind. The tmpfs is the whole
+# A state folder on 64 MB refuses a first install and leaves nothing behind. The tmpfs is the whole
 # state folder's filesystem, as a small /var would be.
 mkdir -p /var/lib/hyperi-agent
 mount -t tmpfs -o size=64m tmpfs /var/lib/hyperi-agent
@@ -61,10 +61,11 @@ if HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" >"${refusal}" 2>&1; then
 fi
 grep -q 'agent needs 200 MB for its state' "${refusal}" || fail "the refusal does not say what it needs: $(cat "${refusal}")"
 [ ! -e /usr/bin/hyperi-agent ] || fail "the refused install left the binary"
+sh "$(dirname "$0")/preinstall.sh" upgrade || fail "an upgrade was refused for space"
 umount /var/lib/hyperi-agent
 rmdir /var/lib/hyperi-agent
 rm -f "${refusal}"
-echo "ok: the install is refused with 64 MB free for its state"
+echo "ok: a first install is refused with 64 MB free for its state, and an upgrade is not"
 
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh"
 # systemd holds a Type=notify unit at activating until the agent sends READY=1.
