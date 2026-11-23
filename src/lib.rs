@@ -26,6 +26,7 @@ use agent_core::file_tail::FileTailSource;
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
+use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
@@ -380,6 +381,7 @@ fn catalogue_for(platform: &dyn Platform, config: Option<PathBuf>) -> Result<Cat
 #[cfg(windows)]
 fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
     let log = platform.paths().state.join("agent.log");
+    own_events::global().set_local(agent_windows::service::event_log_writer());
     agent_windows::service::run_as_service(
         log,
         Box::new(move |shutdown, reload| {
@@ -538,6 +540,11 @@ fn assemble(
         }
         sources.push(Arc::new(beat));
     }
+    sources.push(Arc::new(OwnEventsSource::new(
+        own_events::global(),
+        setup.host.clone(),
+        setup.agent.clone(),
+    )));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
     Ok(Pipeline::new(
@@ -813,13 +820,22 @@ fn with_last_good<T>(
             let reason = format!("{refused:#}");
             let built = make(&copy).map_err(|_| refused)?;
             tracing::error!(
+                agent_event = Kind::ConfigRefused.name(),
                 config = %path.display(),
                 error = %reason,
                 "config refused; running the last config that started"
             );
             Ok((built, Some(reason)))
         }
-        Err(refused) => Err(refused),
+        Err(refused) => {
+            tracing::error!(
+                agent_event = Kind::ConfigRefused.name(),
+                config = %path.display(),
+                error = %format!("{refused:#}"),
+                "config refused, and no earlier config is kept to run"
+            );
+            Err(refused)
+        }
     }
 }
 

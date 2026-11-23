@@ -10,16 +10,21 @@
 //!
 //! scalo's logger fixes its level when it starts, so this builds the same output from scalo's
 //! formats and credential masking behind a filter that can be swapped while the agent runs.
+//! The filter sits on the printing layer alone: the layer that queues the agent's own warnings
+//! has its own, so the level an operator sets decides what is printed and never what reaches
+//! the Application log or the sink.
 
 use std::collections::HashSet;
 use std::io::{IsTerminal, stderr};
 use std::sync::{Arc, OnceLock};
 
 use agent_core::config::LogLevel;
+use agent_core::own_events::{self, OwnEventsLayer};
 use anyhow::{Context, Result};
 use scalo::logger::format::ColouredFormatter;
 use scalo::logger::{LogFormat, MaskingWriter, default_sensitive_fields};
 use tracing::Subscriber;
+use tracing_subscriber::Layer;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::time::UtcTime;
@@ -111,29 +116,28 @@ where
     W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
 {
     let (filter, handle) = reload::Layer::new(level);
-    let base = tracing_subscriber::registry().with(filter);
-    let subscriber: Box<dyn Subscriber + Send + Sync> = if format == LogFormat::Json {
+    let printed: Box<dyn Layer<Registry> + Send + Sync> = if format == LogFormat::Json {
         Box::new(
-            base.with(
-                tracing_subscriber::fmt::layer()
-                    .json()
-                    .with_timer(UtcTime::rfc_3339())
-                    .with_file(true)
-                    .with_line_number(true)
-                    .with_writer(writer),
-            ),
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_timer(UtcTime::rfc_3339())
+                .with_file(true)
+                .with_line_number(true)
+                .with_writer(writer),
         )
     } else {
-        let formatter = ColouredFormatter::new(ansi);
         Box::new(
-            base.with(
-                tracing_subscriber::fmt::layer()
-                    .with_ansi(ansi)
-                    .event_format(formatter)
-                    .with_writer(writer),
-            ),
+            tracing_subscriber::fmt::layer()
+                .with_ansi(ansi)
+                .event_format(ColouredFormatter::new(ansi))
+                .with_writer(writer),
         )
     };
+    let subscriber: Box<dyn Subscriber + Send + Sync> = Box::new(
+        tracing_subscriber::registry()
+            .with(printed.with_filter(filter))
+            .with(OwnEventsLayer::new(own_events::global()).with_filter(LevelFilter::INFO)),
+    );
     (subscriber, handle)
 }
 

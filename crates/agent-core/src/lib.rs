@@ -31,6 +31,7 @@ pub mod grpc_sink;
 pub mod heartbeat;
 pub mod http_sink;
 pub mod memory;
+pub mod own_events;
 pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;

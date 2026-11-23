@@ -53,7 +53,8 @@
         "max_bytes": 1048576,
         "max_events": 500,
         "max_wait_ms": 5000,
-        "memory_limit_mb": 0
+        "memory_limit_mb": 0,
+        "sink_failing_secs": 300
       }
     },
     "sink": {
@@ -724,6 +725,13 @@
           "type": "integer",
           "format": "uint64",
           "default": 0,
+          "minimum": 0
+        },
+        "sink_failing_secs": {
+          "description": "Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
           "minimum": 0
         }
       },

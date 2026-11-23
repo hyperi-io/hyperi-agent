@@ -69,6 +69,7 @@ function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityD
 $OriginalAccess = @{}
 foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 
+$BeforeInstall = Get-Date
 Msiexec 'i' $First 'install.log'
 $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
 Check ($selection -eq 4) "the install placed the three levels and the dc overlay (found $selection)"
@@ -85,6 +86,14 @@ Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName
 Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
 $serviceEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" -Name Environment -ErrorAction SilentlyContinue).Environment
 Check (@($serviceEnv) -contains 'APP_ENV=production') 'the service runs with APP_ENV=production'
+$EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$Service"
+$eventSource = Get-ItemProperty $EventSourceKey -ErrorAction SilentlyContinue
+Check ($eventSource -and $eventSource.EventMessageFile -like '*\EventCreate.exe' -and $eventSource.TypesSupported -eq 7) 'the install registers the agent''s Application log source'
+# The message file is what makes Event Viewer show the string as the text, so read it back rendered.
+WaitFor {
+    @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $Service; Id = 1; StartTime = $BeforeInstall } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -like 'the service started, version *' }).Count -gt 0
+} 30 'Event Viewer shows the start event (id 1) with its text'
 $ServiceLog = Join-Path $Data 'state\agent.log'
 WaitFor { (Test-Path $ServiceLog) -and (Select-String -Path $ServiceLog -Pattern 'agent starting' -Quiet) } 30 'the service writes its log to state\agent.log'
 # Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
@@ -340,6 +349,7 @@ Msiexec 'i' $First 'install-no-config.log'
 Check (-not (Test-Path $Config)) 'an install without ENDPOINT writes no config'
 Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a config'
 Msiexec 'x' $First 'uninstall-no-config.log'
+Check (-not (Test-Path $EventSourceKey)) 'the uninstall removes the Application log source'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
 Write-Host 'MSI install, upgrade, uninstall, the update task and the written config all checked.'
 

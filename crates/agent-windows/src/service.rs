@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use agent_core::file_sink::{NdjsonFile, Rotation};
+use agent_core::own_events::{Kind, LocalWriter, Severity};
 use agent_core::reload::ReloadRequest;
 use tokio_util::sync::CancellationToken;
 use windows_service::service::{
@@ -91,6 +92,12 @@ impl Drop for ServiceLog {
     }
 }
 
+/// Writes the events the agent tags with a [`Kind`] to the Application log, under the kind's id.
+/// Set on the outbox the log layer fills.
+pub fn event_log_writer() -> LocalWriter {
+    Box::new(report)
+}
+
 /// Sends what the log writer itself traces straight to the Application log, because stderr is
 /// the pipe the writer drains and a line traced there would be written back through the file
 /// that just failed. Reports once, as the writer does.
@@ -128,7 +135,7 @@ impl tracing::Subscriber for ToEventLog {
         if !self.reported.swap(true, Ordering::SeqCst) {
             let mut text = String::new();
             event.record(&mut Fields(&mut text));
-            report_to_event_log(&text);
+            report(Kind::LogUnwritable, Severity::Warning, &text);
         }
     }
 
@@ -164,10 +171,11 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
                     if let Err(e) = file.append_raw_blocking(&line)
                         && !reported.swap(true, Ordering::SeqCst)
                     {
-                        report_to_event_log(&format!(
-                            "cannot write {}: {e}",
-                            file.path().display()
-                        ));
+                        report(
+                            Kind::LogUnwritable,
+                            Severity::Warning,
+                            &format!("cannot write {}: {e}", file.path().display()),
+                        );
                     }
                     line.clear();
                 }
@@ -183,17 +191,36 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
 /// may already be detached.
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(e) = serve() {
-        report_to_event_log(&format!("the service could not run: {e}"));
+        report(
+            Kind::ServiceFailed,
+            Severity::Error,
+            &format!("the service could not run: {e}"),
+        );
     }
 }
 
-/// Writes `message` to the Application log, as a service's stderr goes nowhere.
-fn report_to_event_log(message: &str) {
+/// Writes `message` to the Application log as the agent's own event `kind`, as a service's
+/// stderr goes nowhere.
+fn report(kind: Kind, severity: Severity, message: &str) {
+    write_event(SERVICE_NAME, kind, severity, message);
+}
+
+/// Writes `message` to the Application log under `source` and `kind`'s id.
+///
+/// The MSI registers the source with a message file that shows the string as the event's text.
+/// An unregistered source still logs the string, under a note that the description can't be found.
+pub fn write_event(source: &str, kind: Kind, severity: Severity, message: &str) {
     use windows_sys::Win32::System::EventLog::{
-        DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
+        DeregisterEventSource, EVENTLOG_ERROR_TYPE, EVENTLOG_INFORMATION_TYPE,
+        EVENTLOG_WARNING_TYPE, RegisterEventSourceW, ReportEventW,
+    };
+    let event_type = match severity {
+        Severity::Information => EVENTLOG_INFORMATION_TYPE,
+        Severity::Warning => EVENTLOG_WARNING_TYPE,
+        Severity::Error => EVENTLOG_ERROR_TYPE,
     };
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
-    let source = wide(SERVICE_NAME);
+    let source = wide(source);
     let text = wide(message);
     // SAFETY: source is NUL-terminated and a null server is the local host.
     let log = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
@@ -206,9 +233,9 @@ fn report_to_event_log(message: &str) {
     unsafe {
         ReportEventW(
             log,
-            EVENTLOG_ERROR_TYPE,
+            event_type,
             0,
-            1,
+            kind.id(),
             std::ptr::null_mut(),
             1,
             0,
@@ -228,7 +255,13 @@ fn serve() -> Result<(), String> {
         .ok_or("the service started with no agent to run")?;
     let log = LOG.get().and_then(|path| {
         stderr_to_file(path)
-            .inspect_err(|e| report_to_event_log(&format!("cannot write {}: {e}", path.display())))
+            .inspect_err(|e| {
+                report(
+                    Kind::LogUnwritable,
+                    Severity::Warning,
+                    &format!("cannot write {}: {e}", path.display()),
+                );
+            })
             .ok()
     });
     let token = CancellationToken::new();
@@ -244,10 +277,26 @@ fn serve() -> Result<(), String> {
     handle
         .set_service_status(status(ServiceState::Running, 0))
         .map_err(|e| e.to_string())?;
+    report(
+        Kind::ServiceStarted,
+        Severity::Information,
+        &format!("the service started, version {}", agent_core::VERSION),
+    );
     let result = run(token, reload);
-    if let Err(e) = &result {
-        tracing::error!(error = %e, "the service stopped with an error");
-        report_to_event_log(&format!("the service stopped with an error: {e}"));
+    match &result {
+        Ok(()) => report(
+            Kind::ServiceStopped,
+            Severity::Information,
+            "the service stopped",
+        ),
+        Err(e) => {
+            tracing::error!(error = %e, "the service stopped with an error");
+            report(
+                Kind::ServiceFailed,
+                Severity::Error,
+                &format!("the service stopped with an error: {e}"),
+            );
+        }
     }
     // Before STOPPED, as the process may end as soon as it is reported.
     drop(log);

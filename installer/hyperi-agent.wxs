@@ -78,6 +78,19 @@
         </RegistryValue>
       </Component>
 
+      <!-- The agent and the update task write to the Application log under this source. The
+           message file is EventCreate.exe, whose message table holds the text %1 for ids 1 to
+           1000, so Event Viewer shows each event's own string. Event ids are listed in
+           docs/events.md. -->
+      <Component Id="EventSource" Directory="INSTALLFOLDER">
+        <RegistryKey Root="HKLM"
+                     Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\$(ServiceName)">
+          <RegistryValue Name="EventMessageFile" Type="expandable"
+                         Value="%SystemRoot%\System32\EventCreate.exe" KeyPath="yes" />
+          <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
+        </RegistryKey>
+      </Component>
+
       <Component Id="ChannelAccessScript" Directory="INSTALLFOLDER">
         <File Id="ChannelAccessScript" Source="installer\Set-ChannelAccess.ps1" KeyPath="yes" />
       </Component>
