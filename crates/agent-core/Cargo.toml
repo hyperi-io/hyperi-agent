@@ -37,6 +37,7 @@ schemars.workspace = true
 scalo = { workspace = true, features = ["config", "expression", "logger", "memory", "transport-grpc-vector-compat", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
+serde_ignored.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true

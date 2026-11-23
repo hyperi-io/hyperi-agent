@@ -130,15 +130,33 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         "the count leaves out what runs: {stdout}"
     );
 
-    // An environment variable overrides the file, nested by `__`.
+    // An environment variable overrides the file, nested by `__`, and --explain names it.
     let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .args(["validate", "--config", &good])
+        .args(["validate", "--explain", "--config", &good])
         .env("HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS", "7")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("plus a heartbeat every 7s"),
+        stdout.contains("plus a heartbeat every 7s")
+            && stdout.contains("config: pipeline.heartbeat_secs from the environment"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // An override, as from policy, may switch the sink's type over the file's own sink.
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["validate", "--explain", "--config", &good])
+        .env("HYPERI_AGENT__SINK__TYPE", "http")
+        .env(
+            "HYPERI_AGENT__SINK__ENDPOINTS",
+            r#"[{url="https://intake.example.com/v1/events"}]"#,
+        )
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("config: sink.type from the environment"),
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -154,6 +172,19 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     let output = agent(&["validate", "--config", &typo.display().to_string()]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("pol_ms"));
+
+    // The file's own sink is still held to its type's keys.
+    fs::write(
+        &typo,
+        fs::read_to_string(&good).unwrap() + "  max_byte: 10\n",
+    )
+    .unwrap();
+    let output = agent(&["validate", "--config", &typo.display().to_string()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("sink.max_byte"),
+        "{stderr}"
+    );
 }
 
 #[cfg(not(windows))]
