@@ -38,6 +38,8 @@ One binary per OS, built from a shared core and one crate per OS. All three buil
 
 On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is not read until it grows past that.
 
+Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary, written by cargo-cyclonedx in CI: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, and `hyperi-agent-<version>.cdx.json` beside the MSI, which also goes to the update feed's folder.
+
 ## Design considerations
 
 - No listening port. The agent connects out, and nothing connects in.
