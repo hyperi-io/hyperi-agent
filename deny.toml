@@ -30,6 +30,11 @@ allow = [
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
+# The same list, which scalo's tls feature carries for hosts with no OS trust store.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
