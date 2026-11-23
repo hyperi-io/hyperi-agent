@@ -278,7 +278,8 @@ fn start_record() -> Record {
 
 /// What the agent logged at info and above, kept for tests that check a failure is reported
 /// once. Events are told apart by the temp path they name, as one subscriber serves every
-/// test in the binary.
+/// test in the binary. Only the Linux disk-full tests use it.
+#[cfg(target_os = "linux")]
 pub mod logs {
     use std::fmt::Write as _;
     use std::sync::{Mutex, Once, PoisonError};
