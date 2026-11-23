@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
+use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
@@ -143,6 +144,15 @@ pub async fn dispatch(args: Args) -> Result<()> {
             if explain {
                 for (section, reason) in &setup.chosen {
                     println!("{} ({}): {reason}", section.name(), section.kind());
+                }
+                if setup
+                    .chosen
+                    .iter()
+                    .any(|(section, _)| matches!(section, SourceSection::WindowsEventLog(_)))
+                {
+                    for line in platform.explain_audit() {
+                        println!("{line}");
+                    }
                 }
             }
             let heartbeat = match setup.config.pipeline.heartbeat_secs {
@@ -388,14 +398,21 @@ async fn run(
     shutdown: tokio_util::sync::CancellationToken,
     service: bool,
 ) -> Result<()> {
+    #[cfg(feature = "fips")]
+    agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
-    let ((setup, mut sources, sink), refused) =
+    let ((setup, mut sources, sink, cert), refused) =
         with_last_good(&platform.paths().state, &path, |read| {
             let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
             let mut sources = setup.sources(platform)?;
             sources.extend(setup.services_source(platform)?);
             let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
-            Ok((setup, sources, sink))
+            let cert = setup
+                .config
+                .client_identity()
+                .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
+            let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
+            Ok((setup, sources, sink, cert))
         })?;
     let limits = service
         .then(|| limit_resources(setup.config.pipeline.cpu_cap_percent))
@@ -403,13 +420,18 @@ async fn run(
     let stats = Arc::new(PipelineStats::default());
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
-        let beat = HeartbeatSource::new(
+        let audit = Arc::clone(platform);
+        let mut beat = HeartbeatSource::new(
             every,
             Arc::clone(&stats),
             setup.host.clone(),
             setup.agent.clone(),
         )
+        .with_audit(move || audit.audit())
         .reporting(Arc::clone(&sink));
+        if let Some(cert) = cert {
+            beat = beat.with_cert_watch(cert);
+        }
         sources.push(Arc::new(beat));
     }
     let _ = agent_core::heartbeat::INSTANCE.set(instance_id(&setup.state_dir, &setup.host));
@@ -617,6 +639,7 @@ fn start_record(
             name: "start".into(),
         },
         labels: Labels::default(),
+        sequence: None,
         event,
     }
 }

@@ -1632,6 +1632,23 @@ impl AgentConfig {
         Ok(())
     }
 
+    /// The sink's client certificate file, when it has one. A routes sink gives the first
+    /// route's that has one.
+    #[must_use]
+    pub fn client_identity(&self) -> Option<&Path> {
+        fn of(sink: &SinkSection) -> Option<&Path> {
+            let tls = match sink {
+                SinkSection::Http(s) => &s.tls,
+                SinkSection::Syslog(s) => &s.tls,
+                SinkSection::Grpc(s) => &s.tls,
+                SinkSection::File(_) => return None,
+                SinkSection::Routes(r) => return r.routes.iter().find_map(|r| of(&r.sink)),
+            };
+            tls.client_identity.as_deref()
+        }
+        of(&self.sink)
+    }
+
     /// The pipeline tuning.
     #[must_use]
     pub fn pipeline_config(&self) -> PipelineConfig {

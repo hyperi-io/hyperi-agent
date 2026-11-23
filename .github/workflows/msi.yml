@@ -111,6 +111,22 @@ jobs:
             $line | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
           }
 
+      # The CycloneDX SBOM of the crates in the binary, installed from the release by its digest.
+      - name: Write the SBOM
+        shell: powershell
+        env:
+          CDX_VERSION: 0.5.10
+          CDX_SHA256: b0cdf58875a4b3c83e13fbea19eb6a85d63498aeab90f50456179173c370b3ce
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -OutFile cdx.zip -Uri "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-$env:CDX_VERSION/cargo-cyclonedx-x86_64-pc-windows-msvc.zip"
+          if ((Get-FileHash cdx.zip -Algorithm SHA256).Hash -ne $env:CDX_SHA256) { throw 'cargo-cyclonedx does not match its pinned digest' }
+          Expand-Archive cdx.zip -DestinationPath cdx
+          $env:PATH = (Get-ChildItem cdx -Recurse -Filter cargo-cyclonedx.exe | Select-Object -First 1).DirectoryName + ";$env:PATH"
+          cargo cyclonedx --format json --spec-version 1.6 --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item hyperi-agent.cdx.json "hyperi-agent-$env:VERSION.cdx.json"
+
       - name: Install, upgrade and uninstall
         shell: powershell
         run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
@@ -123,6 +139,7 @@ jobs:
           path: |
             *.msi
             *.log
+            hyperi-agent-*.cdx.json
           if-no-files-found: ignore
 
 
@@ -231,7 +248,8 @@ jobs:
           if ($feed.msi -ne $env:FIRST -or $feed.sha256 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash) {
             throw "feed.json does not describe $env:FIRST."
           }
-          $files = @($env:FIRST, 'feed.json') + @(Get-Item feed.json.sig -ErrorAction SilentlyContinue | ForEach-Object Name)
+          $sbom = "hyperi-agent-$env:VERSION.cdx.json"
+          $files = @($env:FIRST, $sbom, 'feed.json') + @(Get-Item feed.json.sig -ErrorAction SilentlyContinue | ForEach-Object Name)
           foreach ($dir in "v$env:VERSION", 'latest') {
             foreach ($file in $files) {
               aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors

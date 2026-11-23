@@ -10,6 +10,7 @@
 //!
 //! Heartbeats are not replayed after a restart: each one describes the moment it was sent.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -18,17 +19,21 @@ use time::OffsetDateTime;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-/// This install's own id, set once at start, in the start record and every heartbeat. It
-/// tells apart hosts that share a machine id, such as VMs cloned from one image.
-pub static INSTANCE: OnceLock<String> = OnceLock::new();
-
+use crate::cert_health::{CertWatch, ClockWatch};
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::sink::Sink;
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
+/// This install's own id, set once at start, in the start record and every heartbeat. It
+/// tells apart hosts that share a machine id, such as VMs cloned from one image.
+pub static INSTANCE: OnceLock<String> = OnceLock::new();
+
 const STREAM: &str = "agent:heartbeat";
+
+/// Reads the host's audit settings each time a heartbeat is built.
+type AuditReader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
 
 /// Sends a heartbeat record every `interval`.
 #[derive(Clone)]
@@ -38,6 +43,9 @@ pub struct HeartbeatSource {
     host: Host,
     agent: AgentInfo,
     started: Instant,
+    audit: Option<AuditReader>,
+    cert: Option<Arc<CertWatch>>,
+    clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
 }
 
@@ -56,7 +64,50 @@ impl HeartbeatSource {
             host,
             agent,
             started: Instant::now(),
+            audit: None,
+            cert: None,
+            clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
+        }
+    }
+
+    /// Adds the host's audit settings to each heartbeat as `audit`, when `read` has them.
+    #[must_use]
+    pub fn with_audit(
+        mut self,
+        read: impl Fn() -> Option<serde_json::Value> + Send + Sync + 'static,
+    ) -> Self {
+        self.audit = Some(Arc::new(read));
+        self
+    }
+
+    /// Reports the client certificate's `not_after` and days left in each heartbeat, and logs
+    /// as it runs out.
+    #[must_use]
+    pub fn with_cert_watch(mut self, cert: Arc<CertWatch>) -> Self {
+        self.cert = Some(cert);
+        self
+    }
+
+    fn add_health(&self, event: &mut serde_json::Value, now: OffsetDateTime) {
+        event["clock_steps"] = self.clock_steps.load(Ordering::Relaxed).into();
+        if let Some(cert) = self.cert.as_ref().and_then(|c| c.fields(now)) {
+            event["client_cert"] = cert;
+        }
+    }
+
+    /// Logs a wall-clock step since the last beat and counts it, and checks the certificate.
+    fn check_health(&self, clock: &mut ClockWatch) {
+        let now = OffsetDateTime::now_utc();
+        if let Some(step) = clock.look(Instant::now(), now) {
+            self.clock_steps.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(
+                step_secs = step.whole_seconds(),
+                "the wall clock stepped by more than 5 minutes since the last heartbeat"
+            );
+        }
+        if let Some(cert) = &self.cert {
+            cert.report_daily(now);
         }
     }
 
@@ -83,6 +134,13 @@ impl HeartbeatSource {
         ) {
             fields.extend(counts);
         }
+        self.add_health(&mut event, now);
+        if let (Some(fields), Some(audit)) = (
+            event.as_object_mut(),
+            self.audit.as_ref().and_then(|read| read()),
+        ) {
+            fields.insert("audit".into(), audit);
+        }
         if let (Some(fields), Some(state)) = (
             event.as_object_mut(),
             self.sink.as_ref().and_then(|s| s.state()),
@@ -106,6 +164,7 @@ impl HeartbeatSource {
                 name: "heartbeat".into(),
             },
             labels: Labels::default(),
+            sequence: None,
             event,
         }
     }
@@ -126,11 +185,13 @@ impl Source for HeartbeatSource {
             let mut ticker = tokio::time::interval(me.interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut sequence: u64 = 0;
+            let mut clock = ClockWatch::new();
             loop {
                 tokio::select! {
                     () = ctx.shutdown.cancelled() => return Ok(()),
                     _ = ticker.tick() => {}
                 }
+                me.check_health(&mut clock);
                 sequence += 1;
                 let envelope = Envelope {
                     stream: StreamId(STREAM.into()),
@@ -152,11 +213,7 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_heartbeat_carries_the_counts_and_the_version() {
-        let stats = Arc::new(PipelineStats::default());
-        stats.delivered.store(42, Ordering::Relaxed);
-        stats.rejected.store(2, Ordering::Relaxed);
+    fn source(stats: Arc<PipelineStats>) -> HeartbeatSource {
         let host = Host {
             id: None,
             name: "h".into(),
@@ -167,7 +224,15 @@ mod tests {
             version: "9.9.9".into(),
             id: "a".into(),
         };
-        let beat = HeartbeatSource::new(Duration::from_secs(60), stats, host, agent).record(1);
+        HeartbeatSource::new(Duration::from_secs(60), stats, host, agent)
+    }
+
+    #[test]
+    fn a_heartbeat_carries_the_counts_and_the_version() {
+        let stats = Arc::new(PipelineStats::default());
+        stats.delivered.store(42, Ordering::Relaxed);
+        stats.rejected.store(2, Ordering::Relaxed);
+        let beat = source(stats).record(1);
         assert_eq!(beat.source.kind, "agent");
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
@@ -175,5 +240,20 @@ mod tests {
         assert_eq!(beat.event["memory_pauses"], 0);
         assert_eq!(beat.event["memory_paused"], false);
         assert_eq!(beat.event["version"], "9.9.9");
+        assert_eq!(beat.event["clock_steps"], 0);
+        assert!(beat.event.get("client_cert").is_none());
+        assert!(beat.event.get("audit").is_none());
+    }
+
+    #[test]
+    fn a_heartbeat_carries_audit_only_when_the_host_reports_it() {
+        let reported = serde_json::json!({"command_line": false, "script_blocks": true});
+        let with = {
+            let reported = reported.clone();
+            source(Arc::default()).with_audit(move || Some(reported.clone()))
+        };
+        assert_eq!(with.record(1).event["audit"], reported);
+        let without = source(Arc::default()).with_audit(|| None);
+        assert!(without.record(1).event.get("audit").is_none());
     }
 }

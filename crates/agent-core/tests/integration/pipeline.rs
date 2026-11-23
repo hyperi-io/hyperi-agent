@@ -388,3 +388,98 @@ mod disk_full {
         assert!(rejected.contains("bad"));
     }
 }
+
+/// The `(message, stream, seq)` of every file record the sink wrote, in order.
+fn numbered(fixture: &Fixture) -> Vec<(String, String, u64)> {
+    crate::common::read_records(&fixture.out())
+        .into_iter()
+        .filter(|r| r.source.kind == "file")
+        .map(|r| {
+            let sequence = r.sequence.expect("every delivered record is numbered");
+            (
+                r.event["message"].as_str().unwrap_or_default().to_owned(),
+                sequence.stream,
+                sequence.seq,
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streams_numbers_run_on_across_a_restart_and_are_stored_with_its_cursor() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+
+    append(&log, &lines("first", 0..100));
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 100).await);
+    running.stop().await;
+
+    append(&log, &lines("second", 0..50));
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
+    running.stop().await;
+
+    let all = numbered(&fixture);
+    let seqs: Vec<u64> = all.iter().map(|(_, _, seq)| *seq).collect();
+    assert_eq!(
+        seqs,
+        (1..=150).collect::<Vec<u64>>(),
+        "no number missing or repeated"
+    );
+    let stream = &all[0].1;
+    assert!(all.iter().all(|(_, s, _)| s == stream), "one stream");
+
+    let store =
+        agent_core::cursor::CursorStore::open(fixture.dir.path().join("state").join("cursors"))
+            .unwrap();
+    assert_eq!(
+        store.sequences().unwrap()[&agent_core::cursor::StreamId(stream.clone())],
+        150
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replay_after_a_kill_numbers_each_record_as_it_was_before() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let mut written = 0;
+
+    for round in 0..4 {
+        let running = fixture.start(fixture.tail_config("*.log"));
+        let batch = lines(&format!("r{round}"), 0..120);
+        for chunk in batch.chunks(20) {
+            append(&log, chunk);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        written += batch.len();
+        running.kill().await;
+    }
+    let running = fixture.start(fixture.tail_config("*.log"));
+    // Replays after each kill deliver duplicates, so count distinct lines.
+    assert!(
+        eventually(Duration::from_secs(20), || {
+            fixture
+                .delivered()
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                >= written
+        })
+        .await
+    );
+    running.stop().await;
+
+    let mut number_of = std::collections::HashMap::new();
+    for (message, _, seq) in numbered(&fixture) {
+        let first = *number_of.entry(message.clone()).or_insert(seq);
+        assert_eq!(first, seq, "{message} was numbered twice, differently");
+    }
+    let mut seqs: Vec<u64> = number_of.into_values().collect();
+    seqs.sort_unstable();
+    assert_eq!(
+        seqs,
+        (1..=written as u64).collect::<Vec<u64>>(),
+        "every line has its own number and none is skipped"
+    );
+}

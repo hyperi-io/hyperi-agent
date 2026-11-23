@@ -168,6 +168,17 @@ pub trait Platform: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Whether the host is set to write the events the agent reads, as far as the service
+    /// account can tell. The heartbeat carries it as `audit`.
+    fn audit(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// The audit settings `validate --explain` prints, one line each.
+    fn explain_audit(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The gateway and the change signals location routes prove against.
     fn net(&self) -> Arc<dyn Net> {
         Arc::new(NoGateway)
