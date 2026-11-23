@@ -165,6 +165,7 @@ async fn read_within(
         out,
         shutdown: shutdown.clone(),
         start_no: 1,
+        registry: std::sync::Arc::default(),
     });
     let mut seen = Vec::new();
     let until = Instant::now() + within;

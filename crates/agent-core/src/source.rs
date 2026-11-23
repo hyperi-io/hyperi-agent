@@ -8,12 +8,15 @@
 
 //! The contract every source implements.
 
+use std::sync::Arc;
+
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::record::Record;
+use crate::source_stats::SourceRegistry;
 
 /// What a source sends into the pipeline.
 ///
@@ -43,6 +46,8 @@ pub struct SourceCtx {
     /// Rises with every start of every source: all supervisors draw it from one counter, so a
     /// restarted source always gets a higher number than its earlier start.
     pub start_no: u32,
+    /// Where a source finds its counts, by its configured name, for the heartbeat.
+    pub registry: Arc<SourceRegistry>,
 }
 
 /// A source failed and will be restarted from its last acknowledged cursors.

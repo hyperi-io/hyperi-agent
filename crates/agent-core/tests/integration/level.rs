@@ -128,6 +128,7 @@ async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
         out: tx,
         shutdown: shutdown.clone(),
         start_no: 1,
+        registry: std::sync::Arc::default(),
     });
 
     levels.changed().await.unwrap();
@@ -188,6 +189,7 @@ async fn a_pinned_level_over_budget_never_steps_and_reports_it() {
         out: tx,
         shutdown: shutdown.clone(),
         start_no: 1,
+        registry: std::sync::Arc::default(),
     });
 
     tokio::time::sleep(STEP_DOWN_AFTER * 3).await;
@@ -224,6 +226,7 @@ async fn a_level_whose_sources_cannot_be_built_keeps_the_level_running() {
         out: tx,
         shutdown: shutdown.clone(),
         start_no: 1,
+        registry: std::sync::Arc::default(),
     });
 
     tokio::time::sleep(STEP_DOWN_AFTER + Duration::from_secs(30)).await;

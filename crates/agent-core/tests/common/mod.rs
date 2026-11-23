@@ -19,7 +19,7 @@ use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::{
     Encoding, FileTailConfig, FileTailSource, Format, Identity, Links, Start,
 };
-use agent_core::pipeline::{Pipeline, PipelineConfig};
+use agent_core::pipeline::{Pipeline, PipelineConfig, PipelineStats};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
@@ -135,6 +135,17 @@ impl Fixture {
         sink: Arc<dyn Sink>,
         config: PipelineConfig,
     ) -> Running {
+        self.start_counting(sources, sink, config, Arc::default())
+    }
+
+    /// Starts a pipeline over `sources` into `sink`, counting into `stats`.
+    pub fn start_counting(
+        &self,
+        sources: Vec<Arc<dyn Source>>,
+        sink: Arc<dyn Sink>,
+        config: PipelineConfig,
+        stats: Arc<PipelineStats>,
+    ) -> Running {
         let store = CursorStore::open(self.dir.path().join("state").join("cursors")).unwrap();
         let pipeline = Pipeline::new(
             sources,
@@ -149,7 +160,7 @@ impl Fixture {
             ),
             start_record(),
             config,
-            Arc::default(),
+            stats,
         );
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(pipeline.run(shutdown.clone()));

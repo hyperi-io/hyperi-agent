@@ -28,6 +28,7 @@ pub mod fips;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod grpc_sink;
+pub mod hashes;
 pub mod heartbeat;
 pub mod http_sink;
 pub mod level;
@@ -42,6 +43,7 @@ pub mod route;
 pub mod secret;
 pub mod sink;
 pub mod source;
+pub mod source_stats;
 pub mod syslog_sink;
 pub mod tap;
 mod throttle;

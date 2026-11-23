@@ -30,6 +30,8 @@ mod pipeline;
 mod receiver;
 #[path = "integration/route.rs"]
 mod route;
+#[path = "integration/source_stats.rs"]
+mod source_stats;
 #[path = "integration/syslog_sink.rs"]
 mod syslog_sink;
 #[path = "integration/tap.rs"]

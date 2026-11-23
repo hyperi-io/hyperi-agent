@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{CollectionSection, Level, LevelSetting};
 use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+use crate::source_stats::SourceRegistry;
 
 /// How far back the measured rate looks.
 pub const WINDOW: Duration = Duration::from_mins(5);
@@ -455,6 +456,7 @@ impl Source for LeveledSource {
             out: ctx.out,
             start_no: ctx.start_no,
             shutdown: ctx.shutdown,
+            registry: ctx.registry,
         };
         let level = self.control.subscribe();
         tokio::spawn(run.run(level))
@@ -475,6 +477,7 @@ struct Run {
     out: mpsc::Sender<Envelope>,
     start_no: u32,
     shutdown: CancellationToken,
+    registry: Arc<SourceRegistry>,
 }
 
 impl Run {
@@ -575,6 +578,7 @@ impl Run {
                 out: tx.clone(),
                 shutdown: stop.clone(),
                 start_no: self.start_no,
+                registry: Arc::clone(&self.registry),
             };
             let handle = source.spawn(ctx);
             children

@@ -23,6 +23,7 @@ use tokio::time::Instant;
 
 use crate::cert_health::{CertWatch, ClockWatch};
 use crate::cursor::{Cursor, StreamId};
+use crate::hashes::Hashes;
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::sink::{Delivery, Sink};
@@ -53,6 +54,7 @@ pub struct HeartbeatSource {
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
     latest_version_file: Option<PathBuf>,
+    hashes: Hashes,
 }
 
 /// Longest version string reported, so a damaged file cannot fill a heartbeat.
@@ -79,7 +81,15 @@ impl HeartbeatSource {
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
             latest_version_file: None,
+            hashes: Hashes::default(),
         }
+    }
+
+    /// Adds the config's and the binary's hashes to each heartbeat.
+    #[must_use]
+    pub fn with_hashes(mut self, hashes: Hashes) -> Self {
+        self.hashes = hashes;
+        self
     }
 
     /// Counts uptime from `started`, so a pipeline restarted in place keeps the process's.
@@ -123,6 +133,16 @@ impl HeartbeatSource {
     pub fn with_cert_watch(mut self, cert: Arc<CertWatch>) -> Self {
         self.cert = Some(cert);
         self
+    }
+
+    /// Adds each running source's counts, up to `REPORTED_SOURCES` of them, and the bytes held
+    /// in deleted files. `sources_omitted` says how many the list leaves out.
+    fn add_sources(&self, event: &mut serde_json::Value) {
+        let sources = &self.stats.sources;
+        let report = sources.report();
+        event["held_deleted_bytes"] = sources.held_deleted_bytes().into();
+        event["sources"] = serde_json::to_value(&report.sources).unwrap_or_default();
+        event["sources_omitted"] = report.omitted.into();
     }
 
     fn add_health(&self, event: &mut serde_json::Value, now: OffsetDateTime) {
@@ -203,6 +223,8 @@ impl HeartbeatSource {
             }
         }
         self.add_health(&mut event, now);
+        self.add_sources(&mut event);
+        self.hashes.add_to(&mut event);
         if let (Some(fields), Some(audit)) = (
             event.as_object_mut(),
             self.audit.as_ref().and_then(|read| read()),
@@ -362,6 +384,62 @@ mod tests {
     }
 
     #[test]
+    fn a_heartbeat_lists_the_running_sources_and_what_it_leaves_out() {
+        let stats = Arc::new(PipelineStats::default());
+        assert_eq!(
+            source(Arc::clone(&stats)).record(1, None).event["sources"],
+            serde_json::json!([]),
+            "no source has started"
+        );
+        let logs = stats.sources.source("logs");
+        for _ in 0..3 {
+            logs.note_read();
+        }
+        logs.note_dropped();
+        logs.note_error("cannot open file: denied: /x.log");
+        logs.set_held_deleted_bytes(4096);
+        stats.sources.source("quiet");
+        let beat = source(Arc::clone(&stats)).record(1, None);
+        assert_eq!(beat.event["held_deleted_bytes"], 4096);
+        assert_eq!(beat.event["sources_omitted"], 0);
+        assert_eq!(
+            beat.event["sources"],
+            serde_json::json!([
+                {"name": "logs", "read": 3, "dropped": 1, "errors": 1, "gaps": 0, "depth": 0,
+                 "last_error": "cannot open file: denied: /x.log"},
+                {"name": "quiet", "read": 0, "dropped": 0, "errors": 0, "gaps": 0, "depth": 0},
+            ])
+        );
+
+        for n in 0..crate::source_stats::REPORTED_SOURCES {
+            stats.sources.source(&format!("more-{n}"));
+        }
+        let beat = source(stats).record(2, None);
+        let listed = beat.event["sources"].as_array().map(Vec::len);
+        assert_eq!(listed, Some(crate::source_stats::REPORTED_SOURCES));
+        assert_eq!(beat.event["sources_omitted"], 2);
+    }
+
+    #[test]
+    fn a_heartbeat_has_the_hashes_it_was_given() {
+        let plain = source(Arc::default()).record(1, None);
+        assert!(plain.event.get("config_hash").is_none());
+        assert!(plain.event.get("binary_hash").is_none());
+        for (config, binary) in [(Some("c1"), Some("b1")), (Some("c2"), None), (None, None)] {
+            let hashes = Hashes::new(config.map(Into::into), binary.map(Into::into));
+            let beat = source(Arc::default()).with_hashes(hashes).record(1, None);
+            assert_eq!(
+                beat.event.get("config_hash"),
+                config.map(Into::into).as_ref()
+            );
+            assert_eq!(
+                beat.event.get("binary_hash"),
+                binary.map(Into::into).as_ref()
+            );
+        }
+    }
+
+    #[test]
     fn a_heartbeat_says_when_the_last_batch_was_stored() {
         let stats = Arc::new(PipelineStats::default());
         stats.record_delivery(5);
@@ -469,6 +547,7 @@ mod tests {
             out,
             shutdown: shutdown.clone(),
             start_no: 1,
+            registry: Arc::default(),
         };
         let task = beat.spawn(ctx);
         // The first beat fills the channel and the next waits for room.

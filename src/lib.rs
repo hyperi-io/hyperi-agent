@@ -26,6 +26,7 @@ use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
 use agent_core::grpc_sink::GrpcSink;
+use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
@@ -613,6 +614,7 @@ fn assemble(
         cert,
         level,
     } = built;
+    let hashes = Hashes::of(&setup.config);
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let mut beat = HeartbeatSource::new(
@@ -626,7 +628,8 @@ fn assemble(
             let platform = Arc::clone(shared.platform);
             move || platform.audit()
         })
-        .reporting(Arc::clone(&sink));
+        .reporting(Arc::clone(&sink))
+        .with_hashes(hashes.clone());
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
         }
@@ -653,7 +656,14 @@ fn assemble(
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
-        start_record(&setup.host, &setup.agent, start, refused, shared.limits),
+        start_record(
+            &setup.host,
+            &setup.agent,
+            start,
+            refused,
+            shared.limits,
+            &hashes,
+        ),
         pipeline_config,
         Arc::clone(shared.stats),
     );
@@ -740,6 +750,11 @@ async fn run(
         .flatten();
     let _ =
         agent_core::heartbeat::INSTANCE.set(instance_id(&built.setup.state_dir, &built.setup.host));
+    match tokio::task::spawn_blocking(hashes::set_binary).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!(error = %e, "the running binary could not be hashed"),
+        Err(e) => tracing::warn!(error = %e, "hashing the running binary failed"),
+    }
     let counts = Arc::new(PipelineStats::default());
     let tap_enabled = built.setup.config.tap.enabled;
     let tap = tap_enabled
@@ -990,6 +1005,7 @@ fn start_record(
     start: Start,
     refused: Option<&str>,
     limits: Option<&str>,
+    hashes: &Hashes,
 ) -> Record {
     let collected = time::OffsetDateTime::now_utc();
     let nanos = collected.unix_timestamp_nanos().to_le_bytes();
@@ -1014,6 +1030,7 @@ fn start_record(
     {
         fields.insert("instance".into(), instance.as_str().into());
     }
+    hashes.add_to(&mut event);
     Record {
         id: derive_id(&[
             agent_core::record::id_scope(host).as_bytes(),
@@ -1366,9 +1383,84 @@ mod tests {
             ),
             (Start::Reload, None, "agent config reloaded", false),
         ] {
-            let record = start_record(&host, &agent, start, refused, None);
+            let record = start_record(&host, &agent, start, refused, None, &Hashes::default());
             assert_eq!(record.event["message"], message);
             assert_eq!(record.event.get("config_refused").is_some(), says_refused);
+        }
+    }
+
+    /// The `config_hash` and `binary_hash` of the start record and the first heartbeat an
+    /// agent on the config in `dir` ships.
+    async fn shipped_hashes(dir: &Path, extra: &str) -> (serde_json::Value, serde_json::Value) {
+        let (state_dir, config) = (dir.join("state"), dir.join("agent.yaml"));
+        let out = dir.join("out.ndjson");
+        let _ = std::fs::remove_file(&out);
+        std::fs::write(&config, reload_config_text(dir, extra)).unwrap();
+        let platform = platform();
+        let (built, _) =
+            with_last_good(&state_dir, &config, |read| build(&platform, &config, read)).unwrap();
+        let counts = Arc::new(PipelineStats::default());
+        let shared = Shared {
+            platform: &platform,
+            stats: &counts,
+            started: Instant::now(),
+            limits: None,
+            tap: None,
+            tap_enabled: true,
+        };
+        let (pipeline, _) = assemble(built, &shared, Start::Boot, None).unwrap();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let running = tokio::spawn(pipeline.run(stop.clone()));
+        let read = || -> Vec<serde_json::Value> {
+            std::fs::read_to_string(&out)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        };
+        let named = |name: &str| read().into_iter().find(|r| r["source"]["name"] == name);
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until && (named("start").is_none() || named("heartbeat").is_none()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stop.cancel();
+        running.await.unwrap().unwrap();
+        let (Some(start), Some(beat)) = (named("start"), named("heartbeat")) else {
+            panic!("no start record and heartbeat in {out:?}");
+        };
+        (start["event"].clone(), beat["event"].clone())
+    }
+
+    #[tokio::test]
+    async fn the_start_record_and_heartbeat_share_hashes_that_follow_the_config() {
+        hashes::set_binary().unwrap();
+        let binary = hashes::file_hash(&std::env::current_exe().unwrap()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let beat = "pipeline: { heartbeat_secs: 1, max_wait_ms: 20 }\n";
+        // (what is appended to the config, whether the hash is the first one's: a log level is no
+        // part of it)
+        let cases = [
+            (beat.to_owned(), true),
+            (format!("# a comment\n\n{beat}"), true),
+            (
+                "pipeline:   {   heartbeat_secs:   1 ,  max_wait_ms:   20   }\n".to_owned(),
+                true,
+            ),
+            (format!("{beat}log: {{ level: warn }}\n"), true),
+            (beat.replace("secs: 1", "secs: 2"), false),
+            (format!("{beat}tap: {{ enabled: false }}\n"), false),
+        ];
+        let mut first: Option<serde_json::Value> = None;
+        for (extra, same) in cases {
+            let (start, heartbeat) = shipped_hashes(dir.path(), &extra).await;
+            let hash = start["config_hash"].clone();
+            assert_eq!(hash.as_str().map(str::len), Some(64), "{extra:?}: {start}");
+            assert_eq!(heartbeat["config_hash"], hash, "{extra:?}");
+            for event in [&start, &heartbeat] {
+                assert_eq!(event["binary_hash"], binary, "{extra:?}");
+            }
+            let first = first.get_or_insert_with(|| hash.clone());
+            assert_eq!(&hash == first, same, "{extra:?}");
         }
     }
 

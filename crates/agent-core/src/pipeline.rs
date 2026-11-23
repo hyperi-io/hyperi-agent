@@ -38,6 +38,7 @@ use crate::own_events::Kind;
 use crate::record::{Labels, Record, Sequence};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
+use crate::source_stats::{SourceRegistry, SourceStats};
 use crate::tap::{Stage, Tap};
 
 /// Tuning for one pipeline.
@@ -118,6 +119,8 @@ pub struct PipelineStats {
     pub memory_pauses: AtomicU64,
     /// Whether reading is paused for memory now.
     pub memory_paused: AtomicBool,
+    /// What each source has read, dropped and failed on, by configured name.
+    pub sources: Arc<SourceRegistry>,
     /// When the sink last stored a batch, in Unix nanoseconds. 0 until it has.
     last_delivered_nanos: AtomicI64,
     /// When the oldest record read and not yet delivered or rejected was collected, in Unix
@@ -238,6 +241,7 @@ impl Pipeline {
     ///
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
+        self.stats.sources.begin_run();
         let acked = Arc::new(Mutex::new(self.store.load()?));
         let sequences = self.store.sequences()?;
         let (tx, mut rx) = mpsc::channel(self.config.channel_capacity.max(1));
@@ -298,6 +302,7 @@ async fn supervise(
             out: out.clone(),
             shutdown: shutdown.clone(),
             start_no,
+            registry: Arc::clone(&stats.sources),
         };
         let started = Instant::now();
         let outcome = source.spawn(ctx).await;
@@ -307,16 +312,24 @@ async fn supervise(
         }
         stats.restarts.fetch_add(1, Ordering::Relaxed);
         match outcome {
-            Ok(Ok(())) => tracing::warn!(
-                source = source.name(),
-                "source stopped on its own; restarting"
-            ),
-            Ok(Err(e)) => tracing::error!(error = %e, "source failed; restarting"),
+            Ok(Ok(())) => {
+                tracing::warn!(
+                    source = source.name(),
+                    "source stopped on its own; restarting"
+                );
+                note_error(&stats, source.name(), "stopped without being asked to");
+            }
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, "source failed; restarting");
+                note_error(&stats, &e.source_name, &e.message);
+            }
             Err(e) if e.is_panic() => {
                 tracing::error!(source = source.name(), error = %e, "source panicked; restarting");
+                note_error(&stats, source.name(), &format!("panicked: {e}"));
             }
             Err(e) => {
                 tracing::error!(source = source.name(), error = %e, "source task ended abnormally; restarting");
+                note_error(&stats, source.name(), &format!("ended abnormally: {e}"));
             }
         }
         tokio::select! {
@@ -324,6 +337,11 @@ async fn supervise(
             () = tokio::time::sleep(backoff.after_run(ran)) => {}
         }
     }
+}
+
+/// Counts a restart's cause against the source it came from, for the heartbeat.
+fn note_error(stats: &PipelineStats, source: &str, text: &str) {
+    stats.sources.source(source).note_error(text);
 }
 
 #[derive(Serialize)]
@@ -359,6 +377,9 @@ struct Batcher<'p> {
     backoff: Backoff,
     memory_paused: bool,
     sink_down: SinkDown,
+    /// The counts of the source that stamps each source name, looked up once. None for a name
+    /// no source counts under, such as the agent's heartbeat.
+    owners: HashMap<String, Option<Arc<SourceStats>>>,
 }
 
 /// How long the sink has been failing, and when that was last said.
@@ -421,7 +442,23 @@ impl<'p> Batcher<'p> {
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
             memory_paused: false,
             sink_down: SinkDown::default(),
+            owners: HashMap::new(),
         }
+    }
+
+    /// Counts a record out of the channel against its source, which stamps its name on it.
+    fn left_channel(&mut self, name: &str) {
+        if let Some(found) = self.owners.get(name) {
+            if let Some(stats) = found {
+                stats.note_left_channel();
+            }
+            return;
+        }
+        let found = self.stats.sources.find(name);
+        if let Some(stats) = &found {
+            stats.note_left_channel();
+        }
+        self.owners.insert(name.to_owned(), found);
     }
 
     /// Warns, as an event that ships once the sink is back, when the sink has been failing for
@@ -515,6 +552,9 @@ impl<'p> Batcher<'p> {
 
     /// Stores a new stream's starting position at once, and adds anything else to the batch.
     async fn accept(&mut self, envelope: Envelope) {
+        if let Some(record) = &envelope.record {
+            self.left_channel(&record.source.name);
+        }
         if self.is_start_marker(&envelope) {
             let stale = self
                 .latest_start
@@ -1000,6 +1040,81 @@ mod tests {
             .expect("the supervisor itself never panics");
         assert_eq!(source.starts.load(Ordering::Relaxed), 2, "restarted once");
         assert_eq!(stats.restarts.load(Ordering::Relaxed), 1);
+        let counted = stats
+            .sources
+            .find("panics-once")
+            .unwrap()
+            .snapshot("panics-once");
+        assert_eq!(counted.errors, 1);
+        let text = counted.last_error.unwrap();
+        assert!(
+            text.starts_with("panicked: ") && text.contains("parser"),
+            "{text}"
+        );
+    }
+
+    /// Fails its first start with an error naming another source, then runs until shutdown.
+    struct FailsOnce {
+        starts: AtomicU32,
+    }
+
+    impl Source for FailsOnce {
+        fn name(&self) -> &'static str {
+            "fails-once"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            true
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            let first = self.starts.fetch_add(1, Ordering::Relaxed) == 0;
+            tokio::spawn(async move {
+                if first {
+                    return Err(SourceError {
+                        source_name: "child".into(),
+                        message: "cannot reach the journal".into(),
+                    });
+                }
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_that_fails_has_its_error_counted_under_the_name_it_gave() {
+        let source = Arc::new(FailsOnce {
+            starts: AtomicU32::new(0),
+        });
+        let stats = Arc::new(PipelineStats::default());
+        let shutdown = CancellationToken::new();
+        let config = PipelineConfig {
+            backoff_min: Duration::from_millis(1),
+            ..PipelineConfig::default()
+        };
+        let supervisor = tokio::spawn(supervise(
+            source.clone(),
+            Arc::new(Mutex::new(Cursors::default())),
+            mpsc::channel(1).0,
+            shutdown.clone(),
+            Arc::new(AtomicU32::new(0)),
+            config,
+            stats.clone(),
+        ));
+        assert!(
+            within_five_seconds(|| source.starts.load(Ordering::Relaxed) >= 2).await,
+            "never restarted"
+        );
+        shutdown.cancel();
+        supervisor.await.unwrap();
+        let child = stats.sources.find("child").unwrap().snapshot("child");
+        assert_eq!(child.errors, 1);
+        assert_eq!(
+            child.last_error.as_deref(),
+            Some("cannot reach the journal")
+        );
+        assert!(stats.sources.find("fails-once").is_none());
     }
 
     /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
