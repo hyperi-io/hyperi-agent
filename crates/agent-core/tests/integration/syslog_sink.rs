@@ -148,6 +148,7 @@ fn record(message: &str) -> Record {
             name: "logs".into(),
         },
         labels: Labels::default(),
+        sequence: None,
         event: serde_json::json!({ "message": message }),
     }
 }

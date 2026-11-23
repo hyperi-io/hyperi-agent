@@ -246,6 +246,7 @@ mod tests {
                 name: "test".into(),
             },
             labels: agent_core::record::Labels::default(),
+            sequence: None,
             event: serde_json::json!({"message": "through the pipe"}),
         };
         tap.offer(Stage::After, &record);

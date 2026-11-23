@@ -28,12 +28,14 @@ anyhow = { version = ">=1.0.104, <2" }
 axum = { version = ">=0.8.9, <0.9" }
 bytes = { version = ">=1.12.2, <2" }
 flate2 = { version = ">=1.1.11, <2" }
+proptest = { version = ">=1.12.0, <2", default-features = false, features = ["std"] }
 reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["rustls", "system-proxy"] }
 scalo = { version = ">=2.14.33, <3", default-features = false }
 hostname = { version = ">=0.4.2, <0.5" }
 clap = { version = ">=4.6.8, <5", features = ["derive"] }
 file-id = { version = ">=0.2.3, <0.3" }
 glob = { version = ">=0.3.4, <0.4" }
+ipnet = { version = ">=2.12.2, <3" }
 libc = { version = ">=0.2.191, <0.3" }
 fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
 rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
@@ -56,7 +58,8 @@ tonic = { version = ">=0.14.9, <0.15" }
 tracing = { version = ">=0.1.44, <0.2" }
 windows-registry = { version = ">=0.6.1, <0.7" }
 windows-service = { version = ">=0.8.1, <0.9" }
-windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_EventLog", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_EventLog", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+x509-parser = { version = ">=0.18.1, <0.19", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

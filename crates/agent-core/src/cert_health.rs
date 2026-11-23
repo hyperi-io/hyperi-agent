@@ -1,0 +1,478 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/cert_health.rs
+// Purpose:   Warns before the client certificate expires and names a bad clock behind a TLS failure
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Client certificate expiry and clock checks.
+//!
+//! An expired certificate or a clock far off stops every agent that shares it at the same
+//! moment, behind a TLS error that doesn't say why. This module reads the client certificate's
+//! validity window, logs as it runs out, and adds the clock and the window to a TLS failure
+//! that is about validity.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use time::format_description::well_known::Rfc3339;
+use time::{Date, Duration, OffsetDateTime};
+use tokio::time::Instant;
+use tokio_rustls::rustls::pki_types::CertificateDer;
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+use x509_parser::parse_x509_certificate;
+
+use crate::record::Record;
+use crate::secret::{Readers, read_trusted_file};
+use crate::sink::{Delivery, DeliveryFuture, Sink};
+
+/// Days left at or below which the agent logs a warning.
+const WARN_DAYS: i64 = 30;
+/// Days left at or below which the agent logs an error.
+const ERROR_DAYS: i64 = 7;
+/// A wall-clock jump past this, beyond the monotonic elapsed time, counts as a clock step.
+const STEP_SECS: i64 = 300;
+
+/// The dates a certificate is valid between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CertWindow {
+    /// First moment the certificate is valid.
+    pub not_before: OffsetDateTime,
+    /// Last moment the certificate is valid.
+    pub not_after: OffsetDateTime,
+}
+
+impl CertWindow {
+    /// The window of the first certificate in a PEM file, the leaf of a chain.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file could not be read, held no certificate or held one that did not parse.
+    pub fn from_pem_file(path: &Path) -> Result<Self, String> {
+        let pem = read_trusted_file(path, Readers::OwnerOnly).map_err(|e| e.to_string())?;
+        Self::from_pem(&pem).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn from_pem(pem: &[u8]) -> Result<Self, String> {
+        let der = CertificateDer::pem_slice_iter(pem)
+            .next()
+            .ok_or_else(|| "no PEM certificate".to_owned())?
+            .map_err(|e| e.to_string())?;
+        let (_, cert) = parse_x509_certificate(&der).map_err(|e| e.to_string())?;
+        let validity = cert.validity();
+        let at = |t: i64| OffsetDateTime::from_unix_timestamp(t).map_err(|e| e.to_string());
+        Ok(Self {
+            not_before: at(validity.not_before.timestamp())?,
+            not_after: at(validity.not_after.timestamp())?,
+        })
+    }
+
+    /// Whole days from `now` to `not_after`, negative once it has passed.
+    #[must_use]
+    pub fn days_left(&self, now: OffsetDateTime) -> i64 {
+        (self.not_after - now).whole_seconds().div_euclid(86_400)
+    }
+}
+
+fn stamp(t: OffsetDateTime) -> String {
+    t.format(&Rfc3339).unwrap_or_else(|_| t.to_string())
+}
+
+/// The message for a certificate with `days_left` days to run, if it is time to say so.
+fn expiry_message(window: CertWindow, now: OffsetDateTime) -> Option<(bool, String)> {
+    let days = window.days_left(now);
+    let until = stamp(window.not_after);
+    if now > window.not_after {
+        Some((true, format!("client certificate expired at {until}")))
+    } else if days <= ERROR_DAYS {
+        Some((
+            true,
+            format!("client certificate expires at {until}, {days} days left"),
+        ))
+    } else if days <= WARN_DAYS {
+        Some((
+            false,
+            format!("client certificate expires at {until}, {days} days left"),
+        ))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Default)]
+struct WatchState {
+    window: Option<CertWindow>,
+    last_report: Option<Date>,
+}
+
+/// The sink's client certificate, re-read once a day.
+#[derive(Debug)]
+pub struct CertWatch {
+    path: PathBuf,
+    state: Mutex<WatchState>,
+}
+
+impl CertWatch {
+    /// Watches the certificate in `path`, reading it now.
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        let watch = Self {
+            path,
+            state: Mutex::new(WatchState::default()),
+        };
+        watch.refresh();
+        watch
+    }
+
+    fn refresh(&self) {
+        let read = CertWindow::from_pem_file(&self.path);
+        if let Err(e) = &read {
+            tracing::warn!(error = %e, "cannot read the client certificate's dates");
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.window = read.ok();
+        }
+    }
+
+    /// The certificate's window as last read.
+    #[must_use]
+    pub fn window(&self) -> Option<CertWindow> {
+        self.state.lock().ok().and_then(|s| s.window)
+    }
+
+    /// Once per UTC day: re-reads the certificate and logs a warning within 30 days of its
+    /// end and an error within 7 days or after it.
+    pub fn report_daily(&self, now: OffsetDateTime) {
+        let due = self.state.lock().is_ok_and(|mut s| {
+            let due = s.last_report != Some(now.date());
+            s.last_report = Some(now.date());
+            due
+        });
+        if !due {
+            return;
+        }
+        self.refresh();
+        let Some(window) = self.window() else { return };
+        match expiry_message(window, now) {
+            Some((true, message)) => tracing::error!(path = %self.path.display(), "{message}"),
+            Some((false, message)) => tracing::warn!(path = %self.path.display(), "{message}"),
+            None => {}
+        }
+    }
+
+    /// The heartbeat fields for the certificate: `not_after` and `days_left`.
+    #[must_use]
+    pub fn fields(&self, now: OffsetDateTime) -> Option<serde_json::Value> {
+        let window = self.window()?;
+        Some(serde_json::json!({
+            "not_after": stamp(window.not_after),
+            "days_left": window.days_left(now),
+        }))
+    }
+}
+
+/// Whether a delivery failure is TLS saying a certificate is outside its dates.
+fn is_validity_failure(reason: &str) -> bool {
+    let text = reason.to_ascii_lowercase();
+    text.contains("certificate")
+        && ["expired", "notvalidyet", "not valid yet", "not yet valid"]
+            .iter()
+            .any(|word| text.contains(word))
+}
+
+/// `reason` with the host's clock and the client certificate's window added when it is a
+/// validity failure, else `None`.
+#[must_use]
+pub fn explain_tls_failure(
+    reason: &str,
+    window: Option<&CertWindow>,
+    now: OffsetDateTime,
+) -> Option<String> {
+    if !is_validity_failure(reason) {
+        return None;
+    }
+    let own = window.map_or_else(String::new, |w| {
+        format!(
+            "; the client certificate is valid {} to {}",
+            stamp(w.not_before),
+            stamp(w.not_after)
+        )
+    });
+    let text = format!(
+        "{reason} (this host's clock reads {}, so check the clock and the certificates' dates{own})",
+        stamp(now)
+    );
+    Some(text)
+}
+
+/// A sink that adds [`explain_tls_failure`]'s text to the reason of a failed delivery.
+pub struct ExplainTls {
+    inner: Arc<dyn Sink>,
+    watch: Option<Arc<CertWatch>>,
+}
+
+impl ExplainTls {
+    /// Wraps `inner`, naming `watch`'s certificate window in what it explains.
+    #[must_use]
+    pub fn new(inner: Arc<dyn Sink>, watch: Option<Arc<CertWatch>>) -> Self {
+        Self { inner, watch }
+    }
+
+    fn explain(&self, reason: String) -> String {
+        let window = self.watch.as_ref().and_then(|w| w.window());
+        explain_tls_failure(&reason, window.as_ref(), OffsetDateTime::now_utc()).unwrap_or(reason)
+    }
+}
+
+impl Sink for ExplainTls {
+    fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+        Box::pin(async move {
+            match self.inner.deliver(batch, deadline).await {
+                Delivery::Retry { after, reason } => Delivery::Retry {
+                    after,
+                    reason: self.explain(reason),
+                },
+                Delivery::Hold { reason } => Delivery::Hold {
+                    reason: self.explain(reason),
+                },
+                other => other,
+            }
+        })
+    }
+}
+
+/// How far the wall clock moved past the monotonic clock between two looks, when it is more
+/// than five minutes either way.
+#[must_use]
+pub fn clock_step(monotonic: std::time::Duration, wall: Duration) -> Option<Duration> {
+    let monotonic = Duration::try_from(monotonic).unwrap_or(Duration::MAX);
+    let step = wall.saturating_sub(monotonic);
+    (step.whole_seconds().abs() > STEP_SECS).then_some(step)
+}
+
+/// Compares the wall clock with the monotonic clock from one heartbeat to the next.
+#[derive(Debug)]
+pub struct ClockWatch {
+    last: Option<(Instant, OffsetDateTime)>,
+}
+
+impl ClockWatch {
+    /// A watch with no earlier look.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { last: None }
+    }
+
+    /// Notes this look and returns the step since the last one, if there was a step.
+    pub fn look(&mut self, mono: Instant, wall: OffsetDateTime) -> Option<Duration> {
+        let step = self
+            .last
+            .and_then(|(m, w)| clock_step(mono.saturating_duration_since(m), wall - w));
+        self.last = Some((mono, wall));
+        step
+    }
+}
+
+impl Default for ClockWatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration as Std;
+
+    use rcgen::{CertificateParams, KeyPair};
+
+    use super::*;
+
+    fn at(secs: i64) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(secs).unwrap()
+    }
+
+    fn pem_valid(not_before: OffsetDateTime, not_after: OffsetDateTime) -> String {
+        let mut params = CertificateParams::new(vec!["agent.example".to_owned()]).unwrap();
+        params.not_before = not_before;
+        params.not_after = not_after;
+        let key = KeyPair::generate().unwrap();
+        params.self_signed(&key).unwrap().pem()
+    }
+
+    #[test]
+    fn the_window_is_read_from_the_first_certificate() {
+        let (from, to) = (at(1_700_000_000), at(1_800_000_000));
+        let window = CertWindow::from_pem(pem_valid(from, to).as_bytes()).unwrap();
+        assert_eq!(
+            window,
+            CertWindow {
+                not_before: from,
+                not_after: to
+            }
+        );
+        assert!(CertWindow::from_pem(b"nothing here").is_err());
+    }
+
+    #[test]
+    fn expiry_is_reported_at_30_and_7_days_and_after() {
+        let now = at(1_800_000_000);
+        let day = 86_400;
+        let cases = [
+            (60 * day, None),
+            (31 * day, None),
+            (30 * day, Some((false, "30 days left"))),
+            (8 * day + 5, Some((false, "8 days left"))),
+            (7 * day, Some((true, "7 days left"))),
+            (day, Some((true, "1 days left"))),
+            (-1, Some((true, "expired at"))),
+            (-40 * day, Some((true, "expired at"))),
+        ];
+        for (offset, want) in cases {
+            let window = CertWindow {
+                not_before: at(0),
+                not_after: at(1_800_000_000 + offset),
+            };
+            let got = expiry_message(window, now);
+            match (got, want) {
+                (None, None) => {}
+                (Some((error, text)), Some((want_error, part))) => {
+                    assert_eq!(error, want_error, "offset {offset}");
+                    assert!(text.contains(part), "offset {offset}: {text}");
+                }
+                (got, want) => panic!("offset {offset}: {got:?} against {want:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn days_left_rounds_down_and_goes_negative() {
+        let w = CertWindow {
+            not_before: at(0),
+            not_after: at(2 * 86_400 + 10),
+        };
+        assert_eq!(w.days_left(at(0)), 2);
+        assert_eq!(w.days_left(at(11)), 1);
+        assert_eq!(w.days_left(at(3 * 86_400)), -1);
+    }
+
+    #[test]
+    fn a_validity_failure_gets_the_clock_and_the_window() {
+        let now = at(1_800_000_000);
+        let window = CertWindow {
+            not_before: at(1_700_000_000),
+            not_after: at(1_790_000_000),
+        };
+        let cases = [
+            ("error: invalid peer certificate: Expired", true),
+            ("invalid peer certificate: NotValidYet", true),
+            ("certificate not yet valid", true),
+            (
+                "invalid peer certificate: certificate expired: verification time 1",
+                true,
+            ),
+            ("invalid peer certificate: UnknownIssuer", false),
+            ("401 Unauthorized: token expired", false),
+            ("connection refused", false),
+        ];
+        for (reason, want) in cases {
+            let got = explain_tls_failure(reason, Some(&window), now);
+            assert_eq!(got.is_some(), want, "{reason}");
+            if let Some(text) = got {
+                assert!(text.starts_with(reason));
+                assert!(text.contains(&stamp(now)), "{text}");
+                assert!(text.contains(&stamp(window.not_before)), "{text}");
+                assert!(text.contains(&stamp(window.not_after)), "{text}");
+            }
+        }
+        let bare = explain_tls_failure("certificate expired", None, now).unwrap();
+        assert!(bare.contains(&stamp(now)) && !bare.contains("client certificate"));
+    }
+
+    #[test]
+    fn a_wall_clock_step_past_five_minutes_is_found_either_way() {
+        let cases = [
+            (60, 60, false),
+            (60, 60 + 300, false),
+            (60, 60 + 301, true),
+            (60, 60 - 400, true),
+            (60, 3 * 3600, true),
+        ];
+        for (mono, wall, want) in cases {
+            let got = clock_step(Std::from_secs(mono), Duration::seconds(wall));
+            assert_eq!(got.is_some(), want, "mono {mono} wall {wall}");
+        }
+        let forward = clock_step(Std::from_secs(60), Duration::seconds(3_660)).unwrap();
+        assert_eq!(forward.whole_seconds(), 3_600);
+    }
+
+    #[test]
+    fn the_clock_watch_needs_two_looks_and_counts_the_step_once() {
+        let base = Instant::now();
+        let mut watch = ClockWatch::new();
+        assert!(watch.look(base, at(1_000)).is_none());
+        assert!(watch.look(base + Std::from_secs(60), at(1_060)).is_none());
+        let step = watch
+            .look(base + Std::from_secs(120), at(1_120 + 900))
+            .unwrap();
+        assert_eq!(step.whole_seconds(), 900);
+        assert!(
+            watch
+                .look(base + Std::from_secs(180), at(1_120 + 960))
+                .is_none()
+        );
+    }
+
+    struct Fails(&'static str);
+
+    impl Sink for Fails {
+        fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
+            Box::pin(async move {
+                Delivery::Retry {
+                    after: None,
+                    reason: self.0.to_owned(),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_wrapper_explains_only_a_validity_failure() {
+        let deadline = Instant::now() + Std::from_secs(1);
+        let reason_of = |d: Delivery| match d {
+            Delivery::Retry { reason, .. } => reason,
+            _ => String::new(),
+        };
+        let expired = ExplainTls::new(Arc::new(Fails("invalid peer certificate: Expired")), None);
+        let text = reason_of(expired.deliver(&[], deadline).await);
+        assert!(text.contains("this host's clock reads"), "{text}");
+        let other = ExplainTls::new(Arc::new(Fails("connection refused")), None);
+        assert_eq!(
+            reason_of(other.deliver(&[], deadline).await),
+            "connection refused"
+        );
+    }
+
+    #[test]
+    fn the_watch_reports_the_days_left_in_the_heartbeat_fields() {
+        let now = at(1_800_000_000);
+        let watch = CertWatch {
+            path: PathBuf::from("/nonexistent/id.pem"),
+            state: Mutex::new(WatchState {
+                window: Some(CertWindow {
+                    not_before: at(0),
+                    not_after: at(1_800_000_000 + 20 * 86_400 + 3_600),
+                }),
+                last_report: None,
+            }),
+        };
+        let fields = watch.fields(now).unwrap();
+        assert_eq!(fields["days_left"], 20);
+        assert_eq!(
+            fields["not_after"],
+            stamp(at(1_800_000_000 + 20 * 86_400 + 3_600))
+        );
+        let unread = CertWatch::new(PathBuf::from("/nonexistent/id.pem"));
+        assert!(unread.fields(now).is_none());
+    }
+}

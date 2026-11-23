@@ -11,6 +11,10 @@
 //! Delivery is at-least-once. A stream's cursor is stored only once every record before it
 //! is delivered, or rejected and written to the reject file. A crash replays from the last
 //! stored cursor.
+//!
+//! Each record leaves numbered in its stream. The number is stored with the stream's cursor, so
+//! a replay after a crash numbers the same records the same way, and a receiver that sees a
+//! number missing knows a record was lost on the way to it.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -29,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
 use crate::memory::MemoryGate;
-use crate::record::{Labels, Record};
+use crate::record::{Labels, Record, Sequence};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
 use crate::tap::{Stage, Tap};
@@ -185,6 +189,7 @@ impl Pipeline {
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
         let acked = Arc::new(Mutex::new(self.store.load()?));
+        let sequences = self.store.sequences()?;
         let (tx, mut rx) = mpsc::channel(self.config.channel_capacity.max(1));
         let start_counter = Arc::new(AtomicU32::new(0));
 
@@ -202,7 +207,7 @@ impl Pipeline {
         }
         drop(tx);
 
-        let mut batcher = Batcher::new(&self, Arc::clone(&acked), shutdown.clone());
+        let mut batcher = Batcher::new(&self, Arc::clone(&acked), sequences, shutdown.clone());
         batcher.run(&mut rx).await;
 
         rx.close();
@@ -285,6 +290,8 @@ struct Batcher<'p> {
     config: &'p PipelineConfig,
     stats: &'p PipelineStats,
     acked: Arc<Mutex<Cursors>>,
+    /// The number of the last record each stream sent, stored with its cursor.
+    sequences: HashMap<StreamId, u64>,
     shutdown: CancellationToken,
     pending: Vec<Envelope>,
     pending_bytes: usize,
@@ -306,6 +313,7 @@ impl<'p> Batcher<'p> {
     fn new(
         pipeline: &'p Pipeline,
         acked: Arc<Mutex<Cursors>>,
+        sequences: HashMap<StreamId, u64>,
         shutdown: CancellationToken,
     ) -> Self {
         let config = &pipeline.config;
@@ -317,6 +325,7 @@ impl<'p> Batcher<'p> {
             config,
             stats: &pipeline.stats,
             acked,
+            sequences,
             shutdown,
             pending: Vec::new(),
             pending_bytes: 0,
@@ -402,7 +411,7 @@ impl<'p> Batcher<'p> {
                 return;
             }
             let marker = HashMap::from([(envelope.stream.clone(), envelope.cursor.clone())]);
-            if self.commit(marker).await {
+            if self.commit(marker, HashMap::new()).await {
                 return;
             }
         }
@@ -466,10 +475,11 @@ impl<'p> Batcher<'p> {
 
     /// Resolves every record in the pending batch, then stores its cursors.
     async fn flush(&mut self) -> Result<(), Stopped> {
-        let pending = std::mem::take(&mut self.pending);
+        let mut pending = std::mem::take(&mut self.pending);
         self.pending_records = 0;
         self.pending_bytes = 0;
         self.first_at = None;
+        self.number(&mut pending);
 
         let records: Vec<Record> = pending.iter().filter_map(|e| e.record.clone()).collect();
         if !records.is_empty() {
@@ -480,8 +490,32 @@ impl<'p> Batcher<'p> {
         for envelope in pending {
             last.insert(envelope.stream, envelope.cursor);
         }
-        self.commit(last).await;
+        for stream in last.iter().filter(|(_, c)| c.is_forget()).map(|(s, _)| s) {
+            self.sequences.remove(stream);
+        }
+        let sequences = last
+            .keys()
+            .filter_map(|s| self.sequences.get(s).map(|n| (s.clone(), *n)))
+            .collect();
+        self.commit(last, sequences).await;
         Ok(())
+    }
+
+    /// Numbers each record in its stream, in the order the stream sent them. Done as a batch
+    /// leaves rather than as an envelope arrives, so envelopes dropped for a source restart
+    /// take no number.
+    fn number(&mut self, pending: &mut [Envelope]) {
+        for envelope in pending {
+            let Some(record) = &mut envelope.record else {
+                continue;
+            };
+            let seq = self.sequences.entry(envelope.stream.clone()).or_insert(0);
+            *seq += 1;
+            record.sequence = Some(Sequence {
+                stream: envelope.stream.0.clone(),
+                seq: *seq,
+            });
+        }
     }
 
     /// Delivers `records`, narrowing a rejected batch down to the record at fault.
@@ -624,18 +658,30 @@ impl<'p> Batcher<'p> {
         after: Option<Duration>,
         rx: Option<&mut mpsc::Receiver<Envelope>>,
     ) -> Result<(), Stopped> {
-        let pause = self.backoff.next(after);
-        self.receiving(tokio::time::sleep(pause), rx).await
+        let (pause, sink) = (self.backoff.next(after), self.sink);
+        let wait = async move {
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = sink.ready() => {}
+            }
+        };
+        self.receiving(wait, rx).await
     }
 
-    /// Stores `cursors` and records them as acknowledged. False when any was not stored.
-    async fn commit(&self, cursors: HashMap<StreamId, Cursor>) -> bool {
+    /// Stores `cursors` with the record numbers they stand at and records them as acknowledged.
+    /// False when any was not stored.
+    async fn commit(
+        &self,
+        cursors: HashMap<StreamId, Cursor>,
+        sequences: HashMap<StreamId, u64>,
+    ) -> bool {
         if cursors.is_empty() {
             return true;
         }
         let store = self.store.clone();
         let to_save = cursors.clone();
-        let stored = tokio::task::spawn_blocking(move || store.commit(&to_save)).await;
+        let stored =
+            tokio::task::spawn_blocking(move || store.commit_sequenced(&to_save, &sequences)).await;
         let failed: HashSet<StreamId> = match stored {
             Ok(Ok(())) => {
                 if self.store_failing.swap(false, Ordering::Relaxed) {
@@ -744,7 +790,7 @@ impl Backoff {
 }
 
 /// A wait between half of `step` and all of it, so agents that failed together retry apart.
-fn jittered(step: Duration) -> Duration {
+pub(crate) fn jittered(step: Duration) -> Duration {
     let half = step / 2;
     let spread = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
     if spread == 0 {
