@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -639,10 +640,12 @@ impl Backoff {
         }
     }
 
-    /// The next wait: `asked` when the receiver named a time, else the grown backoff. A zero
-    /// ask is no ask, so a receiver answering `Retry-After: 0` is not hammered.
+    /// The next wait: `asked` when the receiver named a time, else the grown backoff with
+    /// jitter. A zero ask is no ask, so a receiver answering `Retry-After: 0` is not hammered.
     fn next(&mut self, asked: Option<Duration>) -> Duration {
-        let pause = asked.filter(|d| !d.is_zero()).unwrap_or(self.current);
+        let pause = asked
+            .filter(|d| !d.is_zero())
+            .unwrap_or_else(|| jittered(self.current));
         self.current = (self.current * 2).min(self.max);
         pause
     }
@@ -659,6 +662,17 @@ impl Backoff {
     const fn reset(&mut self) {
         self.current = self.min;
     }
+}
+
+/// A wait between half of `step` and all of it, so agents that failed together retry apart.
+fn jittered(step: Duration) -> Duration {
+    let half = step / 2;
+    let spread = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
+    if spread == 0 {
+        return step;
+    }
+    let roll = RandomState::new().hash_one(0_u8) % spread;
+    half + Duration::from_nanos(roll)
 }
 
 #[cfg(test)]
@@ -723,27 +737,34 @@ mod tests {
         assert_eq!(stats.restarts.load(Ordering::Relaxed), 1);
     }
 
+    /// A jittered wait lands between half of its step and all of it.
+    fn in_band(wait: Duration, step_secs: u64) -> bool {
+        let step = Duration::from_secs(step_secs);
+        (step / 2..=step).contains(&wait)
+    }
+
     #[test]
     fn backoff_doubles_to_its_ceiling_honours_the_receiver_and_resets() {
         let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(5));
-        let waits: Vec<u64> = (0..5).map(|_| b.next(None).as_secs()).collect();
-        assert_eq!(waits, vec![1, 2, 4, 5, 5]);
+        for step in [1, 2, 4, 5, 5] {
+            let wait = b.next(None);
+            assert!(in_band(wait, step), "{wait:?} for a {step} s step");
+        }
         assert_eq!(
             b.next(Some(Duration::from_secs(30))).as_secs(),
             30,
             "Retry-After beyond the ceiling is honoured"
         );
         b.reset();
-        assert_eq!(b.next(None).as_secs(), 1);
-        assert_eq!(b.next(None).as_secs(), 2);
+        assert!(in_band(b.next(None), 1));
+        assert!(in_band(b.next(None), 2));
         assert_eq!(
             b.next(Some(Duration::from_secs(1))).as_secs(),
             1,
             "a Retry-After shorter than the grown backoff is waited as asked"
         );
-        assert_eq!(
-            b.next(Some(Duration::ZERO)).as_secs(),
-            5,
+        assert!(
+            in_band(b.next(Some(Duration::ZERO)), 5),
             "Retry-After: 0 falls back to the grown backoff"
         );
     }
@@ -751,19 +772,27 @@ mod tests {
     #[test]
     fn a_source_that_ran_past_the_ceiling_restarts_from_the_floor() {
         let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(5));
-        let quick: Vec<u64> = (0..4)
-            .map(|_| b.after_run(Duration::from_secs(1)).as_secs())
-            .collect();
-        assert_eq!(quick, vec![1, 2, 4, 5], "failures in a row still double");
-        assert_eq!(
-            b.after_run(Duration::from_secs(6)).as_secs(),
-            1,
+        for step in [1, 2, 4, 5] {
+            assert!(
+                in_band(b.after_run(Duration::from_secs(1)), step),
+                "failures in a row still double"
+            );
+        }
+        assert!(
+            in_band(b.after_run(Duration::from_secs(6)), 1),
             "a run longer than the ceiling resets the doubling"
         );
-        assert_eq!(
-            b.after_run(Duration::from_secs(5)).as_secs(),
-            2,
+        assert!(
+            in_band(b.after_run(Duration::from_secs(5)), 2),
             "a run of exactly the ceiling does not"
         );
+    }
+
+    #[test]
+    fn jitter_spreads_waits_across_the_band() {
+        let waits: HashSet<Duration> = (0..50).map(|_| jittered(Duration::from_secs(4))).collect();
+        assert!(waits.len() > 40, "only {} distinct waits", waits.len());
+        assert!(waits.iter().all(|w| in_band(*w, 4)));
+        assert_eq!(jittered(Duration::ZERO), Duration::ZERO);
     }
 }

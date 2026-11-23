@@ -398,6 +398,7 @@ async fn run(
         );
         sources.push(Arc::new(beat));
     }
+    let _ = agent_core::heartbeat::INSTANCE.set(instance_id(&setup.state_dir, &setup.host));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
     let pipeline = Pipeline::new(
@@ -443,6 +444,36 @@ fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
 /// broken config can't say where its own `state_dir` is.
 const LAST_GOOD: &str = "last-good-config.yaml";
 
+/// This install's id, with the host id and name it was minted on.
+const INSTANCE: &str = "instance-id";
+
+/// This install's id, kept in `state`. A copy found on another host, by its host id or name,
+/// is replaced, since a cloned VM carries the state folder of the one it came from.
+fn instance_id(state: &Path, host: &Host) -> String {
+    let minted_on = format!("{} {}", host.id.as_deref().unwrap_or("-"), host.name);
+    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE))
+        && let Some((id, on)) = kept.trim_end().split_once(' ')
+    {
+        if on == minted_on {
+            return id.to_owned();
+        }
+        tracing::warn!(previous = id, was = on, now = %minted_on, "the state folder came from another host; this install gets its own id");
+    }
+    let id = new_id();
+    if let Err(e) = replace_private_file(state, INSTANCE, format!("{id} {minted_on}\n").as_bytes())
+    {
+        tracing::warn!(error = %e, "this install's id was not stored, so it changes at each start");
+    }
+    id
+}
+
+/// 128 random bits as hex, from the standard library's randomly keyed hasher.
+fn new_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let half = || RandomState::new().hash_one(std::time::SystemTime::now());
+    format!("{:016x}{:016x}", half(), half())
+}
+
 /// Builds from the config at `path`, keeping a copy of it once it builds. When it fails and a
 /// copy is kept, builds from the copy and returns why the config was refused.
 fn with_last_good<T>(
@@ -483,6 +514,21 @@ fn keep_copy(state: &Path, path: &Path, copy: &Path) -> std::io::Result<()> {
 fn start_record(host: &Host, agent: &AgentInfo, refused: Option<&str>) -> Record {
     let collected = time::OffsetDateTime::now_utc();
     let nanos = collected.unix_timestamp_nanos().to_le_bytes();
+    let mut event = refused.map_or_else(
+        || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
+        |reason| {
+            serde_json::json!({
+                "message": "agent started on its last good config",
+                "version": agent_core::VERSION,
+                "config_refused": reason,
+            })
+        },
+    );
+    if let (Some(fields), Some(instance)) =
+        (event.as_object_mut(), agent_core::heartbeat::INSTANCE.get())
+    {
+        fields.insert("instance".into(), instance.as_str().into());
+    }
     Record {
         id: derive_id(&[host.name.as_bytes(), b"agent-start", &nanos]),
         time: Some(collected),
@@ -494,16 +540,7 @@ fn start_record(host: &Host, agent: &AgentInfo, refused: Option<&str>) -> Record
             name: "start".into(),
         },
         labels: Labels::default(),
-        event: refused.map_or_else(
-            || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
-            |reason| {
-                serde_json::json!({
-                    "message": "agent started on its last good config",
-                    "version": agent_core::VERSION,
-                    "config_refused": reason,
-                })
-            },
-        ),
+        event,
     }
 }
 
@@ -512,6 +549,32 @@ mod tests {
     use agent_core::config::FileSection;
 
     use super::*;
+
+    #[test]
+    fn the_install_id_is_kept_on_its_host_and_minted_again_on_a_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = |id: &str, name: &str| Host {
+            id: Some(id.into()),
+            name: name.into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let first = instance_id(dir.path(), &host("m1", "web1"));
+        assert_eq!(first.len(), 32);
+        // (host id, name, keeps the first id)
+        let cases = [
+            ("m1", "web1", true),
+            ("m1", "web2", false),
+            ("m2", "web1", false),
+        ];
+        for (id, name, kept) in cases {
+            let again = instance_id(dir.path(), &host("m1", "web1"));
+            assert_eq!(again, first, "back on the first host");
+            let other = instance_id(dir.path(), &host(id, name));
+            assert_eq!(other == first, kept, "{id} {name}");
+            std::fs::write(dir.path().join(INSTANCE), format!("{first} m1 web1\n")).unwrap();
+        }
+    }
 
     #[test]
     fn a_refused_config_runs_the_last_one_that_built_and_says_why() {
