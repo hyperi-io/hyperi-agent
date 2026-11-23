@@ -137,7 +137,8 @@ jobs:
       matrix:
         include:
           - image: ubuntu:26.04
-            boot: mount -o remount,rw /sys/fs/cgroup && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps >/dev/null && exec /usr/lib/systemd/systemd
+            # The Azure mirror GitHub runners use, as archive.ubuntu.com can take past 10 min from them.
+            boot: mount -o remount,rw /sys/fs/cgroup && sed -i -e 's|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|' -e 's|http://security.ubuntu.com|http://azure.archive.ubuntu.com|' /etc/apt/sources.list.d/ubuntu.sources && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps >/dev/null && exec /usr/lib/systemd/systemd
             # degraded still means boot finished; containers often have one failed unit.
             ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: rockylinux/rockylinux:10
