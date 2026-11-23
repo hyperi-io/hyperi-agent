@@ -275,3 +275,72 @@ fn start_record() -> Record {
         event: serde_json::json!({ "message": "agent started" }),
     }
 }
+
+/// What the agent logged at info and above, kept for tests that check a failure is reported
+/// once. Events are told apart by the temp path they name, as one subscriber serves every
+/// test in the binary.
+pub mod logs {
+    use std::fmt::Write as _;
+    use std::sync::{Mutex, Once, PoisonError};
+
+    use tracing::field::{Field, Visit};
+    use tracing::{Level, Metadata, span};
+
+    static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Capture;
+
+    struct Fields<'a>(&'a mut String);
+
+    impl Visit for Fields<'_> {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            let _ = write!(self.0, "{}={value:?} ", field.name());
+        }
+    }
+
+    impl tracing::Subscriber for Capture {
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            *metadata.level() <= Level::INFO
+        }
+
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut text = format!("{} ", event.metadata().level());
+            event.record(&mut Fields(&mut text));
+            EVENTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(text);
+        }
+
+        fn enter(&self, _: &span::Id) {}
+
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    /// Starts capturing. Safe to call from every test.
+    pub fn capture() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(Capture);
+        });
+    }
+
+    /// The captured events that mention both `marker` and `phrase`.
+    pub fn matching(marker: &str, phrase: &str) -> Vec<String> {
+        EVENTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|e| e.contains(marker) && e.contains(phrase))
+            .cloned()
+            .collect()
+    }
+}
