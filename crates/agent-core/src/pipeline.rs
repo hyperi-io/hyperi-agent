@@ -623,7 +623,10 @@ fn estimate_bytes(record: &Record) -> usize {
     256 + record.event.to_string().len()
 }
 
-/// Doubling waits between a floor and a ceiling, or exactly what the receiver asked for.
+/// The longest wait a receiver's Retry-After can impose, so a receiver can't hold delivery for days.
+const RETRY_AFTER_CEILING: Duration = Duration::from_secs(3600);
+
+/// Doubling waits between a floor and a ceiling, or what the receiver asked for up to an hour.
 #[derive(Debug, Clone)]
 struct Backoff {
     min: Duration,
@@ -645,7 +648,7 @@ impl Backoff {
     fn next(&mut self, asked: Option<Duration>) -> Duration {
         let pause = asked
             .filter(|d| !d.is_zero())
-            .unwrap_or_else(|| jittered(self.current));
+            .map_or_else(|| jittered(self.current), |d| d.min(RETRY_AFTER_CEILING));
         self.current = (self.current * 2).min(self.max);
         pause
     }
@@ -754,6 +757,11 @@ mod tests {
             b.next(Some(Duration::from_secs(30))).as_secs(),
             30,
             "Retry-After beyond the ceiling is honoured"
+        );
+        assert_eq!(
+            b.next(Some(Duration::from_secs(u64::MAX))),
+            RETRY_AFTER_CEILING,
+            "Retry-After past an hour waits an hour"
         );
         b.reset();
         assert!(in_band(b.next(None), 1));
