@@ -15,6 +15,7 @@
 )]
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -39,8 +40,12 @@ fn write_config(dir: &Path, sources: &str) -> String {
 
 /// `identity: native`, as Windows fingerprints by default and waits for 1024 bytes.
 fn file_source(dir: &Path) -> String {
+    source_with_identity(dir, "native")
+}
+
+fn source_with_identity(dir: &Path, identity: &str) -> String {
     format!(
-        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    identity: native\n    \
+        "  - type: file\n    name: logs\n    start: oldest\n    poll_ms: 20\n    identity: {identity}\n    \
          paths: ['{}']\n",
         dir.join("*.log").display()
     )
@@ -245,6 +250,203 @@ fn run_ships_a_tailed_line_to_the_sink() {
     assert!(
         listening.is_empty(),
         "a running agent opened a listening socket: {listening:?}"
+    );
+}
+
+/// The `cursors.json` the v0.2.0 release left after shipping the first 40 lines of the log
+/// [`upgrade_line`] makes. It has no `format` or `seq` field.
+const PREVIOUS_CURSORS: &str = include_str!("fixtures/cursors-v0.2.0.json");
+
+/// Line `i` of the log behind the fixture. The fingerprint stream id hashes its first 1024 bytes,
+/// so the fixture holds only while these bytes stay as they are.
+fn upgrade_line(i: usize) -> String {
+    format!(
+        "{i:03} fixture line for the upgrade test, long enough that the first ten fill the 1024 bytes a fingerprint hashes"
+    )
+}
+
+/// The lines `range` names, each ended by a newline.
+fn upgrade_log(range: std::ops::Range<usize>) -> String {
+    let mut log = range.map(upgrade_line).collect::<Vec<_>>().join("\n");
+    log.push('\n');
+    log
+}
+
+fn stored_cursors(dir: &Path) -> Vec<serde_json::Value> {
+    let file = dir.join("state").join("cursors").join("cursors.json");
+    serde_json::from_str(&fs::read_to_string(file).unwrap_or_default()).unwrap_or_default()
+}
+
+/// How far the log's stream has read: the 8 bytes, little-endian, that open its `cursor_hex`.
+fn stored_offset(dir: &Path) -> Option<u64> {
+    let entries = stored_cursors(dir);
+    let hex = entries.iter().find(|e| {
+        e["stream"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("file:logs:"))
+    })?["cursor_hex"]
+        .as_str()?;
+    Some(u64::from_str_radix(hex.get(..16)?, 16).ok()?.swap_bytes())
+}
+
+/// The numbers of the lines [`upgrade_line`] makes that the sink holds, in order.
+fn shipped_numbers(dir: &Path) -> Vec<usize> {
+    fs::read_to_string(dir.join("out.ndjson"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|r| r["source"]["type"] == "file")
+        .filter_map(|r| r["event"]["message"].as_str()?.get(..3)?.parse().ok())
+        .collect()
+}
+
+/// Runs the agent until `done` holds, then kills it as a crash would, and says whether `done`
+/// held within 20 s. What the agent logged goes to `agent.stderr` in `dir`.
+fn run_until(dir: &Path, config: &str, mut done: impl FnMut() -> bool) -> bool {
+    let log = fs::File::create(dir.join("agent.stderr")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["run", "--config", config])
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut reached = false;
+    while Instant::now() < until && !reached {
+        reached = done();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    reached
+}
+
+/// What a failed wait needs to be read from: the lines shipped, the cursors and the agent's log.
+fn state_of(dir: &Path) -> String {
+    format!(
+        "shipped {:?}\nsink {}\ncursors {:?}\nlog {}",
+        shipped_numbers(dir).len(),
+        fs::read_to_string(dir.join("out.ndjson"))
+            .unwrap_or_default()
+            .chars()
+            .take(600)
+            .collect::<String>(),
+        stored_cursors(dir),
+        fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default()
+    )
+}
+
+#[test]
+fn an_agent_resumes_from_the_state_the_previous_release_left() {
+    assert!(
+        !PREVIOUS_CURSORS.contains("format") && !PREVIOUS_CURSORS.contains("seq"),
+        "the fixture is not the previous layout"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("app.log");
+    let whole = upgrade_log(0..60);
+    fs::write(&log, &whole).unwrap();
+    let cursors = dir.path().join("state").join("cursors");
+    fs::create_dir_all(&cursors).unwrap();
+    fs::write(cursors.join("cursors.json"), PREVIOUS_CURSORS).unwrap();
+    let config = write_config(dir.path(), &source_with_identity(dir.path(), "fingerprint"));
+
+    let end = u64::try_from(whole.len()).unwrap();
+    let reached = run_until(dir.path(), &config, || {
+        shipped_numbers(dir.path()).len() >= 20 && stored_offset(dir.path()) == Some(end)
+    });
+    assert!(
+        reached,
+        "the agent did not read on from the old cursor\n{}",
+        state_of(dir.path())
+    );
+    assert_eq!(
+        shipped_numbers(dir.path()),
+        (40..60).collect::<Vec<_>>(),
+        "each line after the old cursor once, and none before it"
+    );
+    let state = dir.path().join("state");
+    assert!(
+        fs::read_to_string(state.join("instance-id")).is_ok_and(|id| !id.trim().is_empty()),
+        "no install id was minted"
+    );
+    let entries = stored_cursors(dir.path());
+    assert!(
+        entries.iter().all(|e| e["format"] == 1),
+        "cursors not rewritten in the current layout: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|e| e["stream"] == "agent:heartbeat"),
+        "the heartbeat's cursor was dropped: {entries:?}"
+    );
+
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    file.write_all(upgrade_log(60..65).as_bytes()).unwrap();
+    drop(file);
+    let end = fs::metadata(&log).unwrap().len();
+    let reached = run_until(dir.path(), &config, || {
+        shipped_numbers(dir.path()).len() >= 25 && stored_offset(dir.path()) == Some(end)
+    });
+    assert!(
+        reached,
+        "the second start did not ship the new lines\n{}",
+        state_of(dir.path())
+    );
+    assert_eq!(
+        shipped_numbers(dir.path()),
+        (40..65).collect::<Vec<_>>(),
+        "the restart repeated or skipped a line"
+    );
+}
+
+#[test]
+fn an_agent_refuses_a_cursor_file_from_a_newer_agent_and_leaves_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = upgrade_log(0..60);
+    fs::write(dir.path().join("app.log"), whole).unwrap();
+    let mut entries: Vec<serde_json::Value> = serde_json::from_str(PREVIOUS_CURSORS).unwrap();
+    for entry in &mut entries {
+        entry["format"] = 2.into();
+    }
+    let newer = serde_json::to_string(&entries).unwrap();
+    let cursors = dir.path().join("state").join("cursors");
+    fs::create_dir_all(&cursors).unwrap();
+    fs::write(cursors.join("cursors.json"), &newer).unwrap();
+    let config = write_config(dir.path(), &source_with_identity(dir.path(), "fingerprint"));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["run", "--config", &config])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut status = None;
+    while Instant::now() < until && status.is_none() {
+        status = child.try_wait().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(status) = status else {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        panic!("the agent kept running over a cursor file it cannot read");
+    };
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+
+    assert!(!status.success(), "exited {status}: {stderr}");
+    assert!(
+        stderr.contains("newer agent (cursor format 2)"),
+        "the reason is not given: {stderr}"
+    );
+    assert!(
+        shipped_numbers(dir.path()).is_empty(),
+        "lines were shipped from a reset position"
+    );
+    assert_eq!(
+        fs::read_to_string(cursors.join("cursors.json")).unwrap(),
+        newer,
+        "the newer agent's cursors were changed"
     );
 }
 
