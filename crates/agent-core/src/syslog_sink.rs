@@ -15,6 +15,7 @@
 //! between that check and the write.
 
 use std::io;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +32,7 @@ use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 use crate::http_sink::TlsSettings;
 use crate::record::Record;
+use crate::route::Proven;
 use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
@@ -65,7 +67,9 @@ type Stream = Box<dyn Connection>;
 pub struct SyslogSink {
     config: SyslogSinkConfig,
     tls: Option<(TlsConnector, ServerName<'static>)>,
-    conn: Mutex<Option<Stream>>,
+    proven: Option<Proven>,
+    /// The connection, and the proven address it was made to.
+    conn: Mutex<Option<(Option<SocketAddr>, Stream)>>,
 }
 
 impl SyslogSink {
@@ -89,7 +93,20 @@ impl SyslogSink {
         Ok(Self {
             config,
             tls,
+            proven: None,
             conn: Mutex::new(None),
+        })
+    }
+
+    /// A sink that connects only to `proven`'s address, keeping the configured host for TLS.
+    ///
+    /// # Errors
+    ///
+    /// As [`SyslogSink::new`].
+    pub fn pinned(config: SyslogSinkConfig, proven: Proven) -> Result<Self, SyslogSinkError> {
+        Ok(Self {
+            proven: Some(proven),
+            ..Self::new(config)?
         })
     }
 
@@ -128,24 +145,41 @@ impl SyslogSink {
         ))
     }
 
-    async fn send(&self, conn: &mut Option<Stream>, frames: &[u8]) -> io::Result<()> {
-        if let Some(stream) = conn.as_mut()
-            && peer_closed(stream).await
+    async fn send(
+        &self,
+        conn: &mut Option<(Option<SocketAddr>, Stream)>,
+        frames: &[u8],
+    ) -> io::Result<()> {
+        let target = match &self.proven {
+            None => None,
+            Some(proven) => Some(proven.address().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "the route has no proven address",
+                )
+            })?),
+        };
+        if let Some((to, stream)) = conn.as_mut()
+            && (*to != target || peer_closed(stream).await)
         {
             *conn = None;
         }
         if conn.is_none() {
-            *conn = Some(self.connect().await?);
+            *conn = Some((target, self.connect(target).await?));
         }
-        let Some(stream) = conn.as_mut() else {
+        let Some((_, stream)) = conn.as_mut() else {
             return Err(io::Error::other("no connection"));
         };
         stream.write_all(frames).await?;
         stream.flush().await
     }
 
-    async fn connect(&self) -> io::Result<Stream> {
-        let tcp = TcpStream::connect(&self.config.address).await?;
+    /// A connection to `target`, else to the configured address.
+    async fn connect(&self, target: Option<SocketAddr>) -> io::Result<Stream> {
+        let tcp = match target {
+            Some(address) => TcpStream::connect(address).await?,
+            None => TcpStream::connect(&self.config.address).await?,
+        };
         tcp.set_nodelay(true)?;
         Ok(match &self.tls {
             None => Box::new(tcp),

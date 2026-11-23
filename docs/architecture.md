@@ -32,7 +32,7 @@ The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON b
 
 TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
 
-`sink.type: routes` lists ways to reach that one receiver in order, such as an internal collector and an external one. Records go through the first route whose proof holds. `verified` is a TLS handshake that trusts only the route's pinned CA files, `checked` is the default gateway's MAC and the host's subnet plus an accepted TCP connect, and `static` is never probed. With no route proven the agent holds and keeps every cursor where it is, then proves the routes again on a network change or a wake from sleep.
+`sink.type: routes` lists ways to reach that one receiver in order, such as an internal collector and an external one. Records go through the first route whose proof holds. `verified` is a TLS handshake that trusts only the route's pinned CA files, `checked` is the default gateway's MAC and the host's subnet plus an accepted TCP connect, and `static` is never probed. A proven route's sink connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a new proof passes. With no route proven the agent holds and keeps every cursor where it is, then proves the routes again on a network change or a wake from sleep.
 
 ## Deployment variants
 

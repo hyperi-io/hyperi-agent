@@ -26,6 +26,7 @@ use reqwest::{Certificate, Client, Identity, Proxy, StatusCode};
 use tokio::time::Instant;
 
 use crate::record::Record;
+use crate::route::Proven;
 use crate::secret::{Readers, SecretFileError, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
@@ -216,6 +217,20 @@ impl HttpSink {
     ///
     /// Returns [`HttpSinkError`] when a named file cannot be read or does not parse.
     pub fn new(config: HttpSinkConfig) -> Result<Self, HttpSinkError> {
+        Self::build(config, None)
+    }
+
+    /// A sink that connects only to `proven`'s address, keeping the URL's host for TLS. Each
+    /// batch opens its own connection, so a new proof takes effect at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`HttpSink::new`].
+    pub fn pinned(config: HttpSinkConfig, proven: Proven) -> Result<Self, HttpSinkError> {
+        Self::build(config, Some(proven))
+    }
+
+    fn build(config: HttpSinkConfig, proven: Option<Proven>) -> Result<Self, HttpSinkError> {
         let invalid = |e: reqwest::Error| HttpSinkError::Invalid(e.to_string());
         let read = |path: &PathBuf, readers: Readers| {
             read_trusted_file(path, readers).map_err(HttpSinkError::Read)
@@ -256,6 +271,11 @@ impl HttpSink {
             ProxySetting::System => builder,
             ProxySetting::Url(url) => builder.proxy(Proxy::all(url.as_str()).map_err(invalid)?),
         };
+        if let Some(proven) = proven {
+            builder = builder
+                .dns_resolver(ProvenResolver(proven))
+                .pool_max_idle_per_host(0);
+        }
 
         let client = builder.build().map_err(invalid)?;
         let delivered = config
@@ -323,6 +343,24 @@ impl HttpSink {
                 reason: describe(e),
             },
         }
+    }
+}
+
+/// Answers the proven host with the proven address, and every other name with an error.
+struct ProvenResolver(Proven);
+
+impl reqwest::dns::Resolve for ProvenResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        let found = self
+            .0
+            .address()
+            .filter(|_| host.eq_ignore_ascii_case(self.0.host()));
+        Box::pin(async move {
+            let address = found.ok_or_else(|| format!("{host} has no proven address"))?;
+            let addrs: reqwest::dns::Addrs = Box::new(std::iter::once(address));
+            Ok(addrs)
+        })
     }
 }
 

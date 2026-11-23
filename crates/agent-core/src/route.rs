@@ -114,6 +114,41 @@ pub struct Gateway {
     pub mac: [u8; 6],
 }
 
+/// The address a route last proved, shared with the sink it sends through. The sink connects
+/// there and nowhere else, and has nowhere to connect while it is empty.
+#[derive(Debug, Clone)]
+pub struct Proven {
+    host: Arc<str>,
+    address: Arc<Mutex<Option<SocketAddr>>>,
+}
+
+impl Proven {
+    /// An empty slot for `host`.
+    #[must_use]
+    pub fn new(host: &str) -> Self {
+        Self {
+            host: host.into(),
+            address: Arc::default(),
+        }
+    }
+
+    /// The host the route proves, for SNI and the certificate check.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The proven address at the sink's own port, or `None` while the route is unproven.
+    #[must_use]
+    pub fn address(&self) -> Option<SocketAddr> {
+        *self.address.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, address: Option<SocketAddr>) {
+        *self.address.lock().unwrap_or_else(PoisonError::into_inner) = address;
+    }
+}
+
 /// What routes need from the OS.
 pub trait Net: Send + Sync + 'static {
     /// The default gateway, for a `checked` proof.
@@ -181,8 +216,12 @@ impl Default for Timing {
     }
 }
 
-/// Builds the sink a route sends through.
-pub type BuildSink<'a> = &'a dyn Fn(&SinkSection) -> Result<Arc<dyn Sink>, String>;
+/// Builds the sink a route sends through. Given a [`Proven`], the sink connects only to its
+/// address. A `static` route gets none.
+pub type BuildSink<'a> = &'a dyn Fn(&SinkSection, Option<Proven>) -> Result<Arc<dyn Sink>, String>;
+
+/// A proof's level, and for a probed route the address it checked at the sink's port.
+type Proof = Result<(ProofLevel, Option<SocketAddr>), String>;
 
 /// Deliveries that fail in a row before a route counts as unproven.
 const FAILS_TO_DROP: u32 = 3;
@@ -221,6 +260,7 @@ struct Route {
     proof_port: u16,
     pin: Option<TlsConnector>,
     checked: Option<Checked>,
+    proven: Option<Proven>,
     sink: Arc<dyn Sink>,
 }
 
@@ -261,6 +301,12 @@ impl RoutedSink {
         for route in &section.routes {
             let fail = |e: String| format!("route `{}`: {e}", route.name);
             let end = endpoint(&route.sink).map_err(fail)?;
+            if route.proof != ProofLevel::Static
+                && let Some(why) = unpinnable(&route.sink, &end.host)
+            {
+                return Err(fail(why));
+            }
+            let proven = (route.proof != ProofLevel::Static).then(|| Proven::new(&end.host));
             let pins = pins(route, &end);
             let pin = if pins.is_empty() {
                 None
@@ -287,7 +333,8 @@ impl RoutedSink {
                 host: end.host,
                 pin,
                 checked,
-                sink: build(&route.sink).map_err(fail)?,
+                sink: build(&route.sink, proven.clone()).map_err(fail)?,
+                proven,
             });
         }
         let (tx, choice) = watch::channel(Choice::default());
@@ -352,9 +399,20 @@ impl Sink for RoutedSink {
                     reason: format!("holding, no route proven: {why}"),
                 };
             };
-            let answer = self.shared.routes[i].sink.deliver(batch, deadline).await;
+            let route = &self.shared.routes[i];
+            let answer = route.sink.deliver(batch, deadline).await;
             let failed = lock(&self.shared.state).delivered(i, &answer, Instant::now());
             if failed {
+                // A proven address that refuses is a failed proof: no other address is tried.
+                let by = deadline.min(Instant::now() + self.shared.timing.probe);
+                if let Some(proven) = &route.proven
+                    && let Some(address) = proven.address()
+                    && !accepts(address, by).await
+                {
+                    proven.set(None);
+                    let why = format!("{address} stopped accepting connections");
+                    lock(&self.shared.state).drop_route(i, why, Instant::now());
+                }
                 self.shared.recheck.notify_one();
             }
             answer
@@ -398,7 +456,14 @@ async fn prove_forever(shared: Arc<Shared>) {
             .ok()
             .flatten();
         let proofs = prove_all(&shared, facts).await;
-        let (choice, why, wait) = lock(&shared.state).settle(proofs, Instant::now(), &timing);
+        for (route, proof) in shared.routes.iter().zip(&proofs) {
+            if let Some(proven) = &route.proven {
+                proven.set(proof.as_ref().ok().and_then(|&(_, at)| at));
+            }
+        }
+        let levels = proofs.into_iter().map(|p| p.map(|(level, _)| level));
+        let levels = levels.collect();
+        let (choice, why, wait) = lock(&shared.state).settle(levels, Instant::now(), &timing);
         let changed = shared.tx.send_if_modified(|c| {
             let differs = (c.route, c.proof) != (choice.route, choice.proof) || c.version == 0;
             if differs {
@@ -441,8 +506,8 @@ fn log_choice(shared: &Shared, choice: Choice, why: &str) {
 }
 
 /// Every route's proof, run at once, each cut off at the probe limit.
-async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>) -> Vec<Result<ProofLevel, String>> {
-    let mut proofs = vec![Err("not proven".to_owned()); shared.routes.len()];
+async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>) -> Vec<Proof> {
+    let mut proofs: Vec<Proof> = vec![Err("not proven".to_owned()); shared.routes.len()];
     let mut running = JoinSet::new();
     for i in 0..shared.routes.len() {
         let shared = Arc::clone(shared);
@@ -464,15 +529,24 @@ async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>) -> Vec<Result<Pro
 }
 
 /// The strongest proof `route` accepts and passes now, or why none passed.
-async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Result<ProofLevel, String> {
+async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Proof {
     if route.floor == ProofLevel::Static {
-        return Ok(ProofLevel::Static);
+        return Ok((ProofLevel::Static, None));
     }
     let mut failed = Vec::new();
     if let Some(tls) = &route.pin {
         let port = route.proof_port;
         match handshake(net, &route.host, port, tls).await {
-            Ok(()) => return Ok(ProofLevel::Verified),
+            Ok(at) => {
+                // A beacon proves the host, and the sink keeps its own port there.
+                let beacon = route.proof_port != route.port;
+                let at = if beacon {
+                    SocketAddr::new(at.ip(), route.port)
+                } else {
+                    at
+                };
+                return Ok((ProofLevel::Verified, Some(at)));
+            }
             Err(e) => failed.push(format!("TLS proof to {}:{port}: {e}", route.host)),
         }
     }
@@ -482,23 +556,38 @@ async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Result<Pro
         let proven = match checked.matches(facts) {
             Ok(()) => connect(net, &route.host, route.port)
                 .await
-                .map(drop)
+                .and_then(|stream| stream.peer_addr())
                 .map_err(|e| format!("TCP connect to {}:{}: {e}", route.host, route.port)),
             Err(e) => Err(e),
         };
         match proven {
-            Ok(()) => return Ok(ProofLevel::Checked),
+            Ok(at) => return Ok((ProofLevel::Checked, Some(at))),
             Err(e) => failed.push(format!("checked proof: {e}")),
         }
     }
     Err(failed.join(", "))
 }
 
-/// A TLS handshake to `host`, trusting only `tls`'s roots.
-async fn handshake(net: &dyn Net, host: &str, port: u16, tls: &TlsConnector) -> io::Result<()> {
+/// A TLS handshake to `host`, trusting only `tls`'s roots. Returns the address it reached.
+async fn handshake(
+    net: &dyn Net,
+    host: &str,
+    port: u16,
+    tls: &TlsConnector,
+) -> io::Result<SocketAddr> {
     let name = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
     let tcp = connect(net, host, port).await?;
-    tls.connect(name, tcp).await.map(drop)
+    let at = tcp.peer_addr()?;
+    tls.connect(name, tcp).await?;
+    Ok(at)
+}
+
+/// Whether `address` accepts a TCP connect by `by`.
+async fn accepts(address: SocketAddr, by: Instant) -> bool {
+    matches!(
+        tokio::time::timeout_at(by, TcpStream::connect(address)).await,
+        Ok(Ok(_))
+    )
 }
 
 /// A connection to the first of `host`'s addresses that accepts one, as the sink's own connect
@@ -726,30 +815,35 @@ impl State {
     /// Failing in a row moves records to the next proven route below, so this one comes back
     /// only after its dwell.
     fn delivered(&mut self, i: usize, answer: &Delivery, now: Instant) -> bool {
-        let health = &mut self.health[i];
         match answer {
             Delivery::Delivered => {
-                health.fails = 0;
+                self.health[i].fails = 0;
                 self.hold_wait = self.hold_first;
                 false
             }
             Delivery::Reject { .. } => false,
             Delivery::Retry { .. } | Delivery::Hold { .. } => {
-                health.fails += 1;
-                if health.fails >= FAILS_TO_DROP {
-                    health.fails = 0;
-                    health.fail(format!("{FAILS_TO_DROP} deliveries in a row failed"), now);
-                    if self.chosen == Some(i) {
-                        let below = self
-                            .health
-                            .iter()
-                            .skip(i + 1)
-                            .position(|h| h.proof.is_some());
-                        self.chosen = below.map(|j| i + 1 + j);
-                    }
+                self.health[i].fails += 1;
+                if self.health[i].fails >= FAILS_TO_DROP {
+                    let why = format!("{FAILS_TO_DROP} deliveries in a row failed");
+                    self.drop_route(i, why, now);
                 }
                 true
             }
+        }
+    }
+
+    /// Counts route `i` unproven and moves records to the next proven route below.
+    fn drop_route(&mut self, i: usize, why: String, now: Instant) {
+        self.health[i].fails = 0;
+        self.health[i].fail(why, now);
+        if self.chosen == Some(i) {
+            let below = self
+                .health
+                .iter()
+                .skip(i + 1)
+                .position(|h| h.proof.is_some());
+            self.chosen = below.map(|j| i + 1 + j);
         }
     }
 }
@@ -800,6 +894,26 @@ fn endpoint(sink: &SinkSection) -> Result<Endpoint, String> {
             Err("a route sends to an http, syslog or grpc sink".into())
         }
     }
+}
+
+/// Why a proven route's sink could reach an address its proof never checked.
+fn unpinnable(sink: &SinkSection, host: &str) -> Option<String> {
+    let SinkSection::Http(http) = sink else {
+        return None;
+    };
+    if http.proxy != "none" {
+        return Some(
+            "a proven route connects only where it proved, so `proxy` must be `none`".into(),
+        );
+    }
+    let on_host = |url: &str| {
+        Url::parse(url).ok().and_then(|u| {
+            let named = u.host_str()?.trim_start_matches('[').trim_end_matches(']');
+            Some(named.eq_ignore_ascii_case(host))
+        }) == Some(true)
+    };
+    (!http.endpoints.iter().all(|e| on_host(&e.url)))
+        .then(|| format!("every endpoint must be on `{host}`, the host the route proves"))
 }
 
 /// The CA files a TLS proof trusts: the route's `pin`, else the sink's own when it trusts
@@ -883,6 +997,11 @@ pub(crate) fn validate(
         }
         sink_ok(&format!("{key}.sink"), &route.sink)?;
         let end = endpoint(&route.sink).map_err(|e| check.invalid(format!("{key}.sink"), e))?;
+        if route.proof != ProofLevel::Static
+            && let Some(why) = unpinnable(&route.sink, &end.host)
+        {
+            return Err(check.invalid(format!("{key}.sink"), why));
+        }
         check.ca_files(&format!("{key}.pin"), &route.pin)?;
         if let Some(checked) = &route.checked {
             Checked::parse(checked).map_err(|(field, message)| {

@@ -27,7 +27,7 @@ use agent_core::http_sink::HttpSink;
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
-use agent_core::route::{Net, RoutedSink, Timing};
+use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
@@ -115,7 +115,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Validate { config, explain } => {
             let setup = Setup::load(platform.as_ref(), config)?;
             let sources = setup.sources(&platform)?;
-            build_sink(&setup.config.sink, &platform.net())?;
+            build_sink(&setup.config.sink, &platform.net(), None)?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let services = platform.services(&setup.config.catalogue)?;
@@ -394,7 +394,7 @@ async fn run(
             let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
             let mut sources = setup.sources(platform)?;
             sources.extend(setup.services_source(platform)?);
-            let sink = build_sink(&setup.config.sink, &platform.net())?;
+            let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
             Ok((setup, sources, sink))
         })?;
     let limits = service
@@ -456,16 +456,36 @@ const fn limit_resources(_cpu_cap_percent: u8) -> Option<String> {
     None
 }
 
-fn build_sink(sink: &SinkSection, net: &Arc<dyn Net>) -> Result<Arc<dyn Sink>> {
+/// The sink for `sink`. Given `proven`, it connects only to the address a route proved.
+fn build_sink(
+    sink: &SinkSection,
+    net: &Arc<dyn Net>,
+    proven: Option<Proven>,
+) -> Result<Arc<dyn Sink>> {
     Ok(match sink {
         SinkSection::Http(http) => {
-            Arc::new(HttpSink::new(http.to_sink_config()).context("building the http sink")?)
+            let config = http.to_sink_config();
+            let built = match proven {
+                Some(proven) => HttpSink::pinned(config, proven),
+                None => HttpSink::new(config),
+            };
+            Arc::new(built.context("building the http sink")?)
         }
         SinkSection::Syslog(syslog) => {
-            Arc::new(SyslogSink::new(syslog.to_sink_config()).context("building the syslog sink")?)
+            let config = syslog.to_sink_config();
+            let built = match proven {
+                Some(proven) => SyslogSink::pinned(config, proven),
+                None => SyslogSink::new(config),
+            };
+            Arc::new(built.context("building the syslog sink")?)
         }
         SinkSection::Grpc(grpc) => {
-            Arc::new(GrpcSink::new(&grpc.to_sink_config()).context("building the gRPC sink")?)
+            let config = grpc.to_sink_config();
+            let built = proven.map_or_else(
+                || GrpcSink::new(&config),
+                |proven| GrpcSink::pinned(&config, proven),
+            );
+            Arc::new(built.context("building the gRPC sink")?)
         }
         SinkSection::File(file) => {
             let rotation = Rotation {
@@ -475,7 +495,9 @@ fn build_sink(sink: &SinkSection, net: &Arc<dyn Net>) -> Result<Arc<dyn Sink>> {
             Arc::new(FileSink::new(NdjsonFile::new(&file.path, rotation)))
         }
         SinkSection::Routes(routes) => {
-            let build = |s: &SinkSection| build_sink(s, net).map_err(|e| format!("{e:#}"));
+            let build = |s: &SinkSection, proven: Option<Proven>| {
+                build_sink(s, net, proven).map_err(|e| format!("{e:#}"))
+            };
             let sink = RoutedSink::new(routes, &build, Arc::clone(net), Timing::default());
             Arc::new(
                 sink.map_err(anyhow::Error::msg)
