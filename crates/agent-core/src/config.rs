@@ -919,7 +919,7 @@ impl SinkSection {
 
 /// A gRPC receiver that speaks Vector's protocol, such as dfe-receiver.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
 pub struct GrpcSection {
     /// An `https://` URL, or `http://` to a loopback host and port.
     pub url: String,
@@ -954,7 +954,7 @@ impl GrpcSection {
 /// A syslog receiver: RFC 5424 messages, octet-counted (RFC 6587). Syslog has no
 /// acknowledgement, so a receiver that fails after a write loses that batch.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
 pub struct SyslogSection {
     /// `host:port`.
     pub address: String,
@@ -1020,7 +1020,7 @@ impl TlsSection {
 
 /// An HTTPS intake.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
 pub struct HttpSection {
     /// Tried in order.
     pub endpoints: Vec<EndpointSection>,
@@ -1205,7 +1205,7 @@ pub struct TlsSection {
 
 /// An NDJSON file sink.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
 pub struct FileSinkSection {
     /// Live file, an absolute path.
     pub path: PathBuf,
@@ -1431,10 +1431,19 @@ impl AgentConfig {
         // The strict read refuses unknown keys, which the cascade only logs.
         let loaded =
             scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
-        if !loaded.unknown_keys.is_empty() {
+        let mut unknown = loaded.unknown_keys;
+        if let Ok(raw) = scalo::yaml::from_str_reporting::<serde_json::Value>(
+            &text,
+            &file,
+            scalo::yaml::Profile::Config,
+        ) && let Some(sink) = raw.value.get("sink")
+        {
+            unknown.extend(unknown_sink_keys(sink, "sink"));
+        }
+        if !unknown.is_empty() {
             return Err(ConfigError::UnknownKeys {
                 file,
-                keys: loaded.unknown_keys,
+                keys: unknown,
             });
         }
         let mut config =
@@ -2214,6 +2223,45 @@ const fn default_facility() -> u8 {
 
 const fn default_max_message_bytes() -> usize {
     64 * 1024
+}
+
+/// The keys in a sink section that its type doesn't take, as `at.<key>`.
+///
+/// The sink sections take unknown keys, so a policy or environment override can switch the sink's
+/// type over the file's own sink. The file's sink is checked here instead, against its own type.
+fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
+    use serde::de::IntoDeserializer;
+    let Some(mut body) = sink.as_object().cloned() else {
+        return Vec::new();
+    };
+    let kind = body.remove("type");
+    let mut unknown = Vec::new();
+    let value = serde_json::Value::Object(body);
+    let mut note = |path: serde_ignored::Path<'_>| unknown.push(format!("{at}.{path}"));
+    let de = value.clone().into_deserializer();
+    // A section that doesn't parse is reported by the full read.
+    let _ = match kind.as_ref().and_then(serde_json::Value::as_str) {
+        Some("http") => serde_ignored::deserialize::<_, _, HttpSection>(de, &mut note).map(drop),
+        Some("syslog") => {
+            serde_ignored::deserialize::<_, _, SyslogSection>(de, &mut note).map(drop)
+        }
+        Some("grpc") => serde_ignored::deserialize::<_, _, GrpcSection>(de, &mut note).map(drop),
+        Some("file") => {
+            serde_ignored::deserialize::<_, _, FileSinkSection>(de, &mut note).map(drop)
+        }
+        Some("routes") => {
+            serde_ignored::deserialize::<_, _, RoutesSection>(de, &mut note).map(drop)
+        }
+        _ => Ok(()),
+    };
+    if let Some(routes) = value.get("routes").and_then(serde_json::Value::as_array) {
+        for (i, route) in routes.iter().enumerate() {
+            if let Some(sink) = route.get("sink") {
+                unknown.extend(unknown_sink_keys(sink, &format!("{at}.routes.{i}.sink")));
+            }
+        }
+    }
+    unknown
 }
 
 /// Each scalar or list in `value` under its dotted path.

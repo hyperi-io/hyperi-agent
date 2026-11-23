@@ -49,7 +49,7 @@ use crate::syslog_sink::client_config;
 
 /// Ordered routes to one destination.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
 pub struct RoutesSection {
     /// Tried in order: records go through the first route whose proof holds, and with none the
     /// agent holds.
