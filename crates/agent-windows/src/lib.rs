@@ -16,6 +16,7 @@
 
 #[cfg(windows)]
 pub mod acl;
+pub mod audit;
 pub mod event;
 #[cfg(windows)]
 pub mod eventlog;
@@ -99,6 +100,16 @@ impl Platform for WindowsPlatform {
             let _ = catalogue;
             Ok(Vec::new())
         }
+    }
+
+    #[cfg(windows)]
+    fn audit(&self) -> Option<serde_json::Value> {
+        Some(audit::heartbeat())
+    }
+
+    #[cfg(windows)]
+    fn explain_audit(&self) -> Vec<String> {
+        audit::explain()
     }
 }
 
