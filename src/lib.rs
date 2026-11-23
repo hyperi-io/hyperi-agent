@@ -538,17 +538,36 @@ const LAST_GOOD: &str = "last-good-config.yaml";
 /// This install's id, with the host id and name it was minted on.
 const INSTANCE: &str = "instance-id";
 
-/// This install's id, kept in `state`. A copy found on another host, by its host id or name,
-/// is replaced, since a cloned VM carries the state folder of the one it came from.
+/// This install's id, kept in `state`. A host with a machine id keeps it across a rename, and
+/// a copy minted under another machine id is replaced, since a cloned VM carries the state
+/// folder of the one it came from. With no machine id the name is the only signal, so a
+/// rename replaces it too.
 fn instance_id(state: &Path, host: &Host) -> String {
-    let minted_on = format!("{} {}", host.id.as_deref().unwrap_or("-"), host.name);
-    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE))
-        && let Some((id, on)) = kept.trim_end().split_once(' ')
-    {
-        if on == minted_on {
-            return id.to_owned();
+    let host_id = host.id.as_deref().unwrap_or("-");
+    let minted_on = format!("{host_id} {}", host.name);
+    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE)) {
+        let mut parts = kept.trim_end().splitn(3, ' ');
+        if let (Some(id), Some(was_id), Some(was_name)) = (parts.next(), parts.next(), parts.next())
+        {
+            let same_host = if host.id.is_some() {
+                was_id == host_id
+            } else {
+                was_id == "-" && was_name == host.name
+            };
+            if same_host {
+                if was_name != host.name
+                    && let Err(e) = replace_private_file(
+                        state,
+                        INSTANCE,
+                        format!("{id} {minted_on}\n").as_bytes(),
+                    )
+                {
+                    tracing::warn!(error = %e, "the renamed host's name was not stored");
+                }
+                return id.to_owned();
+            }
+            tracing::warn!(previous = id, was = %format!("{was_id} {was_name}"), now = %minted_on, "the state folder came from another host; this install gets its own id");
         }
-        tracing::warn!(previous = id, was = on, now = %minted_on, "the state folder came from another host; this install gets its own id");
     }
     let id = new_id();
     if let Err(e) = replace_private_file(state, INSTANCE, format!("{id} {minted_on}\n").as_bytes())
@@ -656,28 +675,97 @@ mod tests {
 
     #[test]
     fn the_install_id_is_kept_on_its_host_and_minted_again_on_a_clone() {
-        let dir = tempfile::tempdir().unwrap();
-        let host = |id: &str, name: &str| Host {
-            id: Some(id.into()),
+        let host = |id: Option<&str>, name: &str| Host {
+            id: id.map(Into::into),
             name: name.into(),
             os: "linux".into(),
             via: None,
         };
-        let first = instance_id(dir.path(), &host("m1", "web1"));
-        assert_eq!(first.len(), 32);
-        // (host id, name, keeps the first id)
+        let kept = "a".repeat(32);
+        // (what the file holds, host id, name, keeps the id, the file's line afterwards)
         let cases = [
-            ("m1", "web1", true),
-            ("m1", "web2", false),
-            ("m2", "web1", false),
+            ("same host", "m1 web1", Some("m1"), "web1", true, "m1 web1"),
+            (
+                "rename with a machine id",
+                "m1 web1",
+                Some("m1"),
+                "web2",
+                true,
+                "m1 web2",
+            ),
+            (
+                "name with spaces",
+                "m1 my web",
+                Some("m1"),
+                "my web",
+                true,
+                "m1 my web",
+            ),
+            (
+                "clone, other machine id",
+                "m1 web1",
+                Some("m2"),
+                "web1",
+                false,
+                "",
+            ),
+            (
+                "no machine id, same name",
+                "- web1",
+                None,
+                "web1",
+                true,
+                "- web1",
+            ),
+            ("no machine id, renamed", "- web1", None, "web2", false, ""),
+            ("machine id gone", "m1 web1", None, "web1", false, ""),
+            (
+                "machine id appeared",
+                "- web1",
+                Some("m1"),
+                "web1",
+                false,
+                "",
+            ),
+            (
+                "garbage",
+                "not an instance file",
+                Some("m1"),
+                "web1",
+                false,
+                "",
+            ),
+            ("empty", "", Some("m1"), "web1", false, ""),
         ];
-        for (id, name, kept) in cases {
-            let again = instance_id(dir.path(), &host("m1", "web1"));
-            assert_eq!(again, first, "back on the first host");
-            let other = instance_id(dir.path(), &host(id, name));
-            assert_eq!(other == first, kept, "{id} {name}");
-            std::fs::write(dir.path().join(INSTANCE), format!("{first} m1 web1\n")).unwrap();
+        for (name, stored, id, host_name, keeps, line) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(INSTANCE);
+            std::fs::write(&file, format!("{kept} {stored}\n")).unwrap();
+            if stored == "not an instance file" || stored.is_empty() {
+                std::fs::write(&file, stored).unwrap();
+            }
+            let got = instance_id(dir.path(), &host(id, host_name));
+            assert_eq!(got == kept, keeps, "{name}");
+            let after = std::fs::read_to_string(&file).unwrap();
+            let wanted = if keeps {
+                format!("{kept} {line}\n")
+            } else {
+                format!("{got} {} {host_name}\n", id.unwrap_or("-"))
+            };
+            assert_eq!(after, wanted, "{name}: the file");
+            assert_eq!(
+                instance_id(dir.path(), &host(id, host_name)),
+                got,
+                "{name}: stable"
+            );
         }
+        let dir = tempfile::tempdir().unwrap();
+        let first = instance_id(dir.path(), &host(Some("m1"), "web1"));
+        assert_eq!(first.len(), 32);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(INSTANCE)).unwrap(),
+            format!("{first} m1 web1\n")
+        );
     }
 
     #[test]
