@@ -389,6 +389,8 @@ async fn run(
     shutdown: tokio_util::sync::CancellationToken,
     service: bool,
 ) -> Result<()> {
+    #[cfg(feature = "fips")]
+    agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
     let ((setup, mut sources, sink, cert), refused) =
         with_last_good(&platform.paths().state, &path, |read| {
