@@ -27,7 +27,7 @@ jobs:
             features: jemalloc,fips
             exe: target/release/hyperi-agent
           - os: windows
-            runner: windows-2025
+            runner: ${{ vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
             features: fips
             exe: target/release/hyperi-agent.exe
     runs-on: ${{ matrix.runner }}
