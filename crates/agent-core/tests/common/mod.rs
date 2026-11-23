@@ -29,13 +29,24 @@ use tokio_util::sync::CancellationToken;
 /// A temp directory holding logs to tail, the agent's state and the sink's output.
 pub struct Fixture {
     pub dir: tempfile::TempDir,
+    /// One writer for the output file across every start. A killed pipeline's in-flight
+    /// `spawn_blocking` write still completes, and a second writer with its own file offset
+    /// would overwrite it mid-line.
+    out_file: NdjsonFile,
 }
 
 impl Fixture {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("logs")).unwrap();
-        Self { dir }
+        let out_file = NdjsonFile::new(
+            dir.path().join("out").join("events.ndjson"),
+            Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        );
+        Self { dir, out_file }
     }
 
     pub fn log(&self, name: &str) -> PathBuf {
@@ -84,13 +95,7 @@ impl Fixture {
 
     /// Starts a pipeline tailing with `tail` into the NDJSON sink.
     pub fn start(&self, tail: FileTailConfig) -> Running {
-        let sink = FileSink::new(NdjsonFile::new(
-            self.out(),
-            Rotation {
-                max_bytes: u64::MAX,
-                keep: 1,
-            },
-        ));
+        let sink = FileSink::new(self.out_file.clone());
         self.start_with(tail, Arc::new(sink), pipeline_config())
     }
 
