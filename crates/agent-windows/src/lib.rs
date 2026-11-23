@@ -135,17 +135,60 @@ impl Platform for WindowsPlatform {
     }
 }
 
-/// The roles read from the registry. A domain controller's product type is `LanmanNT`.
+/// Registry keys whose presence marks a role.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the registry")
+)]
+const ROLE_KEYS: [(Role, &str); 3] = [
+    (
+        Role::Sysmon,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Sysmon/Operational",
+    ),
+    (Role::DnsServer, r"SYSTEM\CurrentControlSet\Services\DNS"),
+    (Role::Iis, r"SOFTWARE\Microsoft\InetStp"),
+];
+
+/// Where a Windows Event Collector keeps its subscriptions, one subkey each.
 #[cfg(windows)]
-fn roles() -> BTreeSet<Role> {
-    let product = windows_registry::LOCAL_MACHINE
-        .open(r"SYSTEM\CurrentControlSet\Control\ProductOptions")
-        .and_then(|key| key.get_string("ProductType"));
-    let mut roles = BTreeSet::new();
-    if product.is_ok_and(|p| p.eq_ignore_ascii_case("LanmanNT")) {
+const SUBSCRIPTIONS: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\EventCollector\Subscriptions";
+
+/// The roles from what the registry holds. A domain controller's product type is `LanmanNT`.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the registry")
+)]
+fn roles_from(
+    has_key: impl Fn(&str) -> bool,
+    subscriptions: bool,
+    product: &str,
+) -> BTreeSet<Role> {
+    let mut roles: BTreeSet<Role> = ROLE_KEYS
+        .iter()
+        .filter(|(_, path)| has_key(path))
+        .map(|(role, _)| *role)
+        .collect();
+    if subscriptions {
+        roles.insert(Role::EventCollector);
+    }
+    if product.eq_ignore_ascii_case("LanmanNT") {
         roles.insert(Role::DomainController);
     }
     roles
+}
+
+#[cfg(windows)]
+fn roles() -> BTreeSet<Role> {
+    let hklm = windows_registry::LOCAL_MACHINE;
+    let product = hklm
+        .open(r"SYSTEM\CurrentControlSet\Control\ProductOptions")
+        .and_then(|key| key.get_string("ProductType"))
+        .unwrap_or_default();
+    let subscriptions = hklm
+        .open(SUBSCRIPTIONS)
+        .is_ok_and(|key| key.keys().is_ok_and(|mut keys| keys.next().is_some()));
+    roles_from(|path| hklm.open(path).is_ok(), subscriptions, &product)
 }
 
 #[cfg(not(windows))]
@@ -222,6 +265,35 @@ fn default_event_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles_come_from_the_registry_keys_a_role_leaves() {
+        let dns = r"SYSTEM\CurrentControlSet\Services\DNS";
+        let sysmon = ROLE_KEYS[0].1;
+        // (keys present, has subscriptions, product type, roles)
+        let cases: [(&[&str], bool, &str, &[Role]); 5] = [
+            (&[], false, "ServerNT", &[]),
+            (&[], false, "LanmanNT", &[Role::DomainController]),
+            (
+                &[dns],
+                false,
+                "LanmanNT",
+                &[Role::DnsServer, Role::DomainController],
+            ),
+            (
+                &[sysmon],
+                true,
+                "WinNT",
+                &[Role::Sysmon, Role::EventCollector],
+            ),
+            (&[], false, "", &[]),
+        ];
+        for (keys, subscriptions, product, want) in cases {
+            let got = roles_from(|path| keys.contains(&path), subscriptions, product);
+            let want: BTreeSet<Role> = want.iter().copied().collect();
+            assert_eq!(got, want, "{keys:?} {subscriptions} {product}");
+        }
+    }
 
     const FILES: [(&str, &str); 4] = [
         (

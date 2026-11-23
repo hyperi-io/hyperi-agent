@@ -38,6 +38,13 @@
         "services": "none"
       }
     },
+    "log": {
+      "description": "The agent's own log.",
+      "$ref": "#/$defs/LogSection",
+      "default": {
+        "level": "info"
+      }
+    },
     "pipeline": {
       "description": "Batching and retry tuning.",
       "$ref": "#/$defs/PipelineSection",
@@ -49,7 +56,8 @@
         "max_bytes": 1048576,
         "max_events": 500,
         "max_wait_ms": 5000,
-        "memory_limit_mb": 0
+        "memory_limit_mb": 0,
+        "sink_failing_secs": 300
       }
     },
     "sink": {
@@ -377,6 +385,33 @@
       },
       "additionalProperties": false
     },
+    "DnsSection": {
+      "description": "Where a route's host is looked up, and the cross-check when its TLS proof fails.",
+      "type": "object",
+      "properties": {
+        "fallback": {
+          "description": "DNS over HTTPS resolvers asked when a TLS proof fails and no route is `verified`, each an\n`https` URL with an IP for its host. `[]` turns the cross-check off.",
+          "type": "array",
+          "default": [
+            "https://1.1.1.1/dns-query",
+            "https://9.9.9.9/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "servers": {
+          "description": "DNS servers asked for the route's host in place of the OS resolver, as `10.0.0.53` or\n`10.0.0.53:53`, for split-horizon names and split-tunnel VPNs.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "EncodingSection": {
       "description": "File text encodings.",
       "oneOf": [
@@ -519,6 +554,63 @@
         }
       ]
     },
+    "LogLevel": {
+      "description": "How severe a message must be to be logged.",
+      "oneOf": [
+        {
+          "description": "Failures only.",
+          "type": "string",
+          "const": "error"
+        },
+        {
+          "description": "Failures and things that need attention.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Also what the agent is doing.",
+          "type": "string",
+          "const": "info"
+        },
+        {
+          "description": "Also the detail used to diagnose a fault.",
+          "type": "string",
+          "const": "debug"
+        },
+        {
+          "description": "Everything, dependencies included.",
+          "type": "string",
+          "const": "trace"
+        }
+      ]
+    },
+    "LogSection": {
+      "description": "The agent's own log.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment\noverrides it. A reload applies a change at once, with no restart.",
+          "$ref": "#/$defs/LogLevel",
+          "default": "info"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MeteredPolicy": {
+      "description": "What a metered network does to bulk records.",
+      "oneOf": [
+        {
+          "description": "Bulk records wait for a network that is not metered.",
+          "type": "string",
+          "const": "hold"
+        },
+        {
+          "description": "Every record goes.",
+          "type": "string",
+          "const": "send"
+        }
+      ]
+    },
     "MultilineSection": {
       "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",
       "type": "object",
@@ -620,7 +712,7 @@
           "minimum": 1
         },
         "cpu_cap_percent": {
-          "description": "Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.",
+          "description": "Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.",
           "type": "integer",
           "format": "uint8",
           "default": 25,
@@ -660,6 +752,13 @@
           "type": "integer",
           "format": "uint64",
           "default": 0,
+          "minimum": 0
+        },
+        "sink_failing_secs": {
+          "description": "Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
           "minimum": 0
         }
       },
@@ -709,6 +808,18 @@
               "type": "null"
             }
           ]
+        },
+        "dns": {
+          "description": "Where the host is looked up, and the DNS over HTTPS cross-check.",
+          "$ref": "#/$defs/DnsSection",
+          "default": {
+            "fallback": [
+              "https://1.1.1.1/dns-query",
+              "https://9.9.9.9/dns-query",
+              "https://8.8.8.8/dns-query"
+            ],
+            "servers": []
+          }
         },
         "name": {
           "description": "Names the route in the log and the heartbeat.",
@@ -984,6 +1095,11 @@
           "description": "Ordered routes to one destination, each used while its proof holds: an internal\ncollector on the corporate network, an external one elsewhere, and a hold when neither\nis proven.",
           "type": "object",
           "properties": {
+            "metered": {
+              "description": "On a network the OS reports as metered: `hold` keeps bulk records until it is not, while\nheartbeats and the gap records in the held batch still go, and `send` sends everything.",
+              "$ref": "#/$defs/MeteredPolicy",
+              "default": "hold"
+            },
             "routes": {
               "description": "Tried in order: records go through the first route whose proof holds, and with none the\nagent holds.",
               "type": "array",
@@ -1032,7 +1148,7 @@
               }
             },
             "follow_symlinks": {
-              "description": "Read through symbolic links. Off, so a user who can write a log directory cannot\npoint the agent at a file only the service account can read.",
+              "description": "Read through symbolic links, and on Unix files with more than one hard link. Off, so a\nuser who can write a log directory cannot point the agent at a file only the service\naccount can read.",
               "type": "boolean",
               "default": false
             },
@@ -1063,6 +1179,16 @@
               "items": {
                 "type": "string"
               }
+            },
+            "max_events_per_sec": {
+              "description": "The most events this source sends in a second, from 1. Past it the source stops reading\nuntil the next is due, and none is dropped. Left out, there is no cap.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 1
             },
             "max_line_bytes": {
               "description": "Longer lines are cut to this many bytes. At least 2.",
