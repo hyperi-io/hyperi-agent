@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_core::config::SourceSection;
+use agent_core::config::{CollectionSection, SourceSection};
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
@@ -51,7 +51,7 @@ impl Platform for MacosPlatform {
         Arc::new(net::MacosNet::default())
     }
 
-    fn detect_sources(&self, _host: &HostFacts) -> Vec<Detected> {
+    fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
         Vec::new()
     }
 

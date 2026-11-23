@@ -13,6 +13,17 @@
         "tags": []
       }
     },
+    "collection": {
+      "description": "How much the platform's default selection collects, when `sources` is left out.",
+      "$ref": "#/$defs/CollectionSection",
+      "default": {
+        "level": "auto",
+        "overlays": {
+          "add": [],
+          "remove": []
+        }
+      }
+    },
     "discover": {
       "description": "Catalogue services to find and read, beside `sources`. Off unless named.",
       "$ref": "#/$defs/DiscoverSection",
@@ -223,6 +234,26 @@
         "gateway_mac",
         "subnets"
       ]
+    },
+    "CollectionSection": {
+      "description": "How much the platform's default selection collects.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "`auto` starts at `medium`. `low`, `medium` or `high` pins that level.",
+          "$ref": "#/$defs/LevelSetting",
+          "default": "auto"
+        },
+        "overlays": {
+          "description": "Overlays to add to, or remove from, the ones this host's roles pick.",
+          "$ref": "#/$defs/OverlaysSection",
+          "default": {
+            "add": [],
+            "remove": []
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "CsvSection": {
       "description": "CSV settings.",
@@ -463,6 +494,31 @@
         }
       ]
     },
+    "LevelSetting": {
+      "description": "`auto`, or a pinned level.",
+      "oneOf": [
+        {
+          "description": "Starts at `medium`.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "Always `low`.",
+          "type": "string",
+          "const": "low"
+        },
+        {
+          "description": "Always `medium`.",
+          "type": "string",
+          "const": "medium"
+        },
+        {
+          "description": "Always `high`.",
+          "type": "string",
+          "const": "high"
+        }
+      ]
+    },
     "MeteredPolicy": {
       "description": "What a metered network does to bulk records.",
       "oneOf": [
@@ -506,6 +562,59 @@
       "required": [
         "start"
       ]
+    },
+    "Overlay": {
+      "description": "Extra rules for a host role, on top of the level.",
+      "oneOf": [
+        {
+          "description": "Domain controllers.",
+          "type": "string",
+          "const": "dc"
+        },
+        {
+          "description": "Web servers.",
+          "type": "string",
+          "const": "webserver"
+        },
+        {
+          "description": "SQL Server hosts.",
+          "type": "string",
+          "const": "sql"
+        },
+        {
+          "description": "Hosts at the network edge.",
+          "type": "string",
+          "const": "edge"
+        },
+        {
+          "description": "Hosts that run containers.",
+          "type": "string",
+          "const": "container-host"
+        }
+      ]
+    },
+    "OverlaysSection": {
+      "description": "Overlays named in the config.",
+      "type": "object",
+      "properties": {
+        "add": {
+          "description": "Overlays to turn on whatever the host's roles.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Overlay"
+          }
+        },
+        "remove": {
+          "description": "Overlays to leave off, even where a role picks them.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Overlay"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "PipelineSection": {
       "description": "Batching and retry tuning.",
