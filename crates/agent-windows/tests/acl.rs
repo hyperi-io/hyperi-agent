@@ -79,6 +79,23 @@ fn a_token_file_is_read_under_the_acl_check_and_refused_once_others_can_read_it(
 }
 
 #[test]
+fn the_service_account_may_read_a_secret_and_other_accounts_still_may_not() {
+    // The SID Windows derives for NT SERVICE\HyperIAgent.
+    const SERVICE: &str = "*S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("token");
+    std::fs::write(&file, "s3cret\r\n").unwrap();
+    icacls(&file, &["/grant", &format!("{SERVICE}:(R)")]);
+    check(&file, Readers::OwnerOnly).unwrap();
+    icacls(&file, &["/grant", &format!("{USERS}:(R)")]);
+    let why = check(&file, Readers::OwnerOnly).unwrap_err();
+    assert!(
+        why.contains("S-1-5-32-545") && why.contains("may read it"),
+        "{why}"
+    );
+}
+
+#[test]
 fn a_link_as_the_file_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("agent.yaml");

@@ -23,10 +23,13 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation, LookupAccountNameW,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+use crate::service::SERVICE_NAME;
 
 const FILE_READ_DATA: u32 = 0x1;
 const FILE_WRITE_DATA: u32 = 0x2;
@@ -78,8 +81,8 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
         return Err(format!("{}: is a link", path.display()));
     }
     let own = process_user()?;
-    let trusted =
-        |sid: &str| [SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER, own.as_str()].contains(&sid);
+    let service = service_account();
+    let trusted = |sid: &str| is_trusted(sid, &own, service.as_deref());
     let file = Descriptor::of(path)?;
     file.refuse(CHANGES_FILE, &trusted, "change")?;
     if readers == Readers::OwnerOnly {
@@ -95,6 +98,12 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     Ok(())
+}
+
+/// SYSTEM, Administrators, `TrustedInstaller`, the account this process runs as and the
+/// service's own account, which an administrator running `validate` is not.
+fn is_trusted(sid: &str, own: &str, service: Option<&str>) -> bool {
+    [SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER, own].contains(&sid) || service == Some(sid)
 }
 
 /// An object's owner and the allow entries of its DACL, as SID strings and rights.
@@ -245,7 +254,8 @@ fn sid_string(sid: PSID) -> Result<String, String> {
     Ok(string)
 }
 
-/// The SID of the account this process runs as, such as `NT SERVICE\HyperIAgent`'s.
+/// The SID of the account this process runs as: the service's own account under the service,
+/// or the user who ran a command such as `validate`.
 fn process_user() -> Result<String, String> {
     let mut token: HANDLE = ptr::null_mut();
     #[allow(unsafe_code)]
@@ -287,4 +297,80 @@ fn process_user() -> Result<String, String> {
         CloseHandle(token);
     }
     user
+}
+
+/// The SID of the service's virtual account, `NT SERVICE\HyperIAgent`, which Windows derives from
+/// the service name. `None` where it cannot be resolved, so only the other readers are trusted.
+fn service_account() -> Option<String> {
+    let name: Vec<u16> = format!("NT SERVICE\\{SERVICE_NAME}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut sid_len = 0u32;
+    let mut domain_len = 0u32;
+    let mut kind: SID_NAME_USE = 0;
+    #[allow(unsafe_code)]
+    // SAFETY: null buffers of length 0 ask for the sizes.
+    unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name.as_ptr(),
+            ptr::null_mut(),
+            &raw mut sid_len,
+            ptr::null_mut(),
+            &raw mut domain_len,
+            &raw mut kind,
+        );
+    }
+    if sid_len == 0 {
+        return None;
+    }
+    // u64 elements keep the buffer aligned for a SID.
+    let mut sid = vec![0u64; usize::try_from(sid_len).ok()?.div_ceil(8)];
+    let mut domain = vec![0u16; usize::try_from(domain_len).ok()?];
+    #[allow(unsafe_code)]
+    // SAFETY: both buffers hold at least the sizes the first call asked for.
+    let ok = unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name.as_ptr(),
+            sid.as_mut_ptr().cast(),
+            &raw mut sid_len,
+            domain.as_mut_ptr(),
+            &raw mut domain_len,
+            &raw mut kind,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    sid_string(sid.as_mut_ptr().cast()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SERVICE: &str = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915";
+
+    #[test]
+    fn trusts_the_fixed_readers_and_the_two_accounts_only() {
+        let own = "S-1-5-21-1-2-3-1001";
+        // (sid, service SID resolved, trusted).
+        let cases = [
+            (SYSTEM, None, true),
+            (ADMINISTRATORS, None, true),
+            (TRUSTED_INSTALLER, None, true),
+            (own, None, true),
+            (SERVICE, Some(SERVICE), true),
+            (SERVICE, None, false),
+            ("S-1-5-32-545", Some(SERVICE), false),
+            ("S-1-5-11", Some(SERVICE), false),
+            ("S-1-1-0", Some(SERVICE), false),
+            ("S-1-5-21-1-2-3-1002", Some(SERVICE), false),
+        ];
+        for (sid, service, expected) in cases {
+            assert_eq!(is_trusted(sid, own, service), expected, "{sid} {service:?}");
+        }
+    }
 }
