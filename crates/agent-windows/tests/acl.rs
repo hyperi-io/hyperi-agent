@@ -78,14 +78,31 @@ fn a_token_file_is_read_under_the_acl_check_and_refused_once_others_can_read_it(
     assert!(why.contains("may read it"), "{why}");
 }
 
+/// Grants `sid` read on `path` by SID, which works on a host where the SID has no account,
+/// as `icacls` fails there with error 1332.
+fn grant_read_by_sid(path: &Path, sid: &str) {
+    let script = format!(
+        "$p = '{}'; $acl = Get-Acl -LiteralPath $p; \
+         $sid = New-Object System.Security.Principal.SecurityIdentifier '{sid}'; \
+         $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'Read', 'Allow'))); \
+         Set-Acl -LiteralPath $p -AclObject $acl",
+        path.display()
+    );
+    let status = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .status()
+        .unwrap();
+    assert!(status.success(), "Set-Acl {sid}: {status}");
+}
+
 #[test]
 fn the_service_account_may_read_a_secret_and_other_accounts_still_may_not() {
-    // The SID Windows derives for NT SERVICE\HyperIAgent.
-    const SERVICE: &str = "*S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915";
+    // The SID Windows derives for NT SERVICE\HyperIAgent, which needn't exist on this host.
+    const SERVICE: &str = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915";
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("token");
     std::fs::write(&file, "s3cret\r\n").unwrap();
-    icacls(&file, &["/grant", &format!("{SERVICE}:(R)")]);
+    grant_read_by_sid(&file, SERVICE);
     check(&file, Readers::OwnerOnly).unwrap();
     icacls(&file, &["/grant", &format!("{USERS}:(R)")]);
     let why = check(&file, Readers::OwnerOnly).unwrap_err();
