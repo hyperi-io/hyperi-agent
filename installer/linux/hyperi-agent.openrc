@@ -13,7 +13,7 @@ command=/usr/bin/hyperi-agent
 command_args="run"
 command_user="hyperi-agent:hyperi-agent"
 # scalo's production safety checks, as the MSI sets.
-supervise_daemon_args="--env APP_ENV=production"
+supervise_daemon_args="--env APP_ENV=production --nicelevel 10 --ionice 2:7"
 capabilities="^cap_dac_read_search"
 no_new_privs=yes
 respawn_delay=5
