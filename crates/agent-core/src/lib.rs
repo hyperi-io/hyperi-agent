@@ -20,6 +20,7 @@ pub mod cert_health;
 pub mod config;
 pub mod cursor;
 pub mod discover;
+pub mod dns;
 pub mod file_sink;
 pub mod file_tail;
 #[cfg(feature = "fips")]

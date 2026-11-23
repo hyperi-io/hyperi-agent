@@ -357,6 +357,33 @@
       },
       "additionalProperties": false
     },
+    "DnsSection": {
+      "description": "Where a route's host is looked up, and the cross-check when its TLS proof fails.",
+      "type": "object",
+      "properties": {
+        "fallback": {
+          "description": "DNS over HTTPS resolvers asked when a TLS proof fails and no route is `verified`, each an\n`https` URL with an IP for its host. `[]` turns the cross-check off.",
+          "type": "array",
+          "default": [
+            "https://1.1.1.1/dns-query",
+            "https://9.9.9.9/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "servers": {
+          "description": "DNS servers asked for the route's host in place of the OS resolver, as `10.0.0.53` or\n`10.0.0.53:53`, for split-horizon names and split-tunnel VPNs.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "EncodingSection": {
       "description": "File text encodings.",
       "oneOf": [
@@ -540,6 +567,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "MeteredPolicy": {
+      "description": "What a metered network does to bulk records.",
+      "oneOf": [
+        {
+          "description": "Bulk records wait for a network that is not metered.",
+          "type": "string",
+          "const": "hold"
+        },
+        {
+          "description": "Every record goes.",
+          "type": "string",
+          "const": "send"
+        }
+      ]
     },
     "MultilineSection": {
       "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",
@@ -731,6 +773,18 @@
               "type": "null"
             }
           ]
+        },
+        "dns": {
+          "description": "Where the host is looked up, and the DNS over HTTPS cross-check.",
+          "$ref": "#/$defs/DnsSection",
+          "default": {
+            "fallback": [
+              "https://1.1.1.1/dns-query",
+              "https://9.9.9.9/dns-query",
+              "https://8.8.8.8/dns-query"
+            ],
+            "servers": []
+          }
         },
         "name": {
           "description": "Names the route in the log and the heartbeat.",
@@ -1006,6 +1060,11 @@
           "description": "Ordered routes to one destination, each used while its proof holds: an internal\ncollector on the corporate network, an external one elsewhere, and a hold when neither\nis proven.",
           "type": "object",
           "properties": {
+            "metered": {
+              "description": "On a network the OS reports as metered: `hold` keeps bulk records until it is not, while\nheartbeats and the gap records in the held batch still go, and `send` sends everything.",
+              "$ref": "#/$defs/MeteredPolicy",
+              "default": "hold"
+            },
             "routes": {
               "description": "Tried in order: records go through the first route whose proof holds, and with none the\nagent holds.",
               "type": "array",

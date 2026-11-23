@@ -1,18 +1,42 @@
 // Project:   hyperi-agent
 // File:      crates/agent-linux/src/net.rs
-// Purpose:   The default gateway and a network fingerprint, for location routes
+// Purpose:   The default gateway, the network's facts and its change signal, for location routes
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! The default gateway and a network fingerprint, read from `/proc`. Routes poll the
-//! fingerprint, which changes with any IPv4 route or the gateway's MAC.
+//! The default gateway, the network's facts and its change signal, for location routes.
+//!
+//! The IPv4 gateway comes from `/proc`, and with no IPv4 default route the IPv6 one comes from
+//! rtnetlink. An rtnetlink socket subscribed to link, address and route changes wakes the
+//! routes. `NetworkManager`, where it runs, says whether the network is metered or behind a
+//! captive portal.
 
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-use std::net::{IpAddr, Ipv4Addr};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::process::Command;
+use std::sync::Arc;
 
-use agent_core::route::{Gateway, Net, parse_mac};
+use agent_core::route::{Gateway, Link, Net, Reach, parse_mac};
+use netlink_packet_core::{NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload};
+use netlink_packet_route::neighbour::{NeighbourAddress, NeighbourAttribute, NeighbourMessage};
+use netlink_packet_route::route::{RouteAddress, RouteAttribute, RouteHeader, RouteMessage};
+use netlink_packet_route::{AddressFamily, RouteNetlinkMessage};
+use netlink_sys::protocols::NETLINK_ROUTE;
+use netlink_sys::{AsyncSocket, AsyncSocketExt, Socket, SocketAddr, TokioSocket};
+use tokio::sync::Notify;
+
+/// The rtnetlink groups for link, address and route changes, IPv4 and IPv6, from
+/// `linux/rtnetlink.h`.
+const CHANGES: u32 =
+    RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV4_ROUTE | RTMGRP_IPV6_IFADDR | RTMGRP_IPV6_ROUTE;
+const RTMGRP_LINK: u32 = 0x1;
+const RTMGRP_IPV4_IFADDR: u32 = 0x10;
+const RTMGRP_IPV4_ROUTE: u32 = 0x40;
+const RTMGRP_IPV6_IFADDR: u32 = 0x100;
+const RTMGRP_IPV6_ROUTE: u32 = 0x400;
 
 /// Linux's network facts.
 #[derive(Debug, Default)]
@@ -20,14 +44,87 @@ pub struct LinuxNet;
 
 impl Net for LinuxNet {
     fn gateway(&self) -> Option<Gateway> {
-        let routes = std::fs::read_to_string("/proc/net/route").ok()?;
-        let neighbours = std::fs::read_to_string("/proc/net/arp").ok()?;
-        gateway(&routes, &neighbours)
+        let routes = std::fs::read_to_string("/proc/net/route").ok();
+        let neighbours = std::fs::read_to_string("/proc/net/arp").ok();
+        let v4 = routes.zip(neighbours).and_then(|(r, n)| gateway(&r, &n));
+        v4.or_else(|| ipv6_gateway().ok().flatten())
     }
 
     fn fingerprint(&self) -> u64 {
         let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
         BuildHasherDefault::<DefaultHasher>::default().hash_one((routes, self.gateway()))
+    }
+
+    fn link(&self) -> Link {
+        let asked = Command::new("nmcli")
+            .args(["-t", "-g", "METERED,CONNECTIVITY", "general"])
+            .env("LC_ALL", "C")
+            .output();
+        match asked {
+            Ok(out) if out.status.success() => {
+                network_manager(&String::from_utf8_lossy(&out.stdout))
+            }
+            _ => Link::default(),
+        }
+    }
+
+    fn watch(&self, changed: Arc<Notify>) -> Option<Box<dyn Send + Sync>> {
+        let subscribed = TokioSocket::new(NETLINK_ROUTE).and_then(|mut socket| {
+            socket.socket_mut().bind(&SocketAddr::new(0, CHANGES))?;
+            Ok(socket)
+        });
+        match subscribed {
+            Ok(socket) => {
+                let task = tokio::spawn(wake_on_changes(socket, changed));
+                Some(Box::new(AbortOnDrop(task.abort_handle())))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "no rtnetlink change signal: polling the gateway instead");
+                None
+            }
+        }
+    }
+}
+
+async fn wake_on_changes(socket: TokioSocket, changed: Arc<Notify>) {
+    loop {
+        match socket.recv_from_full().await {
+            Ok(_) => changed.notify_one(),
+            // The kernel drops messages once the socket's buffer fills, so something changed.
+            Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => changed.notify_one(),
+            Err(e) => {
+                tracing::warn!(error = %e, "the rtnetlink change signal stopped: routes are proven again on their timer");
+                return;
+            }
+        }
+    }
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// `NetworkManager`'s `METERED:CONNECTIVITY`, as `nmcli -t` writes them. A guess counts.
+fn network_manager(text: &str) -> Link {
+    let (metered, connectivity) = text.trim().split_once(':').unwrap_or_default();
+    Link {
+        metered: match metered {
+            "yes" | "yes (guessed)" => Some(true),
+            "no" | "no (guessed)" => Some(false),
+            _ => None,
+        },
+        source: "NetworkManager",
+        reach: match connectivity {
+            "none" => Reach::None,
+            "limited" => Reach::Local,
+            "portal" => Reach::Captive,
+            "full" => Reach::Internet,
+            _ => Reach::Unknown,
+        },
     }
 }
 
@@ -60,8 +157,108 @@ fn gateway(routes: &str, neighbours: &str) -> Option<Gateway> {
     })
 }
 
+/// The lowest-metric IPv6 default route's gateway in the main table, with its MAC from the
+/// neighbour table.
+fn ipv6_gateway() -> io::Result<Option<Gateway>> {
+    let mut request = RouteMessage::default();
+    request.header.address_family = AddressFamily::Inet6;
+    let routes = dump(RouteNetlinkMessage::GetRoute(request))?;
+    let best = routes
+        .iter()
+        .filter_map(|m| match m {
+            RouteNetlinkMessage::NewRoute(route) => default_via(route),
+            _ => None,
+        })
+        .min_by_key(|&(metric, _, _)| metric);
+    let Some((_, address, interface)) = best else {
+        return Ok(None);
+    };
+    let mut request = NeighbourMessage::default();
+    request.header.family = AddressFamily::Inet6;
+    let neighbours = dump(RouteNetlinkMessage::GetNeighbour(request))?;
+    let mac = neighbours.iter().find_map(|m| match m {
+        RouteNetlinkMessage::NewNeighbour(n) if n.header.ifindex == interface => mac_of(n, address),
+        _ => None,
+    });
+    Ok(mac.filter(|&m| m != [0; 6]).map(|mac| Gateway {
+        address: IpAddr::V6(address),
+        mac,
+    }))
+}
+
+/// A main-table default route's metric, gateway and interface.
+fn default_via(route: &RouteMessage) -> Option<(u32, Ipv6Addr, u32)> {
+    if route.header.destination_prefix_length != 0
+        || route.header.table != RouteHeader::RT_TABLE_MAIN
+    {
+        return None;
+    }
+    let (mut metric, mut via, mut interface) = (0, None, None);
+    for attribute in &route.attributes {
+        match attribute {
+            RouteAttribute::Gateway(RouteAddress::Inet6(address)) => via = Some(*address),
+            RouteAttribute::Priority(priority) => metric = *priority,
+            RouteAttribute::Oif(index) => interface = Some(*index),
+            _ => {}
+        }
+    }
+    Some((metric, via?, interface?))
+}
+
+/// The neighbour's hardware address, when it is `address`.
+fn mac_of(neighbour: &NeighbourMessage, address: Ipv6Addr) -> Option<[u8; 6]> {
+    let (mut matched, mut mac) = (false, None);
+    for attribute in &neighbour.attributes {
+        match attribute {
+            NeighbourAttribute::Destination(NeighbourAddress::Inet6(d)) => matched = *d == address,
+            NeighbourAttribute::LinkLayerAddress(bytes) => {
+                mac = <[u8; 6]>::try_from(&bytes[..]).ok();
+            }
+            _ => {}
+        }
+    }
+    mac.filter(|_| matched)
+}
+
+/// Every message an rtnetlink dump of `request` answers with.
+fn dump(request: RouteNetlinkMessage) -> io::Result<Vec<RouteNetlinkMessage>> {
+    let mut socket = Socket::new(NETLINK_ROUTE)?;
+    socket.bind_auto()?;
+    socket.connect(&SocketAddr::new(0, 0))?;
+    let mut message = NetlinkMessage::from(request);
+    message.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
+    message.header.sequence_number = 1;
+    message.finalize();
+    let mut buf = vec![0; message.buffer_len()];
+    message.serialize(&mut buf);
+    socket.send(&buf, 0)?;
+    let mut found = Vec::new();
+    loop {
+        let (reply, _) = socket.recv_from_full()?;
+        let mut rest = &reply[..];
+        while !rest.is_empty() {
+            let message = NetlinkMessage::<RouteNetlinkMessage>::deserialize(rest)
+                .map_err(io::Error::other)?;
+            match message.payload {
+                NetlinkPayload::Done(_) => return Ok(found),
+                NetlinkPayload::Error(e) => return Err(e.to_io()),
+                NetlinkPayload::InnerMessage(m) => found.push(m),
+                _ => {}
+            }
+            // Each message starts on a 4-byte boundary.
+            let length = usize::try_from(message.header.length).map_err(io::Error::other)?;
+            if length == 0 {
+                return Err(io::Error::other("an empty rtnetlink message"));
+            }
+            rest = rest.get(length.next_multiple_of(4)..).unwrap_or_default();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     const ROUTES: &str = "\
@@ -93,5 +290,95 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(gateway(&local_only, ARP), None);
         let incomplete = ARP.replace("00:11:22:33:44:55", "00:00:00:00:00:00");
         assert_eq!(gateway(ROUTES, &incomplete), None);
+    }
+
+    #[test]
+    fn network_manager_reports_metered_and_portal_and_a_guess_counts() {
+        let cases = [
+            ("yes:full\n", Some(true), Reach::Internet),
+            ("yes (guessed):portal", Some(true), Reach::Captive),
+            ("no (guessed):limited", Some(false), Reach::Local),
+            ("no:none", Some(false), Reach::None),
+            ("unknown:unknown", None, Reach::Unknown),
+            ("", None, Reach::Unknown),
+        ];
+        for (text, metered, reach) in cases {
+            let link = network_manager(text);
+            assert_eq!((link.metered, link.reach), (metered, reach), "{text:?}");
+        }
+    }
+
+    /// Runs `test` again in a new user and network namespace, where it may change links and
+    /// routes. False where unprivileged namespaces or `ip` are missing, and the caller skips.
+    fn in_namespace(test: &str) -> bool {
+        if std::env::var_os("HYPERI_AGENT_IN_NETNS").is_some() {
+            return true;
+        }
+        if let Err(e) = Command::new("ip").arg("-V").output() {
+            eprintln!("skipped: no `ip`: {e}");
+            return false;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let unshare = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net", "--"])
+            .arg(exe)
+            .args(["--exact", test, "--nocapture", "--include-ignored"])
+            .env("HYPERI_AGENT_IN_NETNS", "1")
+            .output();
+        match unshare {
+            Ok(out) if out.status.success() => {
+                let printed = String::from_utf8_lossy(&out.stdout);
+                assert!(printed.contains("1 passed"), "{printed}");
+                false
+            }
+            Ok(out) if String::from_utf8_lossy(&out.stderr).contains("unshare failed") => {
+                eprintln!("skipped: no unprivileged network namespace here");
+                false
+            }
+            Ok(out) => panic!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            Err(e) => {
+                eprintln!("skipped: no `unshare`: {e}");
+                false
+            }
+        }
+    }
+
+    fn ip(args: &str) {
+        let done = Command::new("ip").args(args.split(' ')).status().unwrap();
+        assert!(done.success(), "ip {args}");
+    }
+
+    /// A namespace has only `lo`, so the dummy link carries the only default route.
+    #[tokio::test]
+    async fn an_rtnetlink_change_wakes_the_watch_and_an_ipv6_gateway_is_found() {
+        if !in_namespace(
+            "net::tests::an_rtnetlink_change_wakes_the_watch_and_an_ipv6_gateway_is_found",
+        ) {
+            return;
+        }
+        assert_eq!(LinuxNet.gateway(), None, "a fresh namespace has no gateway");
+        let changed = Arc::new(Notify::new());
+        let watch = LinuxNet.watch(Arc::clone(&changed));
+        assert!(watch.is_some(), "subscribed to rtnetlink");
+        ip("link add d0 type dummy");
+        let woke = tokio::time::timeout(Duration::from_secs(5), changed.notified()).await;
+        assert!(woke.is_ok(), "no wake within 5 s of a new link");
+
+        ip("link set d0 up");
+        ip("-6 addr add 2001:db8::2/64 dev d0 nodad");
+        ip("-6 route add default via fe80::1 dev d0 metric 100");
+        ip("-6 neigh add fe80::1 lladdr 00:11:22:33:44:55 dev d0");
+        let gateway = LinuxNet.gateway();
+        assert_eq!(
+            gateway,
+            Some(Gateway {
+                address: "fe80::1".parse().unwrap(),
+                mac: [0, 0x11, 0x22, 0x33, 0x44, 0x55],
+            })
+        );
     }
 }

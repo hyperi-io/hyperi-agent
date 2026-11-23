@@ -25,7 +25,7 @@ use crate::cert_health::{CertWatch, ClockWatch};
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
-use crate::sink::Sink;
+use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// This install's own id, set once at start, in the start record and every heartbeat. It
@@ -33,6 +33,8 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 pub static INSTANCE: OnceLock<String> = OnceLock::new();
 
 const STREAM: &str = "agent:heartbeat";
+/// How long a heartbeat sent past a hold has to arrive.
+const PAST_HOLD_LIMIT: Duration = Duration::from_secs(10);
 
 /// Reads the host's audit settings each time a heartbeat is built.
 type AuditReader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
@@ -140,6 +142,22 @@ impl HeartbeatSource {
         self
     }
 
+    /// Sends `record` past a hold the sink keeps on bulk records. True once it is delivered.
+    async fn sent_past_hold(&self, record: &Record) -> bool {
+        let deadline = Instant::now() + PAST_HOLD_LIMIT;
+        let Some(sending) = self
+            .sink
+            .as_ref()
+            .and_then(|s| s.deliver_past_hold(std::slice::from_ref(record), deadline))
+        else {
+            return false;
+        };
+        matches!(
+            tokio::time::timeout_at(deadline, sending).await,
+            Ok(Delivery::Delivered)
+        )
+    }
+
     fn record(&self, sequence: u64, latest_version: Option<String>) -> Record {
         let now = OffsetDateTime::now_utc();
         let mut event = serde_json::json!({
@@ -240,22 +258,37 @@ impl Source for HeartbeatSource {
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut sequence: u64 = 0;
             let mut clock = ClockWatch::new();
+            let mut due = false;
             loop {
-                tokio::select! {
-                    () = ctx.shutdown.cancelled() => return Ok(()),
-                    _ = ticker.tick() => {}
+                if !due {
+                    tokio::select! {
+                        () = ctx.shutdown.cancelled() => return Ok(()),
+                        _ = ticker.tick() => {}
+                    }
                 }
+                due = false;
                 me.check_health(&mut clock);
                 sequence += 1;
                 let latest = me.latest_version().await;
+                let record = me.record(sequence, latest);
+                if me.sent_past_hold(&record).await {
+                    continue;
+                }
                 let envelope = Envelope {
                     stream: StreamId(STREAM.into()),
-                    record: Some(me.record(sequence, latest)),
+                    record: Some(record),
                     cursor: Cursor(Bytes::copy_from_slice(&sequence.to_le_bytes())),
                     start_no: ctx.start_no,
                 };
-                if ctx.out.send(envelope).await.is_err() {
-                    return Ok(());
+                // A beat still waiting for room at the next tick is replaced by a fresh one,
+                // which can go past a hold that began meanwhile.
+                tokio::select! {
+                    () = ctx.shutdown.cancelled() => return Ok(()),
+                    permit = ctx.out.reserve() => match permit {
+                        Ok(permit) => permit.send(envelope),
+                        Err(_) => return Ok(()),
+                    },
+                    _ = ticker.tick() => due = true,
                 }
             }
         })
@@ -369,5 +402,67 @@ mod tests {
         assert_eq!(with.record(1, None).event["audit"], reported);
         let without = source(Arc::default()).with_audit(|| None);
         assert!(without.record(1, None).event.get("audit").is_none());
+    }
+
+    /// A sink holding bulk records, which takes beats past the hold while `holding`.
+    #[derive(Default)]
+    struct Held {
+        holding: std::sync::atomic::AtomicBool,
+        past: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Sink for Held {
+        fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> crate::sink::DeliveryFuture<'a> {
+            Box::pin(async { Delivery::Delivered })
+        }
+
+        fn deliver_past_hold<'a>(
+            &'a self,
+            _: &'a [Record],
+            _: Instant,
+        ) -> Option<crate::sink::DeliveryFuture<'a>> {
+            self.holding.load(Ordering::SeqCst).then(|| {
+                self.past.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Delivery::Delivered }) as crate::sink::DeliveryFuture<'a>
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn beats_go_past_a_hold_even_when_the_pipeline_is_full() {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "1".into(),
+            id: "a".into(),
+        };
+        let sink = Arc::new(Held::default());
+        let stats = Arc::new(PipelineStats::default());
+        let beat = HeartbeatSource::new(Duration::from_millis(20), stats, host, agent)
+            .reporting(Arc::clone(&sink) as Arc<dyn Sink>);
+        let (out, mut rx) = tokio::sync::mpsc::channel(1);
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let ctx = SourceCtx {
+            cursors: crate::cursor::Cursors::new(),
+            out,
+            shutdown: shutdown.clone(),
+            start_no: 1,
+        };
+        let task = beat.spawn(ctx);
+        // The first beat fills the channel and the next waits for room.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        sink.holding.store(true, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        shutdown.cancel();
+        let _ = task.await;
+        assert!(
+            sink.past.load(Ordering::SeqCst) >= 3,
+            "beats stopped behind the full channel"
+        );
+        assert!(rx.try_recv().is_ok(), "the first beat took the pipeline");
     }
 }

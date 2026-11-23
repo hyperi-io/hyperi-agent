@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,27 +18,33 @@ use agent_core::config::{AgentConfig, SinkSection};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::http_sink::HttpSink;
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
-use agent_core::route::{Gateway, Net, Proven, ResolveFuture, RoutedSink, RoutesSection, Timing};
+use agent_core::route::{
+    Gateway, Link, Net, Proven, Reach, ResolveFuture, RoutedSink, RoutesSection, Timing,
+};
 use agent_core::sink::{Delivery, DeliveryFuture, Sink};
 use agent_core::syslog_sink::SyslogSink;
+use hickory_proto::op::{Message, OpCode, ResponseCode};
+use hickory_proto::rr::rdata::A;
+use hickory_proto::rr::{RData, Record as DnsRecord, RecordType};
 use serde_json::json;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use tokio_rustls::rustls::{RootCertStore, ServerConfig};
 
 use crate::common::eventually;
 
-/// DNS answers and a gateway the test sets. Loopback has one address, so a port stands in for
-/// each host.
+/// DNS answers, a gateway and the network's facts, as the test sets them. Loopback has one
+/// address, so a port stands in for each host.
 #[derive(Default)]
 struct TestNet {
     answers: Mutex<HashMap<&'static str, SocketAddr>>,
     gateway: Mutex<Option<Gateway>>,
+    link: Mutex<Link>,
 }
 
 impl TestNet {
@@ -54,6 +60,10 @@ impl TestNet {
 impl Net for TestNet {
     fn gateway(&self) -> Option<Gateway> {
         *self.gateway.lock().unwrap()
+    }
+
+    fn link(&self) -> Link {
+        *self.link.lock().unwrap()
     }
 
     /// The test fires the change signal itself.
@@ -175,17 +185,20 @@ impl Rig {
             collectors.insert(label, tls_server(dir.path(), label, name).await.address);
         }
         let pin = |label: &str| dir.path().join(format!("{label}.pem"));
+        // No DNS over HTTPS cross-check, which would reach the internet.
         let section: RoutesSection = serde_json::from_value(serde_json::json!({ "routes": [
             {
                 "name": "internal",
                 "proof": "verified",
                 "pin": [pin("internal")],
+                "dns": { "fallback": [] },
                 "sink": { "type": "syslog", "address": "internal.test:6514" },
             },
             {
                 "name": "external",
                 "proof": "verified",
                 "pin": [pin("external")],
+                "dns": { "fallback": [] },
                 "sink": { "type": "syslog", "address": "external.test:6514" },
             },
         ]}))
@@ -517,6 +530,7 @@ async fn a_proven_address_that_stops_accepting_drops_the_route_and_it_holds() {
     let section: RoutesSection = serde_json::from_value(json!({ "routes": [{
         "name": "office",
         "proof": "verified",
+        "dns": { "fallback": [] },
         "sink": {
             "type": "syslog",
             "address": "collector.test:6514",
@@ -610,6 +624,427 @@ async fn a_beacon_proof_sends_to_the_sinks_own_port_on_the_proven_host() {
         0,
         "records went to the beacon"
     );
+}
+
+/// What the test's DNS servers answer for any name.
+#[derive(Clone, Copy)]
+enum Answer {
+    Address(Ipv4Addr),
+    NoSuchName,
+}
+
+fn dns_reply(query: &[u8], answer: Answer) -> Vec<u8> {
+    let query = Message::from_vec(query).unwrap();
+    let mut reply = Message::response(query.metadata.id, OpCode::Query);
+    reply.add_queries(query.queries.clone());
+    let asked = &query.queries[0];
+    match answer {
+        Answer::NoSuchName => reply.metadata.response_code = ResponseCode::NXDomain,
+        Answer::Address(ip) if asked.query_type() == RecordType::A => {
+            reply.add_answer(DnsRecord::from_rdata(
+                asked.name().clone(),
+                60,
+                RData::A(A(ip)),
+            ));
+        }
+        Answer::Address(_) => {}
+    }
+    reply.to_vec().unwrap()
+}
+
+/// A DNS over HTTPS resolver on loopback, named by IP, and the roots its certificate passes.
+struct Resolver {
+    url: String,
+    roots: RootCertStore,
+    asked: Arc<AtomicUsize>,
+}
+
+async fn resolver(answer: Answer) -> Resolver {
+    let issued = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let mut roots = RootCertStore::empty();
+    roots.add(issued.cert.der().clone()).unwrap();
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(issued.signing_key.serialize_der()));
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![issued.cert.der().clone()], key)
+        .unwrap();
+    let tls = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/dns-query", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (tls, count) = (tls.clone(), Arc::clone(&count));
+            tokio::spawn(async move {
+                let Ok(mut stream) = tls.accept(stream).await else {
+                    return;
+                };
+                let Some(query) = request_body(&mut stream).await else {
+                    return;
+                };
+                count.fetch_add(1, Ordering::SeqCst);
+                let reply = dns_reply(&query, answer);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    reply.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&reply).await;
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
+    Resolver { url, roots, asked }
+}
+
+/// The body of one HTTP/1.1 request.
+async fn request_body(stream: &mut (impl AsyncRead + Unpin)) -> Option<Vec<u8>> {
+    let mut read = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let n = stream.read(&mut chunk).await.ok().filter(|&n| n > 0)?;
+        read.extend_from_slice(&chunk[..n]);
+        let Some(end) = read.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&read[..end]).to_lowercase();
+        let length: usize = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))?
+            .trim()
+            .parse()
+            .ok()?;
+        let body = end + 4..end + 4 + length;
+        if read.len() >= body.end {
+            return Some(read[body].to_vec());
+        }
+    }
+}
+
+/// A plain DNS server on a loopback UDP port.
+async fn dns_server(answer: Answer) -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, from)) = socket.recv_from(&mut buf).await {
+            let _ = socket.send_to(&dns_reply(&buf[..n], answer), from).await;
+        }
+    });
+    address
+}
+
+/// A verified syslog route to `host:port` that trusts only `<pin>.pem` in `dir`, with no DNS
+/// over HTTPS resolver.
+fn verified(dir: &Path, name: &str, host: &str, port: u16, pin: &str) -> serde_json::Value {
+    json!({
+        "name": name,
+        "proof": "verified",
+        "dns": { "fallback": [] },
+        "sink": {
+            "type": "syslog",
+            "address": format!("{host}:{port}"),
+            "tls": { "extra_ca": [dir.join(format!("{pin}.pem"))], "exclusive": true },
+        },
+    })
+}
+
+fn reason(answer: &Delivery) -> &str {
+    match answer {
+        Delivery::Retry { reason, .. } => reason,
+        other => panic!("not held: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_failed_tls_proof_is_cross_checked_over_dns_over_https() {
+    let dir = tempfile::tempdir().unwrap();
+    let genuine = tls_server(dir.path(), "genuine", "internal.test").await;
+    let impostor = tls_server(dir.path(), "impostor", "internal.test").await;
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    // The local answer always reaches the impostor. The sink's port decides whether the
+    // resolver's answer is a different address or the same one.
+    let (real, same) = (genuine.address.port(), impostor.address.port());
+    let cases = [
+        (
+            "hijack",
+            real,
+            Some(Answer::Address(Ipv4Addr::LOCALHOST)),
+            None,
+        ),
+        (
+            "intercepted",
+            same,
+            Some(Answer::Address(Ipv4Addr::LOCALHOST)),
+            Some("TLS intercepted: 127.0.0.1 is a public address of internal.test"),
+        ),
+        (
+            "no public address",
+            real,
+            Some(Answer::NoSuchName),
+            Some("DNS hijack suspected: internal.test resolved locally to 127.0.0.1"),
+        ),
+        (
+            "no answer",
+            real,
+            None,
+            Some("captive portal suspected: the TLS proof failed at"),
+        ),
+    ];
+    for (case, port, answer, held) in cases {
+        let (url, roots, asked) = match answer {
+            Some(answer) => {
+                let r = resolver(answer).await;
+                (r.url, r.roots, Some(r.asked))
+            }
+            None => (
+                format!("https://{closed}/dns-query"),
+                RootCertStore::empty(),
+                None,
+            ),
+        };
+        let mut route = verified(dir.path(), "internal", "internal.test", port, "genuine");
+        route["dns"] = json!({ "fallback": [url] });
+        let section: RoutesSection = serde_json::from_value(json!({ "routes": [route] })).unwrap();
+        let net = Arc::new(TestNet::default());
+        net.answer("internal.test", Some(impostor.address));
+        let routed = RoutedSink::new(&section, &pinned_sink, net as _, Timing::default())
+            .unwrap()
+            .with_doh_roots(roots)
+            .unwrap();
+        let before = genuine.bytes.load(Ordering::SeqCst);
+        let answer = send(&routed).await;
+        let finding = routed.state().unwrap()["dns_findings"]["internal"].clone();
+        match held {
+            None => {
+                assert_eq!(answer, Delivery::Delivered, "{case}");
+                let reached = eventually(Duration::from_secs(5), || {
+                    genuine.bytes.load(Ordering::SeqCst) > before
+                })
+                .await;
+                assert!(reached, "{case}: nothing reached the DNS over HTTPS answer");
+                let finding = finding.as_str().unwrap_or_default();
+                assert!(
+                    finding.starts_with("DNS hijack: internal.test resolved locally to 127.0.0.1"),
+                    "{case}: {finding}"
+                );
+            }
+            Some(needle) => {
+                let reason = reason(&answer);
+                assert!(reason.contains(needle), "{case}: {reason}");
+                assert!(finding.as_str().unwrap().contains(needle), "{case}");
+            }
+        }
+        if let Some(asked) = asked {
+            assert!(
+                asked.load(Ordering::SeqCst) > 0,
+                "{case}: no resolver asked"
+            );
+        }
+        assert_eq!(
+            impostor.bytes.load(Ordering::SeqCst),
+            0,
+            "{case}: the impostor got records"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_cross_check_never_runs_on_a_verified_network_and_waits_out_a_captive_portal() {
+    let dir = tempfile::tempdir().unwrap();
+    let genuine = tls_server(dir.path(), "genuine", "internal.test").await;
+    let impostor = tls_server(dir.path(), "impostor", "internal.test").await;
+    let external = tls_server(dir.path(), "external", "external.test").await;
+    let doh = resolver(Answer::Address(Ipv4Addr::LOCALHOST)).await;
+    let port = genuine.address.port();
+    let mut internal = verified(dir.path(), "internal", "internal.test", port, "genuine");
+    internal["dns"] = json!({ "fallback": [doh.url] });
+    let port = external.address.port();
+    let outside = verified(dir.path(), "external", "external.test", port, "external");
+    let section: RoutesSection =
+        serde_json::from_value(json!({ "routes": [internal, outside] })).unwrap();
+    let net = Arc::new(TestNet::default());
+    net.answer("internal.test", Some(impostor.address));
+    net.answer("external.test", Some(external.address));
+    let timing = Timing {
+        settle: Duration::from_millis(20),
+        ..Timing::default()
+    };
+    let routed = RoutedSink::new(&section, &pinned_sink, Arc::clone(&net) as _, timing)
+        .unwrap()
+        .with_doh_roots(doh.roots)
+        .unwrap();
+    assert_eq!(send(&routed).await, Delivery::Delivered);
+    assert_eq!(routed.state().unwrap()["route"], "external");
+    assert_eq!(
+        doh.asked.load(Ordering::SeqCst),
+        0,
+        "asked off a verified network"
+    );
+
+    let changed = |link: Reach| {
+        *net.link.lock().unwrap() = Link {
+            reach: link,
+            ..Link::default()
+        };
+        let ready = routed.ready();
+        routed.changed().notify_one();
+        tokio::time::timeout(Duration::from_secs(15), ready)
+    };
+    net.answer("external.test", None);
+    changed(Reach::Captive).await.unwrap();
+    let held = send(&routed).await;
+    assert!(
+        reason(&held).contains("the OS reports a captive portal"),
+        "{held:?}"
+    );
+    assert_eq!(
+        doh.asked.load(Ordering::SeqCst),
+        0,
+        "asked behind a captive portal"
+    );
+
+    changed(Reach::Internet).await.unwrap();
+    assert_eq!(send(&routed).await, Delivery::Delivered);
+    assert_eq!(routed.state().unwrap()["route"], "internal");
+    assert!(doh.asked.load(Ordering::SeqCst) > 0);
+    assert_eq!(impostor.bytes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_route_that_lists_dns_servers_looks_its_host_up_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let collector = tls_server(dir.path(), "split", "split.test").await;
+    let server = dns_server(Answer::Address(Ipv4Addr::LOCALHOST)).await;
+    let port = collector.address.port();
+    let mut route = verified(dir.path(), "vpn", "split.test", port, "split");
+    route["dns"] = json!({ "servers": [server.to_string()], "fallback": [] });
+    let section: RoutesSection = serde_json::from_value(json!({ "routes": [route] })).unwrap();
+    // The OS resolver knows nothing of the name.
+    let net = Arc::new(TestNet::default());
+    let routed = RoutedSink::new(&section, &pinned_sink, net as _, Timing::default()).unwrap();
+    assert_eq!(send(&routed).await, Delivery::Delivered);
+    let reached = eventually(Duration::from_secs(5), || {
+        collector.bytes.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    assert!(reached, "nothing reached the listed server's answer");
+}
+
+/// Ids of the records each delivery carried.
+#[derive(Default)]
+struct Ids(Mutex<Vec<String>>);
+
+impl Ids {
+    fn seen(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Sink for Ids {
+    fn deliver<'a>(&'a self, batch: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
+        let ids = batch.iter().map(|r| r.id.clone());
+        self.0.lock().unwrap().extend(ids);
+        Box::pin(async { Delivery::Delivered })
+    }
+}
+
+fn record_of(id: &str, kind: &str, event: serde_json::Value) -> Record {
+    let mut record = record();
+    record.id = id.into();
+    record.source.kind = kind.into();
+    record.event = event;
+    record
+}
+
+#[tokio::test]
+async fn a_metered_network_holds_bulk_records_and_still_sends_heartbeats_and_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let collector = tls_server(dir.path(), "collector", "collector.test").await;
+    let batch = [
+        record_of("bulk", "file", json!({ "message": "m" })),
+        record_of("beat-1", "agent", json!({ "message": "heartbeat" })),
+        record_of(
+            "gap-1",
+            "file",
+            json!({ "message": "possible gap", "gap": true }),
+        ),
+    ];
+    let all: Vec<String> = batch.iter().map(|r| r.id.clone()).collect();
+    for policy in ["hold", "send"] {
+        let port = collector.address.port();
+        let route = verified(dir.path(), "office", "collector.test", port, "collector");
+        let section: RoutesSection =
+            serde_json::from_value(json!({ "routes": [route], "metered": policy })).unwrap();
+        let ids = Arc::new(Ids::default());
+        let build = |_: &SinkSection, _: Option<Proven>| Ok(Arc::clone(&ids) as Arc<dyn Sink>);
+        let net = Arc::new(TestNet::default());
+        net.answer("collector.test", Some(collector.address));
+        *net.link.lock().unwrap() = Link {
+            metered: Some(true),
+            source: "test",
+            reach: Reach::Internet,
+        };
+        let timing = Timing {
+            settle: Duration::from_millis(20),
+            ..Timing::default()
+        };
+        let routed = RoutedSink::new(&section, &build, Arc::clone(&net) as _, timing).unwrap();
+        let deadline = || Instant::now() + Duration::from_secs(5);
+        let beat = [record_of("beat-2", "agent", json!({}))];
+        if policy == "send" {
+            assert_eq!(
+                routed.deliver(&batch, deadline()).await,
+                Delivery::Delivered
+            );
+            assert_eq!(ids.seen(), all, "send sends everything");
+            assert!(routed.deliver_past_hold(&beat, deadline()).is_none());
+            continue;
+        }
+
+        let held = routed.deliver(&batch, deadline()).await;
+        assert!(reason(&held).contains("metered"), "{held:?}");
+        assert_eq!(
+            ids.seen(),
+            ["beat-1", "gap-1"],
+            "only the heartbeat and the gap"
+        );
+        let again = routed.deliver(&batch, deadline()).await;
+        assert!(matches!(again, Delivery::Retry { .. }));
+        assert_eq!(ids.seen(), ["beat-1", "gap-1"], "each goes once");
+        let past = routed.deliver_past_hold(&beat, deadline()).unwrap().await;
+        assert_eq!(past, Delivery::Delivered);
+        let state = routed.state().unwrap();
+        assert_eq!(state["bulk_held"], true);
+        assert_eq!(state["metered"], true);
+        assert_eq!(state["network_source"], "test");
+
+        net.link.lock().unwrap().metered = Some(false);
+        let ready = routed.ready();
+        routed.changed().notify_one();
+        tokio::time::timeout(Duration::from_secs(15), ready)
+            .await
+            .unwrap();
+        assert_eq!(
+            routed.deliver(&batch, deadline()).await,
+            Delivery::Delivered
+        );
+        assert_eq!(
+            ids.seen()[3..],
+            all,
+            "the whole batch once the network is free"
+        );
+        assert!(routed.deliver_past_hold(&beat, deadline()).is_none());
+    }
 }
 
 #[test]
@@ -708,6 +1143,30 @@ fn route_config_is_checked_at_load() {
                 "proof: static, sink: { type: http, proxy: system, endpoints: [{ url: 'https://c.test' }] }",
             ),
             "",
+        ),
+        (
+            route(&format!(
+                "pin: ['{pin}'], dns: {{ servers: ['10.0.0.53', '[fd00::53]:5353'], fallback: [] }}, sink: {{ type: http, endpoints: [{{ url: 'https://c.test' }}] }}"
+            )),
+            "",
+        ),
+        (
+            route(&format!(
+                "pin: ['{pin}'], dns: {{ servers: ['dns.test'] }}, sink: {{ type: http, endpoints: [{{ url: 'https://c.test' }}] }}"
+            )),
+            "sink.routes[0].dns.servers: `dns.test` is not an IP",
+        ),
+        (
+            route(&format!(
+                "pin: ['{pin}'], dns: {{ fallback: ['https://dns.google/dns-query'] }}, sink: {{ type: http, endpoints: [{{ url: 'https://c.test' }}] }}"
+            )),
+            "sink.routes[0].dns.fallback",
+        ),
+        (
+            route(
+                "proof: static, dns: { servers: ['10.0.0.53'] }, sink: { type: http, endpoints: [{ url: 'https://c.test' }] }",
+            ),
+            "sink.routes[0].proof: a static route",
         ),
     ];
     for (i, (text, needle)) in cases.into_iter().enumerate() {
