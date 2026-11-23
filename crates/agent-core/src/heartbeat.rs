@@ -25,6 +25,7 @@ pub static INSTANCE: OnceLock<String> = OnceLock::new();
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::sink::Sink;
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 const STREAM: &str = "agent:heartbeat";
@@ -37,6 +38,7 @@ pub struct HeartbeatSource {
     host: Host,
     agent: AgentInfo,
     started: Instant,
+    sink: Option<Arc<dyn Sink>>,
 }
 
 impl HeartbeatSource {
@@ -54,7 +56,15 @@ impl HeartbeatSource {
             host,
             agent,
             started: Instant::now(),
+            sink: None,
         }
+    }
+
+    /// Also reports `sink`'s state, under `sink`.
+    #[must_use]
+    pub fn reporting(mut self, sink: Arc<dyn Sink>) -> Self {
+        self.sink = Some(sink);
+        self
     }
 
     fn record(&self, sequence: u64) -> Record {
@@ -72,6 +82,12 @@ impl HeartbeatSource {
             serde_json::to_value(self.stats.snapshot()),
         ) {
             fields.extend(counts);
+        }
+        if let (Some(fields), Some(state)) = (
+            event.as_object_mut(),
+            self.sink.as_ref().and_then(|s| s.state()),
+        ) {
+            fields.insert("sink".into(), state);
         }
         let nanos = now.unix_timestamp_nanos().to_le_bytes();
         Record {
@@ -157,6 +173,8 @@ mod tests {
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
         assert_eq!(beat.event["restarts"], 0);
+        assert_eq!(beat.event["memory_pauses"], 0);
+        assert_eq!(beat.event["memory_paused"], false);
         assert_eq!(beat.event["version"], "9.9.9");
     }
 }

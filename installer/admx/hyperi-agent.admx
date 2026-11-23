@@ -46,6 +46,9 @@
           <item displayName="$(string.SinkType_file)">
             <value><string>file</string></value>
           </item>
+          <item displayName="$(string.SinkType_routes)">
+            <value><string>routes</string></value>
+          </item>
         </enum>
       </elements>
     </policy>
