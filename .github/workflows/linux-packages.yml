@@ -56,6 +56,36 @@ jobs:
           uvx --python 3.14 hyperi-ci stamp-version "$RELEASE_VERSION" --no-stamp-cmd
           cargo update --workspace
 
+      - name: Diagnose atomics
+        if: matrix.arch == 'aarch64'
+        continue-on-error: true
+        run: |
+          gcc --version | head -1
+          aarch64-linux-musl-gcc -v 2>&1 | tail -3
+          cat > t.c <<'EOT'
+          #include <stdint.h>
+          #include <stdatomic.h>
+          int main(void) {
+              uint64_t *p = (uint64_t *)0;
+              uint64_t x = 1;
+              volatile atomic_uint_least64_t *a = (volatile atomic_uint_least64_t *)p;
+              uint64_t r = atomic_fetch_add(a, x) + x;
+              return r == 0;
+          }
+          EOT
+          for flags in "" "-mno-outline-atomics" "-O3 -std=gnu11 -fPIC"; do
+            echo "=== flags: [$flags]"
+            aarch64-linux-musl-gcc $flags -o t t.c 2>&1 | head -20 && echo "link exit: ${PIPESTATUS[0]}" || echo "link FAILED"
+          done
+          echo "=== compile only"
+          aarch64-linux-musl-gcc -c -o t.o t.c 2>&1 | head -20
+          echo "=== stdatomic location"
+          aarch64-linux-musl-gcc -print-file-name=include/stdatomic.h
+          aarch64-linux-musl-gcc -E -dM -x c /dev/null | grep -E "STDC_VERSION|NO_ATOMICS|ATOMIC_" | head
+          echo "=== jemalloc probe"
+          printf '#include <stdint.h>\n#if (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)\n#include <stdatomic.h>\n#else\n#error no\n#endif\nint main(void){return 0;}\n' > j.c
+          aarch64-linux-musl-gcc -std=gnu11 -o j j.c 2>&1 | head
+
       - name: Build the agent
         run: |
           cargo build --release --locked --features jemalloc --target ${{ matrix.arch }}-unknown-linux-musl
