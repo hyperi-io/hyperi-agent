@@ -75,15 +75,14 @@ fn write_event(text: &str) {
         ])
         .output()
         .unwrap();
-    if !output.status.success() {
-        panic!(
-            "eventcreate failed writing {text}: {}\nstdout: {}\nstderr: {}\nhost state: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-            host_state()
-        );
-    }
+    assert!(
+        output.status.success(),
+        "eventcreate failed writing {text}: {}\nstdout: {}\nstderr: {}\nhost state: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        host_state()
+    );
 }
 
 /// What the Event Log holds when `eventcreate` is refused: the account, the service, the
