@@ -370,9 +370,16 @@ async fn a_replay_after_a_kill_numbers_each_record_as_it_was_before() {
         running.kill().await;
     }
     let running = fixture.start(fixture.tail_config("*.log"));
+    // Replays after each kill deliver duplicates, so count distinct lines.
     assert!(
-        eventually(Duration::from_secs(20), || fixture.delivered().len()
-            >= written)
+        eventually(Duration::from_secs(20), || {
+            fixture
+                .delivered()
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                >= written
+        })
         .await
     );
     running.stop().await;
