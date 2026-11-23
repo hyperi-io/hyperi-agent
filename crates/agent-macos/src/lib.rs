@@ -6,15 +6,17 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! macOS host facts and default paths. The unified log source arrives with the macOS stage.
+//! macOS host facts, default paths and network signals. The unified log source arrives with the
+//! macOS stage.
 
-#![forbid(unsafe_code)]
+#[cfg(target_os = "macos")]
+mod net;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_core::config::SourceSection;
+use agent_core::config::{CollectionSection, SourceSection};
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
@@ -44,7 +46,12 @@ impl Platform for MacosPlatform {
         }
     }
 
-    fn detect_sources(&self, _host: &HostFacts) -> Vec<Detected> {
+    #[cfg(target_os = "macos")]
+    fn net(&self) -> Arc<dyn agent_core::route::Net> {
+        Arc::new(net::MacosNet::default())
+    }
+
+    fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
         Vec::new()
     }
 

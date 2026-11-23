@@ -71,6 +71,8 @@ foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 
 $BeforeInstall = Get-Date
 Msiexec 'i' $First 'install.log'
+$selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
+Check ($selection -eq 4) "the install placed the three levels and the dc overlay (found $selection)"
 foreach ($name in $Channels) {
     Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
 }
@@ -152,7 +154,7 @@ foreach ($name in $Channels) {
 Msiexec 'x' $Second 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
 Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
-Check (-not (Test-Path (Join-Path $Data 'queries.xml'))) 'the uninstall removed what it installed'
+Check (-not (Test-Path (Join-Path $Data 'hyperi-wef-*.xml'))) 'the uninstall removed what it installed'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
@@ -175,6 +177,7 @@ Copy-Item $Second $release
 $releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
 $UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
 $SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
+$LatestVersionFile = Join-Path $env:ProgramFiles 'HyperI\Agent\latest-version'
 
 # A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
 function Write-Feed($signer, [hashtable] $change = @{}) {
@@ -262,6 +265,7 @@ $result = Invoke-UpdateTask
 if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
 Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
+Check ((Get-Content -Raw $LatestVersionFile).Trim() -eq $SecondVersion) 'the update task left the feed''s version for the heartbeat'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
@@ -271,6 +275,7 @@ Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $m
 Msiexec 'x' $release 'uninstall-task.log'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
+Check (-not (Test-Path $LatestVersionFile)) 'the uninstall removed the latest version'
 
 # ENDPOINT and TOKENFILE write a config when there is none, and the service ships with it. The
 # intake is a listener on loopback, which the agent accepts over plain http.

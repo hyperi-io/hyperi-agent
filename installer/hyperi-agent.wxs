@@ -114,10 +114,19 @@
       </Component>
 
       <Component Id="DataFolder" Directory="DATAFOLDER">
-        <File Id="Queries" Source="crates\agent-windows\assets\queries.xml" KeyPath="yes" />
+        <File Id="LevelLow" Source="crates\agent-windows\assets\hyperi-wef-low.xml" KeyPath="yes" />
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$(ServiceSid))" />
         </CreateFolder>
+      </Component>
+      <Component Id="LevelMediumFile" Directory="DATAFOLDER">
+        <File Id="LevelMedium" Source="crates\agent-windows\assets\hyperi-wef-medium.xml" KeyPath="yes" />
+      </Component>
+      <Component Id="LevelHighFile" Directory="DATAFOLDER">
+        <File Id="LevelHigh" Source="crates\agent-windows\assets\hyperi-wef-high.xml" KeyPath="yes" />
+      </Component>
+      <Component Id="OverlayDcFile" Directory="DATAFOLDER">
+        <File Id="OverlayDc" Source="crates\agent-windows\assets\hyperi-wef-overlay-dc.xml" KeyPath="yes" />
       </Component>
 
       <Component Id="StateFolder" Directory="STATEFOLDER" Guid="EF49F168-C1BF-42AA-A3E4-BDF1F8D3E345">

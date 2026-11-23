@@ -38,10 +38,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
-use agent_core::config::{ConfigError, SourceSection, StartSection, WindowsEventLogSection};
+use agent_core::config::{
+    CollectionSection, ConfigError, Level, LevelSetting, Overlay, SourceSection, StartSection,
+    WindowsEventLogSection,
+};
 use agent_core::discover::Service;
 use agent_core::platform::{
-    BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
+    BuildError, DefaultPaths, Detected, HostFacts, Platform, Role, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
@@ -57,7 +60,7 @@ impl Platform for WindowsPlatform {
             name: host_name(),
             fqdn: None,
             os: "windows".into(),
-            roles: BTreeSet::new(),
+            roles: roles(),
         }
     }
 
@@ -71,9 +74,18 @@ impl Platform for WindowsPlatform {
         }
     }
 
-    fn detect_sources(&self, _host: &HostFacts) -> Vec<Detected> {
-        let path = self.paths().config.with_file_name("queries.xml");
-        default_event_log(&path).into_iter().collect()
+    fn detect_sources(&self, host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
+        let config = self.paths().config;
+        let dir = config.parent().unwrap_or(&config);
+        let why = if collection.level == LevelSetting::Auto {
+            "auto starts at medium"
+        } else {
+            "pinned by collection.level"
+        };
+        let overlays = collection.overlays(&host.roles);
+        default_event_log(dir, collection.level.start(), why, &overlays)
+            .into_iter()
+            .collect()
     }
 
     fn build_source(
@@ -124,14 +136,107 @@ impl Platform for WindowsPlatform {
     }
 }
 
+/// Registry keys whose presence marks a role.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the registry")
+)]
+const ROLE_KEYS: [(Role, &str); 3] = [
+    (
+        Role::Sysmon,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Sysmon/Operational",
+    ),
+    (Role::DnsServer, r"SYSTEM\CurrentControlSet\Services\DNS"),
+    (Role::Iis, r"SOFTWARE\Microsoft\InetStp"),
+];
+
+/// Where a Windows Event Collector keeps its subscriptions, one subkey each.
+#[cfg(windows)]
+const SUBSCRIPTIONS: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\EventCollector\Subscriptions";
+
+/// The roles from what the registry holds. A domain controller's product type is `LanmanNT`.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the registry")
+)]
+fn roles_from(
+    has_key: impl Fn(&str) -> bool,
+    subscriptions: bool,
+    product: &str,
+) -> BTreeSet<Role> {
+    let mut roles: BTreeSet<Role> = ROLE_KEYS
+        .iter()
+        .filter(|(_, path)| has_key(path))
+        .map(|(role, _)| *role)
+        .collect();
+    if subscriptions {
+        roles.insert(Role::EventCollector);
+    }
+    if product.eq_ignore_ascii_case("LanmanNT") {
+        roles.insert(Role::DomainController);
+    }
+    roles
+}
+
+#[cfg(windows)]
+fn roles() -> BTreeSet<Role> {
+    let hklm = windows_registry::LOCAL_MACHINE;
+    let product = hklm
+        .open(r"SYSTEM\CurrentControlSet\Control\ProductOptions")
+        .and_then(|key| key.get_string("ProductType"))
+        .unwrap_or_default();
+    let subscriptions = hklm
+        .open(SUBSCRIPTIONS)
+        .is_ok_and(|key| key.keys().is_ok_and(|mut keys| keys.next().is_some()));
+    roles_from(|path| hklm.open(path).is_ok(), subscriptions, &product)
+}
+
+#[cfg(not(windows))]
+const fn roles() -> BTreeSet<Role> {
+    BTreeSet::new()
+}
+
 /// Channels every Windows host has. The default's other channels are optional, as a host may
 /// lack the `AppLocker` log, Sysmon or a role's log.
 const CORE_CHANNELS: [&str; 3] = ["Security", "System", "Application"];
 
-/// The Event Log source over the selection the MSI installs at `path`, when it is there.
-fn default_event_log(path: &Path) -> Option<Detected> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let channels = query::from_query_list(&text).ok()?;
+/// The Event Log source over `level`'s selection plus each overlay's, merged from the files the
+/// MSI installs in `dir`, when the level's file is there. An overlay with no file is skipped.
+fn default_event_log(
+    dir: &Path,
+    level: Level,
+    why: &str,
+    overlays: &[(Overlay, &str)],
+) -> Option<Detected> {
+    let mut lists =
+        vec![std::fs::read_to_string(dir.join(format!("hyperi-wef-{level}.xml"))).ok()?];
+    let mut on = Vec::new();
+    for &(overlay, reason) in overlays {
+        let path = dir.join(format!("hyperi-wef-overlay-{overlay}.xml"));
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            lists.push(text);
+            on.push(format!("{overlay} ({reason})"));
+        } else {
+            tracing::debug!(%overlay, path = %path.display(), "overlay skipped: no file");
+        }
+    }
+    let lists: Vec<&str> = lists.iter().map(String::as_str).collect();
+    let parsed = query::merge(&lists)
+        .and_then(|(xml, count)| Ok((query::from_query_list(&xml)?, xml, count)));
+    let (channels, xml, count) = match parsed {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), "the default Event Log selection is unusable: {e}");
+            return None;
+        }
+    };
+    let overlays = if on.is_empty() {
+        "none".to_owned()
+    } else {
+        on.join(", ")
+    };
+    tracing::info!(%level, why, %overlays, queries = count, "default Event Log selection");
     let optional = channels
         .into_iter()
         .map(|q| q.channel)
@@ -146,11 +251,15 @@ fn default_event_log(path: &Path) -> Option<Detected> {
             name: "default".into(),
             channel: None,
             query: None,
-            query_list: Some(path.to_path_buf()),
+            query_list: None,
+            query_list_text: Some(xml),
             optional_channels: optional,
             start: StartSection::Now,
         }),
-        reason: format!("{} exists", path.display()),
+        reason: format!(
+            "level {level} ({why}), overlays {overlays}, {count} queries from {}",
+            dir.display()
+        ),
     })
 }
 
@@ -159,33 +268,208 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_installed_selection_becomes_the_default_source_with_only_core_channels_required() {
-        let dir =
-            std::env::temp_dir().join(format!("agent-windows-default-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("queries.xml");
-        assert!(default_event_log(&path).is_none(), "no file, no source");
-
-        std::fs::write(&path, include_str!("../assets/queries.xml")).unwrap();
-        let found = default_event_log(&path).unwrap();
-        let SourceSection::WindowsEventLog(section) = &found.section else {
-            panic!("not an Event Log source")
-        };
-        assert_eq!(section.query_list.as_deref(), Some(path.as_path()));
-        assert!(
-            section
-                .optional_channels
-                .iter()
-                .any(|c| c.contains("AppLocker")),
-            "{:?}",
-            section.optional_channels
-        );
-        for core in CORE_CHANNELS {
-            assert!(
-                !section.optional_channels.iter().any(|c| c == core),
-                "{core} optional"
-            );
+    fn roles_come_from_the_registry_keys_a_role_leaves() {
+        let dns = r"SYSTEM\CurrentControlSet\Services\DNS";
+        let sysmon = ROLE_KEYS[0].1;
+        // (keys present, has subscriptions, product type, roles)
+        let cases: [(&[&str], bool, &str, &[Role]); 5] = [
+            (&[], false, "ServerNT", &[]),
+            (&[], false, "LanmanNT", &[Role::DomainController]),
+            (
+                &[dns],
+                false,
+                "LanmanNT",
+                &[Role::DnsServer, Role::DomainController],
+            ),
+            (
+                &[sysmon],
+                true,
+                "WinNT",
+                &[Role::Sysmon, Role::EventCollector],
+            ),
+            (&[], false, "", &[]),
+        ];
+        for (keys, subscriptions, product, want) in cases {
+            let got = roles_from(|path| keys.contains(&path), subscriptions, product);
+            let want: BTreeSet<Role> = want.iter().copied().collect();
+            assert_eq!(got, want, "{keys:?} {subscriptions} {product}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const FILES: [(&str, &str); 4] = [
+        (
+            "hyperi-wef-low.xml",
+            include_str!("../assets/hyperi-wef-low.xml"),
+        ),
+        (
+            "hyperi-wef-medium.xml",
+            include_str!("../assets/hyperi-wef-medium.xml"),
+        ),
+        (
+            "hyperi-wef-high.xml",
+            include_str!("../assets/hyperi-wef-high.xml"),
+        ),
+        (
+            "hyperi-wef-overlay-dc.xml",
+            include_str!("../assets/hyperi-wef-overlay-dc.xml"),
+        ),
+    ];
+
+    struct Row {
+        case: &'static str,
+        level: Level,
+        /// The `collection` section, as JSON.
+        collection: &'static str,
+        dc: bool,
+        /// A file replaced with XML that does not parse.
+        broken: Option<&'static str>,
+        /// The query count and a part of the reason, or no source.
+        wanted: Option<(usize, &'static str)>,
+    }
+
+    const fn row(
+        case: &'static str,
+        level: Level,
+        collection: &'static str,
+        dc: bool,
+        broken: Option<&'static str>,
+        wanted: Option<(usize, &'static str)>,
+    ) -> Row {
+        Row {
+            case,
+            level,
+            collection,
+            dc,
+            broken,
+            wanted,
+        }
+    }
+
+    #[test]
+    fn the_default_selection_is_the_level_plus_the_overlays_that_have_a_file() {
+        let rows = [
+            row(
+                "low alone",
+                Level::Low,
+                "{}",
+                false,
+                None,
+                Some((19, "overlays none")),
+            ),
+            row(
+                "medium alone",
+                Level::Medium,
+                "{}",
+                false,
+                None,
+                Some((48, "overlays none")),
+            ),
+            row(
+                "high alone",
+                Level::High,
+                "{}",
+                false,
+                None,
+                Some((60, "overlays none")),
+            ),
+            row(
+                "medium on a dc",
+                Level::Medium,
+                "{}",
+                true,
+                None,
+                Some((54, "dc (this host is a domain controller)")),
+            ),
+            row(
+                "low plus an added dc",
+                Level::Low,
+                r#"{"overlays":{"add":["dc"]}}"#,
+                false,
+                None,
+                Some((25, "dc (added by collection.overlays.add)")),
+            ),
+            row(
+                "an overlay with no file",
+                Level::High,
+                r#"{"overlays":{"add":["webserver"]}}"#,
+                false,
+                None,
+                Some((60, "overlays none")),
+            ),
+            row(
+                "a remove cancels the role",
+                Level::Medium,
+                r#"{"overlays":{"remove":["dc"]}}"#,
+                true,
+                None,
+                Some((48, "overlays none")),
+            ),
+            row(
+                "a broken overlay file",
+                Level::Medium,
+                "{}",
+                true,
+                Some("hyperi-wef-overlay-dc.xml"),
+                None,
+            ),
+            row(
+                "a level file that does not parse",
+                Level::Low,
+                "{}",
+                false,
+                Some("hyperi-wef-low.xml"),
+                None,
+            ),
+        ];
+        for (n, r) in rows.into_iter().enumerate() {
+            let case = r.case;
+            let dir = std::env::temp_dir()
+                .join(format!("agent-windows-default-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, text) in FILES {
+                let text = if r.broken == Some(name) {
+                    "<QueryList><Query"
+                } else {
+                    text
+                };
+                std::fs::write(dir.join(name), text).unwrap();
+            }
+            let collection: CollectionSection = serde_json::from_str(r.collection).unwrap();
+            let roles = if r.dc {
+                [Role::DomainController].into()
+            } else {
+                BTreeSet::new()
+            };
+            let overlays = collection.overlays(&roles);
+            let found = default_event_log(&dir, r.level, "test", &overlays);
+            std::fs::remove_dir_all(&dir).unwrap();
+            match (found, r.wanted) {
+                (None, None) => {}
+                (Some(found), Some((count, text))) => {
+                    let reason = &found.reason;
+                    assert!(
+                        reason.contains(&format!("{count} queries")),
+                        "{case}: {reason}"
+                    );
+                    assert!(reason.contains(text), "{case}: {reason}");
+                    let SourceSection::WindowsEventLog(section) = &found.section else {
+                        panic!("{case}: not an Event Log source")
+                    };
+                    for core in CORE_CHANNELS {
+                        assert!(
+                            !section.optional_channels.iter().any(|c| c == core),
+                            "{case}: {core}"
+                        );
+                    }
+                }
+                (found, _) => panic!("{case}: {:?}", found.map(|f| f.reason)),
+            }
+        }
+        let empty =
+            std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
+        assert!(
+            default_event_log(&empty, Level::Medium, "test", &[]).is_none(),
+            "no file, no source"
+        );
     }
 }

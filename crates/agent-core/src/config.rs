@@ -12,7 +12,7 @@
 //! the schema does not know is an error, because a misspelt key in a security agent's config
 //! is a source or a destination silently left out.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,7 @@ use crate::http_sink::{
 };
 use crate::memory::MemoryGate;
 use crate::pipeline::PipelineConfig;
+use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Labels};
 use crate::route::{self, RoutesSection};
 use crate::secret::{Readers, SecretFileError, read_secret_file, read_trusted_file};
@@ -87,12 +88,18 @@ pub struct AgentConfig {
     /// Batching and retry tuning.
     #[serde(default)]
     pub pipeline: PipelineSection,
+    /// The agent's own log.
+    #[serde(default)]
+    pub log: LogSection,
     /// What to read. Left out, the platform detects what this host has.
     #[serde(default)]
     pub sources: Option<Vec<SourceSection>>,
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
+    /// How much the platform's default selection collects, when `sources` is left out.
+    #[serde(default)]
+    pub collection: CollectionSection,
     /// Where to send it.
     pub sink: SinkSection,
     /// The service definitions, built in and the site's own, read when the file is loaded.
@@ -112,6 +119,47 @@ pub struct AgentSection {
     /// Stamped on every record under `fields`.
     #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
+}
+
+/// The agent's own log.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogSection {
+    /// The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment
+    /// overrides it. A reload applies a change at once, with no restart.
+    pub level: LogLevel,
+}
+
+/// How severe a message must be to be logged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// Failures only.
+    Error,
+    /// Failures and things that need attention.
+    Warn,
+    /// Also what the agent is doing.
+    #[default]
+    Info,
+    /// Also the detail used to diagnose a fault.
+    Debug,
+    /// Everything, dependencies included.
+    Trace,
+}
+
+impl LogLevel {
+    /// The `tracing` filter that lets this level and every more severe one through.
+    #[must_use]
+    pub const fn filter(self) -> tracing::level_filters::LevelFilter {
+        use tracing::level_filters::LevelFilter;
+        match self {
+            Self::Error => LevelFilter::ERROR,
+            Self::Warn => LevelFilter::WARN,
+            Self::Info => LevelFilter::INFO,
+            Self::Debug => LevelFilter::DEBUG,
+            Self::Trace => LevelFilter::TRACE,
+        }
+    }
 }
 
 /// Batching and retry tuning.
@@ -138,7 +186,7 @@ pub struct PipelineSection {
     pub heartbeat_secs: u64,
     /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
     pub memory_limit_mb: u64,
-    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.
     #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
     pub cpu_cap_percent: u8,
 }
@@ -269,6 +317,138 @@ impl DiscoverSection {
             ServiceSelection::Keyword(SelectionKeyword::None)
         )
     }
+}
+
+/// How much the platform's default selection collects.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CollectionSection {
+    /// `auto` starts at `medium`. `low`, `medium` or `high` pins that level.
+    pub level: LevelSetting,
+    /// Overlays to add to, or remove from, the ones this host's roles pick.
+    pub overlays: OverlaysSection,
+}
+
+impl CollectionSection {
+    /// The overlays that apply on a host with `roles`, each with why it is on.
+    #[must_use]
+    pub fn overlays(&self, roles: &BTreeSet<Role>) -> Vec<(Overlay, &'static str)> {
+        let detected = roles
+            .iter()
+            .filter_map(|&role| Overlay::for_role(role).map(|o| (o, role.describe())));
+        let added = self
+            .overlays
+            .add
+            .iter()
+            .map(|&o| (o, "added by collection.overlays.add"));
+        let mut on: Vec<(Overlay, &'static str)> = Vec::new();
+        for (overlay, why) in detected.chain(added) {
+            if !self.overlays.remove.contains(&overlay) && !on.iter().any(|(o, _)| *o == overlay) {
+                on.push((overlay, why));
+            }
+        }
+        on
+    }
+}
+
+/// `auto`, or a pinned level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelSetting {
+    /// Starts at `medium`.
+    #[default]
+    Auto,
+    /// Always `low`.
+    Low,
+    /// Always `medium`.
+    Medium,
+    /// Always `high`.
+    High,
+}
+
+impl LevelSetting {
+    /// The level collection starts at.
+    #[must_use]
+    pub const fn start(self) -> Level {
+        match self {
+            Self::Low => Level::Low,
+            Self::Auto | Self::Medium => Level::Medium,
+            Self::High => Level::High,
+        }
+    }
+}
+
+/// A collection level. Each holds every rule of the level below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// The fewest events.
+    Low,
+    /// The default.
+    Medium,
+    /// The most events.
+    High,
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        })
+    }
+}
+
+/// Extra rules for a host role, on top of the level.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Overlay {
+    /// Domain controllers.
+    Dc,
+    /// Web servers.
+    Webserver,
+    /// SQL Server hosts.
+    Sql,
+    /// Hosts at the network edge.
+    Edge,
+    /// Hosts that run containers.
+    ContainerHost,
+}
+
+impl Overlay {
+    /// The overlay a detected role turns on.
+    #[must_use]
+    pub const fn for_role(role: Role) -> Option<Self> {
+        match role {
+            Role::DomainController => Some(Self::Dc),
+            Role::Iis => Some(Self::Webserver),
+            Role::Sysmon | Role::EventCollector | Role::DnsServer => None,
+        }
+    }
+}
+
+impl fmt::Display for Overlay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Dc => "dc",
+            Self::Webserver => "webserver",
+            Self::Sql => "sql",
+            Self::Edge => "edge",
+            Self::ContainerHost => "container-host",
+        })
+    }
+}
+
+/// Overlays named in the config.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OverlaysSection {
+    /// Overlays to turn on whatever the host's roles.
+    pub add: Vec<Overlay>,
+    /// Overlays to leave off, even where a role picks them.
+    pub remove: Vec<Overlay>,
 }
 
 /// Which catalogue services discovery looks for.
@@ -513,6 +693,9 @@ pub struct WindowsEventLogSection {
     pub query: Option<String>,
     /// A WEF-format `QueryList` file, in place of `channel`. An absolute path.
     pub query_list: Option<PathBuf>,
+    /// A `QueryList` the platform built, used in place of `query_list`. Never read from a file.
+    #[serde(skip)]
+    pub query_list_text: Option<String>,
     /// Channels a host may lack without it being an error.
     #[serde(default)]
     pub optional_channels: Vec<String>,
@@ -1064,6 +1247,13 @@ impl AgentConfig {
         self.validate_pipeline(&check)?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
+        let overlays = &self.collection.overlays;
+        if let Some(both) = overlays.add.iter().find(|o| overlays.remove.contains(o)) {
+            return Err(check.invalid(
+                "collection.overlays",
+                format!("`{both}` is in both `add` and `remove`"),
+            ));
+        }
         Self::validate_sink(&check, "sink", &self.sink)
     }
 
@@ -1896,6 +2086,11 @@ sink:
             assert_eq!(load(&text).unwrap().pipeline.cpu_cap_percent, want);
         }
         assert!(!config.discover.is_on(), "discovery is opt-in");
+        assert_eq!(
+            config.collection.level.start(),
+            Level::Medium,
+            "auto starts at medium"
+        );
         assert_eq!(config.discover.rescan_secs, 300);
 
         let listed = load(&GOOD.replace(
@@ -2145,6 +2340,21 @@ sink:
             (
                 &GOOD.replace("state_dir:", "discover: { services: some }\nstate_dir:"),
                 "`none`, `all` or a list of service ids",
+            ),
+            (
+                &GOOD.replace("state_dir:", "collection: { level: hihg }\nstate_dir:"),
+                "unknown variant `hihg`",
+            ),
+            (
+                &GOOD.replace("state_dir:", "collection: { overlays: { add: [dcc] } }\nstate_dir:"),
+                "unknown variant `dcc`",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "collection: { overlays: { add: [sql], remove: [sql] } }\nstate_dir:",
+                ),
+                "collection.overlays: `sql` is in both `add` and `remove`",
             ),
             (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),

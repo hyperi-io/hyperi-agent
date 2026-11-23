@@ -10,12 +10,14 @@
 //!
 //! Heartbeats are not replayed after a restart: each one describes the moment it was sent.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -23,7 +25,7 @@ use crate::cert_health::{CertWatch, ClockWatch};
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
-use crate::sink::Sink;
+use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// This install's own id, set once at start, in the start record and every heartbeat. It
@@ -31,6 +33,8 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 pub static INSTANCE: OnceLock<String> = OnceLock::new();
 
 const STREAM: &str = "agent:heartbeat";
+/// How long a heartbeat sent past a hold has to arrive.
+const PAST_HOLD_LIMIT: Duration = Duration::from_secs(10);
 
 /// Reads the host's audit settings each time a heartbeat is built.
 type AuditReader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
@@ -47,7 +51,11 @@ pub struct HeartbeatSource {
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
+    latest_version_file: Option<PathBuf>,
 }
+
+/// Longest version string reported, so a damaged file cannot fill a heartbeat.
+const MAX_VERSION_LEN: usize = 64;
 
 impl HeartbeatSource {
     /// A heartbeat for the pipeline that owns `stats`.
@@ -68,7 +76,23 @@ impl HeartbeatSource {
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
+            latest_version_file: None,
         }
+    }
+
+    /// Counts uptime from `started`, so a pipeline restarted in place keeps the process's.
+    #[must_use]
+    pub const fn since(mut self, started: Instant) -> Self {
+        self.started = started;
+        self
+    }
+
+    /// Reports the newest release the update task has seen, as `latest_version`. `file` holds
+    /// the version on its first line. A missing or unreadable file leaves the field out.
+    #[must_use]
+    pub fn latest_version_file(mut self, file: PathBuf) -> Self {
+        self.latest_version_file = Some(file);
+        self
     }
 
     /// Adds the host's audit settings to each heartbeat as `audit`, when `read` has them.
@@ -118,7 +142,23 @@ impl HeartbeatSource {
         self
     }
 
-    fn record(&self, sequence: u64) -> Record {
+    /// Sends `record` past a hold the sink keeps on bulk records. True once it is delivered.
+    async fn sent_past_hold(&self, record: &Record) -> bool {
+        let deadline = Instant::now() + PAST_HOLD_LIMIT;
+        let Some(sending) = self
+            .sink
+            .as_ref()
+            .and_then(|s| s.deliver_past_hold(std::slice::from_ref(record), deadline))
+        else {
+            return false;
+        };
+        matches!(
+            tokio::time::timeout_at(deadline, sending).await,
+            Ok(Delivery::Delivered)
+        )
+    }
+
+    fn record(&self, sequence: u64, latest_version: Option<String>) -> Record {
         let now = OffsetDateTime::now_utc();
         let mut event = serde_json::json!({
             "message": "heartbeat",
@@ -133,6 +173,22 @@ impl HeartbeatSource {
             serde_json::to_value(self.stats.snapshot()),
         ) {
             fields.extend(counts);
+        }
+        if let Some(fields) = event.as_object_mut() {
+            fields.insert(
+                "last_delivered".into(),
+                self.stats
+                    .last_delivered()
+                    .and_then(|at| at.format(&Rfc3339).ok())
+                    .into(),
+            );
+            let waiting = self.stats.oldest_unread().map_or(0, |at| {
+                u64::try_from((now - at).whole_seconds()).unwrap_or(0)
+            });
+            fields.insert("oldest_unread_age_secs".into(), waiting.into());
+            if let Some(latest) = latest_version {
+                fields.insert("latest_version".into(), latest.into());
+            }
         }
         self.add_health(&mut event, now);
         if let (Some(fields), Some(audit)) = (
@@ -168,6 +224,22 @@ impl HeartbeatSource {
             event,
         }
     }
+
+    /// What the latest-version file holds now.
+    async fn latest_version(&self) -> Option<String> {
+        let text = tokio::fs::read_to_string(self.latest_version_file.as_ref()?)
+            .await
+            .ok()?;
+        version_line(&text)
+    }
+}
+
+/// The first line of `text`, when it looks like a version.
+fn version_line(text: &str) -> Option<String> {
+    let version = text.lines().next()?.trim();
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+');
+    (!version.is_empty() && version.len() <= MAX_VERSION_LEN && version.chars().all(plain))
+        .then(|| version.to_owned())
 }
 
 impl Source for HeartbeatSource {
@@ -186,21 +258,37 @@ impl Source for HeartbeatSource {
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut sequence: u64 = 0;
             let mut clock = ClockWatch::new();
+            let mut due = false;
             loop {
-                tokio::select! {
-                    () = ctx.shutdown.cancelled() => return Ok(()),
-                    _ = ticker.tick() => {}
+                if !due {
+                    tokio::select! {
+                        () = ctx.shutdown.cancelled() => return Ok(()),
+                        _ = ticker.tick() => {}
+                    }
                 }
+                due = false;
                 me.check_health(&mut clock);
                 sequence += 1;
+                let latest = me.latest_version().await;
+                let record = me.record(sequence, latest);
+                if me.sent_past_hold(&record).await {
+                    continue;
+                }
                 let envelope = Envelope {
                     stream: StreamId(STREAM.into()),
-                    record: Some(me.record(sequence)),
+                    record: Some(record),
                     cursor: Cursor(Bytes::copy_from_slice(&sequence.to_le_bytes())),
                     start_no: ctx.start_no,
                 };
-                if ctx.out.send(envelope).await.is_err() {
-                    return Ok(());
+                // A beat still waiting for room at the next tick is replaced by a fresh one,
+                // which can go past a hold that began meanwhile.
+                tokio::select! {
+                    () = ctx.shutdown.cancelled() => return Ok(()),
+                    permit = ctx.out.reserve() => match permit {
+                        Ok(permit) => permit.send(envelope),
+                        Err(_) => return Ok(()),
+                    },
+                    _ = ticker.tick() => due = true,
                 }
             }
         })
@@ -232,7 +320,7 @@ mod tests {
         let stats = Arc::new(PipelineStats::default());
         stats.delivered.store(42, Ordering::Relaxed);
         stats.rejected.store(2, Ordering::Relaxed);
-        let beat = source(stats).record(1);
+        let beat = source(stats).record(1, None);
         assert_eq!(beat.source.kind, "agent");
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
@@ -243,6 +331,65 @@ mod tests {
         assert_eq!(beat.event["clock_steps"], 0);
         assert!(beat.event.get("client_cert").is_none());
         assert!(beat.event.get("audit").is_none());
+        assert_eq!(
+            beat.event["last_delivered"],
+            serde_json::Value::Null,
+            "reported as null before the first delivery"
+        );
+        assert_eq!(beat.event["oldest_unread_age_secs"], 0);
+        assert!(
+            beat.event.get("latest_version").is_none(),
+            "no version file, no field"
+        );
+    }
+
+    #[test]
+    fn a_heartbeat_says_when_the_last_batch_was_stored() {
+        let stats = Arc::new(PipelineStats::default());
+        stats.record_delivery(5);
+        let beat = source(stats).record(1, None);
+        let at = beat.event["last_delivered"].as_str().expect("a timestamp");
+        let stored = OffsetDateTime::parse(at, &Rfc3339).expect("RFC 3339");
+        assert!(
+            (OffsetDateTime::now_utc() - stored).whole_seconds() < 5,
+            "{at}"
+        );
+        assert_eq!(beat.event["delivered"], 5);
+    }
+
+    #[test]
+    fn the_latest_version_is_the_first_line_of_the_file_when_it_looks_like_a_version() {
+        let longest = "9".repeat(MAX_VERSION_LEN);
+        let too_long = "9".repeat(MAX_VERSION_LEN + 1);
+        for (text, want) in [
+            ("1.4.2\n", Some("1.4.2")),
+            (
+                "  2.0.0-rc.1+build5  \nignored\n",
+                Some("2.0.0-rc.1+build5"),
+            ),
+            ("", None),
+            ("\n1.0.0\n", None),
+            ("1.0.0 and more", None),
+            ("<script>alert(1)</script>", None),
+            (too_long.as_str(), None),
+            (longest.as_str(), Some(longest.as_str())),
+        ] {
+            assert_eq!(version_line(text).as_deref(), want, "{text:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_heartbeat_reads_the_latest_version_from_its_file_each_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("latest-version");
+        let beat = source(Arc::default()).latest_version_file(file.clone());
+        assert_eq!(beat.latest_version().await, None, "no file yet");
+        std::fs::write(&file, "1.1.0\n").unwrap();
+        let latest = beat.latest_version().await;
+        assert_eq!(latest.as_deref(), Some("1.1.0"));
+        assert_eq!(beat.record(1, latest).event["latest_version"], "1.1.0");
+        std::fs::write(&file, "1.2.0\n").unwrap();
+        assert_eq!(beat.latest_version().await.as_deref(), Some("1.2.0"));
     }
 
     #[test]
@@ -252,8 +399,70 @@ mod tests {
             let reported = reported.clone();
             source(Arc::default()).with_audit(move || Some(reported.clone()))
         };
-        assert_eq!(with.record(1).event["audit"], reported);
+        assert_eq!(with.record(1, None).event["audit"], reported);
         let without = source(Arc::default()).with_audit(|| None);
-        assert!(without.record(1).event.get("audit").is_none());
+        assert!(without.record(1, None).event.get("audit").is_none());
+    }
+
+    /// A sink holding bulk records, which takes beats past the hold while `holding`.
+    #[derive(Default)]
+    struct Held {
+        holding: std::sync::atomic::AtomicBool,
+        past: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Sink for Held {
+        fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> crate::sink::DeliveryFuture<'a> {
+            Box::pin(async { Delivery::Delivered })
+        }
+
+        fn deliver_past_hold<'a>(
+            &'a self,
+            _: &'a [Record],
+            _: Instant,
+        ) -> Option<crate::sink::DeliveryFuture<'a>> {
+            self.holding.load(Ordering::SeqCst).then(|| {
+                self.past.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Delivery::Delivered }) as crate::sink::DeliveryFuture<'a>
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn beats_go_past_a_hold_even_when_the_pipeline_is_full() {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "1".into(),
+            id: "a".into(),
+        };
+        let sink = Arc::new(Held::default());
+        let stats = Arc::new(PipelineStats::default());
+        let beat = HeartbeatSource::new(Duration::from_millis(20), stats, host, agent)
+            .reporting(Arc::clone(&sink) as Arc<dyn Sink>);
+        let (out, mut rx) = tokio::sync::mpsc::channel(1);
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let ctx = SourceCtx {
+            cursors: crate::cursor::Cursors::new(),
+            out,
+            shutdown: shutdown.clone(),
+            start_no: 1,
+        };
+        let task = beat.spawn(ctx);
+        // The first beat fills the channel and the next waits for room.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        sink.holding.store(true, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        shutdown.cancel();
+        let _ = task.await;
+        assert!(
+            sink.past.load(Ordering::SeqCst) >= 3,
+            "beats stopped behind the full channel"
+        );
+        assert!(rx.try_recv().is_ok(), "the first beat took the pipeline");
     }
 }

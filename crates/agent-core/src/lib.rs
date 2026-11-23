@@ -20,6 +20,7 @@ pub mod cert_health;
 pub mod config;
 pub mod cursor;
 pub mod discover;
+pub mod dns;
 pub mod file_sink;
 pub mod file_tail;
 #[cfg(feature = "fips")]
@@ -35,6 +36,7 @@ pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;
 pub mod record;
+pub mod reload;
 pub mod route;
 pub mod secret;
 pub mod sink;

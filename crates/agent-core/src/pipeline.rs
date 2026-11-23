@@ -20,11 +20,12 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -113,6 +114,11 @@ pub struct PipelineStats {
     pub memory_pauses: AtomicU64,
     /// Whether reading is paused for memory now.
     pub memory_paused: AtomicBool,
+    /// When the sink last stored a batch, in Unix nanoseconds. 0 until it has.
+    last_delivered_nanos: AtomicI64,
+    /// When the oldest record read and not yet delivered or rejected was collected, in Unix
+    /// nanoseconds. 0 when none waits.
+    oldest_unread_nanos: AtomicI64,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -133,6 +139,27 @@ pub struct StatsSnapshot {
 }
 
 impl PipelineStats {
+    /// Counts `records` as stored, and notes when.
+    pub fn record_delivery(&self, records: u64) {
+        self.delivered.fetch_add(records, Ordering::Relaxed);
+        self.last_delivered_nanos
+            .store(unix_nanos(OffsetDateTime::now_utc()), Ordering::Relaxed);
+    }
+
+    /// When the sink last stored a batch, or `None` before it has.
+    #[must_use]
+    pub fn last_delivered(&self) -> Option<OffsetDateTime> {
+        from_unix_nanos(self.last_delivered_nanos.load(Ordering::Relaxed))
+    }
+
+    /// When the oldest record that is read but neither delivered nor rejected was collected,
+    /// or `None` when nothing waits. A record held in a source's channel is not counted until
+    /// the pipeline takes it, which it does as the batch has room.
+    #[must_use]
+    pub fn oldest_unread(&self) -> Option<OffsetDateTime> {
+        from_unix_nanos(self.oldest_unread_nanos.load(Ordering::Relaxed))
+    }
+
     /// The counts now.
     #[must_use]
     pub fn snapshot(&self) -> StatsSnapshot {
@@ -144,6 +171,18 @@ impl PipelineStats {
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
         }
+    }
+}
+
+fn unix_nanos(at: OffsetDateTime) -> i64 {
+    i64::try_from(at.unix_timestamp_nanos()).unwrap_or(0)
+}
+
+fn from_unix_nanos(nanos: i64) -> Option<OffsetDateTime> {
+    if nanos > 0 {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).ok()
+    } else {
+        None
     }
 }
 
@@ -297,6 +336,10 @@ struct Batcher<'p> {
     pending: Vec<Envelope>,
     pending_bytes: usize,
     pending_records: usize,
+    /// `collected` of the oldest record in `pending`, in Unix nanoseconds.
+    pending_oldest: Option<i64>,
+    /// The same for the batch being delivered, which has left `pending`.
+    in_flight_oldest: Option<i64>,
     first_at: Option<Instant>,
     latest_start: HashMap<StreamId, u32>,
     confirmed: bool,
@@ -358,6 +401,8 @@ impl<'p> Batcher<'p> {
             pending: Vec::new(),
             pending_bytes: 0,
             pending_records: 0,
+            pending_oldest: None,
+            in_flight_oldest: None,
             first_at: None,
             latest_start: HashMap::new(),
             confirmed: false,
@@ -398,6 +443,7 @@ impl<'p> Batcher<'p> {
     }
 
     async fn run(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
+        self.publish_oldest();
         // The start record goes first, so the receiver sees every start and the envelope is
         // proven before anything can be rejected. Meanwhile new streams' starting positions
         // are stored and records are buffered up to one batch.
@@ -513,15 +559,31 @@ impl<'p> Batcher<'p> {
         if let Some(record) = &envelope.record {
             self.pending_records += 1;
             self.pending_bytes += estimate_bytes(record);
+            let collected = unix_nanos(record.collected);
+            self.pending_oldest = Some(self.pending_oldest.map_or(collected, |o| o.min(collected)));
         }
         self.first_at.get_or_insert_with(Instant::now);
         self.pending.push(envelope);
+        self.publish_oldest();
     }
 
     fn recount(&mut self) {
         let records = self.pending.iter().filter_map(|e| e.record.as_ref());
         self.pending_records = records.clone().count();
-        self.pending_bytes = records.map(estimate_bytes).sum();
+        self.pending_bytes = records.clone().map(estimate_bytes).sum();
+        self.pending_oldest = records.map(|r| unix_nanos(r.collected)).min();
+    }
+
+    /// Publishes the oldest record the pipeline holds, the batch being delivered included.
+    fn publish_oldest(&self) {
+        let oldest = [self.pending_oldest, self.in_flight_oldest]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(0);
+        self.stats
+            .oldest_unread_nanos
+            .store(oldest, Ordering::Relaxed);
     }
 
     /// Resolves every record in the pending batch, then stores its cursors.
@@ -533,9 +595,14 @@ impl<'p> Batcher<'p> {
         self.number(&mut pending);
 
         let records: Vec<Record> = pending.iter().filter_map(|e| e.record.clone()).collect();
+        self.in_flight_oldest = records.iter().map(|r| unix_nanos(r.collected)).min();
+        self.pending_oldest = None;
+        self.publish_oldest();
         if !records.is_empty() {
             self.resolve(&records).await?;
         }
+        self.in_flight_oldest = None;
+        self.publish_oldest();
 
         let mut last: HashMap<StreamId, Cursor> = HashMap::new();
         for envelope in pending {
@@ -579,9 +646,7 @@ impl<'p> Batcher<'p> {
                 }
                 match self.attempt(&records[start..end]).await? {
                     Delivery::Delivered => {
-                        self.stats
-                            .delivered
-                            .fetch_add((end - start) as u64, Ordering::Relaxed);
+                        self.stats.record_delivery((end - start) as u64);
                         self.rejects_in_a_row = 0;
                         self.backoff.reset();
                         self.sink_delivered();
@@ -919,6 +984,156 @@ mod tests {
             .expect("the supervisor itself never panics");
         assert_eq!(source.starts.load(Ordering::Relaxed), 2, "restarted once");
         assert_eq!(stats.restarts.load(Ordering::Relaxed), 1);
+    }
+
+    /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
+    struct Old {
+        base: OffsetDateTime,
+    }
+
+    impl Source for Old {
+        fn name(&self) -> &'static str {
+            "old"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            true
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            let base = self.base;
+            tokio::spawn(async move {
+                for i in 0..3_u8 {
+                    let collected = base + Duration::from_secs(u64::from(i));
+                    let envelope = Envelope {
+                        stream: StreamId("old:1".into()),
+                        record: Some(record("file", collected)),
+                        cursor: Cursor(bytes::Bytes::copy_from_slice(&[i])),
+                        start_no: ctx.start_no,
+                    };
+                    let _ = ctx.out.send(envelope).await;
+                }
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    fn record(kind: &str, collected: OffsetDateTime) -> Record {
+        Record {
+            id: format!("{kind}-{collected}"),
+            time: None,
+            collected,
+            host: crate::record::Host {
+                id: None,
+                name: "h".into(),
+                os: "linux".into(),
+                via: None,
+            },
+            agent: crate::record::AgentInfo {
+                version: "0".into(),
+                id: "a".into(),
+            },
+            source: crate::record::SourceInfo {
+                kind: kind.into(),
+                name: "n".into(),
+            },
+            labels: Labels::default(),
+            sequence: None,
+            event: serde_json::json!({ "message": "m" }),
+        }
+    }
+
+    /// Takes the start record, and file records only once `open`.
+    struct Gated {
+        open: Arc<AtomicBool>,
+    }
+
+    impl Sink for Gated {
+        fn deliver<'a>(
+            &'a self,
+            batch: &'a [Record],
+            _: Instant,
+        ) -> crate::sink::DeliveryFuture<'a> {
+            let take = self.open.load(Ordering::Relaxed) || batch[0].source.kind == "agent";
+            Box::pin(async move {
+                if take {
+                    Delivery::Delivered
+                } else {
+                    Delivery::Retry {
+                        after: Some(Duration::from_millis(5)),
+                        reason: "closed".into(),
+                    }
+                }
+            })
+        }
+    }
+
+    /// Polls `check` for up to five seconds.
+    async fn within_five_seconds(mut check: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && !check() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        check()
+    }
+
+    #[tokio::test]
+    async fn the_stats_name_the_oldest_unread_record_and_the_last_delivery() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = OffsetDateTime::now_utc() - Duration::from_secs(120);
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let pipeline = Pipeline::new(
+            vec![Arc::new(Old { base })],
+            Arc::new(Gated {
+                open: Arc::clone(&open),
+            }),
+            CursorStore::open(dir.path().join("cursors")).unwrap(),
+            NdjsonFile::new(
+                dir.path().join("rejects.ndjson"),
+                crate::file_sink::Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            record("agent", base),
+            PipelineConfig {
+                max_wait: Duration::from_millis(10),
+                backoff_min: Duration::from_millis(5),
+                backoff_max: Duration::from_millis(10),
+                ..PipelineConfig::default()
+            },
+            Arc::clone(&stats),
+        );
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(pipeline.run(shutdown.clone()));
+
+        assert!(
+            within_five_seconds(|| stats.oldest_unread().is_some()).await,
+            "nothing was read"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            stats.oldest_unread(),
+            Some(base),
+            "the oldest of the three, held in the batch being retried"
+        );
+        assert_eq!(stats.last_delivered(), None, "nothing was stored yet");
+
+        open.store(true, Ordering::Relaxed);
+        assert!(
+            within_five_seconds(|| stats.last_delivered().is_some()).await,
+            "the batch was never delivered"
+        );
+        assert!(
+            within_five_seconds(|| stats.oldest_unread().is_none()).await,
+            "nothing waits once the batch is stored"
+        );
+        assert_eq!(stats.snapshot().delivered, 3);
+
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
     }
 
     /// A jittered wait lands between half of its step and all of it.
