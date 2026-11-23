@@ -1121,7 +1121,7 @@
               }
             },
             "follow_symlinks": {
-              "description": "Read through symbolic links. Off, so a user who can write a log directory cannot\npoint the agent at a file only the service account can read.",
+              "description": "Read through symbolic links, and on Unix files with more than one hard link. Off, so a\nuser who can write a log directory cannot point the agent at a file only the service\naccount can read.",
               "type": "boolean",
               "default": false
             },
@@ -1152,6 +1152,16 @@
               "items": {
                 "type": "string"
               }
+            },
+            "max_events_per_sec": {
+              "description": "The most events this source sends in a second, from 1. Past it the source stops reading\nuntil the next is due, and none is dropped. Left out, there is no cap.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 1
             },
             "max_line_bytes": {
               "description": "Longer lines are cut to this many bytes. At least 2.",

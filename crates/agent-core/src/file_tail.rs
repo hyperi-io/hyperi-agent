@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -40,11 +41,13 @@ use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::parse_guard::catch_parse;
 use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+use crate::throttle::Throttle;
 
 mod container;
 mod dns;
@@ -93,7 +96,8 @@ pub enum Start {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Links {
     /// A link below the fixed part of a pattern, or a link as the file, is skipped. A link on
-    /// the fixed part is followed only if root or the agent's own account owns it.
+    /// the fixed part is followed only if root or the agent's own account owns it. A file with
+    /// more than one hard link is skipped too, on Unix.
     Skip,
     /// Links are followed.
     Follow,
@@ -166,6 +170,9 @@ pub struct FileTailConfig {
     pub close_after_idle_polls: u32,
     /// Whether symbolic links are read.
     pub links: Links,
+    /// The most records sent in a second. Past it the source stops reading until the next is
+    /// due, and nothing is dropped. `None` leaves the rate alone.
+    pub max_events_per_sec: Option<NonZeroU32>,
     /// A file with no stored cursor, unmodified for this long, is not read.
     pub ignore_older: Option<Duration>,
     /// The stored cursor of a file missing this long is dropped.
@@ -614,6 +621,8 @@ struct Tail {
     refused: HashSet<PathBuf>,
     /// Listed files that would not open, with why, so each is reported once a cause.
     unopened: HashMap<PathBuf, io::ErrorKind>,
+    /// Paces every record of the source, when it has a cap.
+    throttle: Option<Throttle>,
     last_scan: Option<Instant>,
 }
 
@@ -649,6 +658,7 @@ impl Stamp {
 impl Tail {
     fn new(config: Arc<FileTailConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
+            throttle: config.max_events_per_sec.map(Throttle::new),
             config,
             prefix,
             ctx,
@@ -756,7 +766,8 @@ impl Tail {
             let Some(tracked) = self.tracked.get_mut(&stream) else {
                 continue;
             };
-            shaper(&self.config, &self.ctx, &stream).send_if_due(tracked)?;
+            shaper(&self.config, &self.ctx, self.throttle.as_ref(), &stream)
+                .send_if_due(tracked)?;
             tracked.idle_polls = if growth == Growth::Idle {
                 tracked.idle_polls + 1
             } else {
@@ -784,7 +795,7 @@ impl Tail {
         let Some(mut tracked) = self.tracked.remove(stream) else {
             return Ok(());
         };
-        let shaper = shaper(&self.config, &self.ctx, stream);
+        let shaper = shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream);
         shaper.send_last_line(&mut tracked)?;
         shaper.flush(&mut tracked)?;
         self.ctx
@@ -799,7 +810,7 @@ impl Tail {
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
-        shaper(&self.config, &self.ctx, stream).flush(tracked)?;
+        shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream).flush(tracked)?;
         let Some(tracked) = self.tracked.remove(stream) else {
             return Ok(());
         };
@@ -1061,7 +1072,7 @@ impl Tail {
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
-        shaper(&self.config, &self.ctx, stream).flush(tracked)?;
+        shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream).flush(tracked)?;
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
         let cursor = tracked.cursor(lost_after);
@@ -1146,7 +1157,8 @@ impl Tail {
         tracked.partial.extend_from_slice(&chunk);
 
         let lines = take_lines(tracked, self.config.max_line_bytes);
-        shaper(&self.config, &self.ctx, stream).lines(tracked, lines, before)?;
+        shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream)
+            .lines(tracked, lines, before)?;
         Ok(if full { Growth::Full } else { Growth::Grew })
     }
 
@@ -1186,6 +1198,8 @@ impl Tail {
 struct Shaper<'a> {
     config: &'a FileTailConfig,
     out: &'a mpsc::Sender<Envelope>,
+    shutdown: &'a CancellationToken,
+    throttle: Option<&'a Throttle>,
     start_no: u32,
     stream: &'a StreamId,
 }
@@ -1193,11 +1207,14 @@ struct Shaper<'a> {
 const fn shaper<'a>(
     config: &'a FileTailConfig,
     ctx: &'a SourceCtx,
+    throttle: Option<&'a Throttle>,
     stream: &'a StreamId,
 ) -> Shaper<'a> {
     Shaper {
         config,
         out: &ctx.out,
+        shutdown: &ctx.shutdown,
+        throttle,
         start_no: ctx.start_no,
         stream,
     }
@@ -1567,6 +1584,11 @@ impl Shaper<'_> {
             event,
         };
         let upto = line.end.min(tracked.safe());
+        if let Some(throttle) = self.throttle
+            && !throttle.wait(self.shutdown)
+        {
+            return Err(Closed);
+        }
         self.send(tracked, Some(record), upto)?;
         Ok(Some(upto))
     }
@@ -1710,14 +1732,15 @@ const fn own_uid() -> Option<u32> {
 
 /// Opens a regular file for reading. The open never blocks, so a pipe swapped in for the file
 /// does not hold the source. With [`Links::Skip`] a symbolic link as the file is refused at
-/// the open itself, and on Linux the open file must be the one the listing named, so a
-/// folder swapped for a link in between is caught too.
+/// the open itself, so is a file with a second hard link, and on Linux the open file must be
+/// the one the listing named, so a folder swapped for a link in between is caught too.
 fn open_file(path: &Path, links: Links, expected: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     open_flags(&mut options, links);
     let file = options.open(path)?;
-    let file_type = file.metadata()?.file_type();
+    let meta = file.metadata()?;
+    let file_type = meta.file_type();
     if links == Links::Skip && file_type.is_symlink() {
         return Err(io::Error::other(
             "a symbolic link, and links are not followed",
@@ -1726,12 +1749,32 @@ fn open_file(path: &Path, links: Links, expected: &Path) -> io::Result<File> {
     if !file_type.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
+    if links == Links::Skip && hard_linked(&meta) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "more than one hard link, and links are not followed",
+        ));
+    }
     if links == Links::Skip && !opened_as(&file, expected)? {
         return Err(io::Error::other(
             "the open file is not the one listed: a folder on its path was swapped for a link",
         ));
     }
     Ok(file)
+}
+
+/// Whether the file has a second name. No owner is trusted: a hard link keeps the owner of the
+/// file it names, so a root-owned secret linked into a log folder still reads as root's.
+#[cfg(unix)]
+fn hard_linked(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() > 1
+}
+
+/// Windows leaves hard links alone.
+#[cfg(not(unix))]
+const fn hard_linked(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(unix)]
@@ -2781,5 +2824,29 @@ mod tests {
             open_file(&path, Links::Follow, &expected).is_ok(),
             "followed links are the config's choice"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_second_hard_link_is_refused_unless_links_are_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let path = folder.join("app.log");
+        let other = folder.join("other.log");
+        fs::write(&path, "line\n").unwrap();
+        assert!(open_file(&path, Links::Skip, &path).is_ok());
+
+        fs::hard_link(&path, &other).unwrap();
+        for name in [&path, &other] {
+            let refused = open_file(name, Links::Skip, name).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        }
+        assert!(
+            open_file(&path, Links::Follow, &path).is_ok(),
+            "followed links are the config's choice"
+        );
+
+        fs::remove_file(&other).unwrap();
+        assert!(open_file(&path, Links::Skip, &path).is_ok());
     }
 }
