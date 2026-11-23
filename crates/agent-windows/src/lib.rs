@@ -21,6 +21,8 @@ pub mod event;
 pub mod eventlog;
 #[cfg(windows)]
 mod ffi;
+#[cfg(windows)]
+pub mod priority;
 pub mod query;
 #[cfg(windows)]
 pub mod service;

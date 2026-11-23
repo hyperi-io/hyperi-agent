@@ -84,6 +84,7 @@ sink:
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its counts. 0 turns it off.
+- `pipeline.cpu_cap_percent`: the share of the host's CPU the Windows service may use. Defaults to 25, 0 turns the cap off. The service also runs at below-normal priority with low I/O priority.
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 
