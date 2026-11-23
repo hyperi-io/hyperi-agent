@@ -19,6 +19,7 @@ http: HTTPS intake.
 syslog: Syslog over TLS or TCP.
 grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver.
 file: NDJSON file.
+routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.
 
 Not configured or Disabled leaves the config file's value.
 
@@ -27,6 +28,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink, value type (REG_SZ). Config 
       <string id="SinkType_syslog">syslog</string>
       <string id="SinkType_grpc">grpc</string>
       <string id="SinkType_file">file</string>
+      <string id="SinkType_routes">routes</string>
       <string id="SinkEndpoints">HTTPS intake endpoints</string>
       <string id="SinkEndpoints_Help">Tried in order.
 
