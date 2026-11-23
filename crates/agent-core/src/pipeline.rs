@@ -614,8 +614,14 @@ impl<'p> Batcher<'p> {
         after: Option<Duration>,
         rx: Option<&mut mpsc::Receiver<Envelope>>,
     ) -> Result<(), Stopped> {
-        let pause = self.backoff.next(after);
-        self.receiving(tokio::time::sleep(pause), rx).await
+        let (pause, sink) = (self.backoff.next(after), self.sink);
+        let wait = async move {
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = sink.ready() => {}
+            }
+        };
+        self.receiving(wait, rx).await
     }
 
     /// Stores `cursors` and records them as acknowledged. False when any was not stored.
@@ -734,7 +740,7 @@ impl Backoff {
 }
 
 /// A wait between half of `step` and all of it, so agents that failed together retry apart.
-fn jittered(step: Duration) -> Duration {
+pub(crate) fn jittered(step: Duration) -> Duration {
     let half = step / 2;
     let spread = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
     if spread == 0 {

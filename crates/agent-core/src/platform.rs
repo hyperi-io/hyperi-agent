@@ -18,6 +18,7 @@ use crate::catalogue::Catalogue;
 use crate::config::{ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
+use crate::route::{Net, NoGateway};
 use crate::source::Source;
 
 /// Facts about this host, read once at start.
@@ -149,6 +150,11 @@ pub trait Platform: Send + Sync {
     /// A definition names a handler this build does not have.
     fn services(&self, _catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
         Ok(Vec::new())
+    }
+
+    /// The gateway and the change signals location routes prove against.
+    fn net(&self) -> Arc<dyn Net> {
+        Arc::new(NoGateway)
     }
 }
 
