@@ -106,6 +106,7 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+#[cfg(unix)]
 #[allow(
     clippy::cast_precision_loss,
     reason = "a count of descriptors or threads"
