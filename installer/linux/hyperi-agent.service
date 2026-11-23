@@ -24,6 +24,12 @@ WatchdogSec=60
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
+# Yields CPU and disk to other work, and never takes more than one core.
+Nice=10
+CPUWeight=20
+CPUQuota=100%
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 
 AmbientCapabilities=CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
