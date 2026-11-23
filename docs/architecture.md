@@ -11,9 +11,9 @@ hyperi-agent tails a host's log files and delivers every line at least once to a
 
 Each step is a box or arrow in Figure 1.
 
-1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log locations from it, and starts a source for each log: a File tail, a journal read or an Event Log channel. It looks again every `discover.rescan_secs`.
+1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log locations from it, and starts a source for each log: a File tail, a journal read or an Event Log channel. It looks again every `discover.rescan_secs`. A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a line whose bytes changed gets a different one.
-3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
+3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, numbers each in its stream (`stream` and `seq`, from 1, stored with the stream's cursor so a restart carries on from it), and hands the batch to the Sink. A receiver that finds a `seq` missing has lost a record between the agent and itself. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
 4. Sink answers delivered, retry, hold or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds, up to an hour. A hold (a redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong) waits the longest backoff and never rejects. A reject is split in halves until the one rejected record is left, which goes to the reject file.
 5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's last position to one cursor file: temp file, sync, rename, once per flush however many streams moved, and not at all when none did. A crash before that resends the batch. A graceful stop gives the batch in hand up to 5 seconds to finish first.
 
@@ -31,6 +31,8 @@ Each step is a box or arrow in Figure 1.
 The agent needs one receiver, chosen by `sink.type`. An HTTPS intake gets JSON batches and must answer with a status: 200, 201 and 204 mean stored by default. A syslog receiver gets RFC 5424 messages with octet framing (RFC 6587), the record as the JSON message body. A gRPC receiver gets each batch as one Vector `PushEvents` call, over TLS with the `tls` settings at an `https://` address, or plain at a loopback `http://` one. The `file` sink writes NDJSON to a local path, for tests and air gaps.
 
 TLS trust comes from the OS certificate store, so an enterprise's roots and intermediates are trusted with no extra config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else.
+
+`sink.type: routes` lists ways to reach that one receiver in order, such as an internal collector and an external one. Records go through the first route whose proof holds. `verified` is a TLS handshake that trusts only the route's pinned CA files, `checked` is the default gateway's MAC and the host's subnet plus an accepted TCP connect, and `static` is never probed. A proven route's sink connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a new proof passes. With no route proven the agent holds and keeps every cursor where it is, then proves the routes again on a network change or a wake from sleep.
 
 ## Deployment variants
 
@@ -65,4 +67,5 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 
 - Config keys: [the generated reference](reference/agent-config.md), from `schema/agent-config.schema.json`.
 - Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
+- Memory: `pipeline.memory_limit_mb` is off by default. Over the limit the agent stops reading, so no cursor moves and no record is dropped, and it resumes below 90% of it. The heartbeat carries `memory_paused` and `memory_pauses`. The limit reads the cgroup or `VmRSS` on Linux and never trips on a host with no readable usage, which the log says at start.
 - Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

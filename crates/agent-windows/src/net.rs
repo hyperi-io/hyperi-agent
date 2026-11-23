@@ -1,0 +1,287 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/src/net.rs
+// Purpose:   The default gateway and the network change and resume signals, for location routes
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The default gateway from the IP Helper API, and the signals that prove location routes
+//! again: a route or address change, and a resume from sleep.
+
+use std::ffi::c_void;
+use std::net::{IpAddr, Ipv4Addr};
+use std::ptr;
+use std::sync::Arc;
+
+use agent_core::route::{Gateway, Net};
+use tokio::sync::Notify;
+use windows_sys::Win32::Foundation::{HANDLE, NO_ERROR};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    CancelMibChangeNotify2, GetBestRoute2, GetIpNetEntry2, MIB_IPFORWARD_ROW2, MIB_IPNET_ROW2,
+    MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyRouteChange2,
+    NotifyUnicastIpAddressChange,
+};
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_UNSPEC, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_INET,
+};
+use windows_sys::Win32::System::Power::{
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, PowerRegisterSuspendResumeNotification,
+    PowerUnregisterSuspendResumeNotification,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+};
+
+/// Windows' network facts and change signals.
+#[derive(Debug, Default)]
+pub struct WindowsNet;
+
+impl Net for WindowsNet {
+    fn gateway(&self) -> Option<Gateway> {
+        // Any off-link address takes the default route. Nothing is sent to it.
+        let destination = ipv4([198, 51, 100, 1]);
+        let mut route = MIB_IPFORWARD_ROW2::default();
+        let mut source = SOCKADDR_INET::default();
+        #[allow(unsafe_code)]
+        // SAFETY: every pointer is to a local, and the null interface and source let the stack
+        // choose them.
+        let status = unsafe {
+            GetBestRoute2(
+                ptr::null(),
+                0,
+                ptr::null(),
+                &raw const destination,
+                0,
+                &raw mut route,
+                &raw mut source,
+            )
+        };
+        if status != NO_ERROR {
+            return None;
+        }
+        let next_hop = ipv4_of(route.NextHop).filter(|a| !a.is_unspecified())?;
+        let mut neighbour = MIB_IPNET_ROW2 {
+            Address: route.NextHop,
+            InterfaceIndex: route.InterfaceIndex,
+            ..MIB_IPNET_ROW2::default()
+        };
+        #[allow(unsafe_code)]
+        // SAFETY: neighbour is a local row with the address and interface the call looks up.
+        let status = unsafe { GetIpNetEntry2(&raw mut neighbour) };
+        if status != NO_ERROR || neighbour.PhysicalAddressLength != 6 {
+            return None;
+        }
+        let mut mac = [0; 6];
+        mac.copy_from_slice(&neighbour.PhysicalAddress[..6]);
+        (mac != [0; 6]).then_some(Gateway {
+            address: IpAddr::V4(next_hop),
+            mac,
+        })
+    }
+
+    fn watch(&self, changed: Arc<Notify>) -> Option<Box<dyn Send + Sync>> {
+        match Watch::start(changed) {
+            Ok(watch) => Some(Box::new(watch)),
+            Err(e) => {
+                tracing::warn!(error = %e, "no network change signal: polling the gateway instead");
+                None
+            }
+        }
+    }
+}
+
+const fn ipv4(octets: [u8; 4]) -> SOCKADDR_INET {
+    SOCKADDR_INET {
+        Ipv4: SOCKADDR_IN {
+            sin_family: AF_INET,
+            sin_port: 0,
+            sin_addr: IN_ADDR {
+                S_un: IN_ADDR_0 {
+                    S_addr: u32::from_ne_bytes(octets),
+                },
+            },
+            sin_zero: [0; 8],
+        },
+    }
+}
+
+fn ipv4_of(address: SOCKADDR_INET) -> Option<Ipv4Addr> {
+    #[allow(unsafe_code)]
+    // SAFETY: every view starts with the family, and the IPv4 view is read only under AF_INET.
+    unsafe {
+        (address.si_family == AF_INET)
+            .then(|| Ipv4Addr::from(address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()))
+    }
+}
+
+/// Route, address and resume registrations, each waking one `Notify`. Cancelled on drop.
+struct Watch {
+    route: HANDLE,
+    address: HANDLE,
+    power: HPOWERNOTIFY,
+}
+
+// SAFETY: the handles are registration ids, used again only to cancel them in drop.
+#[allow(unsafe_code)]
+unsafe impl Send for Watch {}
+// SAFETY: as above, and nothing reads them through a shared reference.
+#[allow(unsafe_code)]
+unsafe impl Sync for Watch {}
+
+impl Watch {
+    fn start(changed: Arc<Notify>) -> Result<Self, String> {
+        // Never freed, nor are the resume parameters: the OS does not say a resume callback has
+        // finished when its registration is cancelled.
+        let context = Arc::into_raw(changed).cast::<c_void>();
+        let params = Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            Callback: Some(on_power),
+            Context: context.cast_mut(),
+        }));
+        let mut watch = Self {
+            route: ptr::null_mut(),
+            address: ptr::null_mut(),
+            power: 0,
+        };
+        #[allow(unsafe_code)]
+        // SAFETY: context lives for the process, and the handle is a field the call fills.
+        let status = unsafe {
+            NotifyRouteChange2(
+                AF_UNSPEC,
+                Some(on_route),
+                context,
+                false,
+                &raw mut watch.route,
+            )
+        };
+        if status != NO_ERROR {
+            return Err(format!("NotifyRouteChange2 failed: error {status}"));
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: as above.
+        let status = unsafe {
+            NotifyUnicastIpAddressChange(
+                AF_UNSPEC,
+                Some(on_address),
+                context,
+                false,
+                &raw mut watch.address,
+            )
+        };
+        if status != NO_ERROR {
+            return Err(format!(
+                "NotifyUnicastIpAddressChange failed: error {status}"
+            ));
+        }
+        let recipient: HANDLE = ptr::from_mut(params).cast();
+        let mut power: *mut c_void = ptr::null_mut();
+        #[allow(unsafe_code)]
+        // SAFETY: the recipient is the leaked parameters, which outlive the registration.
+        let status = unsafe {
+            PowerRegisterSuspendResumeNotification(
+                DEVICE_NOTIFY_CALLBACK,
+                recipient,
+                &raw mut power,
+            )
+        };
+        if status != NO_ERROR {
+            return Err(format!(
+                "PowerRegisterSuspendResumeNotification failed: error {status}"
+            ));
+        }
+        watch.power = power as HPOWERNOTIFY;
+        Ok(watch)
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        for handle in [self.route, self.address] {
+            if !handle.is_null() {
+                #[allow(unsafe_code)]
+                // SAFETY: the handle came from its Notify call and is cancelled once.
+                unsafe {
+                    CancelMibChangeNotify2(handle);
+                }
+            }
+        }
+        if self.power != 0 {
+            #[allow(unsafe_code)]
+            // SAFETY: the handle came from PowerRegisterSuspendResumeNotification.
+            unsafe {
+                PowerUnregisterSuspendResumeNotification(self.power);
+            }
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+unsafe extern "system" fn on_route(
+    context: *const c_void,
+    _row: *const MIB_IPFORWARD_ROW2,
+    _kind: MIB_NOTIFICATION_TYPE,
+) {
+    wake(context);
+}
+
+#[allow(unsafe_code)]
+unsafe extern "system" fn on_address(
+    context: *const c_void,
+    _row: *const MIB_UNICASTIPADDRESS_ROW,
+    _kind: MIB_NOTIFICATION_TYPE,
+) {
+    wake(context);
+}
+
+#[allow(unsafe_code)]
+unsafe extern "system" fn on_power(context: *const c_void, kind: u32, _: *const c_void) -> u32 {
+    if kind == PBT_APMRESUMEAUTOMATIC || kind == PBT_APMRESUMESUSPEND {
+        wake(context);
+    }
+    NO_ERROR
+}
+
+fn wake(context: *const c_void) {
+    #[allow(unsafe_code)]
+    // SAFETY: context is the `Notify` that `Watch::start` leaked, so it lives for the process.
+    let changed = unsafe { &*context.cast::<Notify>() };
+    changed.notify_one();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn this_host_has_a_default_gateway_with_a_mac() {
+        let gateway = WindowsNet.gateway();
+        assert!(gateway.is_some_and(|g| g.mac != [0; 6]), "{gateway:?}");
+    }
+
+    /// Adds and removes a host route through the gateway, which needs an elevated session.
+    #[tokio::test]
+    async fn a_route_change_wakes_the_watch() {
+        let Some(gateway) = WindowsNet.gateway() else {
+            panic!("no default gateway to route through")
+        };
+        let changed = Arc::new(Notify::new());
+        let watch = WindowsNet.watch(Arc::clone(&changed));
+        assert!(watch.is_some(), "every registration succeeds");
+        let target = "198.51.100.77";
+        let added = Command::new("route")
+            .args(["ADD", target, "MASK", "255.255.255.255"])
+            .arg(gateway.address.to_string())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !added {
+            eprintln!("skipped: `route ADD` needs an elevated session");
+            return;
+        }
+        let woke = tokio::time::timeout(Duration::from_secs(10), changed.notified()).await;
+        let _ = Command::new("route").args(["DELETE", target]).status();
+        assert!(woke.is_ok(), "no wake within 10 s of a route change");
+    }
+}

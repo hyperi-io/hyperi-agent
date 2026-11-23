@@ -1,0 +1,17 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/containerd.yaml
+# Purpose:   containerd: the container runtime's log, from the journal of its unit
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The containerd that k3s and RKE2 bundle writes a file of its own: see k3s.yaml and rke2.yaml.
+
+id: containerd
+name: containerd
+os: linux
+installed:
+  - unit: containerd.service
+logs:
+  - part: journal
+    journal: true

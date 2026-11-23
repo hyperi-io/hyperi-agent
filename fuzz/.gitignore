@@ -1,0 +1,5 @@
+# The working corpus, crash artifacts and coverage. The seeds in seeds/ are the tracked ones.
+target/
+corpus/
+artifacts/
+coverage/

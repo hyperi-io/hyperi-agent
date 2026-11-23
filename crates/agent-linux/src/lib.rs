@@ -11,6 +11,9 @@
 #![forbid(unsafe_code)]
 
 pub mod journald;
+pub mod net;
+#[cfg(target_os = "linux")]
+pub mod notify;
 pub mod services;
 
 use std::collections::BTreeSet;
@@ -24,6 +27,7 @@ use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
+use agent_core::route::Net;
 use agent_core::source::Source;
 
 use crate::journald::{JournaldConfig, JournaldSource};
@@ -86,6 +90,10 @@ impl Platform for LinuxPlatform {
     fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
         let host: Arc<dyn services::Host> = Arc::new(services::FsHost);
         services::catalogue(catalogue, &host)
+    }
+
+    fn net(&self) -> Arc<dyn Net> {
+        Arc::new(net::LinuxNet)
     }
 }
 

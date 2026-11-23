@@ -52,7 +52,7 @@ impl Vector for Receiver {
 }
 
 /// Starts a receiver on a loopback port. Returns its URL and the count of events it stored.
-async fn receiver(refuse: Option<tonic::Code>) -> (String, Arc<AtomicUsize>) {
+pub async fn receiver(refuse: Option<tonic::Code>) -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let events = Arc::new(AtomicUsize::new(0));
@@ -91,6 +91,7 @@ fn records(n: usize) -> Vec<Record> {
                 name: "logs".into(),
             },
             labels: Labels::default(),
+            sequence: None,
             event: serde_json::json!({ "message": format!("line {i}") }),
         })
         .collect()
