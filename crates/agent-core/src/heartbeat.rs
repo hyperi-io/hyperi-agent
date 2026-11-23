@@ -10,8 +10,8 @@
 //!
 //! Heartbeats are not replayed after a restart: each one describes the moment it was sent.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -24,6 +24,10 @@ use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+
+/// This install's own id, set once at start, in the start record and every heartbeat. It
+/// tells apart hosts that share a machine id, such as VMs cloned from one image.
+pub static INSTANCE: OnceLock<String> = OnceLock::new();
 
 const STREAM: &str = "agent:heartbeat";
 
@@ -96,6 +100,9 @@ impl HeartbeatSource {
             "uptime_secs": self.started.elapsed().as_secs(),
             "version": self.agent.version,
         });
+        if let (Some(fields), Some(instance)) = (event.as_object_mut(), INSTANCE.get()) {
+            fields.insert("instance".into(), instance.as_str().into());
+        }
         if let (Some(fields), Ok(serde_json::Value::Object(counts))) = (
             event.as_object_mut(),
             serde_json::to_value(self.stats.snapshot()),
