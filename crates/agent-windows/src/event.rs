@@ -101,6 +101,19 @@ pub fn parse(xml: &str) -> Result<Event, EventError> {
     put("computer", Some(Value::from(computer.as_str())));
     put("user_id", attr("Security", "UserID").map(Value::from));
 
+    let rendering = child(root, "RenderingInfo");
+    for (key, name) in [
+        ("level_text", "Level"),
+        ("task_text", "Task"),
+        ("opcode_text", "Opcode"),
+    ] {
+        if let Some(text) = rendering
+            .and_then(|r| child(r, name))
+            .and_then(|n| n.text())
+        {
+            fields.insert(key.to_owned(), Value::from(text.trim()));
+        }
+    }
     let mut body = Map::new();
     body.insert("system".into(), Value::Object(fields));
     if let Some(data) = child(root, "EventData") {
@@ -109,7 +122,7 @@ pub fn parse(xml: &str) -> Result<Event, EventError> {
     if let Some(user) = child(root, "UserData") {
         body.insert("user_data".into(), element(user));
     }
-    if let Some(message) = child(root, "RenderingInfo")
+    if let Some(message) = rendering
         .and_then(|r| child(r, "Message"))
         .and_then(|m| m.text())
     {
@@ -357,7 +370,7 @@ mod tests {
         <EventData><Data Name='SubjectUserSid'>S-1-5-18</Data><Data Name='LogonType'>3</Data>\
         <Data Name='Empty'/></EventData>\
         <RenderingInfo Culture='en-US'><Message>An account was successfully logged on.</Message>\
-        </RenderingInfo></Event>";
+        <Level>Information</Level><Task>Logon</Task><Opcode>Info</Opcode></RenderingInfo></Event>";
 
     fn host() -> Host {
         Host {
@@ -391,6 +404,7 @@ mod tests {
                     "time_created": "2026-11-20T23:41:46.1234567Z", "record_id": 123_456,
                     "activity_id": "{AAAA}", "process_id": 812, "thread_id": 4980,
                     "channel": "Security", "computer": "dc1.corp.example",
+                    "level_text": "Information", "task_text": "Logon", "opcode_text": "Info",
                 },
                 "event_data": { "SubjectUserSid": "S-1-5-18", "LogonType": "3", "Empty": "" },
                 "message": "An account was successfully logged on.",

@@ -12,6 +12,7 @@
 //! bookmark, and when that event is gone, or the log is cleared or wraps under the reader, it
 //! sends a gap record and starts again at the oldest event the channel holds.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,14 @@ const RETRY: Duration = Duration::from_secs(60);
 /// Events taken per `EvtNext`, at most. Above 31 the call can fail with error 1734, and large
 /// events can make it fail below that, so a stream halves its batch on 1734.
 const BATCH: usize = 31;
+
+/// The `Name` of the `Provider` element in an event's XML.
+fn provider_name(xml: &str) -> Option<&str> {
+    let rest = xml.get(xml.find("<Provider Name=")? + "<Provider Name=".len()..)?;
+    let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let rest = rest.get(1..)?;
+    rest.get(..rest.find(quote)?)
+}
 
 /// The batch after a read: halved on a 1734, doubled back towards [`BATCH`] after a good read.
 fn next_batch(batch: usize, too_many: bool) -> usize {
@@ -215,10 +224,12 @@ struct Reader {
     streams: Vec<Stream>,
     pending: Vec<Pending>,
     buffer: Vec<u16>,
+    /// Each provider's message tables, or `None` where it has none here.
+    publishers: HashMap<String, Option<EvtHandle>>,
 }
 
 impl Reader {
-    const fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
+    fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
             config,
             prefix,
@@ -226,6 +237,7 @@ impl Reader {
             streams: Vec::new(),
             pending: Vec::new(),
             buffer: Vec::new(),
+            publishers: HashMap::new(),
         }
     }
 
@@ -494,6 +506,31 @@ impl Reader {
         self.send(&id, Some(record), Bytes::from_static(OLDEST))
     }
 
+    /// The event with its message, level, task and opcode text where its provider's message
+    /// tables give them. A forwarded event has them already, and a failure keeps `xml`.
+    fn with_text(&mut self, event: &EvtHandle, xml: String) -> String {
+        if xml.contains("<RenderingInfo") {
+            return xml;
+        }
+        let Some(provider) = provider_name(&xml) else {
+            return xml;
+        };
+        let publisher = self
+            .publishers
+            .entry(provider.to_owned())
+            .or_insert_with(|| {
+                ffi::open_publisher(provider)
+                    .inspect_err(|code| {
+                        tracing::debug!(provider, error = %code, "no message tables for this provider");
+                    })
+                    .ok()
+            });
+        let Some(publisher) = publisher else {
+            return xml;
+        };
+        ffi::render_event_text(publisher, event, &mut self.buffer).unwrap_or(xml)
+    }
+
     fn send_event(&mut self, i: usize, event: &EvtHandle) -> Result<(), Stop> {
         let Some(stream) = self.streams.get(i) else {
             return Ok(());
@@ -504,8 +541,10 @@ impl Reader {
             .map_err(|c| self.failed(&format!("channel {channel}: bookmark: {c}")))?;
         let cursor = ffi::render_bookmark(&stream.bookmark, &mut self.buffer)
             .map_err(|c| self.failed(&format!("channel {channel}: bookmark: {c}")))?;
+        let rendered =
+            ffi::render_event(event, &mut self.buffer).map(|xml| self.with_text(event, xml));
         let config = &self.config;
-        let record = match ffi::render_event(event, &mut self.buffer) {
+        let record = match rendered {
             Ok(xml) => Some(
                 match catch_parse("event XML", || {
                     event::parse(&xml).map(|parsed| {
@@ -621,6 +660,23 @@ fn oldest(signal: &Signal, query: &ChannelQuery) -> Opened {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_provider_name_is_read_from_either_quote_and_a_bad_element_gives_none() {
+        let cases = [
+            (
+                "<Provider Name='Microsoft-Windows-Security-Auditing' Guid='{1}'/>",
+                Some("Microsoft-Windows-Security-Auditing"),
+            ),
+            (r#"<Provider Name="EventCreate"/>"#, Some("EventCreate")),
+            ("<Provider Guid='{1}'/>", None),
+            ("<Provider Name=EventCreate/>", None),
+            ("<Provider Name='unterminated", None),
+        ];
+        for (xml, want) in cases {
+            assert_eq!(provider_name(xml), want, "{xml}");
+        }
+    }
 
     #[test]
     fn a_1734_halves_the_batch_to_one_and_good_reads_double_it_back() {
