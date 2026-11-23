@@ -27,11 +27,12 @@
 - [3. Property `AgentConfig > pipeline`](#pipeline)
   - [3.1. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
   - [3.2. Property `AgentConfig > pipeline > backoff_max_secs`](#pipeline_backoff_max_secs)
-  - [3.3. Property `AgentConfig > pipeline > heartbeat_secs`](#pipeline_heartbeat_secs)
-  - [3.4. Property `AgentConfig > pipeline > max_bytes`](#pipeline_max_bytes)
-  - [3.5. Property `AgentConfig > pipeline > max_events`](#pipeline_max_events)
-  - [3.6. Property `AgentConfig > pipeline > max_wait_ms`](#pipeline_max_wait_ms)
-  - [3.7. Property `AgentConfig > pipeline > memory_limit_mb`](#pipeline_memory_limit_mb)
+  - [3.3. Property `AgentConfig > pipeline > cpu_cap_percent`](#pipeline_cpu_cap_percent)
+  - [3.4. Property `AgentConfig > pipeline > heartbeat_secs`](#pipeline_heartbeat_secs)
+  - [3.5. Property `AgentConfig > pipeline > max_bytes`](#pipeline_max_bytes)
+  - [3.6. Property `AgentConfig > pipeline > max_events`](#pipeline_max_events)
+  - [3.7. Property `AgentConfig > pipeline > max_wait_ms`](#pipeline_max_wait_ms)
+  - [3.8. Property `AgentConfig > pipeline > memory_limit_mb`](#pipeline_memory_limit_mb)
 - [4. Property `AgentConfig > sink`](#sink)
   - [4.1. Property `AgentConfig > sink > oneOf > item 0`](#sink_oneOf_i0)
     - [4.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`](#sink_oneOf_i0_body)
@@ -505,25 +506,26 @@ Specific value: `"all"`
 
 ## <a name="pipeline"></a>3. Property `AgentConfig > pipeline`
 
-|                           |                                                                                                                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                                                                                                            |
-| **Required**              | No                                                                                                                                                                  |
-| **Additional properties** | Not allowed                                                                                                                                                         |
-| **Default**               | `{"attempt_timeout_ms": 30000, "backoff_max_secs": 300, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000, "memory_limit_mb": 0}` |
-| **Defined in**            | #/$defs/PipelineSection                                                                                                                                             |
+|                           |                                                                                                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                                                                                                                   |
+| **Required**              | No                                                                                                                                                                                         |
+| **Additional properties** | Not allowed                                                                                                                                                                                |
+| **Default**               | `{"attempt_timeout_ms": 30000, "backoff_max_secs": 300, "cpu_cap_percent": 25, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000, "memory_limit_mb": 0}` |
+| **Defined in**            | #/$defs/PipelineSection                                                                                                                                                                    |
 
 **Description:** Batching and retry tuning.
 
-| Property                                              | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                       |
-| ----------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------- |
-| - [attempt_timeout_ms](#pipeline_attempt_timeout_ms ) | No      | integer | No         | -          | Milliseconds one delivery attempt may take. At least 1.                                                 |
-| - [backoff_max_secs](#pipeline_backoff_max_secs )     | No      | integer | No         | -          | Longest wait between attempts, in seconds. At least 1.                                                  |
-| - [heartbeat_secs](#pipeline_heartbeat_secs )         | No      | integer | No         | -          | Seconds between heartbeat records. 0 turns them off.                                                    |
-| - [max_bytes](#pipeline_max_bytes )                   | No      | integer | No         | -          | Bytes per batch, at most (estimated). At least 1.                                                       |
-| - [max_events](#pipeline_max_events )                 | No      | integer | No         | -          | Records per batch, at most. At least 1.                                                                 |
-| - [max_wait_ms](#pipeline_max_wait_ms )               | No      | integer | No         | -          | Milliseconds a batch waits to fill.                                                                     |
-| - [memory_limit_mb](#pipeline_memory_limit_mb )       | No      | integer | No         | -          | Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off. |
+| Property                                              | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                              |
+| ----------------------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [attempt_timeout_ms](#pipeline_attempt_timeout_ms ) | No      | integer | No         | -          | Milliseconds one delivery attempt may take. At least 1.                                                                                        |
+| - [backoff_max_secs](#pipeline_backoff_max_secs )     | No      | integer | No         | -          | Longest wait between attempts, in seconds. At least 1.                                                                                         |
+| - [cpu_cap_percent](#pipeline_cpu_cap_percent )       | No      | integer | No         | -          | Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own \`CPUQuota\`. |
+| - [heartbeat_secs](#pipeline_heartbeat_secs )         | No      | integer | No         | -          | Seconds between heartbeat records. 0 turns them off.                                                                                           |
+| - [max_bytes](#pipeline_max_bytes )                   | No      | integer | No         | -          | Bytes per batch, at most (estimated). At least 1.                                                                                              |
+| - [max_events](#pipeline_max_events )                 | No      | integer | No         | -          | Records per batch, at most. At least 1.                                                                                                        |
+| - [max_wait_ms](#pipeline_max_wait_ms )               | No      | integer | No         | -          | Milliseconds a batch waits to fill.                                                                                                            |
+| - [memory_limit_mb](#pipeline_memory_limit_mb )       | No      | integer | No         | -          | Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.                                        |
 
 ### <a name="pipeline_attempt_timeout_ms"></a>3.1. Property `AgentConfig > pipeline > attempt_timeout_ms`
 
@@ -555,7 +557,23 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_heartbeat_secs"></a>3.3. Property `AgentConfig > pipeline > heartbeat_secs`
+### <a name="pipeline_cpu_cap_percent"></a>3.3. Property `AgentConfig > pipeline > cpu_cap_percent`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint8`   |
+| **Default**  | `25`      |
+
+**Description:** Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 0   |
+| **Maximum**  | &le; 100 |
+
+### <a name="pipeline_heartbeat_secs"></a>3.4. Property `AgentConfig > pipeline > heartbeat_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -570,7 +588,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="pipeline_max_bytes"></a>3.4. Property `AgentConfig > pipeline > max_bytes`
+### <a name="pipeline_max_bytes"></a>3.5. Property `AgentConfig > pipeline > max_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -585,7 +603,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_max_events"></a>3.5. Property `AgentConfig > pipeline > max_events`
+### <a name="pipeline_max_events"></a>3.6. Property `AgentConfig > pipeline > max_events`
 
 |              |           |
 | ------------ | --------- |
@@ -600,7 +618,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_max_wait_ms"></a>3.6. Property `AgentConfig > pipeline > max_wait_ms`
+### <a name="pipeline_max_wait_ms"></a>3.7. Property `AgentConfig > pipeline > max_wait_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -615,7 +633,7 @@ Specific value: `"all"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="pipeline_memory_limit_mb"></a>3.7. Property `AgentConfig > pipeline > memory_limit_mb`
+### <a name="pipeline_memory_limit_mb"></a>3.8. Property `AgentConfig > pipeline > memory_limit_mb`
 
 |              |           |
 | ------------ | --------- |

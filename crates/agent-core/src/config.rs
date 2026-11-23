@@ -71,6 +71,7 @@ const MIN_MULTILINE_WAIT_MS: u64 = 10;
 const MIN_MESSAGE_BYTES: usize = 480;
 /// Highest syslog facility.
 const MAX_FACILITY: u8 = 23;
+const MAX_CPU_CAP_PERCENT: u8 = 100;
 
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -134,6 +135,9 @@ pub struct PipelineSection {
     pub heartbeat_secs: u64,
     /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
     pub memory_limit_mb: u64,
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
+    pub cpu_cap_percent: u8,
 }
 
 impl Default for PipelineSection {
@@ -147,6 +151,7 @@ impl Default for PipelineSection {
             backoff_max_secs: d.backoff_max.as_secs(),
             heartbeat_secs: 300,
             memory_limit_mb: 0,
+            cpu_cap_percent: 25,
         }
     }
 }
@@ -1057,7 +1062,17 @@ impl AgentConfig {
             "pipeline.backoff_max_secs",
             p.backoff_max_secs,
             MIN_BACKOFF_MAX_SECS,
-        )
+        )?;
+        if p.cpu_cap_percent > MAX_CPU_CAP_PERCENT {
+            return Err(check.invalid(
+                "pipeline.cpu_cap_percent",
+                format!(
+                    "{} is not a percentage: 0 to {MAX_CPU_CAP_PERCENT}",
+                    p.cpu_cap_percent
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn validate_sources(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -1793,6 +1808,17 @@ sink:
         assert!(sink.gzip);
         assert_eq!(sink.proxy, ProxySetting::None);
         assert_eq!(config.pipeline_config().max_events, 500);
+        assert_eq!(
+            config.pipeline.cpu_cap_percent, 25,
+            "the cap is on by default"
+        );
+        for (set, want) in [("0", 0), ("60", 60), ("100", 100)] {
+            let text = GOOD.replace(
+                "state_dir:",
+                &format!("pipeline: {{ cpu_cap_percent: {set} }}\nstate_dir:"),
+            );
+            assert_eq!(load(&text).unwrap().pipeline.cpu_cap_percent, want);
+        }
         assert!(!config.discover.is_on(), "discovery is opt-in");
         assert_eq!(config.discover.rescan_secs, 300);
 
@@ -1921,6 +1947,10 @@ sink:
             (
                 &GOOD.replace("state_dir:", "pipeline: { backoff_max_secs: 0 }\nstate_dir:"),
                 "pipeline.backoff_max_secs: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { cpu_cap_percent: 101 }\nstate_dir:"),
+                "pipeline.cpu_cap_percent: 101 is not a percentage: 0 to 100",
             ),
             (
                 &GOOD.replace(
