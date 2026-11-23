@@ -94,6 +94,7 @@ sink:
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its counts, its client certificate's expiry and any clock step. 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
+- `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [docs/events.md](docs/events.md).
 - `pipeline.cpu_cap_percent`: the share of the host's CPU the Windows service may use. Defaults to 25, 0 turns the cap off. The service also runs at below-normal priority with low I/O priority.
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).

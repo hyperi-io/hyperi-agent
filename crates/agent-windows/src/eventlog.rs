@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use agent_core::config::{StartSection, WindowsEventLogSection};
 use agent_core::cursor::{Cursor, StreamId};
+use agent_core::own_events::Kind;
 use agent_core::parse_guard::catch_parse;
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
@@ -310,7 +311,13 @@ impl Reader {
             Err(code) => return self.refused(query, code, retried),
         };
         if let Some((reason, lost)) = gap {
-            tracing::warn!(source = %self.config.name, channel = %query.channel, %reason, "gap");
+            tracing::warn!(
+                agent_event = Kind::Gap.name(),
+                source = %self.config.name,
+                channel = %query.channel,
+                %reason,
+                "events may have been lost between two reads of a channel"
+            );
             let record = self.gap(&query.channel, &reason, &lost);
             self.send(&id, Some(record), Bytes::from_static(OLDEST))?;
         }
@@ -387,6 +394,7 @@ impl Reader {
                 RETRY.as_secs()
             ),
             (false, Waiting::Denied) => tracing::warn!(
+                agent_event = Kind::ChannelDenied.name(),
                 source = %self.config.name,
                 channel = %query.channel,
                 error = %code,
@@ -501,7 +509,13 @@ impl Reader {
         let id = stream.id.clone();
         let channel = stream.query.channel.clone();
         let reason = format!("the log was cleared or wrapped while being read ({code})");
-        tracing::warn!(source = %self.config.name, %channel, %reason, "gap");
+        tracing::warn!(
+            agent_event = Kind::Gap.name(),
+            source = %self.config.name,
+            %channel,
+            %reason,
+            "events may have been lost between two reads of a channel"
+        );
         let record = self.gap(&channel, &reason, &lost);
         self.send(&id, Some(record), Bytes::from_static(OLDEST))
     }

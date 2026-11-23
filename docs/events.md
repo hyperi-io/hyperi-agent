@@ -1,0 +1,56 @@
+# The agent's own events
+
+The agent reports its own trouble two ways: as events in the Windows Application log, and as records in the stream it ships. Both work with the sink down, which is when they matter most.
+
+## Windows Application log
+
+The service writes under the source `HyperIAgent`, which the MSI registers with `EventCreate.exe` as its message file. Event Viewer shows each event's own text. Every kind has its own id, and the event's type follows how serious the agent judged it.
+
+| Id | Type | Written when |
+|---|---|---|
+| 1 | Information | The service started. |
+| 2 | Information | The service stopped cleanly. |
+| 3 | Error | The service could not start, or stopped with an error. |
+| 4 | Warning | The agent's own log file `state\agent.log` can't be written. Said once. |
+| 10 | Warning | The sink has failed for `pipeline.sink_failing_secs` (300 by default), and again each time that long passes while it still fails. |
+| 11 | Information | The sink works again, after id 10 was written. |
+| 20 | Warning | An Event Log channel refuses the agent. The agent looks again every 60 seconds and warns again only if the cause changes. |
+| 21 | Warning | Events may have been lost between two reads of a channel, such as when the log was cleared or wrapped. |
+| 30 | Error | The config was refused. The text says whether the agent runs the last config that started, or has none to run. |
+| 40 | Error | The update task stopped. Written by `Update-HyperIAgent.ps1`. |
+
+A call site in the agent logs at most 5 of these events a minute, and all of them together at most 60. The ones over the cap are counted and reported once the minute ends, as a record.
+
+The source name is also what the update task's script writes under. A host running the agent from a console, with no MSI, has no registered source. Its events are still logged, under a note that Windows can't find the description.
+
+## Records with `source.type: agent`
+
+The agent's own WARN and ERROR log lines also ship as records, on every OS, in the stream `agent:log` with `source.name: log`. The start record and the heartbeat are the other `agent` records.
+
+```json
+{
+  "source": {"type": "agent", "name": "log"},
+  "event": {
+    "message": "the sink has been failing for 300s",
+    "level": "warn",
+    "target": "agent_core::pipeline",
+    "kind": "sink_failing",
+    "event_id": 10,
+    "fields": {"down_secs": 300, "reason": "connection refused"}
+  }
+}
+```
+
+- `level` is `warn` or `error`. `kind` and `event_id` are there on the lines that are also Application log events 10, 20, 21 and 30. Ids 1 to 4 are written to the log alone, and 11 is information, which doesn't ship.
+- `fields` are the line's own key-value pairs. A key that names a credential, and a credential in the text, are replaced with `[REDACTED]`.
+- `dropped` marks a note that a call site or the full queue lost that many lines: "repeated, not sent".
+
+These records are rate-capped as the Application log events are, and wait in a queue of 256 that the pipeline sends from. A warning raised while the sink is down is delivered once the sink is back, which is how a receiver learns of an outage after it.
+
+A failed delivery is not itself shipped. The pipeline's retry and rejection lines stay in the log, so a sink that is down doesn't fill the queue with records about being down.
+
+## Checking an install
+
+- Event Viewer, Windows Logs, Application: events from `HyperIAgent` show their text and not "The description for Event ID ... cannot be found".
+- `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='HyperIAgent'}` lists them with their ids.
+- Take the sink down for longer than `pipeline.sink_failing_secs`: id 10 is written while it is down, and a record with `kind: sink_failing` reaches the sink once it is back.

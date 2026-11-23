@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
 use crate::memory::MemoryGate;
+use crate::own_events::Kind;
 use crate::record::{Labels, Record, Sequence};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
@@ -58,6 +59,9 @@ pub struct PipelineConfig {
     pub probe_after_rejects: u32,
     /// How long shutdown waits for sources to stop.
     pub stop_grace: Duration,
+    /// How long the sink may fail before the agent warns of it, again each time that long
+    /// passes while it keeps failing. Zero turns the warning off.
+    pub sink_failing_after: Duration,
     /// Stamped on every record, the start record included.
     pub labels: Labels,
     /// Stops reading while process memory is over its limit. None means no ceiling.
@@ -76,6 +80,7 @@ impl Default for PipelineConfig {
             backoff_max: Duration::from_secs(300),
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
+            sink_failing_after: Duration::from_secs(300),
             labels: Labels::default(),
             memory: None,
         }
@@ -300,6 +305,33 @@ struct Batcher<'p> {
     store_failing: AtomicBool,
     backoff: Backoff,
     memory_paused: bool,
+    sink_down: SinkDown,
+}
+
+/// How long the sink has been failing, and when that was last said.
+#[derive(Default)]
+struct SinkDown {
+    since: Option<Instant>,
+    said: Option<Instant>,
+}
+
+impl SinkDown {
+    /// Notes a failed attempt. Returns how long the sink has been failing when it has been
+    /// `after` and that long has passed since it was last said.
+    fn failed(&mut self, now: Instant, after: Duration) -> Option<Duration> {
+        let down = now - *self.since.get_or_insert(now);
+        let due = !after.is_zero() && down >= after && self.said.is_none_or(|at| now - at >= after);
+        due.then(|| {
+            self.said = Some(now);
+            down
+        })
+    }
+
+    /// Notes a delivery. Returns how long the sink was failing, when that was said.
+    fn recovered(&mut self, now: Instant) -> Option<Duration> {
+        let since = self.since.take()?;
+        self.said.take().map(|_| now - since)
+    }
 }
 
 /// Delivery stopped because the pipeline is shutting down.
@@ -333,6 +365,35 @@ impl<'p> Batcher<'p> {
             store_failing: AtomicBool::new(false),
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
             memory_paused: false,
+            sink_down: SinkDown::default(),
+        }
+    }
+
+    /// Warns, as an event that ships once the sink is back, when the sink has been failing for
+    /// longer than the configured time.
+    fn sink_failed(&mut self, reason: &str) {
+        if let Some(down) = self
+            .sink_down
+            .failed(Instant::now(), self.config.sink_failing_after)
+        {
+            tracing::warn!(
+                agent_event = Kind::SinkFailing.name(),
+                down_secs = down.as_secs(),
+                reason,
+                "the sink has been failing for {}s",
+                down.as_secs()
+            );
+        }
+    }
+
+    fn sink_delivered(&mut self) {
+        if let Some(down) = self.sink_down.recovered(Instant::now()) {
+            tracing::info!(
+                agent_event = Kind::SinkRecovered.name(),
+                down_secs = down.as_secs(),
+                "the sink works again after {}s",
+                down.as_secs()
+            );
         }
     }
 
@@ -523,24 +584,29 @@ impl<'p> Batcher<'p> {
                             .fetch_add((end - start) as u64, Ordering::Relaxed);
                         self.rejects_in_a_row = 0;
                         self.backoff.reset();
+                        self.sink_delivered();
                         break;
                     }
                     Delivery::Retry { after, reason } => {
                         self.stats.retries.fetch_add(1, Ordering::Relaxed);
-                        tracing::warn!(%reason, records = end - start, "delivery failed; retrying");
+                        tracing::warn!(local_only = true, %reason, records = end - start, "delivery failed; retrying");
+                        self.sink_failed(&reason);
                         self.pause(after, None).await?;
                     }
                     Delivery::Hold { reason } => {
                         self.stats.retries.fetch_add(1, Ordering::Relaxed);
-                        tracing::error!(%reason, records = end - start, "sink refuses the batch: check its URL, credentials and TLS settings; holding");
+                        tracing::error!(local_only = true, %reason, records = end - start, "sink refuses the batch: check its URL, credentials and TLS settings; holding");
+                        self.sink_failed(&reason);
                         self.pause(Some(self.config.backoff_max), None).await?;
                     }
                     Delivery::Reject { reason } => {
+                        self.sink_delivered();
                         if end - start == 1 {
                             self.reject(&records[start], &reason).await?;
                             self.rejects_in_a_row += 1;
                             if self.rejects_in_a_row >= self.config.probe_after_rejects {
                                 tracing::warn!(
+                                    local_only = true,
                                     "too many rejects in a row; probing the endpoint again"
                                 );
                                 self.confirmed = false;
@@ -572,14 +638,17 @@ impl<'p> Batcher<'p> {
                 Delivery::Delivered => {
                     self.confirmed = true;
                     self.backoff.reset();
+                    self.sink_delivered();
                     return Ok(());
                 }
                 Delivery::Retry { after, reason } => {
-                    tracing::warn!(%reason, "start record not delivered; retrying");
+                    tracing::warn!(local_only = true, %reason, "start record not delivered; retrying");
+                    self.sink_failed(&reason);
                     self.pause(after, rx.as_deref_mut()).await?;
                 }
                 Delivery::Hold { reason } | Delivery::Reject { reason } => {
-                    tracing::error!(%reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
+                    tracing::error!(local_only = true, %reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
+                    self.sink_failed(&reason);
                     self.pause(Some(self.config.backoff_max), rx.as_deref_mut())
                         .await?;
                 }
@@ -621,7 +690,7 @@ impl<'p> Batcher<'p> {
     }
 
     async fn reject(&mut self, record: &Record, reason: &str) -> Result<(), Stopped> {
-        tracing::warn!(id = %record.id, %reason, "record rejected; writing it to the reject file");
+        tracing::warn!(local_only = true, id = %record.id, %reason, "record rejected; writing it to the reject file");
         let mut failing = false;
         loop {
             match self.rejects.append(&[RejectEntry { reason, record }]).await {
@@ -914,5 +983,47 @@ mod tests {
         assert!(waits.len() > 40, "only {} distinct waits", waits.len());
         assert!(waits.iter().all(|w| in_band(*w, 4)));
         assert_eq!(jittered(Duration::ZERO), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_sink_that_keeps_failing_is_reported_at_the_limit_and_again_each_limit_after() {
+        let (start, after) = (Instant::now(), Duration::from_secs(100));
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut down = SinkDown::default();
+        // (seconds since the first failure, what failed() says)
+        let attempts = [
+            (0, None),
+            (99, None),
+            (100, Some(100)),
+            (150, None),
+            (199, None),
+            (200, Some(200)),
+        ];
+        for (secs, want) in attempts {
+            assert_eq!(
+                down.failed(at(secs), after),
+                want.map(Duration::from_secs),
+                "at {secs}s"
+            );
+        }
+        assert_eq!(down.recovered(at(230)), Some(Duration::from_secs(230)));
+        assert_eq!(down.recovered(at(231)), None, "one recovery per outage");
+        assert_eq!(
+            down.failed(at(300), after),
+            None,
+            "a new outage starts again"
+        );
+
+        let mut quiet = SinkDown::default();
+        assert_eq!(quiet.failed(at(0), after), None);
+        assert_eq!(
+            quiet.recovered(at(50)),
+            None,
+            "never said, so nothing to retract"
+        );
+
+        let mut off = SinkDown::default();
+        assert_eq!(off.failed(at(0), Duration::ZERO), None);
+        assert_eq!(off.failed(at(10_000), Duration::ZERO), None, "zero is off");
     }
 }

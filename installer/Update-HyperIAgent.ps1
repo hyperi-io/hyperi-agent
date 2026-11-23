@@ -261,8 +261,8 @@ try {
     Write-Output "Installed $wanted over $installed."
 } catch {
     # A scheduled task's output goes nowhere, so a refusal or failure is written where an
-    # admin looks. The source registers on first use, which SYSTEM may do.
-    [Diagnostics.EventLog]::WriteEntry('HyperIAgent', "The update task stopped: $($_.Exception.Message)", 'Error')
+    # admin looks, under event id 40. The MSI registers the source.
+    [Diagnostics.EventLog]::WriteEntry('HyperIAgent', "The update task stopped: $($_.Exception.Message)", 'Error', 40)
     throw
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }
