@@ -23,10 +23,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EVT_VARIANT, EvtChannelConfigType, EvtChannelTypeAnalytic, EvtChannelTypeDebug,
-    EvtClose, EvtCreateBookmark, EvtGetChannelConfigProperty, EvtNext, EvtOpenChannelConfig,
-    EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderBookmark,
-    EvtRenderEventXml, EvtSubscribe, EvtSubscribeStartAfterBookmark,
-    EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict, EvtUpdateBookmark,
+    EvtClose, EvtCreateBookmark, EvtFormatMessage, EvtFormatMessageXml,
+    EvtGetChannelConfigProperty, EvtNext, EvtOpenChannelConfig, EvtOpenPublisherMetadata, EvtQuery,
+    EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderBookmark, EvtRenderEventXml,
+    EvtSubscribe, EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord,
+    EvtSubscribeStrict, EvtUpdateBookmark,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForMultipleObjects};
 
@@ -364,6 +365,66 @@ pub fn update_bookmark(bookmark: &EvtHandle, event: &EvtHandle) -> Result<(), Co
 /// Returns the Win32 error.
 pub fn render_event(event: &EvtHandle, buffer: &mut Vec<u16>) -> Result<String, Code> {
     render(event, EvtRenderEventXml, buffer)
+}
+
+/// A provider's message tables, which give its events their text.
+///
+/// # Errors
+///
+/// Returns the Win32 error, such as for a provider with no tables installed here.
+pub fn open_publisher(name: &str) -> Result<EvtHandle, Code> {
+    let name = wide(name);
+    #[allow(unsafe_code)]
+    // SAFETY: name is NUL-terminated and outlives the call. A null log file path and locale 0
+    // read the installed provider in the caller's locale.
+    let handle = unsafe { EvtOpenPublisherMetadata(0, name.as_ptr(), ptr::null(), 0, 0) };
+    owned(handle)
+}
+
+/// An event as XML with a `RenderingInfo` element holding its message, level, task and
+/// opcode text, from `publisher`'s message tables.
+///
+/// # Errors
+///
+/// Returns the Win32 error, such as for a message the tables lack.
+pub fn render_event_text(
+    publisher: &EvtHandle,
+    event: &EvtHandle,
+    buffer: &mut Vec<u16>,
+) -> Result<String, Code> {
+    if buffer.is_empty() {
+        buffer.resize(4096, 0);
+    }
+    loop {
+        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        let mut used: u32 = 0;
+        #[allow(unsafe_code)]
+        // SAFETY: both handles are live, buffer holds size UTF-16 units, and used is live.
+        let ok = unsafe {
+            EvtFormatMessage(
+                publisher.0,
+                event.0,
+                0,
+                0,
+                ptr::null(),
+                EvtFormatMessageXml,
+                size,
+                buffer.as_mut_ptr(),
+                &raw mut used,
+            )
+        };
+        let units = usize::try_from(used).unwrap_or(0);
+        if ok != 0 {
+            let text = buffer.get(..units).unwrap_or_default();
+            let text = text.strip_suffix(&[0]).unwrap_or(text);
+            return Ok(String::from_utf16_lossy(text));
+        }
+        let code = Code::last();
+        if code.0 != ERROR_INSUFFICIENT_BUFFER || units <= buffer.len() {
+            return Err(code);
+        }
+        buffer.resize(units, 0);
+    }
 }
 
 /// A bookmark as XML, the stream's cursor.
