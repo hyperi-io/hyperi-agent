@@ -266,6 +266,20 @@ fn write_synced(path: &Path, body: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Replaces `name` in `dir` with `body`: written private to a temp file, synced, then
+/// renamed, with `dir` created private first.
+///
+/// # Errors
+///
+/// Returns the error of the step that failed. The old file is then still in place.
+pub fn replace_private_file(dir: &Path, name: &str, body: &[u8]) -> io::Result<()> {
+    create_private_dir(dir)?;
+    let temp = dir.join(format!("{name}.tmp"));
+    write_synced(&temp, body)?;
+    fs::rename(&temp, dir.join(name))?;
+    sync_dir(dir)
+}
+
 /// Creates `dir` and any missing parents, readable by its owner alone on Unix. On Windows a
 /// junction or other reparse point at `dir` or above it is refused, so a folder planted before
 /// the install cannot send the agent's writes elsewhere.
