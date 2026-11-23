@@ -510,7 +510,7 @@ try {
         Copy-Item -LiteralPath $file -Destination $copy
         $saved[$file] = $copy
     }
-    $sinkFailedBefore = (Get-AgentEvents 'Application' $ServiceName @(10) (Get-Date).AddHours(-24)).Count -gt 0
+    $sinkFailedBefore = @(Get-AgentEvents 'Application' $ServiceName @(10) (Get-Date).AddHours(-24)).Count -gt 0
 
     $since = Get-Date
     Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')

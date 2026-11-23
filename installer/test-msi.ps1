@@ -363,7 +363,15 @@ Set-UpdateSetting 'ring' 0
 Write-Feed $updateKey @{ rollout = $stages }
 $started = Get-Date
 $before = Start-UpdateTask
-WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion for bucket 0"
+try {
+    WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion for bucket 0"
+} catch {
+    $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
+    Write-Host "task: last run $($info.LastRunTime), result $($info.LastTaskResult), installed $(Get-AgentVersion), service $((Get-Service $Service -ErrorAction SilentlyContinue).Status)"
+    Write-Host "status: $(Get-Content -Raw $StatusFile -ErrorAction SilentlyContinue)"
+    Write-Host "the update task said: $(Get-AgentEventText $started)"
+    throw
+}
 Stop-Service $Service
 $result = Wait-UpdateTask $before
 if ((Get-AgentVersion) -ne $firstVersion) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
