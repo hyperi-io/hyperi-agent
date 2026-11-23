@@ -30,8 +30,11 @@
     <Icon Id="HyperIHound.ico" SourceFile="installer\assets\hyperi-hound.ico" />
     <Property Id="ARPPRODUCTICON" Value="HyperIHound.ico" />
 
-    <!-- The config is the site's, placed by its deployment tool. The MSI never installs or
-         removes it, and starts the service only when it is there. -->
+    <!-- The config is the site's, placed by its deployment tool, or written once from ENDPOINT
+         and TOKENFILE when there is none. The MSI never replaces or removes it, and starts the
+         service only when it is there. -->
+    <Property Id="ENDPOINT" Secure="yes" />
+    <Property Id="TOKENFILE" Secure="yes" />
     <Property Id="CONFIGPRESENT">
       <DirectorySearch Id="DataFolderSearch" Path="[CommonAppDataFolder]HyperI\Agent" Depth="0">
         <FileSearch Name="agent.yaml" />
@@ -76,7 +79,11 @@
         <File Id="ChannelAccessScript" Source="installer\Set-ChannelAccess.ps1" KeyPath="yes" />
       </Component>
 
-      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT"
+      <Component Id="WriteConfigScript" Directory="INSTALLFOLDER">
+        <File Id="WriteConfigScript" Source="installer\Write-AgentConfig.ps1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT OR ENDPOINT"
                  Guid="6EF29FB7-2E81-4C49-9500-6B12FD4D7EF6">
         <CreateFolder />
         <ServiceControl Id="Start" Name="$(ServiceName)" Start="install" Wait="no" />
@@ -140,6 +147,12 @@
     <CustomAction Id="RevokeChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
+    <!-- A failed write fails the install, rather than leave a service with no config. -->
+    <SetProperty Id="WriteAgentConfig" Sequence="execute" Before="WriteAgentConfig"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Write-AgentConfig.ps1&quot; -Path &quot;[DATAFOLDER]agent.yaml&quot; -Endpoint &quot;[ENDPOINT]&quot; -TokenFile &quot;[TOKENFILE]&quot;" />
+    <CustomAction Id="WriteAgentConfig" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
+
     <!-- The script registers and removes its own task and its settings file. Every install and
          upgrade rewrites the settings, so a key this package ships reaches a task that is
          running the upgrade. The old product's removal in an upgrade keeps both. -->
@@ -159,6 +172,8 @@
       <Custom Action="GrantChannelAccess" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="RevokeChannelAccess" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="WriteAgentConfig" Before="StartServices"
+              Condition="ENDPOINT AND NOT CONFIGPRESENT AND NOT REMOVE" />
       <Custom Action="RegisterUpdateTask" After="InstallFiles" Condition="&amp;UpdateTask=3" />
       <Custom Action="UnregisterUpdateTask" Before="RemoveFiles"
               Condition="&amp;UpdateTask=2 AND NOT UPGRADINGPRODUCTCODE" />
