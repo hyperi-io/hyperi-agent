@@ -24,6 +24,13 @@
         "services": "none"
       }
     },
+    "log": {
+      "description": "The agent's own log.",
+      "$ref": "#/$defs/LogSection",
+      "default": {
+        "level": "info"
+      }
+    },
     "pipeline": {
       "description": "Batching and retry tuning.",
       "$ref": "#/$defs/PipelineSection",
@@ -436,6 +443,48 @@
         }
       ]
     },
+    "LogLevel": {
+      "description": "How severe a message must be to be logged.",
+      "oneOf": [
+        {
+          "description": "Failures only.",
+          "type": "string",
+          "const": "error"
+        },
+        {
+          "description": "Failures and things that need attention.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Also what the agent is doing.",
+          "type": "string",
+          "const": "info"
+        },
+        {
+          "description": "Also the detail used to diagnose a fault.",
+          "type": "string",
+          "const": "debug"
+        },
+        {
+          "description": "Everything, dependencies included.",
+          "type": "string",
+          "const": "trace"
+        }
+      ]
+    },
+    "LogSection": {
+      "description": "The agent's own log.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment\noverrides it. A reload applies a change at once, with no restart.",
+          "$ref": "#/$defs/LogLevel",
+          "default": "info"
+        }
+      },
+      "additionalProperties": false
+    },
     "MultilineSection": {
       "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",
       "type": "object",
@@ -484,7 +533,7 @@
           "minimum": 1
         },
         "cpu_cap_percent": {
-          "description": "Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.",
+          "description": "Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.",
           "type": "integer",
           "format": "uint8",
           "default": 25,

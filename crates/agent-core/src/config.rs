@@ -87,6 +87,9 @@ pub struct AgentConfig {
     /// Batching and retry tuning.
     #[serde(default)]
     pub pipeline: PipelineSection,
+    /// The agent's own log.
+    #[serde(default)]
+    pub log: LogSection,
     /// What to read. Left out, the platform detects what this host has.
     #[serde(default)]
     pub sources: Option<Vec<SourceSection>>,
@@ -114,6 +117,47 @@ pub struct AgentSection {
     pub fields: BTreeMap<String, serde_json::Value>,
 }
 
+/// The agent's own log.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogSection {
+    /// The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment
+    /// overrides it. A reload applies a change at once, with no restart.
+    pub level: LogLevel,
+}
+
+/// How severe a message must be to be logged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// Failures only.
+    Error,
+    /// Failures and things that need attention.
+    Warn,
+    /// Also what the agent is doing.
+    #[default]
+    Info,
+    /// Also the detail used to diagnose a fault.
+    Debug,
+    /// Everything, dependencies included.
+    Trace,
+}
+
+impl LogLevel {
+    /// The `tracing` filter that lets this level and every more severe one through.
+    #[must_use]
+    pub const fn filter(self) -> tracing::level_filters::LevelFilter {
+        use tracing::level_filters::LevelFilter;
+        match self {
+            Self::Error => LevelFilter::ERROR,
+            Self::Warn => LevelFilter::WARN,
+            Self::Info => LevelFilter::INFO,
+            Self::Debug => LevelFilter::DEBUG,
+            Self::Trace => LevelFilter::TRACE,
+        }
+    }
+}
+
 /// Batching and retry tuning.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -136,7 +180,7 @@ pub struct PipelineSection {
     pub heartbeat_secs: u64,
     /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
     pub memory_limit_mb: u64,
-    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.
     #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
     pub cpu_cap_percent: u8,
 }
