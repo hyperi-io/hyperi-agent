@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod journald;
+#[cfg(target_os = "linux")]
 pub mod net;
 #[cfg(target_os = "linux")]
 pub mod notify;
@@ -27,7 +28,6 @@ use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
-use agent_core::route::Net;
 use agent_core::source::Source;
 
 use crate::journald::{JournaldConfig, JournaldSource};
@@ -92,7 +92,8 @@ impl Platform for LinuxPlatform {
         services::catalogue(catalogue, &host)
     }
 
-    fn net(&self) -> Arc<dyn Net> {
+    #[cfg(target_os = "linux")]
+    fn net(&self) -> Arc<dyn agent_core::route::Net> {
         Arc::new(net::LinuxNet)
     }
 }
