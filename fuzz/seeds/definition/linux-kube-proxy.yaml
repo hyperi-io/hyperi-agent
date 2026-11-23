@@ -1,0 +1,22 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/kube-proxy.yaml
+# Purpose:   kube-proxy: the service proxy pods' logs
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+
+id: kube-proxy
+name: kube-proxy
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: pods
+    file: /var/log/pods/kube-system_kube-proxy-*_*/kube-proxy/*.log
+    fields: cri

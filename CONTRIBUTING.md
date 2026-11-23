@@ -91,11 +91,13 @@ hyperi-agent collects a host's log files and delivers them at least once over HT
 | `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
 | `crates/agent-core/tests/integration.rs` | One integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
 | `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink |
+| `fuzz/` | One cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point |
 
 ### Commands that test a change
 
 - `cargo clippy --workspace --lib --bins --features jemalloc -- -D warnings` lints as CI does. CI lints tests with `unwrap`, `expect` and `panic` allowed, so `--all-targets -D warnings` fails on the unwraps in the test helpers where CI passes.
 - `cargo nextest run --workspace --features jemalloc` runs every test.
+- `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked`. `RUSTC_BOOTSTRAP=1` lets the pinned stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
 - `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
 - A passing Linux run proves nothing about Windows code: `cfg(windows)` paths compile on the Windows CI leg and nowhere else.
 

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
+use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::config::{AgentConfig, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
@@ -27,6 +28,7 @@ use agent_core::http_sink::HttpSink;
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
@@ -114,7 +116,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Validate { config, explain } => {
             let setup = Setup::load(platform.as_ref(), config)?;
             let sources = setup.sources(&platform)?;
-            build_sink(&setup.config)?;
+            build_sink(&setup.config.sink, &platform.net(), None)?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let services = platform.services(&setup.config.catalogue)?;
@@ -168,7 +170,15 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Run {
             config,
             service: false,
-        } => run(&platform, config, scalo::shutdown::install_signal_handler()).await,
+        } => {
+            run(
+                &platform,
+                config,
+                scalo::shutdown::install_signal_handler(),
+                false,
+            )
+            .await
+        }
         Command::Run {
             config,
             service: true,
@@ -370,7 +380,7 @@ fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()>
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(run(&platform, path, shutdown))
+                .block_on(run(&platform, path, shutdown, true))
                 .map_err(|e| format!("{e:#}"))
         }),
     )
@@ -386,29 +396,43 @@ async fn run(
     platform: &Arc<dyn Platform>,
     path: Option<PathBuf>,
     shutdown: tokio_util::sync::CancellationToken,
+    service: bool,
 ) -> Result<()> {
     let path = path.unwrap_or_else(|| platform.paths().config);
-    let ((setup, mut sources, sink), refused) =
+    let ((setup, mut sources, sink, cert), refused) =
         with_last_good(&platform.paths().state, &path, |read| {
             let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
             let mut sources = setup.sources(platform)?;
             sources.extend(setup.services_source(platform)?);
-            let sink = build_sink(&setup.config)?;
-            Ok((setup, sources, sink))
+            let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
+            let cert = setup
+                .config
+                .client_identity()
+                .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
+            let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
+            Ok((setup, sources, sink, cert))
         })?;
+    let limits = service
+        .then(|| limit_resources(setup.config.pipeline.cpu_cap_percent))
+        .flatten();
     let stats = Arc::new(PipelineStats::default());
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let audit = Arc::clone(platform);
-        let beat = HeartbeatSource::new(
+        let mut beat = HeartbeatSource::new(
             every,
             Arc::clone(&stats),
             setup.host.clone(),
             setup.agent.clone(),
         )
-        .with_audit(move || audit.audit());
+        .with_audit(move || audit.audit())
+        .reporting(Arc::clone(&sink));
+        if let Some(cert) = cert {
+            beat = beat.with_cert_watch(cert);
+        }
         sources.push(Arc::new(beat));
     }
+    let _ = agent_core::heartbeat::INSTANCE.set(instance_id(&setup.state_dir, &setup.host));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
     let pipeline = Pipeline::new(
@@ -416,27 +440,74 @@ async fn run(
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
-        start_record(&setup.host, &setup.agent, refused.as_deref()),
+        start_record(
+            &setup.host,
+            &setup.agent,
+            refused.as_deref(),
+            limits.as_deref(),
+        ),
         setup.config.pipeline_config(),
         stats,
     );
 
     tracing::info!(config = %setup.path.display(), version = agent_core::VERSION, "agent starting");
+    #[cfg(target_os = "linux")]
+    agent_linux::notify::started();
     pipeline.run(shutdown).await.context("pipeline stopped")?;
     tracing::info!("agent stopped");
     Ok(())
 }
 
-fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
-    Ok(match &config.sink {
+/// Lowers the service's CPU and I/O priority and caps its CPU, and says what took effect for the
+/// start record. A failed step is logged and the agent runs without it.
+#[cfg(windows)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "other OSes apply no limits and return None"
+)]
+fn limit_resources(cpu_cap_percent: u8) -> Option<String> {
+    let applied = agent_windows::priority::apply(cpu_cap_percent);
+    for error in &applied.errors {
+        tracing::warn!(%error, "resource limit not applied");
+    }
+    Some(applied.to_string())
+}
+
+#[cfg(not(windows))]
+const fn limit_resources(_cpu_cap_percent: u8) -> Option<String> {
+    None
+}
+
+/// The sink for `sink`. Given `proven`, it connects only to the address a route proved.
+fn build_sink(
+    sink: &SinkSection,
+    net: &Arc<dyn Net>,
+    proven: Option<Proven>,
+) -> Result<Arc<dyn Sink>> {
+    Ok(match sink {
         SinkSection::Http(http) => {
-            Arc::new(HttpSink::new(http.to_sink_config()).context("building the http sink")?)
+            let config = http.to_sink_config();
+            let built = match proven {
+                Some(proven) => HttpSink::pinned(config, proven),
+                None => HttpSink::new(config),
+            };
+            Arc::new(built.context("building the http sink")?)
         }
         SinkSection::Syslog(syslog) => {
-            Arc::new(SyslogSink::new(syslog.to_sink_config()).context("building the syslog sink")?)
+            let config = syslog.to_sink_config();
+            let built = match proven {
+                Some(proven) => SyslogSink::pinned(config, proven),
+                None => SyslogSink::new(config),
+            };
+            Arc::new(built.context("building the syslog sink")?)
         }
         SinkSection::Grpc(grpc) => {
-            Arc::new(GrpcSink::new(&grpc.to_sink_config()).context("building the gRPC sink")?)
+            let config = grpc.to_sink_config();
+            let built = proven.map_or_else(
+                || GrpcSink::new(&config),
+                |proven| GrpcSink::pinned(&config, proven),
+            );
+            Arc::new(built.context("building the gRPC sink")?)
         }
         SinkSection::File(file) => {
             let rotation = Rotation {
@@ -445,12 +516,52 @@ fn build_sink(config: &AgentConfig) -> Result<Arc<dyn Sink>> {
             };
             Arc::new(FileSink::new(NdjsonFile::new(&file.path, rotation)))
         }
+        SinkSection::Routes(routes) => {
+            let build = |s: &SinkSection, proven: Option<Proven>| {
+                build_sink(s, net, proven).map_err(|e| format!("{e:#}"))
+            };
+            let sink = RoutedSink::new(routes, &build, Arc::clone(net), Timing::default());
+            Arc::new(
+                sink.map_err(anyhow::Error::msg)
+                    .context("building the routes")?,
+            )
+        }
     })
 }
 
 /// The config the agent last started with, kept in the platform's state folder because a
 /// broken config can't say where its own `state_dir` is.
 const LAST_GOOD: &str = "last-good-config.yaml";
+
+/// This install's id, with the host id and name it was minted on.
+const INSTANCE: &str = "instance-id";
+
+/// This install's id, kept in `state`. A copy found on another host, by its host id or name,
+/// is replaced, since a cloned VM carries the state folder of the one it came from.
+fn instance_id(state: &Path, host: &Host) -> String {
+    let minted_on = format!("{} {}", host.id.as_deref().unwrap_or("-"), host.name);
+    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE))
+        && let Some((id, on)) = kept.trim_end().split_once(' ')
+    {
+        if on == minted_on {
+            return id.to_owned();
+        }
+        tracing::warn!(previous = id, was = on, now = %minted_on, "the state folder came from another host; this install gets its own id");
+    }
+    let id = new_id();
+    if let Err(e) = replace_private_file(state, INSTANCE, format!("{id} {minted_on}\n").as_bytes())
+    {
+        tracing::warn!(error = %e, "this install's id was not stored, so it changes at each start");
+    }
+    id
+}
+
+/// 128 random bits as hex, from the standard library's randomly keyed hasher.
+fn new_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let half = || RandomState::new().hash_one(std::time::SystemTime::now());
+    format!("{:016x}{:016x}", half(), half())
+}
 
 /// Builds from the config at `path`, keeping a copy of it once it builds. When it fails and a
 /// copy is kept, builds from the copy and returns why the config was refused.
@@ -489,9 +600,32 @@ fn keep_copy(state: &Path, path: &Path, copy: &Path) -> std::io::Result<()> {
     replace_private_file(state, LAST_GOOD, &body)
 }
 
-fn start_record(host: &Host, agent: &AgentInfo, refused: Option<&str>) -> Record {
+fn start_record(
+    host: &Host,
+    agent: &AgentInfo,
+    refused: Option<&str>,
+    limits: Option<&str>,
+) -> Record {
     let collected = time::OffsetDateTime::now_utc();
     let nanos = collected.unix_timestamp_nanos().to_le_bytes();
+    let mut event = refused.map_or_else(
+        || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
+        |reason| {
+            serde_json::json!({
+                "message": "agent started on its last good config",
+                "version": agent_core::VERSION,
+                "config_refused": reason,
+            })
+        },
+    );
+    if let (Some(limits), Some(map)) = (limits, event.as_object_mut()) {
+        map.insert("limits".into(), limits.into());
+    }
+    if let (Some(fields), Some(instance)) =
+        (event.as_object_mut(), agent_core::heartbeat::INSTANCE.get())
+    {
+        fields.insert("instance".into(), instance.as_str().into());
+    }
     Record {
         id: derive_id(&[host.name.as_bytes(), b"agent-start", &nanos]),
         time: Some(collected),
@@ -503,16 +637,8 @@ fn start_record(host: &Host, agent: &AgentInfo, refused: Option<&str>) -> Record
             name: "start".into(),
         },
         labels: Labels::default(),
-        event: refused.map_or_else(
-            || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
-            |reason| {
-                serde_json::json!({
-                    "message": "agent started on its last good config",
-                    "version": agent_core::VERSION,
-                    "config_refused": reason,
-                })
-            },
-        ),
+        sequence: None,
+        event,
     }
 }
 
@@ -521,6 +647,32 @@ mod tests {
     use agent_core::config::FileSection;
 
     use super::*;
+
+    #[test]
+    fn the_install_id_is_kept_on_its_host_and_minted_again_on_a_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = |id: &str, name: &str| Host {
+            id: Some(id.into()),
+            name: name.into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let first = instance_id(dir.path(), &host("m1", "web1"));
+        assert_eq!(first.len(), 32);
+        // (host id, name, keeps the first id)
+        let cases = [
+            ("m1", "web1", true),
+            ("m1", "web2", false),
+            ("m2", "web1", false),
+        ];
+        for (id, name, kept) in cases {
+            let again = instance_id(dir.path(), &host("m1", "web1"));
+            assert_eq!(again, first, "back on the first host");
+            let other = instance_id(dir.path(), &host(id, name));
+            assert_eq!(other == first, kept, "{id} {name}");
+            std::fs::write(dir.path().join(INSTANCE), format!("{first} m1 web1\n")).unwrap();
+        }
+    }
 
     #[test]
     fn a_refused_config_runs_the_last_one_that_built_and_says_why() {

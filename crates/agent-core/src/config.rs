@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use regex::Regex;
@@ -33,8 +34,10 @@ use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
     Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
 };
+use crate::memory::MemoryGate;
 use crate::pipeline::PipelineConfig;
 use crate::record::{AgentInfo, Host, Labels};
+use crate::route::{self, RoutesSection};
 use crate::secret::{Readers, SecretFileError, read_secret_file, read_trusted_file};
 use crate::syslog_sink::SyslogSinkConfig;
 
@@ -48,6 +51,13 @@ const MIN_ATTEMPT_TIMEOUT_MS: u64 = 1;
 const MIN_BACKOFF_MAX_SECS: u64 = 1;
 /// Shortest wait between reads of a file, in milliseconds.
 const MIN_POLL_MS: u64 = 10;
+
+/// How long a file in the glob stays open with nothing new before it is closed.
+const CLOSE_IDLE_MS: u64 = 5 * 60 * 1000;
+
+fn close_after_idle_polls(poll_ms: u64) -> u32 {
+    u32::try_from(CLOSE_IDLE_MS / poll_ms.max(MIN_POLL_MS)).unwrap_or(u32::MAX)
+}
 /// Shortest wait between listings of a file source's paths, in milliseconds.
 const MIN_SCAN_MS: u64 = 10;
 /// Shortest line cut a file source may ask for, in bytes.
@@ -62,6 +72,7 @@ const MIN_MULTILINE_WAIT_MS: u64 = 10;
 const MIN_MESSAGE_BYTES: usize = 480;
 /// Highest syslog facility.
 const MAX_FACILITY: u8 = 23;
+const MAX_CPU_CAP_PERCENT: u8 = 100;
 
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -123,6 +134,11 @@ pub struct PipelineSection {
     pub backoff_max_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
+    /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
+    pub memory_limit_mb: u64,
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
+    pub cpu_cap_percent: u8,
 }
 
 impl Default for PipelineSection {
@@ -135,6 +151,8 @@ impl Default for PipelineSection {
             attempt_timeout_ms: duration_ms(d.attempt_timeout),
             backoff_max_secs: d.backoff_max.as_secs(),
             heartbeat_secs: 300,
+            memory_limit_mb: 0,
+            cpu_cap_percent: 25,
         }
     }
 }
@@ -550,6 +568,10 @@ pub enum SinkSection {
     Grpc(GrpcSection),
     /// NDJSON file.
     File(FileSinkSection),
+    /// Ordered routes to one destination, each used while its proof holds: an internal
+    /// collector on the corporate network, an external one elsewhere, and a hold when neither
+    /// is proven.
+    Routes(RoutesSection),
 }
 
 /// A gRPC receiver that speaks Vector's protocol, such as dfe-receiver.
@@ -877,7 +899,11 @@ pub(crate) struct Checker<'a> {
 }
 
 impl Checker<'_> {
-    fn invalid(&self, key: impl Into<String>, message: impl Into<String>) -> ConfigError {
+    pub(crate) fn invalid(
+        &self,
+        key: impl Into<String>,
+        message: impl Into<String>,
+    ) -> ConfigError {
         ConfigError::Invalid {
             file: self.file.to_owned(),
             key: key.into(),
@@ -913,8 +939,17 @@ impl Checker<'_> {
                 "trusts nothing without at least one `extra_ca` file",
             ));
         }
-        for (j, path) in tls.extra_ca.iter().enumerate() {
-            let key = format!("{key}.extra_ca[{j}]");
+        self.ca_files(&format!("{key}.extra_ca"), &tls.extra_ca)?;
+        if let Some(identity) = &tls.client_identity {
+            self.absolute(&format!("{key}.client_identity"), identity)?;
+        }
+        Ok(())
+    }
+
+    /// CA files: absolute, passing the trust check, and holding a PEM certificate.
+    pub(crate) fn ca_files(&self, key: &str, paths: &[PathBuf]) -> Result<(), ConfigError> {
+        for (j, path) in paths.iter().enumerate() {
+            let key = format!("{key}[{j}]");
             self.absolute(&key, path)?;
             let pem = read_trusted_file(path, Readers::Anyone)
                 .map_err(|e| self.invalid(&key, e.to_string()))?;
@@ -932,9 +967,6 @@ impl Checker<'_> {
                     );
                 }
             }
-        }
-        if let Some(identity) = &tls.client_identity {
-            self.absolute(&format!("{key}.client_identity"), identity)?;
         }
         Ok(())
     }
@@ -1021,7 +1053,7 @@ impl AgentConfig {
     }
 
     /// Checks what parsing cannot.
-    fn validate(&self, file: &str) -> Result<(), ConfigError> {
+    pub(crate) fn validate(&self, file: &str) -> Result<(), ConfigError> {
         let check = Checker { file };
         if let Some(dir) = &self.state_dir {
             check.absolute("state_dir", dir)?;
@@ -1029,7 +1061,7 @@ impl AgentConfig {
         self.validate_pipeline(&check)?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
-        self.validate_sink(&check)
+        Self::validate_sink(&check, "sink", &self.sink)
     }
 
     fn validate_pipeline(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -1045,7 +1077,17 @@ impl AgentConfig {
             "pipeline.backoff_max_secs",
             p.backoff_max_secs,
             MIN_BACKOFF_MAX_SECS,
-        )
+        )?;
+        if p.cpu_cap_percent > MAX_CPU_CAP_PERCENT {
+            return Err(check.invalid(
+                "pipeline.cpu_cap_percent",
+                format!(
+                    "{} is not a percentage: 0 to {MAX_CPU_CAP_PERCENT}",
+                    p.cpu_cap_percent
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn validate_sources(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -1264,21 +1306,31 @@ impl AgentConfig {
         Ok(())
     }
 
-    fn validate_sink(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
-        match &self.sink {
-            SinkSection::Http(h) => Self::validate_http(check, h),
-            SinkSection::Syslog(s) => Self::validate_syslog(check, s),
-            SinkSection::Grpc(g) => Self::validate_grpc(check, g),
-            SinkSection::File(f) => check.absolute("sink.path", &f.path),
+    fn validate_sink(
+        check: &Checker<'_>,
+        key: &str,
+        sink: &SinkSection,
+    ) -> Result<(), ConfigError> {
+        match sink {
+            SinkSection::Http(h) => Self::validate_http(check, key, h),
+            SinkSection::Syslog(s) => Self::validate_syslog(check, key, s),
+            SinkSection::Grpc(g) => Self::validate_grpc(check, key, g),
+            SinkSection::File(f) => check.absolute(&format!("{key}.path"), &f.path),
+            SinkSection::Routes(r) => route::validate(check, key, r, &|key, sink| {
+                Self::validate_sink(check, key, sink)
+            }),
         }
     }
 
-    fn validate_http(check: &Checker<'_>, h: &HttpSection) -> Result<(), ConfigError> {
+    fn validate_http(check: &Checker<'_>, sink: &str, h: &HttpSection) -> Result<(), ConfigError> {
         if h.endpoints.is_empty() {
-            return Err(check.invalid("sink.endpoints", "at least one endpoint is needed"));
+            return Err(check.invalid(
+                format!("{sink}.endpoints"),
+                "at least one endpoint is needed",
+            ));
         }
         for (i, e) in h.endpoints.iter().enumerate() {
-            let key = format!("sink.endpoints[{i}].url");
+            let key = format!("{sink}.endpoints[{i}].url");
             let shown = without_userinfo(&e.url);
             match Url::parse(&e.url) {
                 Ok(url) if url.scheme() == "https" => {}
@@ -1305,12 +1357,12 @@ impl AgentConfig {
                 _ => None,
             };
             if let Some((name, file)) = file {
-                check.absolute(&format!("sink.endpoints[{i}].auth.{name}"), file)?;
+                check.absolute(&format!("{sink}.endpoints[{i}].auth.{name}"), file)?;
             }
         }
         if h.delivered_status.is_empty() {
             return Err(check.invalid(
-                "sink.delivered_status",
+                format!("{sink}.delivered_status"),
                 "an empty list never counts a delivery",
             ));
         }
@@ -1320,73 +1372,103 @@ impl AgentConfig {
             .find(|c| !(200..=599).contains(*c))
         {
             return Err(check.invalid(
-                "sink.delivered_status",
+                format!("{sink}.delivered_status"),
                 format!("{code} is not an HTTP status: 200 to 599"),
             ));
         }
-        check.tls("sink.tls", &h.tls)
+        check.tls(&format!("{sink}.tls"), &h.tls)
     }
 
-    fn validate_grpc(check: &Checker<'_>, g: &GrpcSection) -> Result<(), ConfigError> {
+    fn validate_grpc(check: &Checker<'_>, sink: &str, g: &GrpcSection) -> Result<(), ConfigError> {
         let shown = without_userinfo(&g.url);
         match Url::parse(&g.url) {
             Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
-                check.tls("sink.tls", &g.tls)?;
+                check.tls(&format!("{sink}.tls"), &g.tls)?;
             }
             Ok(url) if url.scheme() == "http" && is_loopback(&url) && url.port().is_some() => {
                 if !g.tls.is_default() {
-                    return Err(check.invalid("sink.tls", "applies only to an https:// URL"));
+                    return Err(
+                        check.invalid(format!("{sink}.tls"), "applies only to an https:// URL")
+                    );
                 }
             }
             Ok(url) if url.scheme() == "http" => {
                 return Err(check.invalid(
-                    "sink.url",
+                    format!("{sink}.url"),
                     format!("`{shown}`: plain http:// is for a loopback address with a port. Use https://"),
                 ));
             }
             _ => {
-                return Err(
-                    check.invalid("sink.url", format!("`{shown}` is not an http or https URL"))
-                );
+                return Err(check.invalid(
+                    format!("{sink}.url"),
+                    format!("`{shown}` is not an http or https URL"),
+                ));
             }
         }
         if g.connect_timeout_ms < 100 {
-            return Err(check.invalid("sink.connect_timeout_ms", "at least 100"));
+            return Err(check.invalid(format!("{sink}.connect_timeout_ms"), "at least 100"));
         }
         Ok(())
     }
 
-    fn validate_syslog(check: &Checker<'_>, s: &SyslogSection) -> Result<(), ConfigError> {
+    fn validate_syslog(
+        check: &Checker<'_>,
+        sink: &str,
+        s: &SyslogSection,
+    ) -> Result<(), ConfigError> {
         let ok_address = s
             .address
             .rsplit_once(':')
             .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
         if !ok_address {
-            return Err(check.invalid("sink.address", format!("`{}` is not host:port", s.address)));
+            return Err(check.invalid(
+                format!("{sink}.address"),
+                format!("`{}` is not host:port", s.address),
+            ));
         }
         if s.facility > MAX_FACILITY {
             return Err(check.invalid(
-                "sink.facility",
+                format!("{sink}.facility"),
                 format!("{} is not a facility: 0 to {MAX_FACILITY}", s.facility),
             ));
         }
         if s.max_message_bytes < MIN_MESSAGE_BYTES {
             return Err(check.invalid(
-                "sink.max_message_bytes",
+                format!("{sink}.max_message_bytes"),
                 format!("RFC 5424 receivers take {MIN_MESSAGE_BYTES} bytes at least"),
             ));
         }
         if s.transport == SyslogTransport::Tcp && !s.tls.is_default() {
-            return Err(check.invalid("sink.tls", "TLS settings need `transport: tls`"));
+            return Err(check.invalid(format!("{sink}.tls"), "TLS settings need `transport: tls`"));
         }
-        check.tls("sink.tls", &s.tls)
+        check.tls(&format!("{sink}.tls"), &s.tls)
     }
 
     /// Reads each credential the config names by file.
     fn resolve_secrets(&mut self, file: &str) -> Result<(), ConfigError> {
-        let SinkSection::Http(http) = &mut self.sink else {
-            return Ok(());
-        };
+        let mut https = Vec::new();
+        match &mut self.sink {
+            SinkSection::Http(http) => https.push(("sink".to_owned(), http)),
+            SinkSection::Routes(routes) => {
+                for (i, route) in routes.routes.iter_mut().enumerate() {
+                    if let SinkSection::Http(http) = &mut route.sink {
+                        https.push((format!("sink.routes[{i}].sink"), http));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (sink, http) in https {
+            Self::resolve_http_secrets(file, &sink, http)?;
+        }
+        Ok(())
+    }
+
+    fn resolve_http_secrets(
+        file: &str,
+        sink: &str,
+        http: &mut HttpSection,
+    ) -> Result<(), ConfigError> {
         for (i, endpoint) in http.endpoints.iter_mut().enumerate() {
             endpoint
                 .auth
@@ -1394,14 +1476,31 @@ impl AgentConfig {
                 .map_err(|(field, message)| ConfigError::Invalid {
                     file: file.to_owned(),
                     key: if field.is_empty() {
-                        format!("sink.endpoints[{i}].auth")
+                        format!("{sink}.endpoints[{i}].auth")
                     } else {
-                        format!("sink.endpoints[{i}].auth.{field}")
+                        format!("{sink}.endpoints[{i}].auth.{field}")
                     },
                     message,
                 })?;
         }
         Ok(())
+    }
+
+    /// The sink's client certificate file, when it has one. A routes sink gives the first
+    /// route's that has one.
+    #[must_use]
+    pub fn client_identity(&self) -> Option<&Path> {
+        fn of(sink: &SinkSection) -> Option<&Path> {
+            let tls = match sink {
+                SinkSection::Http(s) => &s.tls,
+                SinkSection::Syslog(s) => &s.tls,
+                SinkSection::Grpc(s) => &s.tls,
+                SinkSection::File(_) => return None,
+                SinkSection::Routes(r) => return r.routes.iter().find_map(|r| of(&r.sink)),
+            };
+            tls.client_identity.as_deref()
+        }
+        of(&self.sink)
     }
 
     /// The pipeline tuning.
@@ -1420,6 +1519,7 @@ impl AgentConfig {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
             },
+            memory: (p.memory_limit_mb > 0).then(|| Arc::new(MemoryGate::new(p.memory_limit_mb))),
             ..PipelineConfig::default()
         }
     }
@@ -1489,6 +1589,7 @@ impl FileSection {
             },
             max_line_bytes: self.max_line_bytes.max(MIN_LINE_BYTES),
             release_after_idle_polls: 30,
+            close_after_idle_polls: close_after_idle_polls(self.poll_ms),
             links: if self.follow_symlinks {
                 Links::Follow
             } else {
@@ -1779,6 +1880,17 @@ sink:
         assert!(sink.gzip);
         assert_eq!(sink.proxy, ProxySetting::None);
         assert_eq!(config.pipeline_config().max_events, 500);
+        assert_eq!(
+            config.pipeline.cpu_cap_percent, 25,
+            "the cap is on by default"
+        );
+        for (set, want) in [("0", 0), ("60", 60), ("100", 100)] {
+            let text = GOOD.replace(
+                "state_dir:",
+                &format!("pipeline: {{ cpu_cap_percent: {set} }}\nstate_dir:"),
+            );
+            assert_eq!(load(&text).unwrap().pipeline.cpu_cap_percent, want);
+        }
         assert!(!config.discover.is_on(), "discovery is opt-in");
         assert_eq!(config.discover.rescan_secs, 300);
 
@@ -1907,6 +2019,10 @@ sink:
             (
                 &GOOD.replace("state_dir:", "pipeline: { backoff_max_secs: 0 }\nstate_dir:"),
                 "pipeline.backoff_max_secs: 0 is below the minimum, 1",
+            ),
+            (
+                &GOOD.replace("state_dir:", "pipeline: { cpu_cap_percent: 101 }\nstate_dir:"),
+                "pipeline.cpu_cap_percent: 101 is not a percentage: 0 to 100",
             ),
             (
                 &GOOD.replace(
@@ -2097,6 +2213,24 @@ sink:
             panic!("not a parse error: {err}")
         };
         assert!(yaml.line.is_some(), "no line in {yaml}");
+    }
+
+    #[test]
+    fn the_memory_ceiling_is_off_unless_set() {
+        for (pipeline, limit_mb) in [
+            ("", None),
+            ("pipeline: { memory_limit_mb: 0 }\n", None),
+            ("pipeline: { memory_limit_mb: 512 }\n", Some(512)),
+        ] {
+            let config =
+                load(&GOOD.replace("state_dir:", &format!("{pipeline}state_dir:"))).expect("loads");
+            let gate = config.pipeline_config().memory;
+            assert_eq!(
+                gate.as_ref().map(|g| g.limit_mb()),
+                limit_mb,
+                "{pipeline:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,46 @@
+#!/bin/sh
+# Project:   hyperi-agent
+# File:      installer/linux/pack.sh
+# Purpose:   Packs each built binary as a deb, rpm, apk and tarball, beside a stamped install.sh
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# Run from the repo root with nfpm on the path: pack.sh <version> <binary folder> <out folder>.
+# The binaries are named hyperi-agent-x86_64 and hyperi-agent-aarch64, and either may be absent.
+set -eu
+
+version="${1:?the version}"
+bin="${2:?the binary folder}"
+out="${3:?the out folder}"
+here=installer/linux
+
+# The download base follows the release channel, as msi.yml's feed does.
+channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
+prefix=hyperi-agent/linux
+[ "${channel}" = release ] || prefix="hyperi-agent/${channel}/linux"
+
+mkdir -p "${out}"
+for arch in x86_64 aarch64; do
+	binary="${bin}/hyperi-agent-${arch}"
+	[ -f "${binary}" ] || continue
+	mkdir -p target/package
+	install -m 0755 "${binary}" target/package/hyperi-agent
+	goarch=amd64
+	[ "${arch}" = aarch64 ] && goarch=arm64
+	for format in deb rpm apk; do
+		case "${format}" in
+		deb) name="hyperi-agent_${goarch}.deb" ;;
+		rpm) name="hyperi-agent.${arch}.rpm" ;;
+		*) name="hyperi-agent_${arch}.apk" ;;
+		esac
+		VERSION="${version}" ARCH="${goarch}" nfpm package --config "${here}/nfpm.yaml" --packager "${format}" --target "${out}/${name}"
+	done
+	tmp=$(mktemp -d)
+	cp target/package/hyperi-agent "${tmp}/"
+	cp "${here}/hyperi-agent.service" "${here}/hyperi-agent.openrc" "${here}/postinstall.sh" "${tmp}/"
+	tar -czf "${out}/hyperi-agent-linux-${arch}.tar.gz" -C "${tmp}" .
+	rm -rf "${tmp}"
+done
+sed "s|@BASE_URL@|https://downloads.hyperi.io/${prefix}/latest|" "${here}/install.sh" >"${out}/install.sh"
+(cd "${out}" && sha256sum -- * >SHA256SUMS)

@@ -116,3 +116,370 @@ async fn the_start_record_goes_first_alone() {
         1
     );
 }
+
+/// A process-status file reporting `kib` of resident memory. scalo reads it on Linux only.
+#[cfg(target_os = "linux")]
+fn set_resident_kib(dir: &std::path::Path, kib: u64) {
+    std::fs::write(dir.join("status"), format!("VmRSS:\t{kib} kB\n")).unwrap();
+}
+
+/// A sink whose first delivery, the start record, takes 300 ms: sources have emitted their
+/// start markers by the time it lands, whatever the host's speed.
+#[cfg(target_os = "linux")]
+struct SlowStart {
+    inner: agent_core::file_sink::FileSink,
+    first: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl agent_core::sink::Sink for SlowStart {
+    fn deliver<'a>(
+        &'a self,
+        batch: &'a [agent_core::record::Record],
+        deadline: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        let slow = self.first.swap(false, std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            if slow {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            self.inner.deliver(batch, deadline).await
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
+    use std::sync::Arc;
+
+    use agent_core::memory::MemoryGate;
+    use agent_core::pipeline::PipelineConfig;
+    use scalo::memory::{MemoryGuard, MemoryGuardConfig, UsageSource};
+
+    let fixture = Fixture::new();
+    let proc_dir = tempfile::tempdir().unwrap();
+    set_resident_kib(proc_dir.path(), 4096);
+    let guard = MemoryGuard::with_usage_source(
+        MemoryGuardConfig {
+            limit_bytes: 2 << 20,
+            ..MemoryGuardConfig::default()
+        },
+        UsageSource::ProcStatus(proc_dir.path().to_path_buf()),
+    );
+    let config = PipelineConfig {
+        memory: Some(Arc::new(MemoryGate::with_guard(guard))),
+        ..crate::common::pipeline_config()
+    };
+    let written = lines("m", 0..30);
+    append(&fixture.log("app.log"), &written);
+
+    let sink = Arc::new(SlowStart {
+        inner: agent_core::file_sink::FileSink::new(agent_core::file_sink::NdjsonFile::new(
+            fixture.out(),
+            agent_core::file_sink::Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        )),
+        first: std::sync::atomic::AtomicBool::new(true),
+    });
+    let running = fixture.start_with(fixture.tail_config("*.log"), sink, config);
+
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(
+        fixture.delivered().is_empty(),
+        "records were read while memory was over the limit"
+    );
+    let stored = fixture.stored_streams();
+    assert!(stored.is_empty(), "a cursor moved while paused: {stored:?}");
+
+    set_resident_kib(proc_dir.path(), 0);
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.delivered().len() >= 30).await,
+        "reading did not resume"
+    );
+    running.stop().await;
+    assert_eq!(fixture.delivered(), written, "nothing lost or reordered");
+}
+
+/// Disk-full faults. `/dev/full` accepts an open and fails every write with ENOSPC, so a
+/// symlink to it where the agent writes is a full disk at that file.
+#[cfg(target_os = "linux")]
+mod disk_full {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+    use agent_core::record::Record;
+    use agent_core::sink::{Delivery, DeliveryFuture, Sink};
+    use tokio::time::Instant;
+
+    use crate::common::{Fixture, append, eventually, lines, logs, pipeline_config};
+
+    fn full(link: &Path) {
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("/dev/full", link).unwrap();
+    }
+
+    fn cursor_file(fixture: &Fixture) -> PathBuf {
+        fixture.dir.path().join("state/cursors/cursors.json")
+    }
+
+    fn cursor_temp(fixture: &Fixture) -> PathBuf {
+        fixture.dir.path().join("state/cursors/cursors.tmp")
+    }
+
+    /// Delivers 20 lines and stops cleanly, so their cursor is stored, then fills the cursor
+    /// disk and starts again. Returns the stored cursors as the full disk found them.
+    async fn run_into_a_full_cursor_disk(fixture: &Fixture) -> (Vec<u8>, crate::common::Running) {
+        logs::capture();
+        let log = fixture.log("app.log");
+        append(&log, &lines("a", 0..20));
+        let running = fixture.start(fixture.tail_config("*.log"));
+        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 20).await);
+        running.stop().await;
+        let stored = fs::read(cursor_file(fixture)).unwrap();
+
+        full(&cursor_temp(fixture));
+        let running = fixture.start(fixture.tail_config("*.log"));
+        append(&log, &lines("b", 0..40));
+        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 60).await);
+        (stored, running)
+    }
+
+    fn assert_error_logged_once(fixture: &Fixture) {
+        let marker = fixture.dir.path().display().to_string();
+        let failures = logs::matching(&marker, "cursors not stored");
+        assert_eq!(
+            failures.len(),
+            1,
+            "one line for six failed commits: {failures:?}"
+        );
+        assert!(failures[0].contains("No space left"), "{failures:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_full_cursor_disk_keeps_delivering_keeps_old_cursors_and_logs_once_then_recovers() {
+        let fixture = Fixture::new();
+        let (stored, running) = run_into_a_full_cursor_disk(&fixture).await;
+
+        assert_eq!(
+            fs::read(cursor_file(&fixture)).unwrap(),
+            stored,
+            "a failed commit left the previous cursors alone"
+        );
+        assert_error_logged_once(&fixture);
+
+        fs::remove_file(cursor_temp(&fixture)).unwrap();
+        append(&fixture.log("app.log"), &lines("c", 0..20));
+        let marker = fixture.dir.path().display().to_string();
+        assert!(
+            eventually(Duration::from_secs(10), || {
+                fs::read(cursor_file(&fixture)).unwrap() != stored
+                    && fixture.delivered().len() >= 80
+            })
+            .await
+        );
+        running.stop().await;
+        assert_eq!(logs::matching(&marker, "cursor store recovered").len(), 1);
+
+        let again = fixture.start(fixture.tail_config("*.log"));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        again.stop().await;
+        assert_eq!(
+            fixture.delivered().len(),
+            80,
+            "after recovery nothing is replayed"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_crash_on_a_full_cursor_disk_replays_only_what_was_not_committed() {
+        let fixture = Fixture::new();
+        let (_, running) = run_into_a_full_cursor_disk(&fixture).await;
+        running.kill().await;
+        fs::remove_file(cursor_temp(&fixture)).unwrap();
+
+        let running = fixture.start(fixture.tail_config("*.log"));
+        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 100).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        running.stop().await;
+
+        let expected: Vec<String> = lines("a", 0..20)
+            .into_iter()
+            .chain(lines("b", 0..40))
+            .chain(lines("b", 0..40))
+            .collect();
+        assert_eq!(
+            fixture.delivered(),
+            expected,
+            "the 20 committed lines are not replayed, the 40 uncommitted are"
+        );
+    }
+
+    /// Takes every record except "bad", which the receiver refuses.
+    struct RefusesBad(FileSink);
+
+    impl Sink for RefusesBad {
+        fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+            if batch.iter().any(|r| r.event["message"] == "bad") {
+                return Box::pin(async {
+                    Delivery::Reject {
+                        reason: "refused".into(),
+                    }
+                });
+            }
+            self.0.deliver(batch, deadline)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_full_reject_file_holds_the_pipeline_logs_once_and_loses_nothing_on_recovery() {
+        logs::capture();
+        let fixture = Fixture::new();
+        full(&fixture.rejects());
+        let mut written = lines("x", 0..3);
+        written.push("bad".into());
+        written.extend(lines("y", 0..3));
+        append(&fixture.log("app.log"), &written);
+        let sink = FileSink::new(NdjsonFile::new(
+            fixture.out(),
+            Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        ));
+        let running = fixture.start_with(
+            fixture.tail_config("*.log"),
+            Arc::new(RefusesBad(sink)),
+            pipeline_config(),
+        );
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let marker = fixture.dir.path().display().to_string();
+        let failures = logs::matching(&marker, "cannot write the reject file");
+        assert_eq!(
+            failures.len(),
+            1,
+            "logged once however long it holds: {failures:?}"
+        );
+        assert!(
+            !fixture.delivered().iter().any(|m| m.starts_with("y-")),
+            "records behind the unrecorded reject were delivered"
+        );
+
+        fs::remove_file(fixture.rejects()).unwrap();
+        let expected: Vec<String> = written.iter().filter(|m| *m != "bad").cloned().collect();
+        assert!(
+            eventually(Duration::from_secs(10), || fixture.delivered() == expected).await,
+            "{:?}",
+            fixture.delivered()
+        );
+        running.stop().await;
+        assert_eq!(
+            logs::matching(&marker, "reject file written again").len(),
+            1
+        );
+        let rejected = fs::read_to_string(fixture.rejects()).unwrap();
+        assert_eq!(rejected.lines().count(), 1, "{rejected}");
+        assert!(rejected.contains("bad"));
+    }
+}
+
+/// The `(message, stream, seq)` of every file record the sink wrote, in order.
+fn numbered(fixture: &Fixture) -> Vec<(String, String, u64)> {
+    crate::common::read_records(&fixture.out())
+        .into_iter()
+        .filter(|r| r.source.kind == "file")
+        .map(|r| {
+            let sequence = r.sequence.expect("every delivered record is numbered");
+            (
+                r.event["message"].as_str().unwrap_or_default().to_owned(),
+                sequence.stream,
+                sequence.seq,
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streams_numbers_run_on_across_a_restart_and_are_stored_with_its_cursor() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+
+    append(&log, &lines("first", 0..100));
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 100).await);
+    running.stop().await;
+
+    append(&log, &lines("second", 0..50));
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
+    running.stop().await;
+
+    let all = numbered(&fixture);
+    let seqs: Vec<u64> = all.iter().map(|(_, _, seq)| *seq).collect();
+    assert_eq!(
+        seqs,
+        (1..=150).collect::<Vec<u64>>(),
+        "no number missing or repeated"
+    );
+    let stream = &all[0].1;
+    assert!(all.iter().all(|(_, s, _)| s == stream), "one stream");
+
+    let store =
+        agent_core::cursor::CursorStore::open(fixture.dir.path().join("state").join("cursors"))
+            .unwrap();
+    assert_eq!(
+        store.sequences().unwrap()[&agent_core::cursor::StreamId(stream.clone())],
+        150
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replay_after_a_kill_numbers_each_record_as_it_was_before() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let mut written = 0;
+
+    for round in 0..4 {
+        let running = fixture.start(fixture.tail_config("*.log"));
+        let batch = lines(&format!("r{round}"), 0..120);
+        for chunk in batch.chunks(20) {
+            append(&log, chunk);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        written += batch.len();
+        running.kill().await;
+    }
+    let running = fixture.start(fixture.tail_config("*.log"));
+    // Replays after each kill deliver duplicates, so count distinct lines.
+    assert!(
+        eventually(Duration::from_secs(20), || {
+            fixture
+                .delivered()
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                >= written
+        })
+        .await
+    );
+    running.stop().await;
+
+    let mut number_of = std::collections::HashMap::new();
+    for (message, _, seq) in numbered(&fixture) {
+        let first = *number_of.entry(message.clone()).or_insert(seq);
+        assert_eq!(first, seq, "{message} was numbered twice, differently");
+    }
+    let mut seqs: Vec<u64> = number_of.into_values().collect();
+    seqs.sort_unstable();
+    assert_eq!(
+        seqs,
+        (1..=written as u64).collect::<Vec<u64>>(),
+        "every line has its own number and none is skipped"
+    );
+}

@@ -1,0 +1,28 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/flannel.yaml
+# Purpose:   Flannel: the kube-flannel pods' logs
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
+# The flannel manifest installs into kube-flannel, older manifests into kube-system. Canal runs
+# Flannel as the kube-flannel container of its canal pods. k3s runs Flannel inside its own
+# process, so k3s.yaml's journal holds it there.
+
+id: flannel
+name: Flannel
+os: linux
+installed:
+  - unit: kubelet.service
+  - unit: k3s.service
+  - unit: k3s-agent.service
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: pods
+    file:
+      - /var/log/pods/kube-flannel_kube-flannel-ds-*_*/kube-flannel/*.log
+      - /var/log/pods/kube-system_kube-flannel-ds-*_*/kube-flannel/*.log
+      - /var/log/pods/kube-system_canal-*_*/kube-flannel/*.log
+    fields: cri

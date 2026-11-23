@@ -43,12 +43,14 @@ use tokio::task::JoinHandle;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::parse_guard::catch_parse;
-use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 mod container;
 mod dns;
 mod format;
+#[doc(hidden)]
+pub(crate) mod fuzz;
 
 use container::{Origin, Piece, Stream};
 pub use dns::DateOrder;
@@ -159,6 +161,9 @@ pub struct FileTailConfig {
     pub format: Format,
     /// Polls with no growth after which a file that left the glob is let go.
     pub release_after_idle_polls: u32,
+    /// Polls with no growth after which a file still in the glob is closed, so a quiet file
+    /// holds no handle. It opens again once its size or modified time changes.
+    pub close_after_idle_polls: u32,
     /// Whether symbolic links are read.
     pub links: Links,
     /// A file with no stored cursor, unmodified for this long, is not read.
@@ -601,15 +606,45 @@ struct Tail {
     seen: HashSet<StreamId>,
     /// Streams with a stored cursor that scans have not found, and since when.
     missing: HashMap<StreamId, Instant>,
+    /// Quiet files closed while still in the glob, with the size and modified time they had.
+    closed: HashMap<StreamId, Stamp>,
     /// The fixed part of each pattern, resolved through links when first found.
     canonical: HashMap<PathBuf, PathBuf>,
     /// Fixed prefixes refused for a link nobody trustworthy owns, so each is reported once.
     refused: HashSet<PathBuf>,
+    /// Listed files that would not open, with why, so each is reported once a cause.
+    unopened: HashMap<PathBuf, io::ErrorKind>,
     last_scan: Option<Instant>,
+}
+
+/// Records why `path` would not open. Returns whether that cause is new for it.
+fn note_unopened(
+    unopened: &mut HashMap<PathBuf, io::ErrorKind>,
+    path: &Path,
+    kind: io::ErrorKind,
+) -> bool {
+    unopened.insert(path.to_path_buf(), kind) != Some(kind)
 }
 
 /// The pipeline has closed. Not an error: the source stops.
 struct Closed;
+
+/// A file's size and modified time, to tell whether a closed file has changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(file: &File) -> Self {
+        let meta = file.metadata().ok();
+        Self {
+            len: meta.as_ref().map_or(u64::MAX, fs::Metadata::len),
+            modified: meta.and_then(|m| m.modified().ok()),
+        }
+    }
+}
 
 impl Tail {
     fn new(config: Arc<FileTailConfig>, prefix: String, ctx: SourceCtx) -> Self {
@@ -620,8 +655,10 @@ impl Tail {
             tracked: HashMap::new(),
             seen: HashSet::new(),
             missing: HashMap::new(),
+            closed: HashMap::new(),
             canonical: HashMap::new(),
             refused: HashSet::new(),
+            unopened: HashMap::new(),
             last_scan: None,
         }
     }
@@ -681,7 +718,9 @@ impl Tail {
 
         let network = network_mounts();
         let mut seen = HashSet::new();
-        for (path, real) in self.discover() {
+        let listed = self.discover();
+        self.unopened.retain(|path, _| listed.contains_key(path));
+        for (path, real) in listed {
             let fingerprint = match self.config.identity {
                 Identity::Native => false,
                 Identity::Fingerprint => true,
@@ -694,9 +733,14 @@ impl Tail {
             if let Some(tracked) = self.tracked.get_mut(&stream) {
                 tracked.set_path(path, &self.config.format);
             } else if let Some(file) = file {
+                if self.closed.get(&stream) == Some(&Stamp::of(&file)) {
+                    continue;
+                }
+                self.closed.remove(&stream);
                 self.track(stream, path, file, first)?;
             }
         }
+        self.closed.retain(|stream, _| seen.contains(stream));
         self.seen = seen;
         self.clean_removed()
     }
@@ -723,6 +767,11 @@ impl Tail {
             {
                 tracing::debug!(path = %tracked.path.display(), "file left the glob and went quiet; releasing it");
                 self.release(&stream)?;
+            } else if tracked.idle_polls >= self.config.close_after_idle_polls {
+                tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
+                let stamp = Stamp::of(&tracked.file);
+                self.close(&stream)?;
+                self.closed.insert(stream, stamp);
             }
         }
         Ok(more)
@@ -738,6 +787,22 @@ impl Tail {
         let shaper = shaper(&self.config, &self.ctx, stream);
         shaper.send_last_line(&mut tracked)?;
         shaper.flush(&mut tracked)?;
+        self.ctx
+            .cursors
+            .insert(stream.clone(), tracked.cursor(tracked.consumed));
+        Ok(())
+    }
+
+    /// Closes a quiet file still in the glob. An unfinished last line stays unread, so the
+    /// file reopens before it.
+    fn close(&mut self, stream: &StreamId) -> Result<(), Closed> {
+        let Some(tracked) = self.tracked.get_mut(stream) else {
+            return Ok(());
+        };
+        shaper(&self.config, &self.ctx, stream).flush(tracked)?;
+        let Some(tracked) = self.tracked.remove(stream) else {
+            return Ok(());
+        };
         self.ctx
             .cursors
             .insert(stream.clone(), tracked.cursor(tracked.consumed));
@@ -800,7 +865,7 @@ impl Tail {
     /// identity is read from the open file, so it cannot name a different file than the one
     /// read.
     fn identify(
-        &self,
+        &mut self,
         path: &Path,
         real: &Path,
         fingerprint: bool,
@@ -817,9 +882,18 @@ impl Tail {
             }
         }
         let mut file = match open_file(path, self.config.links, real) {
-            Ok(file) => file,
+            Ok(file) => {
+                if self.unopened.remove(path).is_some() {
+                    tracing::info!(path = %path.display(), "file opens now");
+                }
+                file
+            }
             Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry");
+                if note_unopened(&mut self.unopened, path, e.kind()) {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry, and warn again only if the cause changes");
+                } else {
+                    tracing::debug!(path = %path.display(), error = %e, "cannot open file; will retry");
+                }
                 return None;
             }
         };
@@ -1078,26 +1152,18 @@ impl Tail {
 
     /// A record saying lines may have been lost from a stream after `offset`.
     fn gap_record(&self, stream: &StreamId, path: &str, reason: &str, offset: u64) -> Record {
-        let now = OffsetDateTime::now_utc();
-        Record {
-            id: gap_id(&self.config.host.name, stream, reason, offset),
-            time: Some(now),
-            collected: now,
-            host: self.config.host.clone(),
-            agent: self.config.agent.clone(),
-            source: SourceInfo {
+        record::gap_record(
+            gap_id(&self.config.host.name, stream, reason, offset),
+            &self.config.host,
+            &self.config.agent,
+            SourceInfo {
                 kind: "file".into(),
                 name: self.config.name.clone(),
             },
-            labels: Labels::default(),
-            event: serde_json::json!({
-                "message": format!("possible gap in {path}: {reason}"),
-                "gap": true,
-                "reason": reason,
-                "path": path,
-                "lost_after_offset": offset,
-            }),
-        }
+            &format!("possible gap in {path}: {reason}"),
+            reason,
+            serde_json::json!({ "path": path, "lost_after_offset": offset }),
+        )
     }
 
     fn send_cursor(
@@ -1498,6 +1564,7 @@ impl Shaper<'_> {
                 name: self.config.name.clone(),
             },
             labels: Labels::default(),
+            sequence: None,
             event,
         };
         let upto = line.end.min(tracked.safe());
@@ -2237,6 +2304,21 @@ fn format_file_id(id: FileId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unopened_file_is_reported_once_a_cause() {
+        let mut unopened = HashMap::new();
+        let path = Path::new("/var/log/app.log");
+        let cases = [
+            (io::ErrorKind::PermissionDenied, true),
+            (io::ErrorKind::PermissionDenied, false),
+            (io::ErrorKind::NotFound, true),
+            (io::ErrorKind::NotFound, false),
+        ];
+        for (kind, new) in cases {
+            assert_eq!(note_unopened(&mut unopened, path, kind), new, "{kind:?}");
+        }
+    }
 
     const AT: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 

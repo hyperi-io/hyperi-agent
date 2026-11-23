@@ -68,13 +68,19 @@ struct StoredCursor {
     /// Absent before formats were written, which is format 1.
     #[serde(default = "first_format")]
     format: u8,
+    /// The number of the last record sent in the stream up to this cursor. Absent in a file an
+    /// older build wrote, which is 0. A build that predates it ignores it, and a stream then
+    /// counts again from where that build last left it.
+    #[serde(default)]
+    seq: u64,
 }
 
 /// The one file that holds every stream's cursor.
 const FILE: &str = "cursors.json";
 
-/// The cursor layout this build writes. A layout change raises it, and a build refuses a
-/// file with a higher one rather than overwrite positions it can't read.
+/// The cursor layout this build writes. A change an older build can't read raises it, and a
+/// build refuses a file with a higher one rather than overwrite positions it can't read. A
+/// field with a default, such as `seq`, leaves it alone.
 const FORMAT: u8 = 1;
 
 const fn first_format() -> u8 {
@@ -92,6 +98,8 @@ pub struct CursorStore {
 #[derive(Debug, Default)]
 struct State {
     cursors: BTreeMap<StreamId, Cursor>,
+    /// Each stream's last record number, left out for a stream at 0.
+    sequences: BTreeMap<StreamId, u64>,
     loaded: bool,
     /// One-file-per-stream cursors an older layout left, deleted once the file holds them.
     legacy: Vec<PathBuf>,
@@ -130,31 +138,75 @@ impl CursorStore {
             .collect())
     }
 
-    /// Applies `changes`, a forget cursor removing its stream, and writes the file once: temp
-    /// file, sync, rename, sync the directory. Nothing is written when nothing changed.
+    /// Each stream's last record number, as stored. A stream that has none is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CursorError`] when the directory cannot be listed.
+    pub fn sequences(&self) -> Result<HashMap<StreamId, u64>, CursorError> {
+        let mut state = self.lock();
+        if !state.loaded {
+            self.read_into(&mut state)?;
+        }
+        Ok(state
+            .sequences
+            .iter()
+            .map(|(s, n)| (s.clone(), *n))
+            .collect())
+    }
+
+    /// As [`CursorStore::commit_sequenced`], leaving every stored record number as it is.
+    ///
+    /// # Errors
+    ///
+    /// As [`CursorStore::commit_sequenced`].
+    pub fn commit(&self, changes: &HashMap<StreamId, Cursor>) -> Result<(), CursorError> {
+        self.commit_sequenced(changes, &HashMap::new())
+    }
+
+    /// Applies `changes`, a forget cursor removing its stream, and `sequences`, the record
+    /// number a stream's cursor now stands at. Writes the file once: temp file, sync, rename,
+    /// sync the directory. Nothing is written when nothing changed.
     ///
     /// # Errors
     ///
     /// Returns [`CursorError`] when any step fails. Every previous cursor is then still in
     /// place.
-    pub fn commit(&self, changes: &HashMap<StreamId, Cursor>) -> Result<(), CursorError> {
+    pub fn commit_sequenced(
+        &self,
+        changes: &HashMap<StreamId, Cursor>,
+        sequences: &HashMap<StreamId, u64>,
+    ) -> Result<(), CursorError> {
         let mut state = self.lock();
         if !state.loaded {
             self.read_into(&mut state)?;
         }
         let mut next = state.cursors.clone();
+        let mut next_sequences = state.sequences.clone();
         for (stream, cursor) in changes {
             if cursor.is_forget() {
                 next.remove(stream);
+                next_sequences.remove(stream);
             } else {
                 next.insert(stream.clone(), cursor.clone());
             }
         }
-        if next == state.cursors && state.legacy.is_empty() {
+        for (stream, seq) in sequences {
+            if !next.contains_key(stream) {
+                continue;
+            }
+            if *seq == 0 {
+                next_sequences.remove(stream);
+            } else {
+                next_sequences.insert(stream.clone(), *seq);
+            }
+        }
+        if next == state.cursors && next_sequences == state.sequences && state.legacy.is_empty() {
             return Ok(());
         }
-        self.write(&next)?;
+        self.write(&next, &next_sequences)?;
         state.cursors = next;
+        state.sequences = next_sequences;
         let legacy = std::mem::take(&mut state.legacy);
         drop(state);
         for path in legacy {
@@ -183,6 +235,11 @@ impl CursorStore {
         self.commit(&HashMap::from([(stream.clone(), Cursor::forget())]))
     }
 
+    /// The folder the cursor file lives in.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -194,6 +251,7 @@ impl CursorStore {
             source,
         };
         state.cursors.clear();
+        state.sequences.clear();
         state.legacy.clear();
         let mut older = Vec::new();
         for entry in fs::read_dir(&self.dir).map_err(io_err)? {
@@ -215,7 +273,14 @@ impl CursorStore {
                             ),
                         });
                     }
-                    Some(Ok(all)) => state.cursors.extend(all),
+                    Some(Ok(all)) => {
+                        for (stream, cursor, seq) in all {
+                            if seq != 0 {
+                                state.sequences.insert(stream.clone(), seq);
+                            }
+                            state.cursors.insert(stream, cursor);
+                        }
+                    }
                     None => {
                         tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
                     }
@@ -236,7 +301,11 @@ impl CursorStore {
         Ok(())
     }
 
-    fn write(&self, all: &BTreeMap<StreamId, Cursor>) -> Result<(), CursorError> {
+    fn write(
+        &self,
+        all: &BTreeMap<StreamId, Cursor>,
+        sequences: &BTreeMap<StreamId, u64>,
+    ) -> Result<(), CursorError> {
         let path = self.dir.join(FILE);
         let temp = self.dir.join("cursors.tmp");
         let stored: Vec<StoredCursor> = all
@@ -245,6 +314,7 @@ impl CursorStore {
                 stream: stream.clone(),
                 cursor_hex: to_hex(&cursor.0),
                 format: FORMAT,
+                seq: sequences.get(stream).copied().unwrap_or(0),
             })
             .collect();
         let body = serde_json::to_vec(&stored).map_err(|e| CursorError {
@@ -266,10 +336,18 @@ impl CursorStore {
     }
 }
 
-/// The file's cursors, or the newest format in it when that is newer than [`FORMAT`].
-/// `None` for a file that doesn't parse.
-fn read_file(path: &Path) -> Option<Result<Vec<(StreamId, Cursor)>, u8>> {
-    let stored: Vec<StoredCursor> = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+/// A stream's cursor and the number of the last record sent before it.
+type Stored = (StreamId, Cursor, u64);
+
+/// The file's cursors with their record numbers, or the newest format in it when that is
+/// newer than [`FORMAT`]. `None` for a file that doesn't parse.
+fn read_file(path: &Path) -> Option<Result<Vec<Stored>, u8>> {
+    parse_file(&fs::read(path).ok()?)
+}
+
+/// [`read_file`] on the file's bytes.
+pub(crate) fn parse_file(bytes: &[u8]) -> Option<Result<Vec<Stored>, u8>> {
+    let stored: Vec<StoredCursor> = serde_json::from_slice(bytes).ok()?;
     if let Some(newer) = stored
         .iter()
         .map(|s| s.format)
@@ -280,7 +358,13 @@ fn read_file(path: &Path) -> Option<Result<Vec<(StreamId, Cursor)>, u8>> {
     }
     stored
         .into_iter()
-        .map(|s| Some((s.stream, Cursor(Bytes::from(from_hex(&s.cursor_hex)?)))))
+        .map(|s| {
+            Some((
+                s.stream,
+                Cursor(Bytes::from(from_hex(&s.cursor_hex)?)),
+                s.seq,
+            ))
+        })
         .collect::<Option<_>>()
         .map(Ok)
 }
@@ -388,7 +472,7 @@ pub(crate) const fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn to_hex(bytes: &[u8]) -> String {
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -397,8 +481,8 @@ fn to_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn from_hex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
+pub(crate) fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len())
@@ -413,6 +497,14 @@ mod tests {
 
     fn stream(name: &str) -> StreamId {
         StreamId(name.into())
+    }
+
+    /// The shape of an entry before `seq` existed.
+    #[derive(Deserialize)]
+    struct Before {
+        stream: StreamId,
+        cursor_hex: String,
+        format: u8,
     }
 
     #[test]
@@ -474,12 +566,58 @@ mod tests {
     }
 
     #[test]
+    fn record_numbers_are_stored_with_their_cursor_and_read_back_by_a_build_without_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CursorStore::open(dir.path()).unwrap();
+        let cursor = |b: &'static [u8]| Cursor(Bytes::from_static(b));
+        store
+            .commit_sequenced(
+                &HashMap::from([(stream("a"), cursor(b"1")), (stream("b"), cursor(b"2"))]),
+                &HashMap::from([(stream("a"), 41), (stream("b"), 0), (stream("gone"), 9)]),
+            )
+            .unwrap();
+        store.save(&stream("b"), &cursor(b"3")).unwrap();
+
+        let reopened = CursorStore::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened.sequences().unwrap(),
+            HashMap::from([(stream("a"), 41)]),
+            "a plain commit leaves a number alone, 0 is not stored and a stream with no cursor has none"
+        );
+        assert_eq!(reopened.load().unwrap()[&stream("b")], cursor(b"3"));
+
+        let before: Vec<Before> =
+            serde_json::from_slice(&fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        let seen: Vec<_> = before
+            .iter()
+            .map(|e| (e.stream.0.as_str(), e.cursor_hex.as_str(), e.format))
+            .collect();
+        assert_eq!(
+            seen,
+            [("a", "31", 1), ("b", "33", 1)],
+            "readable as format 1"
+        );
+
+        reopened
+            .commit_sequenced(
+                &HashMap::from([(stream("a"), Cursor::forget())]),
+                &HashMap::from([(stream("a"), 50)]),
+            )
+            .unwrap();
+        assert!(
+            reopened.sequences().unwrap().is_empty(),
+            "a forgotten stream's number goes too"
+        );
+    }
+
+    #[test]
     fn many_streams_are_one_file_written_once_and_an_older_layout_is_folded_in() {
         let dir = tempfile::tempdir().unwrap();
         let older = StoredCursor {
             stream: stream("old"),
             cursor_hex: "01".into(),
             format: FORMAT,
+            seq: 0,
         };
         fs::write(
             dir.path().join("abc.json"),
@@ -667,5 +805,7 @@ mod tests {
         assert_eq!(from_hex(&to_hex(&[0, 15, 255])), Some(vec![0, 15, 255]));
         assert_eq!(from_hex("0g"), None);
         assert_eq!(from_hex("abc"), None);
+        assert_eq!(from_hex("+1"), None, "from_str_radix takes a sign");
+        assert_eq!(from_hex("-1"), None);
     }
 }

@@ -26,7 +26,7 @@ const MAX_DEPTH: usize = 16;
 /// Most files one include pattern may name.
 const MAX_MATCHES: usize = 500;
 /// Deepest block nesting parsed.
-const MAX_BLOCK_DEPTH: usize = 64;
+pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
 /// Lines of a `TAG:` block searched for its `Default:`.
 const TAG_LINES: usize = 400;
 
@@ -377,7 +377,7 @@ pub fn substitute(
         };
         match (lookup(name), unset) {
             (Some(value), _) => out.push_str(&value),
-            (None, _) if name.is_empty() => out.push('$'),
+            (None, _) if name.is_empty() => out.push_str(&rest[at..rest.len() - tail.len()]),
             (None, Unset::Empty) => {}
             (None, Unset::Keep) => out.push_str(&rest[at..rest.len() - tail.len()]),
             (None, Unset::Fail) => return None,
@@ -1130,6 +1130,8 @@ mod tests {
             ("${NOPE}/a", Unset::Fail, None),
             ("${open", Unset::Fail, Some("${open")),
             ("cost $ 5", Unset::Fail, Some("cost $ 5")),
+            ("a ${} b", Unset::Fail, Some("a ${} b")),
+            ("a ${}", Unset::Empty, Some("a ${}")),
         ];
         for (text, unset, want) in cases {
             assert_eq!(substitute(text, &lookup, unset).as_deref(), want, "{text}");

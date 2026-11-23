@@ -8,7 +8,7 @@
 
 //! Turns a rendered Event Log event into the agent's record.
 
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use roxmltree::Node;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -101,6 +101,19 @@ pub fn parse(xml: &str) -> Result<Event, EventError> {
     put("computer", Some(Value::from(computer.as_str())));
     put("user_id", attr("Security", "UserID").map(Value::from));
 
+    let rendering = child(root, "RenderingInfo");
+    for (key, name) in [
+        ("level_text", "Level"),
+        ("task_text", "Task"),
+        ("opcode_text", "Opcode"),
+    ] {
+        if let Some(text) = rendering
+            .and_then(|r| child(r, name))
+            .and_then(|n| n.text())
+        {
+            fields.insert(key.to_owned(), Value::from(text.trim()));
+        }
+    }
     let mut body = Map::new();
     body.insert("system".into(), Value::Object(fields));
     if let Some(data) = child(root, "EventData") {
@@ -109,7 +122,7 @@ pub fn parse(xml: &str) -> Result<Event, EventError> {
     if let Some(user) = child(root, "UserData") {
         body.insert("user_data".into(), element(user));
     }
-    if let Some(message) = child(root, "RenderingInfo")
+    if let Some(message) = rendering
         .and_then(|r| child(r, "Message"))
         .and_then(|m| m.text())
     {
@@ -170,6 +183,7 @@ pub fn to_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
+        sequence: None,
         event: event.body,
     }
 }
@@ -193,6 +207,7 @@ pub fn unparsed_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
+        sequence: None,
         event: json!({ "xml": xml, "parse_error": error, "channel": subscribed }),
     }
 }
@@ -208,29 +223,21 @@ pub fn gap_record(
     agent: &AgentInfo,
     source_name: &str,
 ) -> Record {
-    let now = OffsetDateTime::now_utc();
-    Record {
-        id: derive_id(&[
+    record::gap_record(
+        derive_id(&[
             local.name.as_bytes(),
             channel.as_bytes(),
             b"gap",
             lost.as_bytes(),
             reason.as_bytes(),
         ]),
-        time: Some(now),
-        collected: now,
-        host: local.clone(),
-        agent: agent.clone(),
-        source: source_info(source_name),
-        labels: Labels::default(),
-        event: json!({
-            "message": format!("possible gap in {channel}: {reason}"),
-            "gap": true,
-            "reason": reason,
-            "channel": channel,
-            "lost_bookmark": lost,
-        }),
-    }
+        local,
+        agent,
+        source_info(source_name),
+        &format!("possible gap in {channel}: {reason}"),
+        reason,
+        json!({ "channel": channel, "lost_bookmark": lost }),
+    )
 }
 
 /// A record for an event the Event Log would not render, named by its bookmark.
@@ -256,6 +263,7 @@ pub fn unrendered_record(
         agent: agent.clone(),
         source: source_info(source_name),
         labels: Labels::default(),
+        sequence: None,
         event: json!({
             "message": format!("an event in {channel} could not be rendered: {error}"),
             "render_error": error,
@@ -357,7 +365,7 @@ mod tests {
         <EventData><Data Name='SubjectUserSid'>S-1-5-18</Data><Data Name='LogonType'>3</Data>\
         <Data Name='Empty'/></EventData>\
         <RenderingInfo Culture='en-US'><Message>An account was successfully logged on.</Message>\
-        </RenderingInfo></Event>";
+        <Level>Information</Level><Task>Logon</Task><Opcode>Info</Opcode></RenderingInfo></Event>";
 
     fn host() -> Host {
         Host {
@@ -391,6 +399,7 @@ mod tests {
                     "time_created": "2026-11-20T23:41:46.1234567Z", "record_id": 123_456,
                     "activity_id": "{AAAA}", "process_id": 812, "thread_id": 4980,
                     "channel": "Security", "computer": "dc1.corp.example",
+                    "level_text": "Information", "task_text": "Logon", "opcode_text": "Info",
                 },
                 "event_data": { "SubjectUserSid": "S-1-5-18", "LogonType": "3", "Empty": "" },
                 "message": "An account was successfully logged on.",

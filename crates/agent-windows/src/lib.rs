@@ -22,6 +22,12 @@ pub mod event;
 pub mod eventlog;
 #[cfg(windows)]
 mod ffi;
+#[doc(hidden)]
+pub mod fuzz;
+#[cfg(windows)]
+pub mod net;
+#[cfg(windows)]
+pub mod priority;
 pub mod query;
 #[cfg(windows)]
 pub mod service;
@@ -110,6 +116,11 @@ impl Platform for WindowsPlatform {
     #[cfg(windows)]
     fn explain_audit(&self) -> Vec<String> {
         audit::explain()
+    }
+
+    #[cfg(windows)]
+    fn net(&self) -> Arc<dyn agent_core::route::Net> {
+        Arc::new(net::WindowsNet)
     }
 }
 
