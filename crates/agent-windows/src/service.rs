@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use agent_core::file_sink::{NdjsonFile, Rotation};
+use agent_core::own_events::{Kind, LocalWriter, Severity};
+use agent_core::reload::ReloadRequest;
 use tokio_util::sync::CancellationToken;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
@@ -37,9 +39,12 @@ pub const SERVICE_NAME: &str = "HyperIAgent";
 /// `stop_grace` (5 s) each.
 const STOP_WAIT: Duration = Duration::from_secs(20);
 
-/// The agent, run until the token is cancelled. An error is reported to the service control
-/// manager as a failure, so its recovery actions restart the service.
-pub type Run = Box<dyn FnOnce(CancellationToken) -> Result<(), String> + Send>;
+/// The agent, run until the token is cancelled.
+///
+/// It re-reads its config each time the reload request is made, as `sc control <name>
+/// paramchange` makes it. An error is reported to the service control manager as a failure, so
+/// its recovery actions restart the service.
+pub type Run = Box<dyn FnOnce(CancellationToken, ReloadRequest) -> Result<(), String> + Send>;
 
 /// The service log: 30 MB at most, the oldest rotated file dropped first.
 const LOG_ROTATION: Rotation = Rotation {
@@ -87,6 +92,12 @@ impl Drop for ServiceLog {
     }
 }
 
+/// Writes the events the agent tags with a [`Kind`] to the Application log, under the kind's id.
+/// Set on the outbox the log layer fills.
+pub fn event_log_writer() -> LocalWriter {
+    Box::new(report)
+}
+
 /// Sends what the log writer itself traces straight to the Application log, because stderr is
 /// the pipe the writer drains and a line traced there would be written back through the file
 /// that just failed. Reports once, as the writer does.
@@ -124,7 +135,7 @@ impl tracing::Subscriber for ToEventLog {
         if !self.reported.swap(true, Ordering::SeqCst) {
             let mut text = String::new();
             event.record(&mut Fields(&mut text));
-            report_to_event_log(&text);
+            report(Kind::LogUnwritable, Severity::Warning, &text);
         }
     }
 
@@ -160,10 +171,11 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
                     if let Err(e) = file.append_raw_blocking(&line)
                         && !reported.swap(true, Ordering::SeqCst)
                     {
-                        report_to_event_log(&format!(
-                            "cannot write {}: {e}",
-                            file.path().display()
-                        ));
+                        report(
+                            Kind::LogUnwritable,
+                            Severity::Warning,
+                            &format!("cannot write {}: {e}", file.path().display()),
+                        );
                     }
                     line.clear();
                 }
@@ -179,17 +191,36 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
 /// may already be detached.
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(e) = serve() {
-        report_to_event_log(&format!("the service could not run: {e}"));
+        report(
+            Kind::ServiceFailed,
+            Severity::Error,
+            &format!("the service could not run: {e}"),
+        );
     }
 }
 
-/// Writes `message` to the Application log, as a service's stderr goes nowhere.
-fn report_to_event_log(message: &str) {
+/// Writes `message` to the Application log as the agent's own event `kind`, as a service's
+/// stderr goes nowhere.
+fn report(kind: Kind, severity: Severity, message: &str) {
+    write_event(SERVICE_NAME, kind, severity, message);
+}
+
+/// Writes `message` to the Application log under `source` and `kind`'s id.
+///
+/// The MSI registers the source with a message file that shows the string as the event's text.
+/// An unregistered source still logs the string, under a note that the description can't be found.
+pub fn write_event(source: &str, kind: Kind, severity: Severity, message: &str) {
     use windows_sys::Win32::System::EventLog::{
-        DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
+        DeregisterEventSource, EVENTLOG_ERROR_TYPE, EVENTLOG_INFORMATION_TYPE,
+        EVENTLOG_WARNING_TYPE, RegisterEventSourceW, ReportEventW,
+    };
+    let event_type = match severity {
+        Severity::Information => EVENTLOG_INFORMATION_TYPE,
+        Severity::Warning => EVENTLOG_WARNING_TYPE,
+        Severity::Error => EVENTLOG_ERROR_TYPE,
     };
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
-    let source = wide(SERVICE_NAME);
+    let source = wide(source);
     let text = wide(message);
     // SAFETY: source is NUL-terminated and a null server is the local host.
     let log = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
@@ -202,9 +233,9 @@ fn report_to_event_log(message: &str) {
     unsafe {
         ReportEventW(
             log,
-            EVENTLOG_ERROR_TYPE,
+            event_type,
             0,
-            1,
+            kind.id(),
             std::ptr::null_mut(),
             1,
             0,
@@ -224,25 +255,21 @@ fn serve() -> Result<(), String> {
         .ok_or("the service started with no agent to run")?;
     let log = LOG.get().and_then(|path| {
         stderr_to_file(path)
-            .inspect_err(|e| report_to_event_log(&format!("cannot write {}: {e}", path.display())))
+            .inspect_err(|e| {
+                report(
+                    Kind::LogUnwritable,
+                    Severity::Warning,
+                    &format!("cannot write {}: {e}", path.display()),
+                );
+            })
             .ok()
     });
     let token = CancellationToken::new();
-    let stop = token.clone();
+    let reload = ReloadRequest::default();
     let registered: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
     let handler = {
-        let registered = Arc::clone(&registered);
-        move |control| match control {
-            ServiceControl::Stop | ServiceControl::Shutdown => {
-                if let Some(handle) = registered.get() {
-                    let _ = handle.set_service_status(status(ServiceState::StopPending, 0));
-                }
-                stop.cancel();
-                ServiceControlHandlerResult::NoError
-            }
-            ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
-            _ => ServiceControlHandlerResult::NotImplemented,
-        }
+        let (registered, stop, reload) = (Arc::clone(&registered), token.clone(), reload.clone());
+        move |control| handle_control(control, &registered, &stop, &reload)
     };
     let handle =
         service_control_handler::register(SERVICE_NAME, handler).map_err(|e| e.to_string())?;
@@ -250,10 +277,26 @@ fn serve() -> Result<(), String> {
     handle
         .set_service_status(status(ServiceState::Running, 0))
         .map_err(|e| e.to_string())?;
-    let result = run(token);
-    if let Err(e) = &result {
-        tracing::error!(error = %e, "the service stopped with an error");
-        report_to_event_log(&format!("the service stopped with an error: {e}"));
+    report(
+        Kind::ServiceStarted,
+        Severity::Information,
+        &format!("the service started, version {}", agent_core::VERSION),
+    );
+    let result = run(token, reload);
+    match &result {
+        Ok(()) => report(
+            Kind::ServiceStopped,
+            Severity::Information,
+            "the service stopped",
+        ),
+        Err(e) => {
+            tracing::error!(error = %e, "the service stopped with an error");
+            report(
+                Kind::ServiceFailed,
+                Severity::Error,
+                &format!("the service stopped with an error: {e}"),
+            );
+        }
     }
     // Before STOPPED, as the process may end as soon as it is reported.
     drop(log);
@@ -262,10 +305,37 @@ fn serve() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Answers one control from the service control manager: a stop or shutdown cancels `stop`, a
+/// parameter change asks for a config reload, and the rest are not taken.
+fn handle_control(
+    control: ServiceControl,
+    registered: &OnceLock<ServiceStatusHandle>,
+    stop: &CancellationToken,
+    reload: &ReloadRequest,
+) -> ServiceControlHandlerResult {
+    match control {
+        ServiceControl::Stop | ServiceControl::Shutdown => {
+            if let Some(handle) = registered.get() {
+                let _ = handle.set_service_status(status(ServiceState::StopPending, 0));
+            }
+            stop.cancel();
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::ParamChange => {
+            reload.request();
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+        _ => ServiceControlHandlerResult::NotImplemented,
+    }
+}
+
 fn status(state: ServiceState, exit: u32) -> ServiceStatus {
     let (controls_accepted, checkpoint, wait_hint) = match state {
         ServiceState::Running => (
-            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            ServiceControlAccept::STOP
+                | ServiceControlAccept::SHUTDOWN
+                | ServiceControlAccept::PARAM_CHANGE,
             0,
             Duration::ZERO,
         ),
@@ -280,5 +350,54 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
         checkpoint,
         wait_hint,
         process_id: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_parameter_change_asks_for_a_reload_and_a_stop_cancels() {
+        let registered = OnceLock::new();
+        let (stop, reload) = (CancellationToken::new(), ReloadRequest::default());
+        let handle = |control| handle_control(control, &registered, &stop, &reload);
+
+        assert!(matches!(
+            handle(ServiceControl::ParamChange),
+            ServiceControlHandlerResult::NoError
+        ));
+        tokio::time::timeout(Duration::from_secs(5), reload.requested())
+            .await
+            .expect("the parameter change asked for a reload");
+        assert!(!stop.is_cancelled(), "a reload is not a stop");
+
+        assert!(matches!(
+            handle(ServiceControl::Interrogate),
+            ServiceControlHandlerResult::NoError
+        ));
+        assert!(matches!(
+            handle(ServiceControl::Pause),
+            ServiceControlHandlerResult::NotImplemented
+        ));
+        assert!(!stop.is_cancelled());
+
+        assert!(matches!(
+            handle(ServiceControl::Stop),
+            ServiceControlHandlerResult::NoError
+        ));
+        assert!(stop.is_cancelled(), "a stop cancels the token");
+    }
+
+    #[test]
+    fn a_running_service_accepts_a_parameter_change_and_a_stopping_one_takes_nothing() {
+        let running = status(ServiceState::Running, 0);
+        assert!(
+            running
+                .controls_accepted
+                .contains(ServiceControlAccept::PARAM_CHANGE)
+        );
+        let stopping = status(ServiceState::StopPending, 0);
+        assert!(stopping.controls_accepted.is_empty());
     }
 }

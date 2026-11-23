@@ -118,6 +118,19 @@ pub fn derive_id(parts: &[&[u8]]) -> String {
     hex
 }
 
+/// What a record id hashes in place of the host name.
+///
+/// This install's id once the agent has minted it, so hosts cloned from one image don't share
+/// ids. Before that (a `validate` run, a test) it is the host name.
+#[must_use]
+pub fn id_scope(host: &Host) -> &str {
+    scope_of(crate::heartbeat::INSTANCE.get().map(String::as_str), host)
+}
+
+fn scope_of<'a>(instance: Option<&'a str>, host: &'a Host) -> &'a str {
+    instance.unwrap_or(host.name.as_str())
+}
+
 /// A record saying events may have been lost. `id` comes from where the loss happened, so a
 /// replayed gap keeps it. The keys of `detail`, an object, sit beside `message`, `gap` and
 /// `reason` in the event.
@@ -183,6 +196,23 @@ pub(crate) mod tests_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_id_scope_is_the_install_and_falls_back_to_the_host_name() {
+        let host = |name: &str| Host {
+            id: None,
+            name: name.into(),
+            os: "linux".into(),
+            via: None,
+        };
+        assert_eq!(scope_of(Some("install-a"), &host("web1")), "install-a");
+        assert_eq!(
+            scope_of(Some("install-a"), &host("web1")),
+            scope_of(Some("install-a"), &host("renamed")),
+            "a rename does not move the scope"
+        );
+        assert_eq!(scope_of(None, &host("web1")), "web1");
+    }
 
     #[test]
     fn id_is_stable_and_separates_parts() {

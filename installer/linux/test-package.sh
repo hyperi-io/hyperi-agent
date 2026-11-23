@@ -15,7 +15,13 @@ out=/var/log/hyperi-agent/out.ndjson
 
 fail() {
 	echo "FAIL: $1" >&2
-	if [ -d /run/systemd/system ]; then journalctl -u hyperi-agent --no-pager | tail -n 30 >&2; fi
+	if [ -d /run/systemd/system ]; then
+		systemctl is-system-running >&2 || true
+		systemctl --no-pager status hyperi-agent >&2 || true
+		systemctl --no-pager list-jobs >&2 || true
+		systemctl --no-pager --failed >&2 || true
+		journalctl -u hyperi-agent --no-pager | tail -n 30 >&2
+	fi
 	exit 1
 }
 

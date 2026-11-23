@@ -69,6 +69,7 @@ function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityD
 $OriginalAccess = @{}
 foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 
+$BeforeInstall = Get-Date
 Msiexec 'i' $First 'install.log'
 $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
 Check ($selection -eq 4) "the install placed the three levels and the dc overlay (found $selection)"
@@ -85,6 +86,14 @@ Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName
 Check ($svc.StartMode -eq 'Auto') 'it starts at boot'
 $serviceEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" -Name Environment -ErrorAction SilentlyContinue).Environment
 Check (@($serviceEnv) -contains 'APP_ENV=production') 'the service runs with APP_ENV=production'
+$EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$Service"
+$eventSource = Get-ItemProperty $EventSourceKey -ErrorAction SilentlyContinue
+Check ($eventSource -and $eventSource.EventMessageFile -like '*\EventCreate.exe' -and $eventSource.TypesSupported -eq 7) 'the install registers the agent''s Application log source'
+# The message file is what makes Event Viewer show the string as the text, so read it back rendered.
+WaitFor {
+    @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $Service; Id = 1; StartTime = $BeforeInstall } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -like 'the service started, version *' }).Count -gt 0
+} 30 'Event Viewer shows the start event (id 1) with its text'
 $ServiceLog = Join-Path $Data 'state\agent.log'
 WaitFor { (Test-Path $ServiceLog) -and (Select-String -Path $ServiceLog -Pattern 'agent starting' -Quiet) } 30 'the service writes its log to state\agent.log'
 # Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
@@ -215,6 +224,7 @@ Copy-Item $Second $release
 $releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
 $UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
 $SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
+$LatestVersionFile = Join-Path $env:ProgramFiles 'HyperI\Agent\latest-version'
 
 # A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
 function Write-Feed($signer, [hashtable] $change = @{}) {
@@ -302,6 +312,7 @@ $result = Invoke-UpdateTask
 if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
 Check ($result -eq 0) "a newer release from a signed feed is accepted (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
+Check ((Get-Content -Raw $LatestVersionFile).Trim() -eq $SecondVersion) 'the update task left the feed''s version for the heartbeat'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
@@ -311,6 +322,7 @@ Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $m
 Msiexec 'x' $release 'uninstall-task.log'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
+Check (-not (Test-Path $LatestVersionFile)) 'the uninstall removed the latest version'
 
 # ENDPOINT and TOKENFILE write a config when there is none, and the service ships with it. The
 # intake is a listener on loopback, which the agent accepts over plain http.
@@ -384,6 +396,7 @@ Msiexec 'i' $First 'install-no-config.log'
 Check (-not (Test-Path $Config)) 'an install without ENDPOINT writes no config'
 Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a config'
 Msiexec 'x' $First 'uninstall-no-config.log'
+Check (-not (Test-Path $EventSourceKey)) 'the uninstall removes the Application log source'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
 Write-Host 'MSI install, upgrade, uninstall, the disk-space check, the update task and the written config all checked.'
 

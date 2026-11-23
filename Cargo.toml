@@ -63,6 +63,7 @@ tokio-rustls = { version = ">=0.26.6, <0.27", default-features = false, features
 tokio-util = { version = ">=0.7.20, <0.8" }
 tonic = { version = ">=0.14.9, <0.15" }
 tracing = { version = ">=0.1.44, <0.2" }
+tracing-subscriber = { version = ">=0.3.23, <0.4", features = ["json", "time"] }
 webpki-root-certs = { version = ">=1.0.12, <2" }
 windows-registry = { version = ">=0.6.1, <0.7" }
 windows-service = { version = ">=0.8.1, <0.9" }
@@ -107,12 +108,13 @@ agent-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 hostname.workspace = true
-scalo = { workspace = true, features = ["logger", "shutdown"] }
+scalo = { workspace = true, features = ["config-reload", "logger", "shutdown"] }
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
