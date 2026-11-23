@@ -168,6 +168,9 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 }
             }
             if explain {
+                for (key, from) in AgentConfig::key_sources(&setup.path)? {
+                    println!("config: {key} from {from}");
+                }
                 for (section, reason) in &setup.chosen {
                     println!("{} ({}): {reason}", section.name(), section.kind());
                 }

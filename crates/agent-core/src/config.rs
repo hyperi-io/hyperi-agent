@@ -1277,6 +1277,37 @@ fn is_loopback(url: &Url) -> bool {
 /// The prefix of environment variables that override the config file.
 pub const ENV_PREFIX: &str = "HYPERI_AGENT";
 
+/// Where an administrator's pushed settings live.
+///
+/// Group Policy writes `HKLM\SOFTWARE\Policies\HyperI\Agent`, and macOS managed preferences use
+/// `io.hyperi.agent`. They override the config file, and the environment overrides them.
+#[must_use]
+pub fn managed_source() -> scalo::config::ManagedSource {
+    scalo::config::ManagedSource {
+        windows_key: r"HyperI\Agent".into(),
+        macos_domain: "io.hyperi.agent".into(),
+    }
+}
+
+/// Where a config key's value came from, when it isn't the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    /// Group Policy on Windows, managed preferences on macOS.
+    Policy,
+    /// A `HYPERI_AGENT__<SECTION>__<KEY>` variable.
+    Environment,
+}
+
+impl fmt::Display for KeySource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Policy if cfg!(target_os = "macos") => "managed preferences (io.hyperi.agent)",
+            Self::Policy => r"Group Policy (HKLM\SOFTWARE\Policies\HyperI\Agent)",
+            Self::Environment => "the environment",
+        })
+    }
+}
+
 /// Overrides arrive only in the nested `HYPERI_AGENT__SECTION__KEY` form scalo merges itself.
 impl scalo::config::flat_env::ApplyFlatEnv for AgentConfig {
     fn apply_flat_env(&mut self, _prefix: &str) {}
@@ -1285,8 +1316,9 @@ impl scalo::config::flat_env::ApplyFlatEnv for AgentConfig {
 impl scalo::config::flat_env::Normalize for AgentConfig {}
 
 impl AgentConfig {
-    /// Reads and checks the config file at `path`, then applies `HYPERI_AGENT__<SECTION>__<KEY>`
-    /// environment overrides through scalo's config cascade.
+    /// Reads and checks the config file at `path`, then applies the managed settings of
+    /// [`managed_source`] and `HYPERI_AGENT__<SECTION>__<KEY>` environment overrides through
+    /// scalo's config cascade.
     ///
     /// # Errors
     ///
@@ -1309,17 +1341,67 @@ impl AgentConfig {
             });
         }
         let mut config =
-            scalo::config::load_typed::<Self>(Some(&file), ENV_PREFIX).map_err(|e| {
-                ConfigError::Invalid {
-                    file: file.clone(),
-                    key: String::new(),
-                    message: e.to_string(),
-                }
+            scalo::config::load_typed_managed::<Self>(Some(&file), ENV_PREFIX, &managed_source())
+                .map_err(|e| ConfigError::Invalid {
+                file: file.clone(),
+                key: String::new(),
+                message: e.to_string(),
             })?;
         config.catalogue = Catalogue::load(path, &config.discover.definitions)?;
         config.validate(&file)?;
         config.resolve_secrets(&file)?;
         Ok(config)
+    }
+
+    /// The keys whose value doesn't come from the file at `path`, and where it does come from.
+    /// A key set both by policy and in the environment is the environment's. Values are left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the config doesn't load.
+    pub fn key_sources(path: &Path) -> Result<Vec<(String, KeySource)>, ConfigError> {
+        let file = path.display().to_string();
+        let load = |managed: Option<&scalo::config::ManagedSource>| {
+            scalo::config::load_typed_cascade::<Self>(Some(&file), ENV_PREFIX, managed)
+                .map(|loaded| serde_json::to_value(loaded.config).unwrap_or_default())
+                .map_err(|e| ConfigError::Invalid {
+                    file: file.clone(),
+                    key: String::new(),
+                    message: e.to_string(),
+                })
+        };
+        let (with, without) = (load(Some(&managed_source()))?, load(None)?);
+        let env_prefix = format!("{ENV_PREFIX}__");
+        let mut sources: BTreeMap<String, KeySource> = std::env::vars_os()
+            .filter_map(|(name, value)| {
+                let name = name.into_string().ok()?;
+                let key = name.strip_prefix(&env_prefix)?;
+                (!value.is_empty()).then(|| {
+                    (
+                        key.split("__")
+                            .map(str::to_lowercase)
+                            .collect::<Vec<_>>()
+                            .join("."),
+                        KeySource::Environment,
+                    )
+                })
+            })
+            .collect();
+        let (mut with_leaves, mut without_leaves) = (BTreeMap::new(), BTreeMap::new());
+        leaves("", &with, &mut with_leaves);
+        leaves("", &without, &mut without_leaves);
+        for (key, value) in &with_leaves {
+            if without_leaves.get(key) != Some(value) {
+                sources.entry(key.clone()).or_insert(KeySource::Policy);
+            }
+        }
+        for key in without_leaves
+            .keys()
+            .filter(|key| !with_leaves.contains_key(*key))
+        {
+            sources.entry(key.clone()).or_insert(KeySource::Policy);
+        }
+        Ok(sources.into_iter().collect())
     }
 
     /// Checks what parsing cannot.
@@ -2017,6 +2099,25 @@ const fn default_facility() -> u8 {
 
 const fn default_max_message_bytes() -> usize {
     64 * 1024
+}
+
+/// Each scalar or list in `value` under its dotted path.
+fn leaves(prefix: &str, value: &serde_json::Value, out: &mut BTreeMap<String, serde_json::Value>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (name, field) in fields {
+                let path = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}.{name}")
+                };
+                leaves(&path, field, out);
+            }
+        }
+        other => {
+            out.insert(prefix.to_owned(), other.clone());
+        }
+    }
 }
 
 #[cfg(test)]
