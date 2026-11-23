@@ -141,10 +141,32 @@ try {
     throw
 }
 
+# The upgrade runs over cursors the service stored. An account made while the service is stopped
+# is an event it has not read, so it must arrive after the upgrade, and no record it had already
+# shipped may arrive again.
+$Cursors = Join-Path $Data 'state\cursors\cursors.json'
+function Get-StoredStreams { @((Get-Content -Raw $Cursors | ConvertFrom-Json).stream) }
+function Get-RecordIds { @(Get-Content $Out | ForEach-Object { if ($_ -match '^\{"id":"([0-9a-f]+)"') { $Matches[1] } }) }
+WaitFor { (Test-Path $Cursors) -and (Get-StoredStreams).Count -gt 0 } 60 'the service stored its cursors'
+Stop-Service $Service -ErrorAction Stop
+WaitFor { (Get-Service $Service).Status -eq 'Stopped' } 60 'the service stops before the upgrade'
+$streamsBefore = Get-StoredStreams
+$idsBefore = @(Get-RecordIds)
+$shipped = @{}
+foreach ($id in $idsBefore) { $shipped[$id] = $true }
+$gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
+& net.exe user $gapUser $password /add | Out-Null
+& net.exe user $gapUser /delete | Out-Null
+
 Msiexec 'i' $Second 'upgrade.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
-Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the upgrade kept the cursors'
+Check (Test-Path $Cursors) 'the upgrade kept the cursors'
+WaitFor { Select-String -Path $Out -SimpleMatch -Pattern $gapUser -Quiet } 90 'an account made while the service was down is read after the upgrade'
+$kept = Get-StoredStreams
+Check (@($streamsBefore | Where-Object { $kept -notcontains $_ }).Count -eq 0) 'every stream stored before the upgrade is still stored'
+$replayed = @(Get-RecordIds | Select-Object -Skip $idsBefore.Count | Where-Object { $shipped.ContainsKey($_) })
+Check ($replayed.Count -eq 0) "the upgrade shipped no record again (found $($replayed.Count))"
 Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
 foreach ($name in $Channels) {
     $count = ([regex]::Matches((ChannelAccess $name), [regex]::Escape($ChannelEntry))).Count
@@ -161,6 +183,31 @@ Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Read
 foreach ($name in $Channels) {
     $now = ChannelAccess $name
     Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"
+}
+
+# A drive with less than the 200 MB of headroom the state folder needs refuses the install and
+# says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.
+$smallDisk = Join-Path $env:SystemDrive 'hyperi-agent-small.vhd'
+$smallLetter = [char[]](68..90) | Where-Object { -not (Test-Path ('{0}:\' -f $_)) } | Select-Object -Last 1
+function Invoke-Diskpart([string[]] $commands) {
+    $script = Join-Path $env:SystemDrive 'hyperi-agent-diskpart.txt'
+    $commands | Set-Content -Encoding ascii $script
+    & diskpart.exe /s $script | ForEach-Object { Write-Host "diskpart: $_" }
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $script -Force
+    if ($code -ne 0) { throw "diskpart exited $code" }
+}
+Invoke-Diskpart @("create vdisk file=`"$smallDisk`" maximum=100 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=HyperISmall', "assign letter=$smallLetter")
+try {
+    WaitFor { Test-Path ('{0}:\' -f $smallLetter) } 30 "the 100 MB drive $smallLetter is mounted"
+    $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) -Wait -PassThru
+    Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
+    $said = "Volume: '${smallLetter}:'; required space: 204,800 KB"
+    Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern $said -Quiet) "the log names the drive and the 200 MB it needs ($said)"
+    Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the refused install left no service'
+} finally {
+    Invoke-Diskpart @("select vdisk file=`"$smallDisk`"", 'detach vdisk')
+    Remove-Item -LiteralPath $smallDisk -Force -ErrorAction SilentlyContinue
 }
 
 # The update task refuses a wrong hash, a feed signed by another key, an unsigned feed, a
@@ -351,7 +398,7 @@ Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a con
 Msiexec 'x' $First 'uninstall-no-config.log'
 Check (-not (Test-Path $EventSourceKey)) 'the uninstall removes the Application log source'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
-Write-Host 'MSI install, upgrade, uninstall, the update task and the written config all checked.'
+Write-Host 'MSI install, upgrade, uninstall, the disk-space check, the update task and the written config all checked.'
 
 # Every check above throws on failure, so reaching here passes, whatever the last native
 # command left in $LASTEXITCODE.
