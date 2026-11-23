@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -272,6 +272,8 @@ struct Batcher<'p> {
     latest_start: HashMap<StreamId, u32>,
     confirmed: bool,
     rejects_in_a_row: u32,
+    /// Whether the last cursor commit failed, so a failure is logged once and its end noted.
+    store_failing: AtomicBool,
     backoff: Backoff,
 }
 
@@ -301,6 +303,7 @@ impl<'p> Batcher<'p> {
             latest_start: HashMap::new(),
             confirmed: false,
             rejects_in_a_row: 0,
+            store_failing: AtomicBool::new(false),
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
         }
     }
@@ -536,14 +539,21 @@ impl<'p> Batcher<'p> {
 
     async fn reject(&mut self, record: &Record, reason: &str) -> Result<(), Stopped> {
         tracing::warn!(id = %record.id, %reason, "record rejected; writing it to the reject file");
+        let mut failing = false;
         loop {
             match self.rejects.append(&[RejectEntry { reason, record }]).await {
                 Ok(()) => {
+                    if failing {
+                        tracing::info!(path = %self.rejects.path().display(), "reject file written again; delivery resumes");
+                    }
                     self.stats.rejected.fetch_add(1, Ordering::Relaxed);
                     return Ok(());
                 }
                 Err(e) => {
-                    tracing::error!(path = %self.rejects.path().display(), error = %e, "cannot write the reject file; holding");
+                    if !failing {
+                        tracing::error!(path = %self.rejects.path().display(), error = %e, "cannot write the reject file; holding until it can");
+                        failing = true;
+                    }
                     self.pause(None, None).await?;
                 }
             }
@@ -574,9 +584,16 @@ impl<'p> Batcher<'p> {
         let to_save = cursors.clone();
         let stored = tokio::task::spawn_blocking(move || store.commit(&to_save)).await;
         let failed: HashSet<StreamId> = match stored {
-            Ok(Ok(())) => HashSet::new(),
+            Ok(Ok(())) => {
+                if self.store_failing.swap(false, Ordering::Relaxed) {
+                    tracing::info!(path = %self.store.dir().display(), "cursor store recovered; cursors are stored again");
+                }
+                HashSet::new()
+            }
             Ok(Err(e)) => {
-                tracing::error!(error = %e, "cursors not stored; the streams replay from their last stored cursors");
+                if !self.store_failing.swap(true, Ordering::Relaxed) {
+                    tracing::error!(error = %e, "cursors not stored; delivery carries on, and the streams replay from their last stored cursors if the agent stops before the store recovers");
+                }
                 cursors.keys().cloned().collect()
             }
             Err(_) => cursors.keys().cloned().collect(),
@@ -629,7 +646,10 @@ fn estimate_bytes(record: &Record) -> usize {
     256 + record.event.to_string().len()
 }
 
-/// Doubling waits between a floor and a ceiling, or exactly what the receiver asked for.
+/// The longest wait a receiver's Retry-After can impose, so a receiver can't hold delivery for days.
+const RETRY_AFTER_CEILING: Duration = Duration::from_secs(3600);
+
+/// Doubling waits between a floor and a ceiling, or what the receiver asked for up to an hour.
 #[derive(Debug, Clone)]
 struct Backoff {
     min: Duration,
@@ -651,7 +671,7 @@ impl Backoff {
     fn next(&mut self, asked: Option<Duration>) -> Duration {
         let pause = asked
             .filter(|d| !d.is_zero())
-            .unwrap_or_else(|| jittered(self.current));
+            .map_or_else(|| jittered(self.current), |d| d.min(RETRY_AFTER_CEILING));
         self.current = (self.current * 2).min(self.max);
         pause
     }
@@ -760,6 +780,11 @@ mod tests {
             b.next(Some(Duration::from_secs(30))).as_secs(),
             30,
             "Retry-After beyond the ceiling is honoured"
+        );
+        assert_eq!(
+            b.next(Some(Duration::from_secs(u64::MAX))),
+            RETRY_AFTER_CEILING,
+            "Retry-After past an hour waits an hour"
         );
         b.reset();
         assert!(in_band(b.next(None), 1));

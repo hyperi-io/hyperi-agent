@@ -183,6 +183,11 @@ impl CursorStore {
         self.commit(&HashMap::from([(stream.clone(), Cursor::forget())]))
     }
 
+    /// The folder the cursor file lives in.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -269,7 +274,12 @@ impl CursorStore {
 /// The file's cursors, or the newest format in it when that is newer than [`FORMAT`].
 /// `None` for a file that doesn't parse.
 fn read_file(path: &Path) -> Option<Result<Vec<(StreamId, Cursor)>, u8>> {
-    let stored: Vec<StoredCursor> = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    parse_file(&fs::read(path).ok()?)
+}
+
+/// [`read_file`] on the file's bytes.
+pub(crate) fn parse_file(bytes: &[u8]) -> Option<Result<Vec<(StreamId, Cursor)>, u8>> {
+    let stored: Vec<StoredCursor> = serde_json::from_slice(bytes).ok()?;
     if let Some(newer) = stored
         .iter()
         .map(|s| s.format)
@@ -388,7 +398,7 @@ pub(crate) const fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn to_hex(bytes: &[u8]) -> String {
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -397,7 +407,7 @@ fn to_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn from_hex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn from_hex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
         return None;
     }

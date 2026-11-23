@@ -12,6 +12,8 @@
 
 pub mod journald;
 pub mod net;
+#[cfg(target_os = "linux")]
+pub mod notify;
 pub mod services;
 
 use std::collections::BTreeSet;

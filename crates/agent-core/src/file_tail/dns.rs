@@ -20,10 +20,10 @@ use serde_json::{Value, json};
 use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// The longest a question name may be, in bytes of text.
-const MAX_NAME_BYTES: usize = 255;
+pub(super) const MAX_NAME_BYTES: usize = 255;
 
 /// The longest label, in bytes.
-const MAX_LABEL_BYTES: usize = 63;
+pub(super) const MAX_LABEL_BYTES: usize = 63;
 
 /// Order of day, month and year in the server's short date (`sShortDate` on the host).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -49,6 +49,7 @@ dependencies = [
  "agent-core",
  "bytes",
  "serde_json",
+ "tempfile",
  "time",
  "tokio",
  "tokio-util",

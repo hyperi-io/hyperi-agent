@@ -1,0 +1,23 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/rke2.yaml
+# Purpose:   RKE2: its journal, and the kubelet and bundled containerd log files
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# RKE2 sets the kubelet's log-file under its data-dir, /var/lib/rancher/rke2, and its
+# containerd writes a file of its own there.
+
+id: rke2
+name: RKE2
+os: linux
+installed:
+  - unit: rke2-server.service
+  - unit: rke2-agent.service
+logs:
+  - part: journal
+    journal: true
+  - part: kubelet
+    file: /var/lib/rancher/rke2/agent/logs/kubelet.log
+  - part: containerd
+    file: /var/lib/rancher/rke2/agent/containerd/containerd.log

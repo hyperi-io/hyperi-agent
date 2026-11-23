@@ -1,0 +1,1 @@
+/var/log/pods/_x_y/c/0.log

@@ -14,6 +14,8 @@ mod common;
 mod discover;
 #[path = "integration/file_tail.rs"]
 mod file_tail;
+#[path = "integration/fuzz_seeds.rs"]
+mod fuzz_seeds;
 #[path = "integration/grpc_sink.rs"]
 mod grpc_sink;
 #[path = "integration/http_sink.rs"]
