@@ -117,6 +117,92 @@ async fn the_start_record_goes_first_alone() {
     );
 }
 
+/// A process-status file reporting `kib` of resident memory. scalo reads it on Linux only.
+#[cfg(target_os = "linux")]
+fn set_resident_kib(dir: &std::path::Path, kib: u64) {
+    std::fs::write(dir.join("status"), format!("VmRSS:\t{kib} kB\n")).unwrap();
+}
+
+/// A sink whose first delivery, the start record, takes 300 ms: sources have emitted their
+/// start markers by the time it lands, whatever the host's speed.
+#[cfg(target_os = "linux")]
+struct SlowStart {
+    inner: agent_core::file_sink::FileSink,
+    first: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl agent_core::sink::Sink for SlowStart {
+    fn deliver<'a>(
+        &'a self,
+        batch: &'a [agent_core::record::Record],
+        deadline: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        let slow = self.first.swap(false, std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            if slow {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            self.inner.deliver(batch, deadline).await
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
+    use std::sync::Arc;
+
+    use agent_core::memory::MemoryGate;
+    use agent_core::pipeline::PipelineConfig;
+    use scalo::memory::{MemoryGuard, MemoryGuardConfig, UsageSource};
+
+    let fixture = Fixture::new();
+    let proc_dir = tempfile::tempdir().unwrap();
+    set_resident_kib(proc_dir.path(), 4096);
+    let guard = MemoryGuard::with_usage_source(
+        MemoryGuardConfig {
+            limit_bytes: 2 << 20,
+            ..MemoryGuardConfig::default()
+        },
+        UsageSource::ProcStatus(proc_dir.path().to_path_buf()),
+    );
+    let config = PipelineConfig {
+        memory: Some(Arc::new(MemoryGate::with_guard(guard))),
+        ..crate::common::pipeline_config()
+    };
+    let written = lines("m", 0..30);
+    append(&fixture.log("app.log"), &written);
+
+    let sink = Arc::new(SlowStart {
+        inner: agent_core::file_sink::FileSink::new(agent_core::file_sink::NdjsonFile::new(
+            fixture.out(),
+            agent_core::file_sink::Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        )),
+        first: std::sync::atomic::AtomicBool::new(true),
+    });
+    let running = fixture.start_with(fixture.tail_config("*.log"), sink, config);
+
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(
+        fixture.delivered().is_empty(),
+        "records were read while memory was over the limit"
+    );
+    let stored = fixture.stored_streams();
+    assert!(stored.is_empty(), "a cursor moved while paused: {stored:?}");
+
+    set_resident_kib(proc_dir.path(), 0);
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.delivered().len() >= 30).await,
+        "reading did not resume"
+    );
+    running.stop().await;
+    assert_eq!(fixture.delivered(), written, "nothing lost or reordered");
+}
+
 /// Disk-full faults. `/dev/full` accepts an open and fails every write with ENOSPC, so a
 /// symlink to it where the agent writes is a full disk at that file.
 #[cfg(target_os = "linux")]

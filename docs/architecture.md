@@ -65,4 +65,5 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 
 - Config keys: [the generated reference](reference/agent-config.md), from `schema/agent-config.schema.json`.
 - Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
+- Memory: `pipeline.memory_limit_mb` is off by default. Over the limit the agent stops reading, so no cursor moves and no record is dropped, and it resumes below 90% of it. The heartbeat carries `memory_paused` and `memory_pauses`. The limit reads the cgroup or `VmRSS` on Linux and never trips on a host with no readable usage, which the log says at start.
 - Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

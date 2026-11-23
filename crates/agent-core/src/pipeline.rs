@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
+use crate::memory::MemoryGate;
 use crate::record::{Labels, Record};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
@@ -55,6 +56,8 @@ pub struct PipelineConfig {
     pub stop_grace: Duration,
     /// Stamped on every record, the start record included.
     pub labels: Labels,
+    /// Stops reading while process memory is over its limit. None means no ceiling.
+    pub memory: Option<Arc<MemoryGate>>,
 }
 
 impl Default for PipelineConfig {
@@ -70,9 +73,13 @@ impl Default for PipelineConfig {
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
             labels: Labels::default(),
+            memory: None,
         }
     }
 }
+
+/// How often a paused pipeline checks memory again.
+const MEMORY_RECHECK: Duration = Duration::from_secs(1);
 
 /// Errors that stop the pipeline.
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +100,10 @@ pub struct PipelineStats {
     pub retries: AtomicU64,
     /// Source restarts after a failure.
     pub restarts: AtomicU64,
+    /// Times reading paused because memory reached its limit.
+    pub memory_pauses: AtomicU64,
+    /// Whether reading is paused for memory now.
+    pub memory_paused: AtomicBool,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -106,6 +117,10 @@ pub struct StatsSnapshot {
     pub retries: u64,
     /// Source restarts after a failure.
     pub restarts: u64,
+    /// Times reading paused because memory reached its limit.
+    pub memory_pauses: u64,
+    /// Whether reading is paused for memory now.
+    pub memory_paused: bool,
 }
 
 impl PipelineStats {
@@ -117,6 +132,8 @@ impl PipelineStats {
             rejected: self.rejected.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
             restarts: self.restarts.load(Ordering::Relaxed),
+            memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
+            memory_paused: self.memory_paused.load(Ordering::Relaxed),
         }
     }
 }
@@ -275,6 +292,7 @@ struct Batcher<'p> {
     /// Whether the last cursor commit failed, so a failure is logged once and its end noted.
     store_failing: AtomicBool,
     backoff: Backoff,
+    memory_paused: bool,
 }
 
 /// Delivery stopped because the pipeline is shutting down.
@@ -305,6 +323,7 @@ impl<'p> Batcher<'p> {
             rejects_in_a_row: 0,
             store_failing: AtomicBool::new(false),
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
+            memory_paused: false,
         }
     }
 
@@ -317,6 +336,7 @@ impl<'p> Batcher<'p> {
         }
         loop {
             let flush_at = self.first_at.map(|at| at + self.config.max_wait);
+            let held = self.check_memory();
             tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => return,
@@ -325,7 +345,8 @@ impl<'p> Batcher<'p> {
                         return;
                     }
                 }
-                received = rx.recv() => {
+                () = tokio::time::sleep(MEMORY_RECHECK), if held => {}
+                received = rx.recv(), if !held => {
                     let Some(envelope) = received else { return };
                     self.accept(envelope).await;
                     let full = self.pending_records >= self.config.max_events
@@ -336,6 +357,34 @@ impl<'p> Batcher<'p> {
                 }
             }
         }
+    }
+
+    /// Whether reading is paused for memory. A pause leaves the channel to fill, so sources
+    /// block on it and no cursor moves. The pending batch still flushes, which frees memory.
+    fn check_memory(&mut self) -> bool {
+        let Some(gate) = &self.config.memory else {
+            return false;
+        };
+        let paused = gate.paused(self.memory_paused);
+        if paused != self.memory_paused {
+            self.memory_paused = paused;
+            self.stats.memory_paused.store(paused, Ordering::Relaxed);
+            if paused {
+                self.stats.memory_pauses.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(
+                    used_mb = gate.used_mb(),
+                    limit_mb = gate.limit_mb(),
+                    "memory at its limit; reading paused"
+                );
+            } else {
+                tracing::info!(
+                    used_mb = gate.used_mb(),
+                    limit_mb = gate.limit_mb(),
+                    "memory back under its limit; reading resumed"
+                );
+            }
+        }
+        paused
     }
 
     /// Stores a new stream's starting position at once, and adds anything else to the batch.
@@ -520,7 +569,7 @@ impl<'p> Batcher<'p> {
         let shutdown = self.shutdown.clone();
         let mut work = pin!(work);
         loop {
-            let room = self.has_room();
+            let room = self.has_room() && !self.check_memory();
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
