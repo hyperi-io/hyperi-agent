@@ -19,6 +19,11 @@
   <!-- NT SERVICE\HyperIAgent: S-1-5-80 then the SHA-1 of the upper-cased name as five words. -->
   <?define ServiceSid = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915" ?>
   <?define EventLogReaders = "S-1-5-32-573" ?>
+  <!-- Free space the state folder's drive needs beyond the program files, reserved on the
+       StateFolder component. The state is the cursors, the reject files and the agent log, 30 MB
+       each at most, and 200 MB leaves room for all three. InstallValidate refuses a drive with
+       less, and its message names the volume, the figure and the space available. -->
+  <?define StateHeadroomBytes = "209715200" ?>
 
   <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
            UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
@@ -133,6 +138,7 @@
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;$(ServiceSid))" />
         </CreateFolder>
+        <ReserveCost Id="StateHeadroom" RunFromSource="0" RunLocal="$(StateHeadroomBytes)" />
       </Component>
     </Feature>
 
