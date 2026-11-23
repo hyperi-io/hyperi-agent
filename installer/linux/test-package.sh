@@ -52,20 +52,25 @@ if [ -d /run/systemd/system ]; then
 fi
 
 # A state folder on 64 MB refuses a first install and leaves nothing behind. The tmpfs is the whole
-# state folder's filesystem, as a small /var would be.
-mkdir -p /var/lib/hyperi-agent
-mount -t tmpfs -o size=64m tmpfs /var/lib/hyperi-agent
-refusal=$(mktemp)
-if HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" >"${refusal}" 2>&1; then
-	fail "the install went ahead with 64 MB free for its state"
+# state folder's filesystem, as a small /var would be. apk unpacks before it runs pre-install, so
+# its package has no such script and an Alpine install is not checked.
+if command -v dpkg >/dev/null || command -v rpm >/dev/null; then
+	mkdir -p /var/lib/hyperi-agent
+	mount -t tmpfs -o size=64m tmpfs /var/lib/hyperi-agent
+	refusal=$(mktemp)
+	if HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" >"${refusal}" 2>&1; then
+		fail "the install went ahead with 64 MB free for its state"
+	fi
+	grep -q 'agent needs 200 MB for its state' "${refusal}" || fail "the refusal does not say what it needs: $(cat "${refusal}")"
+	[ ! -e /usr/bin/hyperi-agent ] || fail "the refused install left the binary"
+	sh "$(dirname "$0")/preinstall.sh" upgrade || fail "an upgrade was refused for space"
+	umount /var/lib/hyperi-agent
+	rmdir /var/lib/hyperi-agent
+	rm -f "${refusal}"
+	echo "ok: a first install is refused with 64 MB free for its state, and an upgrade is not"
+else
+	echo "skip: apk runs pre-install after it unpacks, so the space check is not tested on Alpine"
 fi
-grep -q 'agent needs 200 MB for its state' "${refusal}" || fail "the refusal does not say what it needs: $(cat "${refusal}")"
-[ ! -e /usr/bin/hyperi-agent ] || fail "the refused install left the binary"
-sh "$(dirname "$0")/preinstall.sh" upgrade || fail "an upgrade was refused for space"
-umount /var/lib/hyperi-agent
-rmdir /var/lib/hyperi-agent
-rm -f "${refusal}"
-echo "ok: a first install is refused with 64 MB free for its state, and an upgrade is not"
 
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh"
 # systemd holds a Type=notify unit at activating until the agent sends READY=1.

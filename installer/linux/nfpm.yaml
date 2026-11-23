@@ -39,9 +39,18 @@ contents:
       mode: 0755
 
 scripts:
-  preinstall: installer/linux/preinstall.sh
   postinstall: installer/linux/postinstall.sh
   preremove: installer/linux/preremove.sh
+
+# apk unpacks the files before it runs pre-install, so there the script could only report a
+# refusal after the package was in place.
+overrides:
+  deb:
+    scripts:
+      preinstall: installer/linux/preinstall.sh
+  rpm:
+    scripts:
+      preinstall: installer/linux/preinstall.sh
 
 apk:
   scripts:
