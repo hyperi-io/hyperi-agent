@@ -73,5 +73,6 @@ Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates i
 
 - Config keys: [the generated reference](reference/agent-config.md), from `schema/agent-config.schema.json`.
 - Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
+- Reload: SIGHUP, or the Windows service's parameter-change control, re-reads the config. A refused config leaves the agent on the one it has. Any change but `log.level` stops the pipeline, which stores the cursors of what it delivered, and starts a new one from them, so a batch read under the old config is never acknowledged into the new. A `log.level` change applies with no restart. The heartbeat carries `last_delivered`, `oldest_unread_age_secs` (0 when nothing waits) and, on Windows with the update task on, `latest_version`.
 - Memory: `pipeline.memory_limit_mb` is off by default. Over the limit the agent stops reading, so no cursor moves and no record is dropped, and it resumes below 90% of it. The heartbeat carries `memory_paused` and `memory_pauses`. The limit reads the cgroup or `VmRSS` on Linux and never trips on a host with no readable usage, which the log says at start.
 - Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

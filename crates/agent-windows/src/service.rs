@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use agent_core::file_sink::{NdjsonFile, Rotation};
+use agent_core::reload::ReloadRequest;
 use tokio_util::sync::CancellationToken;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
@@ -37,9 +38,12 @@ pub const SERVICE_NAME: &str = "HyperIAgent";
 /// `stop_grace` (5 s) each.
 const STOP_WAIT: Duration = Duration::from_secs(20);
 
-/// The agent, run until the token is cancelled. An error is reported to the service control
-/// manager as a failure, so its recovery actions restart the service.
-pub type Run = Box<dyn FnOnce(CancellationToken) -> Result<(), String> + Send>;
+/// The agent, run until the token is cancelled.
+///
+/// It re-reads its config each time the reload request is made, as `sc control <name>
+/// paramchange` makes it. An error is reported to the service control manager as a failure, so
+/// its recovery actions restart the service.
+pub type Run = Box<dyn FnOnce(CancellationToken, ReloadRequest) -> Result<(), String> + Send>;
 
 /// The service log: 30 MB at most, the oldest rotated file dropped first.
 const LOG_ROTATION: Rotation = Rotation {
@@ -228,21 +232,11 @@ fn serve() -> Result<(), String> {
             .ok()
     });
     let token = CancellationToken::new();
-    let stop = token.clone();
+    let reload = ReloadRequest::default();
     let registered: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
     let handler = {
-        let registered = Arc::clone(&registered);
-        move |control| match control {
-            ServiceControl::Stop | ServiceControl::Shutdown => {
-                if let Some(handle) = registered.get() {
-                    let _ = handle.set_service_status(status(ServiceState::StopPending, 0));
-                }
-                stop.cancel();
-                ServiceControlHandlerResult::NoError
-            }
-            ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
-            _ => ServiceControlHandlerResult::NotImplemented,
-        }
+        let (registered, stop, reload) = (Arc::clone(&registered), token.clone(), reload.clone());
+        move |control| handle_control(control, &registered, &stop, &reload)
     };
     let handle =
         service_control_handler::register(SERVICE_NAME, handler).map_err(|e| e.to_string())?;
@@ -250,7 +244,7 @@ fn serve() -> Result<(), String> {
     handle
         .set_service_status(status(ServiceState::Running, 0))
         .map_err(|e| e.to_string())?;
-    let result = run(token);
+    let result = run(token, reload);
     if let Err(e) = &result {
         tracing::error!(error = %e, "the service stopped with an error");
         report_to_event_log(&format!("the service stopped with an error: {e}"));
@@ -262,10 +256,37 @@ fn serve() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Answers one control from the service control manager: a stop or shutdown cancels `stop`, a
+/// parameter change asks for a config reload, and the rest are not taken.
+fn handle_control(
+    control: ServiceControl,
+    registered: &OnceLock<ServiceStatusHandle>,
+    stop: &CancellationToken,
+    reload: &ReloadRequest,
+) -> ServiceControlHandlerResult {
+    match control {
+        ServiceControl::Stop | ServiceControl::Shutdown => {
+            if let Some(handle) = registered.get() {
+                let _ = handle.set_service_status(status(ServiceState::StopPending, 0));
+            }
+            stop.cancel();
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::ParamChange => {
+            reload.request();
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+        _ => ServiceControlHandlerResult::NotImplemented,
+    }
+}
+
 fn status(state: ServiceState, exit: u32) -> ServiceStatus {
     let (controls_accepted, checkpoint, wait_hint) = match state {
         ServiceState::Running => (
-            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            ServiceControlAccept::STOP
+                | ServiceControlAccept::SHUTDOWN
+                | ServiceControlAccept::PARAM_CHANGE,
             0,
             Duration::ZERO,
         ),
@@ -280,5 +301,54 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
         checkpoint,
         wait_hint,
         process_id: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_parameter_change_asks_for_a_reload_and_a_stop_cancels() {
+        let registered = OnceLock::new();
+        let (stop, reload) = (CancellationToken::new(), ReloadRequest::default());
+        let handle = |control| handle_control(control, &registered, &stop, &reload);
+
+        assert!(matches!(
+            handle(ServiceControl::ParamChange),
+            ServiceControlHandlerResult::NoError
+        ));
+        tokio::time::timeout(Duration::from_secs(5), reload.requested())
+            .await
+            .expect("the parameter change asked for a reload");
+        assert!(!stop.is_cancelled(), "a reload is not a stop");
+
+        assert!(matches!(
+            handle(ServiceControl::Interrogate),
+            ServiceControlHandlerResult::NoError
+        ));
+        assert!(matches!(
+            handle(ServiceControl::Pause),
+            ServiceControlHandlerResult::NotImplemented
+        ));
+        assert!(!stop.is_cancelled());
+
+        assert!(matches!(
+            handle(ServiceControl::Stop),
+            ServiceControlHandlerResult::NoError
+        ));
+        assert!(stop.is_cancelled(), "a stop cancels the token");
+    }
+
+    #[test]
+    fn a_running_service_accepts_a_parameter_change_and_a_stopping_one_takes_nothing() {
+        let running = status(ServiceState::Running, 0);
+        assert!(
+            running
+                .controls_accepted
+                .contains(ServiceControlAccept::PARAM_CHANGE)
+        );
+        let stopping = status(ServiceState::StopPending, 0);
+        assert!(stopping.controls_accepted.is_empty());
     }
 }
