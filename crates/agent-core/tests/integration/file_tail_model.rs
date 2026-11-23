@@ -521,6 +521,63 @@ fn run_case(ops: &[Op]) -> Result<(), String> {
     })
 }
 
+/// A partial line left on a file that goes quiet, finished after other files rotate and burst.
+#[test]
+fn a_quiet_file_finished_after_a_burst_is_read_again() {
+    let append = |file, lines, unterminated| Op::Append {
+        file,
+        lines,
+        unterminated,
+    };
+    let ops = [
+        append(1, 2, false),
+        append(2, 3, false),
+        append(2, 2, true),
+        Op::Rotate {
+            file: 1,
+            drain: false,
+        },
+        append(1, 1, false),
+        append(0, 3, false),
+        append(0, 1, true),
+        Op::Rotate {
+            file: 1,
+            drain: true,
+        },
+        Op::Burst { files: 3 },
+        Op::Rotate {
+            file: 1,
+            drain: false,
+        },
+        Op::Truncate {
+            file: 1,
+            drain: false,
+        },
+        append(2, 2, false),
+        Op::Sync,
+        append(0, 2, false),
+    ];
+    run_case(&ops).unwrap();
+}
+
+/// A file closed while it holds a partial line is read again when the line is finished.
+#[test]
+fn a_file_closed_on_a_partial_line_is_read_again() {
+    let append = |file, lines, unterminated| Op::Append {
+        file,
+        lines,
+        unterminated,
+    };
+    let ops = [
+        append(2, 3, false),
+        append(2, 2, true),
+        Op::Idle,
+        append(2, 2, false),
+        Op::Sync,
+    ];
+    run_case(&ops).unwrap();
+}
+
 proptest! {
     #![proptest_config(config())]
 

@@ -1,4 +1,4 @@
-<!-- Regenerate from edge-integration-windows wef/hyperi-wef-medium.xml at 0bfe7f1, never edit here. -->
+<!-- Regenerate from edge-integration-windows wef/hyperi-wef-medium.xml at 1bdd9723e, never edit here. -->
 
 <QueryList>
   <Query Id="0" Path="System">
@@ -135,8 +135,8 @@
     <Select Path="Microsoft-Windows-TerminalServices-RDPClient/Operational">*[System[(EventID=1024)]]</Select>
   </Query>
   <Query Id="30" Path="Security">
-    <!-- Certificate Services received certificate request (4886), Approved and Certificate issued (4887), Denied request (4888) -->
-    <Select Path="Security">*[System[(EventID=4886 or EventID=4887 or EventID=4888)]]</Select>
+    <!-- Certificate Services operations: requests received, issued, denied and pending (4886-4889), CRLs, backup, restore and key archive. Query 42 has start, stop and template loads. Needs the CA's audit filter on -->
+    <Select Path="Security">*[System[(EventID=4869 or (EventID &gt;= 4871 and EventID &lt;= 4879) or EventID=4883 or EventID=4884 or (EventID &gt;= 4886 and EventID &lt;= 4889) or EventID=4891 or (EventID &gt;= 4893 and EventID &lt;= 4895))]]</Select>
   </Query>
   <Query Id="31" Path="Security">
     <!-- urgent -->
@@ -215,5 +215,10 @@
     <!-- urgent -->
     <!-- Firewall rule added, changed or deleted: 2004-2006 and 2033, and 2097, 2099 and 2052 on Windows 11 and Server 2022 onwards -->
     <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2004 or EventID=2005 or EventID=2006 or EventID=2033 or EventID=2052 or EventID=2097 or EventID=2099)]]</Select>
+  </Query>
+  <Query Id="66" Path="Security">
+    <!-- urgent -->
+    <!-- Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897). Query 42 has database rows deleted (4896) -->
+    <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897)]]</Select>
   </Query>
 </QueryList>

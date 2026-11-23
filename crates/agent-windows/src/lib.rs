@@ -361,7 +361,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((48, "overlays none")),
+                Some((49, "overlays none")),
             ),
             row(
                 "high alone",
@@ -369,7 +369,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((60, "overlays none")),
+                Some((62, "overlays none")),
             ),
             row(
                 "medium on a dc",
@@ -377,7 +377,7 @@ mod tests {
                 "{}",
                 true,
                 None,
-                Some((54, "dc (this host is a domain controller)")),
+                Some((55, "dc (this host is a domain controller)")),
             ),
             row(
                 "low plus an added dc",
@@ -393,7 +393,7 @@ mod tests {
                 r#"{"overlays":{"add":["webserver"]}}"#,
                 false,
                 None,
-                Some((60, "overlays none")),
+                Some((62, "overlays none")),
             ),
             row(
                 "a remove cancels the role",
@@ -401,7 +401,7 @@ mod tests {
                 r#"{"overlays":{"remove":["dc"]}}"#,
                 true,
                 None,
-                Some((48, "overlays none")),
+                Some((49, "overlays none")),
             ),
             row(
                 "a broken overlay file",
