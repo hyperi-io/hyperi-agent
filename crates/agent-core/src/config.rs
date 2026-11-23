@@ -48,6 +48,13 @@ const MIN_ATTEMPT_TIMEOUT_MS: u64 = 1;
 const MIN_BACKOFF_MAX_SECS: u64 = 1;
 /// Shortest wait between reads of a file, in milliseconds.
 const MIN_POLL_MS: u64 = 10;
+
+/// How long a file in the glob stays open with nothing new before it is closed.
+const CLOSE_IDLE_MS: u64 = 5 * 60 * 1000;
+
+fn close_after_idle_polls(poll_ms: u64) -> u32 {
+    u32::try_from(CLOSE_IDLE_MS / poll_ms.max(MIN_POLL_MS)).unwrap_or(u32::MAX)
+}
 /// Shortest wait between listings of a file source's paths, in milliseconds.
 const MIN_SCAN_MS: u64 = 10;
 /// Shortest line cut a file source may ask for, in bytes.
@@ -1489,6 +1496,7 @@ impl FileSection {
             },
             max_line_bytes: self.max_line_bytes.max(MIN_LINE_BYTES),
             release_after_idle_polls: 30,
+            close_after_idle_polls: close_after_idle_polls(self.poll_ms),
             links: if self.follow_symlinks {
                 Links::Follow
             } else {

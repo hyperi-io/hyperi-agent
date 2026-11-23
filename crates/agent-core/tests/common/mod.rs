@@ -70,6 +70,7 @@ impl Fixture {
             multiline: None,
             format: Format::Plain,
             release_after_idle_polls: 5,
+            close_after_idle_polls: u32::MAX,
             links: Links::Skip,
             ignore_older: None,
             clean_removed: Duration::from_secs(3600),

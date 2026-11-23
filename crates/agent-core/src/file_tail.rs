@@ -159,6 +159,9 @@ pub struct FileTailConfig {
     pub format: Format,
     /// Polls with no growth after which a file that left the glob is let go.
     pub release_after_idle_polls: u32,
+    /// Polls with no growth after which a file still in the glob is closed, so a quiet file
+    /// holds no handle. It opens again once its size or modified time changes.
+    pub close_after_idle_polls: u32,
     /// Whether symbolic links are read.
     pub links: Links,
     /// A file with no stored cursor, unmodified for this long, is not read.
@@ -601,6 +604,8 @@ struct Tail {
     seen: HashSet<StreamId>,
     /// Streams with a stored cursor that scans have not found, and since when.
     missing: HashMap<StreamId, Instant>,
+    /// Quiet files closed while still in the glob, with the size and modified time they had.
+    closed: HashMap<StreamId, Stamp>,
     /// The fixed part of each pattern, resolved through links when first found.
     canonical: HashMap<PathBuf, PathBuf>,
     /// Fixed prefixes refused for a link nobody trustworthy owns, so each is reported once.
@@ -611,6 +616,23 @@ struct Tail {
 /// The pipeline has closed. Not an error: the source stops.
 struct Closed;
 
+/// A file's size and modified time, to tell whether a closed file has changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(file: &File) -> Self {
+        let meta = file.metadata().ok();
+        Self {
+            len: meta.as_ref().map_or(u64::MAX, fs::Metadata::len),
+            modified: meta.and_then(|m| m.modified().ok()),
+        }
+    }
+}
+
 impl Tail {
     fn new(config: Arc<FileTailConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
@@ -620,6 +642,7 @@ impl Tail {
             tracked: HashMap::new(),
             seen: HashSet::new(),
             missing: HashMap::new(),
+            closed: HashMap::new(),
             canonical: HashMap::new(),
             refused: HashSet::new(),
             last_scan: None,
@@ -694,9 +717,14 @@ impl Tail {
             if let Some(tracked) = self.tracked.get_mut(&stream) {
                 tracked.set_path(path, &self.config.format);
             } else if let Some(file) = file {
+                if self.closed.get(&stream) == Some(&Stamp::of(&file)) {
+                    continue;
+                }
+                self.closed.remove(&stream);
                 self.track(stream, path, file, first)?;
             }
         }
+        self.closed.retain(|stream, _| seen.contains(stream));
         self.seen = seen;
         self.clean_removed()
     }
@@ -723,6 +751,11 @@ impl Tail {
             {
                 tracing::debug!(path = %tracked.path.display(), "file left the glob and went quiet; releasing it");
                 self.release(&stream)?;
+            } else if tracked.idle_polls >= self.config.close_after_idle_polls {
+                tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
+                let stamp = Stamp::of(&tracked.file);
+                self.close(&stream)?;
+                self.closed.insert(stream, stamp);
             }
         }
         Ok(more)
@@ -738,6 +771,22 @@ impl Tail {
         let shaper = shaper(&self.config, &self.ctx, stream);
         shaper.send_last_line(&mut tracked)?;
         shaper.flush(&mut tracked)?;
+        self.ctx
+            .cursors
+            .insert(stream.clone(), tracked.cursor(tracked.consumed));
+        Ok(())
+    }
+
+    /// Closes a quiet file still in the glob. An unfinished last line stays unread, so the
+    /// file reopens before it.
+    fn close(&mut self, stream: &StreamId) -> Result<(), Closed> {
+        let Some(tracked) = self.tracked.get_mut(stream) else {
+            return Ok(());
+        };
+        shaper(&self.config, &self.ctx, stream).flush(tracked)?;
+        let Some(tracked) = self.tracked.remove(stream) else {
+            return Ok(());
+        };
         self.ctx
             .cursors
             .insert(stream.clone(), tracked.cursor(tracked.consumed));
