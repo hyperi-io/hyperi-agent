@@ -309,10 +309,14 @@ IP address       HW type     Flags       HW address            Mask     Device
     }
 
     /// Runs `test` again in a new user and network namespace, where it may change links and
-    /// routes. False where unprivileged namespaces are not allowed, and the caller skips.
+    /// routes. False where unprivileged namespaces or `ip` are missing, and the caller skips.
     fn in_namespace(test: &str) -> bool {
         if std::env::var_os("HYPERI_AGENT_IN_NETNS").is_some() {
             return true;
+        }
+        if let Err(e) = Command::new("ip").arg("-V").output() {
+            eprintln!("skipped: no `ip`: {e}");
+            return false;
         }
         let exe = std::env::current_exe().unwrap();
         let unshare = Command::new("unshare")
