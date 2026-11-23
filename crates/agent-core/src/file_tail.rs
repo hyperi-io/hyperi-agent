@@ -42,6 +42,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::cursor::{Cursor, StreamId};
+use crate::parse_guard::catch_parse;
 use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
@@ -1190,7 +1191,7 @@ impl Shaper<'_> {
         } else {
             tracked.text.decode(&line.bytes).into_owned().into_bytes()
         };
-        match format.piece(&raw) {
+        match catch_parse("container", || format.piece(&raw)).and_then(|piece| piece) {
             Ok(piece) => self.feed_piece(tracked, &line, piece),
             Err(reason) => {
                 line.bytes = raw;
@@ -1414,9 +1415,12 @@ impl Shaper<'_> {
         }
         let mut packet = None;
         if let Format::WindowsDnsDebug { date_order } = format {
-            match dns::parse(&message, *date_order, dns::host_offset) {
-                None => return Ok(None),
-                parsed => packet = parsed,
+            match catch_parse("windows-dns-debug", || {
+                dns::parse(&message, *date_order, dns::host_offset)
+            }) {
+                Ok(None) => return Ok(None),
+                Ok(parsed) => packet = parsed,
+                Err(reason) => packet = Some(Err(reason)),
             }
         }
         if self.config.exclude.iter().any(|re| re.is_match(&message)) {
@@ -1432,7 +1436,11 @@ impl Shaper<'_> {
             event["truncated"] = Value::Bool(true);
         }
         if format.is_tabular() {
-            match format.fields(&message, tracked.names.as_ref()) {
+            match catch_parse("tabular", || {
+                format.fields(&message, tracked.names.as_ref())
+            })
+            .and_then(|fields| fields)
+            {
                 Ok(fields) => event["fields"] = Value::Object(fields),
                 Err(reason) => event["parse_error"] = Value::String(reason),
             }

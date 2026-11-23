@@ -11,6 +11,10 @@
 
 #![forbid(unsafe_code)]
 
+// A panic must stop one record or one source, which only unwinding allows.
+#[cfg(panic = "abort")]
+compile_error!("hyperi-agent needs panic = \"unwind\"");
+
 pub mod catalogue;
 pub mod config;
 pub mod cursor;
@@ -20,6 +24,7 @@ pub mod file_tail;
 pub mod grpc_sink;
 pub mod heartbeat;
 pub mod http_sink;
+pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;
 pub mod record;

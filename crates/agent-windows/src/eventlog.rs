@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use agent_core::config::{StartSection, WindowsEventLogSection};
 use agent_core::cursor::{Cursor, StreamId};
+use agent_core::parse_guard::catch_parse;
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
@@ -452,19 +453,37 @@ impl Reader {
             .map_err(|c| self.failed(&format!("channel {channel}: bookmark: {c}")))?;
         let config = &self.config;
         let record = match ffi::render_event(event, &mut self.buffer) {
-            Ok(xml) => Some(match event::parse(&xml) {
-                Ok(parsed) => {
-                    event::to_record(parsed, &channel, &config.host, &config.agent, &config.name)
-                }
-                Err(e) => event::unparsed_record(
-                    &xml,
-                    &e,
-                    &channel,
-                    &config.host,
-                    &config.agent,
-                    &config.name,
-                ),
-            }),
+            Ok(xml) => Some(
+                match catch_parse("event XML", || {
+                    event::parse(&xml).map(|parsed| {
+                        event::to_record(
+                            parsed,
+                            &channel,
+                            &config.host,
+                            &config.agent,
+                            &config.name,
+                        )
+                    })
+                }) {
+                    Ok(Ok(record)) => record,
+                    Ok(Err(e)) => event::unparsed_record(
+                        &xml,
+                        &e.to_string(),
+                        &channel,
+                        &config.host,
+                        &config.agent,
+                        &config.name,
+                    ),
+                    Err(reason) => event::unparsed_record(
+                        &xml,
+                        &reason,
+                        &channel,
+                        &config.host,
+                        &config.agent,
+                        &config.name,
+                    ),
+                },
+            ),
             // Sent as a record naming the event, so the cursor never passes it unreported.
             Err(code) => {
                 tracing::warn!(source = %config.name, %channel, error = %code, "event not rendered");
