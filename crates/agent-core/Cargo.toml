@@ -25,6 +25,7 @@ bytes.workspace = true
 file-id.workspace = true
 flate2.workspace = true
 glob.workspace = true
+hickory-proto.workspace = true
 hostname.workspace = true
 ipnet.workspace = true
 regex.workspace = true
@@ -43,6 +44,7 @@ tokio-rustls.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
 tracing.workspace = true
+webpki-root-certs.workspace = true
 x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
