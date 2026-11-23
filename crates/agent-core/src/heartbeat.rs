@@ -206,7 +206,7 @@ impl HeartbeatSource {
         let nanos = now.unix_timestamp_nanos().to_le_bytes();
         Record {
             id: derive_id(&[
-                self.host.name.as_bytes(),
+                crate::record::id_scope(&self.host).as_bytes(),
                 STREAM.as_bytes(),
                 &nanos,
                 &sequence.to_le_bytes(),

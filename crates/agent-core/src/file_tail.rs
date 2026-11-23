@@ -1153,7 +1153,7 @@ impl Tail {
     /// A record saying lines may have been lost from a stream after `offset`.
     fn gap_record(&self, stream: &StreamId, path: &str, reason: &str, offset: u64) -> Record {
         record::gap_record(
-            gap_id(&self.config.host.name, stream, reason, offset),
+            gap_id(record::id_scope(&self.config.host), stream, reason, offset),
             &self.config.host,
             &self.config.agent,
             SourceInfo {
@@ -1547,14 +1547,13 @@ impl Shaper<'_> {
                 event["fields"] = Value::Object(fields);
             }
         }
-        let start = line.start.to_le_bytes();
         let record = Record {
-            id: derive_id(&[
-                self.config.host.name.as_bytes(),
-                self.stream.0.as_bytes(),
-                &start,
+            id: line_id(
+                record::id_scope(&self.config.host),
+                self.stream,
+                line.start,
                 &line.bytes,
-            ]),
+            ),
             time,
             collected: OffsetDateTime::now_utc(),
             host: self.config.host.clone(),
@@ -1573,11 +1572,22 @@ impl Shaper<'_> {
     }
 }
 
+/// The id of a line's record: the same bytes at the same offset of the same stream, under the
+/// same `scope` (see [`record::id_scope`]), are the same id.
+fn line_id(scope: &str, stream: &StreamId, start: u64, bytes: &[u8]) -> String {
+    derive_id(&[
+        scope.as_bytes(),
+        stream.0.as_bytes(),
+        &start.to_le_bytes(),
+        bytes,
+    ])
+}
+
 /// The id of a gap record: the same gap in the same stream is the same id, so a replay does
 /// not count it twice.
-fn gap_id(host: &str, stream: &StreamId, reason: &str, offset: u64) -> String {
+fn gap_id(scope: &str, stream: &StreamId, reason: &str, offset: u64) -> String {
     derive_id(&[
-        host.as_bytes(),
+        scope.as_bytes(),
         stream.0.as_bytes(),
         b"gap",
         reason.as_bytes(),
@@ -2532,6 +2542,31 @@ mod tests {
         assert_ne!(
             id,
             gap_id("host", &StreamId("file:logs:1-3".into()), "truncated", 100)
+        );
+    }
+
+    #[test]
+    fn a_line_id_follows_the_install_and_what_it_read() {
+        let stream = StreamId("file:logs:1-2".into());
+        let id = line_id("install-a", &stream, 42, b"same line");
+        assert_eq!(id, line_id("install-a", &stream, 42, b"same line"));
+        let moved = [
+            line_id("install-b", &stream, 42, b"same line"),
+            line_id(
+                "install-a",
+                &StreamId("file:logs:1-3".into()),
+                42,
+                b"same line",
+            ),
+            line_id("install-a", &stream, 43, b"same line"),
+            line_id("install-a", &stream, 42, b"other line"),
+        ];
+        for other in moved {
+            assert_ne!(id, other);
+        }
+        assert_ne!(
+            gap_id("install-a", &stream, "truncated", 100),
+            gap_id("install-b", &stream, "truncated", 100)
         );
     }
 

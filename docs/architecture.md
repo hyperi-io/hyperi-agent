@@ -59,7 +59,7 @@ Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates i
 
 ## Why it's built this way
 
-- The cursor moves after delivery, not before. Losing a line is worse than sending it twice, and the stable record id lets a receiver drop the duplicate.
+- The cursor moves after delivery, not before. Losing a line is worse than sending it twice, and the stable record id lets a receiver drop the duplicate. The id hashes the install's own id, not the host name, so VMs cloned from one image don't share ids.
 - A key the config does not know is an error naming the file and the key. A misspelt key in a security agent's config would otherwise be ignored without a word.
 - A rejected batch is narrowed by halves. One bad record never holds up the rest, and that one record is set aside.
 - The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before any real record could be rejected.
