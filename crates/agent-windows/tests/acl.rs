@@ -103,13 +103,19 @@ fn the_service_account_may_read_a_secret_and_other_accounts_still_may_not() {
     let file = dir.path().join("token");
     std::fs::write(&file, "s3cret\r\n").unwrap();
     grant_read_by_sid(&file, SERVICE);
-    check(&file, Readers::OwnerOnly).unwrap();
+    // Windows resolves the service's account only while the service is installed.
+    let installed = Command::new("sc.exe")
+        .args(["query", agent_windows::service::SERVICE_NAME])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    let first = check(&file, Readers::OwnerOnly);
+    assert_eq!(first.is_ok(), installed, "installed={installed}: {first:?}");
     icacls(&file, &["/grant", &format!("{USERS}:(R)")]);
     let why = check(&file, Readers::OwnerOnly).unwrap_err();
-    assert!(
-        why.contains("S-1-5-32-545") && why.contains("may read it"),
-        "{why}"
-    );
+    let named = if installed { "S-1-5-32-545" } else { "S-1-5-" };
+    assert!(why.contains(named) && why.contains("may read it"), "{why}");
 }
 
 #[test]
