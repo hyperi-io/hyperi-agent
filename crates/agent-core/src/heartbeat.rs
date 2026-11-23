@@ -10,13 +10,17 @@
 //!
 //! Heartbeats are not replayed after a restart: each one describes the moment it was sent.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
 use time::OffsetDateTime;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+
+/// This install's own id, set once at start, in the start record and every heartbeat. It
+/// tells apart hosts that share a machine id, such as VMs cloned from one image.
+pub static INSTANCE: OnceLock<String> = OnceLock::new();
 
 use crate::cursor::{Cursor, StreamId};
 use crate::pipeline::PipelineStats;
@@ -60,6 +64,9 @@ impl HeartbeatSource {
             "uptime_secs": self.started.elapsed().as_secs(),
             "version": self.agent.version,
         });
+        if let (Some(fields), Some(instance)) = (event.as_object_mut(), INSTANCE.get()) {
+            fields.insert("instance".into(), instance.as_str().into());
+        }
         if let (Some(fields), Ok(serde_json::Value::Object(counts))) = (
             event.as_object_mut(),
             serde_json::to_value(self.stats.snapshot()),
