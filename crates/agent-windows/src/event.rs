@@ -200,7 +200,11 @@ pub fn unparsed_record(
 ) -> Record {
     let now = OffsetDateTime::now_utc();
     Record {
-        id: derive_id(&[local.name.as_bytes(), subscribed.as_bytes(), xml.as_bytes()]),
+        id: derive_id(&[
+            record::id_scope(local).as_bytes(),
+            subscribed.as_bytes(),
+            xml.as_bytes(),
+        ]),
         time: None,
         collected: now,
         host: local.clone(),
@@ -225,7 +229,7 @@ pub fn gap_record(
 ) -> Record {
     record::gap_record(
         derive_id(&[
-            local.name.as_bytes(),
+            record::id_scope(local).as_bytes(),
             channel.as_bytes(),
             b"gap",
             lost.as_bytes(),
@@ -253,7 +257,7 @@ pub fn unrendered_record(
     let now = OffsetDateTime::now_utc();
     Record {
         id: derive_id(&[
-            local.name.as_bytes(),
+            record::id_scope(local).as_bytes(),
             channel.as_bytes(),
             bookmark.as_bytes(),
         ]),

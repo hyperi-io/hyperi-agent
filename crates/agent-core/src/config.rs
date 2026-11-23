@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,6 +89,9 @@ pub struct AgentConfig {
     /// Batching and retry tuning.
     #[serde(default)]
     pub pipeline: PipelineSection,
+    /// The agent's own log.
+    #[serde(default)]
+    pub log: LogSection,
     /// What to read. Left out, the platform detects what this host has.
     #[serde(default)]
     pub sources: Option<Vec<SourceSection>>,
@@ -135,6 +139,47 @@ impl Default for TapSection {
     }
 }
 
+/// The agent's own log.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogSection {
+    /// The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment
+    /// overrides it. A reload applies a change at once, with no restart.
+    pub level: LogLevel,
+}
+
+/// How severe a message must be to be logged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// Failures only.
+    Error,
+    /// Failures and things that need attention.
+    Warn,
+    /// Also what the agent is doing.
+    #[default]
+    Info,
+    /// Also the detail used to diagnose a fault.
+    Debug,
+    /// Everything, dependencies included.
+    Trace,
+}
+
+impl LogLevel {
+    /// The `tracing` filter that lets this level and every more severe one through.
+    #[must_use]
+    pub const fn filter(self) -> tracing::level_filters::LevelFilter {
+        use tracing::level_filters::LevelFilter;
+        match self {
+            Self::Error => LevelFilter::ERROR,
+            Self::Warn => LevelFilter::WARN,
+            Self::Info => LevelFilter::INFO,
+            Self::Debug => LevelFilter::DEBUG,
+            Self::Trace => LevelFilter::TRACE,
+        }
+    }
+}
+
 /// Batching and retry tuning.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -153,11 +198,13 @@ pub struct PipelineSection {
     /// Longest wait between attempts, in seconds. At least 1.
     #[schemars(range(min = MIN_BACKOFF_MAX_SECS))]
     pub backoff_max_secs: u64,
+    /// Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.
+    pub sink_failing_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
     /// Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.
     pub memory_limit_mb: u64,
-    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.
+    /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.
     #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
     pub cpu_cap_percent: u8,
 }
@@ -171,6 +218,7 @@ impl Default for PipelineSection {
             max_wait_ms: duration_ms(d.max_wait),
             attempt_timeout_ms: duration_ms(d.attempt_timeout),
             backoff_max_secs: d.backoff_max.as_secs(),
+            sink_failing_secs: d.sink_failing_after.as_secs(),
             heartbeat_secs: 300,
             memory_limit_mb: 0,
             cpu_cap_percent: 25,
@@ -295,11 +343,50 @@ impl DiscoverSection {
 pub struct CollectionSection {
     /// `auto` starts at `medium`. `low`, `medium` or `high` pins that level.
     pub level: LevelSetting,
+    /// A load budget that steps an `auto` level down and back up. Off unless set.
+    pub budget: BudgetSection,
     /// Overlays to add to, or remove from, the ones this host's roles pick.
     pub overlays: OverlaysSection,
+    /// The level the budget stepped to, which detection uses in place of `level`'s start.
+    #[serde(skip)]
+    stepped: Option<Level>,
+}
+
+/// The load budget of the default selection.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BudgetSection {
+    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.
+    #[schemars(range(min = 1))]
+    pub eps: Option<u64>,
 }
 
 impl CollectionSection {
+    /// This section with `level` in force, as the budget stepped it.
+    #[must_use]
+    pub fn at(&self, level: Level) -> Self {
+        Self {
+            stepped: Some(level),
+            ..self.clone()
+        }
+    }
+
+    /// The level detection collects at.
+    #[must_use]
+    pub fn current(&self) -> Level {
+        self.stepped.unwrap_or_else(|| self.level.start())
+    }
+
+    /// Why detection collects at [`Self::current`], for the logs and `validate --explain`.
+    #[must_use]
+    pub const fn why(&self) -> &'static str {
+        match (self.stepped, self.level) {
+            (Some(_), _) => "stepped by collection.budget",
+            (None, LevelSetting::Auto) => "auto starts at medium",
+            (None, _) => "pinned by collection.level",
+        }
+    }
+
     /// The overlays that apply on a host with `roles`, each with why it is on.
     #[must_use]
     pub fn overlays(&self, roles: &BTreeSet<Role>) -> Vec<(Overlay, &'static str)> {
@@ -357,6 +444,28 @@ pub enum Level {
     Medium,
     /// The most events.
     High,
+}
+
+impl Level {
+    /// The level below, if any.
+    #[must_use]
+    pub const fn lower(self) -> Option<Self> {
+        match self {
+            Self::Low => None,
+            Self::Medium => Some(Self::Low),
+            Self::High => Some(Self::Medium),
+        }
+    }
+
+    /// The level above, if any.
+    #[must_use]
+    pub const fn higher(self) -> Option<Self> {
+        match self {
+            Self::Low => Some(Self::Medium),
+            Self::Medium => Some(Self::High),
+            Self::High => None,
+        }
+    }
 }
 
 impl fmt::Display for Level {
@@ -501,8 +610,13 @@ pub struct FileSection {
     #[serde(default = "default_max_line_bytes")]
     #[schemars(range(min = MIN_LINE_BYTES))]
     pub max_line_bytes: usize,
-    /// Read through symbolic links. Off, so a user who can write a log directory cannot
-    /// point the agent at a file only the service account can read.
+    /// The most events this source sends in a second, from 1. Past it the source stops reading
+    /// until the next is due, and none is dropped. Left out, there is no cap.
+    #[serde(default)]
+    pub max_events_per_sec: Option<NonZeroU32>,
+    /// Read through symbolic links, and on Unix files with more than one hard link. Off, so a
+    /// user who can write a log directory cannot point the agent at a file only the service
+    /// account can read.
     #[serde(default)]
     pub follow_symlinks: bool,
     /// A file with no stored position, unmodified for this many seconds, is not read.
@@ -1217,6 +1331,9 @@ impl AgentConfig {
         self.validate_pipeline(&check)?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
+        if let Some(eps) = self.collection.budget.eps {
+            check.at_least("collection.budget.eps", eps, 1)?;
+        }
         let overlays = &self.collection.overlays;
         if let Some(both) = overlays.add.iter().find(|o| overlays.remove.contains(o)) {
             return Err(check.invalid(
@@ -1678,6 +1795,7 @@ impl AgentConfig {
                 p.attempt_timeout_ms.max(MIN_ATTEMPT_TIMEOUT_MS),
             ),
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
+            sink_failing_after: Duration::from_secs(p.sink_failing_secs),
             labels: Labels {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
@@ -1720,6 +1838,7 @@ impl FileSection {
             poll_ms: default_poll_ms(),
             scan_ms: default_scan_ms(),
             max_line_bytes: default_max_line_bytes(),
+            max_events_per_sec: None,
             follow_symlinks: false,
             ignore_older_secs: None,
             clean_removed_secs: default_clean_removed_secs(),
@@ -1758,6 +1877,7 @@ impl FileSection {
             } else {
                 Links::Skip
             },
+            max_events_per_sec: self.max_events_per_sec,
             ignore_older: self.ignore_older_secs.map(Duration::from_secs),
             clean_removed: Duration::from_secs(self.clean_removed_secs),
             encoding: match self.encoding {
@@ -1929,7 +2049,7 @@ sink:
 ";
 
     #[test]
-    fn multiline_and_format_settings_reach_the_tail_config() {
+    fn file_source_settings_reach_the_tail_config() {
         let tail = |extra: &str| {
             let config =
                 load(&GOOD.replace("'^debug']", &format!("'^debug']\n    {extra}"))).unwrap();
@@ -1953,6 +2073,18 @@ sink:
         let plain = tail("poll_ms: 1000");
         assert!(plain.multiline.is_none());
         assert_eq!(plain.format, Format::Plain);
+        assert_eq!(plain.max_events_per_sec, None, "no cap unless set");
+        assert_eq!(
+            tail("max_events_per_sec: 50").max_events_per_sec,
+            NonZeroU32::new(50)
+        );
+        for rate in ["0", "-1", "fast"] {
+            let text = GOOD.replace(
+                "'^debug']",
+                &format!("'^debug']\n    max_events_per_sec: {rate}"),
+            );
+            assert!(load(&text).is_err(), "{rate} is not a count from 1");
+        }
 
         let multi = tail("multiline: { start: '^\\d{4}-' }").multiline.unwrap();
         assert_eq!(multi.max_lines, 500);
@@ -2059,6 +2191,15 @@ sink:
             config.collection.level.start(),
             Level::Medium,
             "auto starts at medium"
+        );
+        assert_eq!(
+            config.collection.budget.eps, None,
+            "the budget is off by default"
+        );
+        let stepped = config.collection.at(Level::Low);
+        assert_eq!(
+            (stepped.current(), stepped.why()),
+            (Level::Low, "stepped by collection.budget")
         );
         assert_eq!(config.discover.rescan_secs, 300);
 
@@ -2324,6 +2465,10 @@ sink:
                     "collection: { overlays: { add: [sql], remove: [sql] } }\nstate_dir:",
                 ),
                 "collection.overlays: `sql` is in both `add` and `remove`",
+            ),
+            (
+                &GOOD.replace("state_dir:", "collection: { budget: { eps: 0 } }\nstate_dir:"),
+                "collection.budget.eps: 0 is below the minimum, 1",
             ),
             (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),

@@ -1,4 +1,4 @@
-<!-- Regenerate from edge-integration-windows wef/hyperi-wef-high.xml at 0bfe7f1, never edit here. -->
+<!-- Regenerate from edge-integration-windows wef/hyperi-wef-high.xml at 1bdd9723e, never edit here. -->
 
 <QueryList>
   <Query Id="0" Path="System">
@@ -135,8 +135,8 @@
     <Select Path="Microsoft-Windows-TerminalServices-RDPClient/Operational">*[System[(EventID=1024)]]</Select>
   </Query>
   <Query Id="30" Path="Security">
-    <!-- Certificate Services received certificate request (4886), Approved and Certificate issued (4887), Denied request (4888) -->
-    <Select Path="Security">*[System[(EventID=4886 or EventID=4887 or EventID=4888)]]</Select>
+    <!-- Certificate Services operations: requests received, issued, denied and pending (4886-4889), CRLs, backup, restore and key archive. Query 42 has start, stop and template loads. Needs the CA's audit filter on -->
+    <Select Path="Security">*[System[(EventID=4869 or (EventID &gt;= 4871 and EventID &lt;= 4879) or EventID=4883 or EventID=4884 or (EventID &gt;= 4886 and EventID &lt;= 4889) or EventID=4891 or (EventID &gt;= 4893 and EventID &lt;= 4895))]]</Select>
   </Query>
   <Query Id="31" Path="Security">
     <!-- urgent -->
@@ -267,5 +267,14 @@
   <Query Id="64" Path="Microsoft-Windows-Bits-Client/Operational">
     <!-- BITS transfer started (59) and stopped (60), with the URL -->
     <Select Path="Microsoft-Windows-Bits-Client/Operational">*[System[(EventID=59 or EventID=60)]]</Select>
+  </Query>
+  <Query Id="66" Path="Security">
+    <!-- urgent -->
+    <!-- Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897). Query 42 has database rows deleted (4896) -->
+    <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897)]]</Select>
+  </Query>
+  <Query Id="67" Path="Security">
+    <!-- AD FS security audits: token issued and failed (1200/1201), credentials validated and failed (1202/1203), password changes and sign-outs. Needs AD FS success and failure audits on -->
+    <Select Path="Security">*[System[Provider[@Name='AD FS Auditing']]]</Select>
   </Query>
 </QueryList>

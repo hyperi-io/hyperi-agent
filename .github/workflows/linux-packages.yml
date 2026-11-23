@@ -137,11 +137,14 @@ jobs:
       matrix:
         include:
           - image: ubuntu:26.04
-            boot: mount -o remount,rw /sys/fs/cgroup && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps >/dev/null && exec /usr/lib/systemd/systemd
-            ready: systemctl is-system-running --wait
+            # The Azure mirror GitHub runners use, as archive.ubuntu.com can take past 10 min from them.
+            boot: mount -o remount,rw /sys/fs/cgroup && sed -i -e 's|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|' -e 's|http://security.ubuntu.com|http://azure.archive.ubuntu.com|' /etc/apt/sources.list.d/ubuntu.sources && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps >/dev/null && exec /usr/lib/systemd/systemd
+            # degraded still means boot finished; containers often have one failed unit.
+            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: rockylinux/rockylinux:10
             boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng >/dev/null && exec /usr/lib/systemd/systemd
-            ready: systemctl is-system-running --wait
+            # degraded still means boot finished; containers often have one failed unit.
+            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: alpine:3.24
             boot: apk add -q openrc && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
             ready: test -f /ready
@@ -169,8 +172,11 @@ jobs:
           docker run -d -t $INIT --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
             --security-opt apparmor=unconfined --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD/dist:/pkgs:ro" -v "$PWD:/src:ro" "$IMAGE" sh -c "$BOOT"
-          for _ in $(seq 60); do
+          # Ubuntu's boot installs systemd from the mirror, which takes 3 minutes or more than 5.
+          for _ in $(seq 120); do
             docker exec host sh -c "$READY" >/dev/null 2>&1 && break
             sleep 5
           done
+          # The loop ends after 10 minutes whether or not the host is ready, and a host still booting fails the install on a package manager lock.
+          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker top host; exit 1; }
           docker exec host sh /src/installer/linux/test-package.sh /pkgs

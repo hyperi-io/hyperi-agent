@@ -63,6 +63,7 @@ case " ${distro} " in
 *)
 	fetch "hyperi-agent-linux-${arch}.tar.gz" "${work}/hyperi-agent.tar.gz"
 	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"
+	sh "${work}/preinstall.sh"
 	install -m 0755 "${work}/hyperi-agent" /usr/bin/hyperi-agent
 	mkdir -p /etc/hyperi-agent
 	chmod 0755 /etc/hyperi-agent

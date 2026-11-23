@@ -500,7 +500,7 @@ impl Run {
         let host = &self.config.host;
         Record {
             id: derive_id(&[
-                host.name.as_bytes(),
+                record::id_scope(host).as_bytes(),
                 self.stream.0.as_bytes(),
                 entry.cursor.as_bytes(),
             ]),
@@ -520,7 +520,7 @@ impl Run {
     fn gap_record(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
         record::gap_record(
             derive_id(&[
-                self.config.host.name.as_bytes(),
+                record::id_scope(&self.config.host).as_bytes(),
                 self.stream.0.as_bytes(),
                 b"gap",
                 reason.as_bytes(),

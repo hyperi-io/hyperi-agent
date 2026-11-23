@@ -36,6 +36,7 @@ netlink-packet-route = { version = ">=0.34.0, <0.35" }
 netlink-sys = { version = ">=0.9.0, <0.10", features = ["tokio_socket"] }
 objc2-io-kit = { version = ">=0.3.2, <0.4", default-features = false, features = ["std", "dispatch2", "libc", "pwr_mgt"] }
 proptest = { version = ">=1.12.0, <2", default-features = false, features = ["std"] }
+ratelimit = { version = ">=2.0.0, <3" }
 reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["http2", "rustls", "system-proxy"] }
 scalo = { version = ">=2.14.33, <3", default-features = false }
 hostname = { version = ">=0.4.2, <0.5" }
@@ -63,6 +64,7 @@ tokio-rustls = { version = ">=0.26.6, <0.27", default-features = false, features
 tokio-util = { version = ">=0.7.20, <0.8" }
 tonic = { version = ">=0.14.9, <0.15" }
 tracing = { version = ">=0.1.44, <0.2" }
+tracing-subscriber = { version = ">=0.3.23, <0.4", features = ["json", "time"] }
 webpki-root-certs = { version = ">=1.0.12, <2" }
 windows-registry = { version = ">=0.6.1, <0.7" }
 windows-service = { version = ">=0.8.1, <0.9" }
@@ -107,12 +109,13 @@ agent-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 hostname.workspace = true
-scalo = { workspace = true, features = ["logger", "shutdown"] }
+scalo = { workspace = true, features = ["config-reload", "logger", "shutdown"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 time.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tokio-util.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true

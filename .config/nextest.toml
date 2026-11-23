@@ -16,7 +16,7 @@ fail-fast = false
 application-log = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = '(package(agent-windows) & binary(eventlog)) | (package(hyperi-agent) & binary(smoke))'
+filter = '(package(agent-windows) & (binary(eventlog) | binary(own_events))) | (package(hyperi-agent) & binary(smoke))'
 test-group = 'application-log'
 
 # Prints the XPath clause limit this Windows build holds to.

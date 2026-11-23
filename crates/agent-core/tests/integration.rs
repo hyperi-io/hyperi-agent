@@ -22,6 +22,8 @@ mod fuzz_seeds;
 mod grpc_sink;
 #[path = "integration/http_sink.rs"]
 mod http_sink;
+#[path = "integration/level.rs"]
+mod level;
 #[path = "integration/pipeline.rs"]
 mod pipeline;
 #[path = "common/receiver.rs"]

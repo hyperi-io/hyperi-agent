@@ -56,7 +56,7 @@ On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and insta
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. An install never replaces an existing config, so a later `ENDPOINT` is ignored.
+The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. An install never replaces an existing config, so a later `ENDPOINT` is ignored. It fails with a message in the log when the drive holding `C:\ProgramData\HyperI\Agent\state` has less than 200 MB free beyond the program files.
 
 ```powershell
 msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
@@ -70,7 +70,7 @@ On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alo
 sudo sh install.sh
 ```
 
-The service starts once that config exists. Each build is a static binary that needs no system libraries, and `install.sh` falls back to its tarball where no package fits. Removing the package keeps the config, the state and the user.
+The service starts once that config exists. Each build is a static binary that needs no system libraries, and `install.sh` falls back to its tarball where no package fits. Removing the package keeps the config, the state and the user. The deb and rpm packages and the tarball install refuse to proceed when the filesystem holding `/var/lib/hyperi-agent` has less than 200 MB free. apk runs its scripts after it unpacks, so an Alpine install is not checked.
 
 ## Configuration
 
@@ -89,14 +89,18 @@ sink:
 ```
 
 - `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`, or with neither, the journal's auth and authpriv entries. On Windows it reads the Event Log selection the MSI installs for the `collection` level, `medium` by default, plus the overlays for the host's roles, such as `dc` on a domain controller. macOS needs it listed.
+- `collection.budget.eps`: events per second the default selection may send. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on Linux and macOS the budget only reports. Off by default.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
 - On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's own account.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `state_dir`: where positions are kept. Defaults per OS.
-- `pipeline.heartbeat_secs`: how often the agent reports its counts, its client certificate's expiry and any clock step. 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
+- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
+- `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [docs/events.md](docs/events.md).
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it.
 - `pipeline.cpu_cap_percent`: the share of the host's CPU the Windows service may use. Defaults to 25, 0 turns the cap off. The service also runs at below-normal priority with low I/O priority.
+
+A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 

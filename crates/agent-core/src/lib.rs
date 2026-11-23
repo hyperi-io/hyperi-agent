@@ -30,17 +30,21 @@ pub mod fuzz;
 pub mod grpc_sink;
 pub mod heartbeat;
 pub mod http_sink;
+pub mod level;
 pub mod memory;
+pub mod own_events;
 pub mod parse_guard;
 pub mod pipeline;
 pub mod platform;
 pub mod record;
+pub mod reload;
 pub mod route;
 pub mod secret;
 pub mod sink;
 pub mod source;
 pub mod syslog_sink;
 pub mod tap;
+mod throttle;
 
 /// The agent's version, from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

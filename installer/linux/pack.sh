@@ -39,7 +39,7 @@ for arch in x86_64 aarch64; do
 	done
 	tmp=$(mktemp -d)
 	cp target/package/hyperi-agent "${tmp}/"
-	cp "${here}/hyperi-agent.service" "${here}/hyperi-agent.openrc" "${here}/postinstall.sh" "${tmp}/"
+	cp "${here}/hyperi-agent.service" "${here}/hyperi-agent.openrc" "${here}/preinstall.sh" "${here}/postinstall.sh" "${tmp}/"
 	tar -czf "${out}/hyperi-agent-linux-${arch}.tar.gz" -C "${tmp}" .
 	cp "${bin}/hyperi-agent-${arch}.cdx.json" "${out}/hyperi-agent-linux-${arch}.cdx.json"
 	rm -rf "${tmp}"

@@ -20,11 +20,12 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -33,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
 use crate::memory::MemoryGate;
+use crate::own_events::Kind;
 use crate::record::{Labels, Record, Sequence};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
@@ -59,6 +61,9 @@ pub struct PipelineConfig {
     pub probe_after_rejects: u32,
     /// How long shutdown waits for sources to stop.
     pub stop_grace: Duration,
+    /// How long the sink may fail before the agent warns of it, again each time that long
+    /// passes while it keeps failing. Zero turns the warning off.
+    pub sink_failing_after: Duration,
     /// Stamped on every record, the start record included.
     pub labels: Labels,
     /// Stops reading while process memory is over its limit. None means no ceiling.
@@ -79,6 +84,7 @@ impl Default for PipelineConfig {
             backoff_max: Duration::from_secs(300),
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
+            sink_failing_after: Duration::from_secs(300),
             labels: Labels::default(),
             memory: None,
             tap: None,
@@ -112,6 +118,11 @@ pub struct PipelineStats {
     pub memory_pauses: AtomicU64,
     /// Whether reading is paused for memory now.
     pub memory_paused: AtomicBool,
+    /// When the sink last stored a batch, in Unix nanoseconds. 0 until it has.
+    last_delivered_nanos: AtomicI64,
+    /// When the oldest record read and not yet delivered or rejected was collected, in Unix
+    /// nanoseconds. 0 when none waits.
+    oldest_unread_nanos: AtomicI64,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -132,6 +143,27 @@ pub struct StatsSnapshot {
 }
 
 impl PipelineStats {
+    /// Counts `records` as stored, and notes when.
+    pub fn record_delivery(&self, records: u64) {
+        self.delivered.fetch_add(records, Ordering::Relaxed);
+        self.last_delivered_nanos
+            .store(unix_nanos(OffsetDateTime::now_utc()), Ordering::Relaxed);
+    }
+
+    /// When the sink last stored a batch, or `None` before it has.
+    #[must_use]
+    pub fn last_delivered(&self) -> Option<OffsetDateTime> {
+        from_unix_nanos(self.last_delivered_nanos.load(Ordering::Relaxed))
+    }
+
+    /// When the oldest record that is read but neither delivered nor rejected was collected,
+    /// or `None` when nothing waits. A record held in a source's channel is not counted until
+    /// the pipeline takes it, which it does as the batch has room.
+    #[must_use]
+    pub fn oldest_unread(&self) -> Option<OffsetDateTime> {
+        from_unix_nanos(self.oldest_unread_nanos.load(Ordering::Relaxed))
+    }
+
     /// The counts now.
     #[must_use]
     pub fn snapshot(&self) -> StatsSnapshot {
@@ -143,6 +175,18 @@ impl PipelineStats {
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
         }
+    }
+}
+
+fn unix_nanos(at: OffsetDateTime) -> i64 {
+    i64::try_from(at.unix_timestamp_nanos()).unwrap_or(0)
+}
+
+fn from_unix_nanos(nanos: i64) -> Option<OffsetDateTime> {
+    if nanos > 0 {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).ok()
+    } else {
+        None
     }
 }
 
@@ -296,6 +340,10 @@ struct Batcher<'p> {
     pending: Vec<Envelope>,
     pending_bytes: usize,
     pending_records: usize,
+    /// `collected` of the oldest record in `pending`, in Unix nanoseconds.
+    pending_oldest: Option<i64>,
+    /// The same for the batch being delivered, which has left `pending`.
+    in_flight_oldest: Option<i64>,
     first_at: Option<Instant>,
     latest_start: HashMap<StreamId, u32>,
     confirmed: bool,
@@ -304,6 +352,33 @@ struct Batcher<'p> {
     store_failing: AtomicBool,
     backoff: Backoff,
     memory_paused: bool,
+    sink_down: SinkDown,
+}
+
+/// How long the sink has been failing, and when that was last said.
+#[derive(Default)]
+struct SinkDown {
+    since: Option<Instant>,
+    said: Option<Instant>,
+}
+
+impl SinkDown {
+    /// Notes a failed attempt. Returns how long the sink has been failing when it has been
+    /// `after` and that long has passed since it was last said.
+    fn failed(&mut self, now: Instant, after: Duration) -> Option<Duration> {
+        let down = now - *self.since.get_or_insert(now);
+        let due = !after.is_zero() && down >= after && self.said.is_none_or(|at| now - at >= after);
+        due.then(|| {
+            self.said = Some(now);
+            down
+        })
+    }
+
+    /// Notes a delivery. Returns how long the sink was failing, when that was said.
+    fn recovered(&mut self, now: Instant) -> Option<Duration> {
+        let since = self.since.take()?;
+        self.said.take().map(|_| now - since)
+    }
 }
 
 /// Delivery stopped because the pipeline is shutting down.
@@ -330,6 +405,8 @@ impl<'p> Batcher<'p> {
             pending: Vec::new(),
             pending_bytes: 0,
             pending_records: 0,
+            pending_oldest: None,
+            in_flight_oldest: None,
             first_at: None,
             latest_start: HashMap::new(),
             confirmed: false,
@@ -337,10 +414,40 @@ impl<'p> Batcher<'p> {
             store_failing: AtomicBool::new(false),
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
             memory_paused: false,
+            sink_down: SinkDown::default(),
+        }
+    }
+
+    /// Warns, as an event that ships once the sink is back, when the sink has been failing for
+    /// longer than the configured time.
+    fn sink_failed(&mut self, reason: &str) {
+        if let Some(down) = self
+            .sink_down
+            .failed(Instant::now(), self.config.sink_failing_after)
+        {
+            tracing::warn!(
+                agent_event = Kind::SinkFailing.name(),
+                down_secs = down.as_secs(),
+                reason,
+                "the sink has been failing for {}s",
+                down.as_secs()
+            );
+        }
+    }
+
+    fn sink_delivered(&mut self) {
+        if let Some(down) = self.sink_down.recovered(Instant::now()) {
+            tracing::info!(
+                agent_event = Kind::SinkRecovered.name(),
+                down_secs = down.as_secs(),
+                "the sink works again after {}s",
+                down.as_secs()
+            );
         }
     }
 
     async fn run(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
+        self.publish_oldest();
         // The start record goes first, so the receiver sees every start and the envelope is
         // proven before anything can be rejected. Meanwhile new streams' starting positions
         // are stored and records are buffered up to one batch.
@@ -459,18 +566,34 @@ impl<'p> Batcher<'p> {
         if let Some(record) = &envelope.record {
             self.pending_records += 1;
             self.pending_bytes += estimate_bytes(record);
+            let collected = unix_nanos(record.collected);
+            self.pending_oldest = Some(self.pending_oldest.map_or(collected, |o| o.min(collected)));
             if let Some(tap) = &self.config.tap {
                 tap.offer(Stage::After, record);
             }
         }
         self.first_at.get_or_insert_with(Instant::now);
         self.pending.push(envelope);
+        self.publish_oldest();
     }
 
     fn recount(&mut self) {
         let records = self.pending.iter().filter_map(|e| e.record.as_ref());
         self.pending_records = records.clone().count();
-        self.pending_bytes = records.map(estimate_bytes).sum();
+        self.pending_bytes = records.clone().map(estimate_bytes).sum();
+        self.pending_oldest = records.map(|r| unix_nanos(r.collected)).min();
+    }
+
+    /// Publishes the oldest record the pipeline holds, the batch being delivered included.
+    fn publish_oldest(&self) {
+        let oldest = [self.pending_oldest, self.in_flight_oldest]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(0);
+        self.stats
+            .oldest_unread_nanos
+            .store(oldest, Ordering::Relaxed);
     }
 
     /// Resolves every record in the pending batch, then stores its cursors.
@@ -482,9 +605,14 @@ impl<'p> Batcher<'p> {
         self.number(&mut pending);
 
         let records: Vec<Record> = pending.iter().filter_map(|e| e.record.clone()).collect();
+        self.in_flight_oldest = records.iter().map(|r| unix_nanos(r.collected)).min();
+        self.pending_oldest = None;
+        self.publish_oldest();
         if !records.is_empty() {
             self.resolve(&records).await?;
         }
+        self.in_flight_oldest = None;
+        self.publish_oldest();
 
         let mut last: HashMap<StreamId, Cursor> = HashMap::new();
         for envelope in pending {
@@ -528,29 +656,32 @@ impl<'p> Batcher<'p> {
                 }
                 match self.attempt(&records[start..end]).await? {
                     Delivery::Delivered => {
-                        self.stats
-                            .delivered
-                            .fetch_add((end - start) as u64, Ordering::Relaxed);
+                        self.stats.record_delivery((end - start) as u64);
                         self.rejects_in_a_row = 0;
                         self.backoff.reset();
+                        self.sink_delivered();
                         break;
                     }
                     Delivery::Retry { after, reason } => {
                         self.stats.retries.fetch_add(1, Ordering::Relaxed);
-                        tracing::warn!(%reason, records = end - start, "delivery failed; retrying");
+                        tracing::warn!(local_only = true, %reason, records = end - start, "delivery failed; retrying");
+                        self.sink_failed(&reason);
                         self.pause(after, None).await?;
                     }
                     Delivery::Hold { reason } => {
                         self.stats.retries.fetch_add(1, Ordering::Relaxed);
-                        tracing::error!(%reason, records = end - start, "sink refuses the batch: check its URL, credentials and TLS settings; holding");
+                        tracing::error!(local_only = true, %reason, records = end - start, "sink refuses the batch: check its URL, credentials and TLS settings; holding");
+                        self.sink_failed(&reason);
                         self.pause(Some(self.config.backoff_max), None).await?;
                     }
                     Delivery::Reject { reason } => {
+                        self.sink_delivered();
                         if end - start == 1 {
                             self.reject(&records[start], &reason).await?;
                             self.rejects_in_a_row += 1;
                             if self.rejects_in_a_row >= self.config.probe_after_rejects {
                                 tracing::warn!(
+                                    local_only = true,
                                     "too many rejects in a row; probing the endpoint again"
                                 );
                                 self.confirmed = false;
@@ -582,14 +713,17 @@ impl<'p> Batcher<'p> {
                 Delivery::Delivered => {
                     self.confirmed = true;
                     self.backoff.reset();
+                    self.sink_delivered();
                     return Ok(());
                 }
                 Delivery::Retry { after, reason } => {
-                    tracing::warn!(%reason, "start record not delivered; retrying");
+                    tracing::warn!(local_only = true, %reason, "start record not delivered; retrying");
+                    self.sink_failed(&reason);
                     self.pause(after, rx.as_deref_mut()).await?;
                 }
                 Delivery::Hold { reason } | Delivery::Reject { reason } => {
-                    tracing::error!(%reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
+                    tracing::error!(local_only = true, %reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
+                    self.sink_failed(&reason);
                     self.pause(Some(self.config.backoff_max), rx.as_deref_mut())
                         .await?;
                 }
@@ -631,7 +765,7 @@ impl<'p> Batcher<'p> {
     }
 
     async fn reject(&mut self, record: &Record, reason: &str) -> Result<(), Stopped> {
-        tracing::warn!(id = %record.id, %reason, "record rejected; writing it to the reject file");
+        tracing::warn!(local_only = true, id = %record.id, %reason, "record rejected; writing it to the reject file");
         let mut failing = false;
         loop {
             match self.rejects.append(&[RejectEntry { reason, record }]).await {
@@ -862,6 +996,156 @@ mod tests {
         assert_eq!(stats.restarts.load(Ordering::Relaxed), 1);
     }
 
+    /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
+    struct Old {
+        base: OffsetDateTime,
+    }
+
+    impl Source for Old {
+        fn name(&self) -> &'static str {
+            "old"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            true
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            let base = self.base;
+            tokio::spawn(async move {
+                for i in 0..3_u8 {
+                    let collected = base + Duration::from_secs(u64::from(i));
+                    let envelope = Envelope {
+                        stream: StreamId("old:1".into()),
+                        record: Some(record("file", collected)),
+                        cursor: Cursor(bytes::Bytes::copy_from_slice(&[i])),
+                        start_no: ctx.start_no,
+                    };
+                    let _ = ctx.out.send(envelope).await;
+                }
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    fn record(kind: &str, collected: OffsetDateTime) -> Record {
+        Record {
+            id: format!("{kind}-{collected}"),
+            time: None,
+            collected,
+            host: crate::record::Host {
+                id: None,
+                name: "h".into(),
+                os: "linux".into(),
+                via: None,
+            },
+            agent: crate::record::AgentInfo {
+                version: "0".into(),
+                id: "a".into(),
+            },
+            source: crate::record::SourceInfo {
+                kind: kind.into(),
+                name: "n".into(),
+            },
+            labels: Labels::default(),
+            sequence: None,
+            event: serde_json::json!({ "message": "m" }),
+        }
+    }
+
+    /// Takes the start record, and file records only once `open`.
+    struct Gated {
+        open: Arc<AtomicBool>,
+    }
+
+    impl Sink for Gated {
+        fn deliver<'a>(
+            &'a self,
+            batch: &'a [Record],
+            _: Instant,
+        ) -> crate::sink::DeliveryFuture<'a> {
+            let take = self.open.load(Ordering::Relaxed) || batch[0].source.kind == "agent";
+            Box::pin(async move {
+                if take {
+                    Delivery::Delivered
+                } else {
+                    Delivery::Retry {
+                        after: Some(Duration::from_millis(5)),
+                        reason: "closed".into(),
+                    }
+                }
+            })
+        }
+    }
+
+    /// Polls `check` for up to five seconds.
+    async fn within_five_seconds(mut check: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && !check() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        check()
+    }
+
+    #[tokio::test]
+    async fn the_stats_name_the_oldest_unread_record_and_the_last_delivery() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = OffsetDateTime::now_utc() - Duration::from_secs(120);
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let pipeline = Pipeline::new(
+            vec![Arc::new(Old { base })],
+            Arc::new(Gated {
+                open: Arc::clone(&open),
+            }),
+            CursorStore::open(dir.path().join("cursors")).unwrap(),
+            NdjsonFile::new(
+                dir.path().join("rejects.ndjson"),
+                crate::file_sink::Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            record("agent", base),
+            PipelineConfig {
+                max_wait: Duration::from_millis(10),
+                backoff_min: Duration::from_millis(5),
+                backoff_max: Duration::from_millis(10),
+                ..PipelineConfig::default()
+            },
+            Arc::clone(&stats),
+        );
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(pipeline.run(shutdown.clone()));
+
+        assert!(
+            within_five_seconds(|| stats.oldest_unread().is_some()).await,
+            "nothing was read"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            stats.oldest_unread(),
+            Some(base),
+            "the oldest of the three, held in the batch being retried"
+        );
+        assert_eq!(stats.last_delivered(), None, "nothing was stored yet");
+
+        open.store(true, Ordering::Relaxed);
+        assert!(
+            within_five_seconds(|| stats.last_delivered().is_some()).await,
+            "the batch was never delivered"
+        );
+        assert!(
+            within_five_seconds(|| stats.oldest_unread().is_none()).await,
+            "nothing waits once the batch is stored"
+        );
+        assert_eq!(stats.snapshot().delivered, 3);
+
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+    }
+
     /// A jittered wait lands between half of its step and all of it.
     fn in_band(wait: Duration, step_secs: u64) -> bool {
         let step = Duration::from_secs(step_secs);
@@ -924,5 +1208,47 @@ mod tests {
         assert!(waits.len() > 40, "only {} distinct waits", waits.len());
         assert!(waits.iter().all(|w| in_band(*w, 4)));
         assert_eq!(jittered(Duration::ZERO), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_sink_that_keeps_failing_is_reported_at_the_limit_and_again_each_limit_after() {
+        let (start, after) = (Instant::now(), Duration::from_secs(100));
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut down = SinkDown::default();
+        // (seconds since the first failure, what failed() says)
+        let attempts = [
+            (0, None),
+            (99, None),
+            (100, Some(100)),
+            (150, None),
+            (199, None),
+            (200, Some(200)),
+        ];
+        for (secs, want) in attempts {
+            assert_eq!(
+                down.failed(at(secs), after),
+                want.map(Duration::from_secs),
+                "at {secs}s"
+            );
+        }
+        assert_eq!(down.recovered(at(230)), Some(Duration::from_secs(230)));
+        assert_eq!(down.recovered(at(231)), None, "one recovery per outage");
+        assert_eq!(
+            down.failed(at(300), after),
+            None,
+            "a new outage starts again"
+        );
+
+        let mut quiet = SinkDown::default();
+        assert_eq!(quiet.failed(at(0), after), None);
+        assert_eq!(
+            quiet.recovered(at(50)),
+            None,
+            "never said, so nothing to retract"
+        );
+
+        let mut off = SinkDown::default();
+        assert_eq!(off.failed(at(0), Duration::ZERO), None);
+        assert_eq!(off.failed(at(10_000), Duration::ZERO), None, "zero is off");
     }
 }

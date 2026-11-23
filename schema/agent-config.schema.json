@@ -17,6 +17,9 @@
       "description": "How much the platform's default selection collects, when `sources` is left out.",
       "$ref": "#/$defs/CollectionSection",
       "default": {
+        "budget": {
+          "eps": null
+        },
         "level": "auto",
         "overlays": {
           "add": [],
@@ -35,6 +38,13 @@
         "services": "none"
       }
     },
+    "log": {
+      "description": "The agent's own log.",
+      "$ref": "#/$defs/LogSection",
+      "default": {
+        "level": "info"
+      }
+    },
     "pipeline": {
       "description": "Batching and retry tuning.",
       "$ref": "#/$defs/PipelineSection",
@@ -46,7 +56,8 @@
         "max_bytes": 1048576,
         "max_events": 500,
         "max_wait_ms": 5000,
-        "memory_limit_mb": 0
+        "memory_limit_mb": 0,
+        "sink_failing_secs": 300
       }
     },
     "sink": {
@@ -217,6 +228,23 @@
         }
       ]
     },
+    "BudgetSection": {
+      "description": "The load budget of the default selection.",
+      "type": "object",
+      "properties": {
+        "eps": {
+          "description": "Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "CheckedSection": {
       "description": "The network a `checked` proof matches.",
       "type": "object",
@@ -246,6 +274,13 @@
       "description": "How much the platform's default selection collects.",
       "type": "object",
       "properties": {
+        "budget": {
+          "description": "A load budget that steps an `auto` level down and back up. Off unless set.",
+          "$ref": "#/$defs/BudgetSection",
+          "default": {
+            "eps": null
+          }
+        },
         "level": {
           "description": "`auto` starts at `medium`. `low`, `medium` or `high` pins that level.",
           "$ref": "#/$defs/LevelSetting",
@@ -526,6 +561,48 @@
         }
       ]
     },
+    "LogLevel": {
+      "description": "How severe a message must be to be logged.",
+      "oneOf": [
+        {
+          "description": "Failures only.",
+          "type": "string",
+          "const": "error"
+        },
+        {
+          "description": "Failures and things that need attention.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Also what the agent is doing.",
+          "type": "string",
+          "const": "info"
+        },
+        {
+          "description": "Also the detail used to diagnose a fault.",
+          "type": "string",
+          "const": "debug"
+        },
+        {
+          "description": "Everything, dependencies included.",
+          "type": "string",
+          "const": "trace"
+        }
+      ]
+    },
+    "LogSection": {
+      "description": "The agent's own log.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment\noverrides it. A reload applies a change at once, with no restart.",
+          "$ref": "#/$defs/LogLevel",
+          "default": "info"
+        }
+      },
+      "additionalProperties": false
+    },
     "MeteredPolicy": {
       "description": "What a metered network does to bulk records.",
       "oneOf": [
@@ -642,7 +719,7 @@
           "minimum": 1
         },
         "cpu_cap_percent": {
-          "description": "Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. The Linux unit sets its own `CPUQuota`.",
+          "description": "Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.",
           "type": "integer",
           "format": "uint8",
           "default": 25,
@@ -682,6 +759,13 @@
           "type": "integer",
           "format": "uint64",
           "default": 0,
+          "minimum": 0
+        },
+        "sink_failing_secs": {
+          "description": "Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 300,
           "minimum": 0
         }
       },
@@ -1071,7 +1155,7 @@
               }
             },
             "follow_symlinks": {
-              "description": "Read through symbolic links. Off, so a user who can write a log directory cannot\npoint the agent at a file only the service account can read.",
+              "description": "Read through symbolic links, and on Unix files with more than one hard link. Off, so a\nuser who can write a log directory cannot point the agent at a file only the service\naccount can read.",
               "type": "boolean",
               "default": false
             },
@@ -1102,6 +1186,16 @@
               "items": {
                 "type": "string"
               }
+            },
+            "max_events_per_sec": {
+              "description": "The most events this source sends in a second, from 1. Past it the source stops reading\nuntil the next is due, and none is dropped. Left out, there is no cap.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 1
             },
             "max_line_bytes": {
               "description": "Longer lines are cut to this many bytes. At least 2.",

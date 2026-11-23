@@ -7,13 +7,21 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::fs::{self, File};
+use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
 use agent_core::file_tail::Links;
 use agent_core::file_tail::{DateOrder, Format, Identity, Multiline, Start};
 
-use crate::common::{Fixture, append, eventually, lines, read_records, regex};
+use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+use agent_core::pipeline::PipelineConfig;
+use agent_core::record::Record;
+use agent_core::sink::{DeliveryFuture, Sink};
+use tokio::time::Instant;
+
+use crate::common::{Fixture, append, eventually, lines, pipeline_config, read_records, regex};
 
 /// The events of the records a file source wrote, in order.
 fn file_events(fixture: &Fixture) -> Vec<serde_json::Value> {
@@ -408,6 +416,57 @@ async fn links_below_the_pattern_are_skipped_unless_followed() {
     assert!(eventually(Duration::from_secs(10), || !followed.delivered().is_empty()).await);
     running.stop().await;
     assert_eq!(followed.delivered(), vec!["secret"]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hard_linked_file_is_skipped_unless_links_are_followed() {
+    let fixture = Fixture::new();
+    let outside = fixture.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    append(&outside.join("secret.log"), &["secret".into()]);
+    append(&fixture.log("app.log"), &["plain".into()]);
+    fs::hard_link(outside.join("secret.log"), fixture.log("linked.log")).unwrap();
+
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["plain"]);
+
+    let followed = Fixture::new();
+    let outside = followed.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    append(&outside.join("secret.log"), &["secret".into()]);
+    fs::hard_link(outside.join("secret.log"), followed.log("linked.log")).unwrap();
+    let mut tail = followed.tail_config("*.log");
+    tail.links = Links::Follow;
+    let running = followed.start(tail);
+    assert!(eventually(Duration::from_secs(10), || !followed.delivered().is_empty()).await);
+    running.stop().await;
+    assert_eq!(followed.delivered(), vec!["secret"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_source_over_its_events_per_second_cap_reads_slower_and_loses_nothing() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.max_events_per_sec = NonZeroU32::new(100);
+    let burst = lines("burst", 0..200);
+    append(&fixture.log("app.log"), &burst);
+
+    let started = Instant::now();
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 200).await);
+    let took = started.elapsed();
+    running.stop().await;
+
+    // The bucket starts empty and refills at 100 a second, so 200 lines take 2 s.
+    assert!(
+        took >= Duration::from_millis(1900),
+        "200 lines took {took:?}"
+    );
+    assert_eq!(fixture.delivered(), burst);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1095,6 +1154,14 @@ async fn pieces_with_no_last_piece_are_sent_after_the_wait_and_the_cursor_moves_
         "the pieces were sent before the wait"
     );
     assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    // The sink's file shows the run before the pipeline has stored the cursor behind it, and a
+    // stop in that gap replays the run.
+    let end = fs::metadata(&log).unwrap().len();
+    assert!(
+        eventually(Duration::from_secs(10), || fixture.stored_offsets()
+            == [end])
+        .await
+    );
     running.stop().await;
     assert_eq!(fixture.delivered(), ["ab"]);
 
@@ -1107,6 +1174,64 @@ async fn pieces_with_no_last_piece_are_sent_after_the_wait_and_the_cursor_moves_
         fixture.delivered(),
         ["ab", "c"],
         "a sent run was read again"
+    );
+}
+
+/// Writes a batch, then takes `stall` to answer, as a sink does when its sync is slow.
+struct SlowAck {
+    inner: FileSink,
+    stall: Duration,
+}
+
+impl Sink for SlowAck {
+    fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+        Box::pin(async move {
+            let delivery = self.inner.deliver(batch, deadline).await;
+            tokio::time::sleep(self.stall).await;
+            delivery
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_written_but_not_acknowledged_by_the_stop_is_sent_again() {
+    let fixture = Fixture::new();
+    let log = fixture.log("a.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    append(
+        &log,
+        &[cri(1, "stdout", "P", "a"), cri(2, "stdout", "P", "b")],
+    );
+    let slow = || {
+        Arc::new(SlowAck {
+            inner: FileSink::new(NdjsonFile::new(
+                fixture.out(),
+                Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            )),
+            stall: Duration::from_secs(2),
+        })
+    };
+    let config = PipelineConfig {
+        stop_grace: Duration::from_millis(200),
+        ..pipeline_config()
+    };
+    let running = fixture.start_with(tail.clone(), slow(), config);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["ab"]);
+
+    append(&log, &[cri(3, "stdout", "F", "c")]);
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        ["ab", "abc"],
+        "the run was written but its cursor was never stored"
     );
 }
 
