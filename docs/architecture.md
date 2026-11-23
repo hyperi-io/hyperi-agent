@@ -14,7 +14,7 @@ Each step is a box or arrow in Figure 1.
 1. Service discovery, when `discover.services` names any, finds each installed catalogue service's config, reads its log locations from it, and starts a source for each log: a File tail, a journal read or an Event Log channel. It looks again every `discover.rescan_secs`.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor where there is one. Each complete line becomes a record whose id comes from the host, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a line whose bytes changed gets a different one.
 3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields` on each, and hands the batch to the Sink. A stream's first position is stored at once, before any batch, so a restart never moves `start: now` forward.
-4. Sink answers delivered, retry, hold or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds. A hold (a redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong) waits the longest backoff and never rejects. A reject is split in halves until the one rejected record is left, which goes to the reject file.
+4. Sink answers delivered, retry, hold or reject. A retry waits with backoff, honouring a `Retry-After` given in seconds, up to an hour. A hold (a redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong) waits the longest backoff and never rejects. A reject is split in halves until the one rejected record is left, which goes to the reject file.
 5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's last position to one cursor file: temp file, sync, rename, once per flush however many streams moved, and not at all when none did. A crash before that resends the batch. A graceful stop gives the batch in hand up to 5 seconds to finish first.
 
 ## Components
@@ -65,4 +65,5 @@ On Windows, File tail keys files by fingerprint, so a file under 1024 bytes is n
 
 - Config keys: [the generated reference](reference/agent-config.md), from `schema/agent-config.schema.json`.
 - Operations: `hyperi-agent validate --explain` prints what a config will run and why, and `pipeline.heartbeat_secs` sets how often the agent reports its own counts.
+- Memory: `pipeline.memory_limit_mb` is off by default. Over the limit the agent stops reading, so no cursor moves and no record is dropped, and it resumes below 90% of it. The heartbeat carries `memory_paused` and `memory_pauses`. The limit reads the cgroup or `VmRSS` on Linux and never trips on a host with no readable usage, which the log says at start.
 - Working on the code: [CONTRIBUTING.md](../CONTRIBUTING.md#context).

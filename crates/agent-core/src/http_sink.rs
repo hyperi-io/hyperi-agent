@@ -396,7 +396,7 @@ fn classify(status: StatusCode, delivered: &[StatusCode], after: Option<Duration
     }
 }
 
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     let seconds: u64 = headers
         .get(RETRY_AFTER)?
         .to_str()

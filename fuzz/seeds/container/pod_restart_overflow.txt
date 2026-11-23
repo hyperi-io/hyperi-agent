@@ -1,0 +1,1 @@
+/var/log/pods/ns_pod_uid/c/99999999999999999999.log

@@ -1,0 +1,1 @@
+/var/log/pods/kube-system_etcd-node1_0123456789abcdef0123456789abcdef/etcd/12.log.20261120-101010

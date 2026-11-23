@@ -45,7 +45,8 @@
         "heartbeat_secs": 300,
         "max_bytes": 1048576,
         "max_events": 500,
-        "max_wait_ms": 5000
+        "max_wait_ms": 5000,
+        "memory_limit_mb": 0
       }
     },
     "sink": {
@@ -600,6 +601,13 @@
           "type": "integer",
           "format": "uint64",
           "default": 5000,
+          "minimum": 0
+        },
+        "memory_limit_mb": {
+          "description": "Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
           "minimum": 0
         }
       },

@@ -104,3 +104,15 @@ jobs:
       UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+  # Outside hyperi-ci: the static Linux binaries and their packages, installed in containers.
+  linux-packages:
+    uses: ./.github/workflows/linux-packages.yml
+
+  # A run that released builds the packages from its tag. They stay workflow artifacts for now.
+  linux-packages-release:
+    needs: ci
+    if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
+    uses: ./.github/workflows/linux-packages.yml
+    with:
+      release-version: ${{ needs.ci.outputs.next-version }}

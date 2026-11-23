@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
+use crate::memory::MemoryGate;
 use crate::record::{Labels, Record};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
@@ -55,6 +56,8 @@ pub struct PipelineConfig {
     pub stop_grace: Duration,
     /// Stamped on every record, the start record included.
     pub labels: Labels,
+    /// Stops reading while process memory is over its limit. None means no ceiling.
+    pub memory: Option<Arc<MemoryGate>>,
 }
 
 impl Default for PipelineConfig {
@@ -70,9 +73,13 @@ impl Default for PipelineConfig {
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
             labels: Labels::default(),
+            memory: None,
         }
     }
 }
+
+/// How often a paused pipeline checks memory again.
+const MEMORY_RECHECK: Duration = Duration::from_secs(1);
 
 /// Errors that stop the pipeline.
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +100,10 @@ pub struct PipelineStats {
     pub retries: AtomicU64,
     /// Source restarts after a failure.
     pub restarts: AtomicU64,
+    /// Times reading paused because memory reached its limit.
+    pub memory_pauses: AtomicU64,
+    /// Whether reading is paused for memory now.
+    pub memory_paused: AtomicBool,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -106,6 +117,10 @@ pub struct StatsSnapshot {
     pub retries: u64,
     /// Source restarts after a failure.
     pub restarts: u64,
+    /// Times reading paused because memory reached its limit.
+    pub memory_pauses: u64,
+    /// Whether reading is paused for memory now.
+    pub memory_paused: bool,
 }
 
 impl PipelineStats {
@@ -117,6 +132,8 @@ impl PipelineStats {
             rejected: self.rejected.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
             restarts: self.restarts.load(Ordering::Relaxed),
+            memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
+            memory_paused: self.memory_paused.load(Ordering::Relaxed),
         }
     }
 }
@@ -272,7 +289,10 @@ struct Batcher<'p> {
     latest_start: HashMap<StreamId, u32>,
     confirmed: bool,
     rejects_in_a_row: u32,
+    /// Whether the last cursor commit failed, so a failure is logged once and its end noted.
+    store_failing: AtomicBool,
     backoff: Backoff,
+    memory_paused: bool,
 }
 
 /// Delivery stopped because the pipeline is shutting down.
@@ -301,7 +321,9 @@ impl<'p> Batcher<'p> {
             latest_start: HashMap::new(),
             confirmed: false,
             rejects_in_a_row: 0,
+            store_failing: AtomicBool::new(false),
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
+            memory_paused: false,
         }
     }
 
@@ -314,6 +336,7 @@ impl<'p> Batcher<'p> {
         }
         loop {
             let flush_at = self.first_at.map(|at| at + self.config.max_wait);
+            let held = self.check_memory();
             tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => return,
@@ -322,7 +345,8 @@ impl<'p> Batcher<'p> {
                         return;
                     }
                 }
-                received = rx.recv() => {
+                () = tokio::time::sleep(MEMORY_RECHECK), if held => {}
+                received = rx.recv(), if !held => {
                     let Some(envelope) = received else { return };
                     self.accept(envelope).await;
                     let full = self.pending_records >= self.config.max_events
@@ -333,6 +357,34 @@ impl<'p> Batcher<'p> {
                 }
             }
         }
+    }
+
+    /// Whether reading is paused for memory. A pause leaves the channel to fill, so sources
+    /// block on it and no cursor moves. The pending batch still flushes, which frees memory.
+    fn check_memory(&mut self) -> bool {
+        let Some(gate) = &self.config.memory else {
+            return false;
+        };
+        let paused = gate.paused(self.memory_paused);
+        if paused != self.memory_paused {
+            self.memory_paused = paused;
+            self.stats.memory_paused.store(paused, Ordering::Relaxed);
+            if paused {
+                self.stats.memory_pauses.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(
+                    used_mb = gate.used_mb(),
+                    limit_mb = gate.limit_mb(),
+                    "memory at its limit; reading paused"
+                );
+            } else {
+                tracing::info!(
+                    used_mb = gate.used_mb(),
+                    limit_mb = gate.limit_mb(),
+                    "memory back under its limit; reading resumed"
+                );
+            }
+        }
+        paused
     }
 
     /// Stores a new stream's starting position at once, and adds anything else to the batch.
@@ -517,7 +569,7 @@ impl<'p> Batcher<'p> {
         let shutdown = self.shutdown.clone();
         let mut work = pin!(work);
         loop {
-            let room = self.has_room();
+            let room = self.has_room() && !self.check_memory();
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
@@ -536,14 +588,21 @@ impl<'p> Batcher<'p> {
 
     async fn reject(&mut self, record: &Record, reason: &str) -> Result<(), Stopped> {
         tracing::warn!(id = %record.id, %reason, "record rejected; writing it to the reject file");
+        let mut failing = false;
         loop {
             match self.rejects.append(&[RejectEntry { reason, record }]).await {
                 Ok(()) => {
+                    if failing {
+                        tracing::info!(path = %self.rejects.path().display(), "reject file written again; delivery resumes");
+                    }
                     self.stats.rejected.fetch_add(1, Ordering::Relaxed);
                     return Ok(());
                 }
                 Err(e) => {
-                    tracing::error!(path = %self.rejects.path().display(), error = %e, "cannot write the reject file; holding");
+                    if !failing {
+                        tracing::error!(path = %self.rejects.path().display(), error = %e, "cannot write the reject file; holding until it can");
+                        failing = true;
+                    }
                     self.pause(None, None).await?;
                 }
             }
@@ -568,9 +627,16 @@ impl<'p> Batcher<'p> {
         let to_save = cursors.clone();
         let stored = tokio::task::spawn_blocking(move || store.commit(&to_save)).await;
         let failed: HashSet<StreamId> = match stored {
-            Ok(Ok(())) => HashSet::new(),
+            Ok(Ok(())) => {
+                if self.store_failing.swap(false, Ordering::Relaxed) {
+                    tracing::info!(path = %self.store.dir().display(), "cursor store recovered; cursors are stored again");
+                }
+                HashSet::new()
+            }
             Ok(Err(e)) => {
-                tracing::error!(error = %e, "cursors not stored; the streams replay from their last stored cursors");
+                if !self.store_failing.swap(true, Ordering::Relaxed) {
+                    tracing::error!(error = %e, "cursors not stored; delivery carries on, and the streams replay from their last stored cursors if the agent stops before the store recovers");
+                }
                 cursors.keys().cloned().collect()
             }
             Err(_) => cursors.keys().cloned().collect(),
@@ -623,7 +689,10 @@ fn estimate_bytes(record: &Record) -> usize {
     256 + record.event.to_string().len()
 }
 
-/// Doubling waits between a floor and a ceiling, or exactly what the receiver asked for.
+/// The longest wait a receiver's Retry-After can impose, so a receiver can't hold delivery for days.
+const RETRY_AFTER_CEILING: Duration = Duration::from_secs(3600);
+
+/// Doubling waits between a floor and a ceiling, or what the receiver asked for up to an hour.
 #[derive(Debug, Clone)]
 struct Backoff {
     min: Duration,
@@ -645,7 +714,7 @@ impl Backoff {
     fn next(&mut self, asked: Option<Duration>) -> Duration {
         let pause = asked
             .filter(|d| !d.is_zero())
-            .unwrap_or_else(|| jittered(self.current));
+            .map_or_else(|| jittered(self.current), |d| d.min(RETRY_AFTER_CEILING));
         self.current = (self.current * 2).min(self.max);
         pause
     }
@@ -754,6 +823,11 @@ mod tests {
             b.next(Some(Duration::from_secs(30))).as_secs(),
             30,
             "Retry-After beyond the ceiling is honoured"
+        );
+        assert_eq!(
+            b.next(Some(Duration::from_secs(u64::MAX))),
+            RETRY_AFTER_CEILING,
+            "Retry-After past an hour waits an hour"
         );
         b.reset();
         assert!(in_band(b.next(None), 1));

@@ -21,6 +21,8 @@ pub mod event;
 pub mod eventlog;
 #[cfg(windows)]
 mod ffi;
+#[doc(hidden)]
+pub mod fuzz;
 #[cfg(windows)]
 pub mod priority;
 pub mod query;
