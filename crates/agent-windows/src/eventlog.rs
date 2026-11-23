@@ -80,7 +80,9 @@ pub fn build(
         name: section.name.clone(),
         message,
     };
-    let channels = if let Some(path) = &section.query_list {
+    let channels = if let Some(text) = &section.query_list_text {
+        query::from_query_list(text).map_err(|e| invalid(e.to_string()))?
+    } else if let Some(path) = &section.query_list {
         let text = std::fs::read_to_string(path)
             .map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?;
         query::from_query_list(&text)

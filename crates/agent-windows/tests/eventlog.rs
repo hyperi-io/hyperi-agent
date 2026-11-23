@@ -49,6 +49,7 @@ fn section(channel: &str, query: Option<&str>, optional: &[&str]) -> SourceSecti
         channel: Some(channel.into()),
         query: query.map(str::to_owned),
         query_list: None,
+        query_list_text: None,
         optional_channels: optional.iter().map(|&c| c.to_owned()).collect(),
         start: StartSection::Oldest,
     })
@@ -410,6 +411,7 @@ async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
         channel: None,
         query: None,
         query_list: Some(list.clone()),
+        query_list_text: None,
         optional_channels: Vec::new(),
         start: StartSection::Oldest,
     }));
