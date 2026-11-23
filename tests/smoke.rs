@@ -173,6 +173,27 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("pol_ms"));
 
+    // With no file, policy or the environment that sets a sink is the whole config.
+    let absent = dir.path().join("absent.yaml").display().to_string();
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["validate", "--explain", "--config", &absent])
+        .env("HYPERI_AGENT__STATE_DIR", dir.path().join("state"))
+        .env("HYPERI_AGENT__SINK__TYPE", "file")
+        .env("HYPERI_AGENT__SINK__PATH", dir.path().join("out.ndjson"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("config: sink.type from the environment"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = agent(&["validate", "--config", &absent]);
+    assert!(
+        !output.status.success(),
+        "no file and no sink from policy is still an error"
+    );
+
     // The file's own sink is still held to its type's keys.
     fs::write(
         &typo,
