@@ -94,6 +94,24 @@ impl Fixture {
         self.start_with(tail, Arc::new(sink), pipeline_config())
     }
 
+    /// Starts a pipeline whose batches hold all of a test's lines. Every batch costs a synced
+    /// write of the output and of the cursor, so a few hundred lines in batches of 7 take
+    /// dozens of syncs, and on a slow disk that outlasts the test's wait.
+    pub fn start_bulk(&self, tail: FileTailConfig) -> Running {
+        let sink = FileSink::new(NdjsonFile::new(
+            self.out(),
+            Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            },
+        ));
+        let config = PipelineConfig {
+            max_events: 500,
+            ..pipeline_config()
+        };
+        self.start_with(tail, Arc::new(sink), config)
+    }
+
     /// Starts a pipeline tailing with `tail` into `sink`.
     pub fn start_with(
         &self,
