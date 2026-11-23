@@ -138,10 +138,12 @@ jobs:
         include:
           - image: ubuntu:26.04
             boot: mount -o remount,rw /sys/fs/cgroup && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps >/dev/null && exec /usr/lib/systemd/systemd
-            ready: systemctl is-system-running --wait
+            # degraded still means boot finished; containers often have one failed unit.
+            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: rockylinux/rockylinux:10
             boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng >/dev/null && exec /usr/lib/systemd/systemd
-            ready: systemctl is-system-running --wait
+            # degraded still means boot finished; containers often have one failed unit.
+            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: alpine:3.24
             boot: apk add -q openrc && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
             ready: test -f /ready
