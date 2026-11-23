@@ -83,6 +83,7 @@ impl Fixture {
             release_after_idle_polls: 5,
             close_after_idle_polls: u32::MAX,
             links: Links::Skip,
+            max_events_per_sec: None,
             ignore_older: None,
             clean_removed: Duration::from_secs(3600),
             encoding: Encoding::Auto,

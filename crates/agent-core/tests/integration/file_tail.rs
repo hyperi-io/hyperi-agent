@@ -7,7 +7,8 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::fs::{self, File};
-use std::time::{Duration, SystemTime};
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(unix)]
 use agent_core::file_tail::Links;
@@ -408,6 +409,57 @@ async fn links_below_the_pattern_are_skipped_unless_followed() {
     assert!(eventually(Duration::from_secs(10), || !followed.delivered().is_empty()).await);
     running.stop().await;
     assert_eq!(followed.delivered(), vec!["secret"]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hard_linked_file_is_skipped_unless_links_are_followed() {
+    let fixture = Fixture::new();
+    let outside = fixture.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    append(&outside.join("secret.log"), &["secret".into()]);
+    append(&fixture.log("app.log"), &["plain".into()]);
+    fs::hard_link(outside.join("secret.log"), fixture.log("linked.log")).unwrap();
+
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["plain"]);
+
+    let followed = Fixture::new();
+    let outside = followed.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    append(&outside.join("secret.log"), &["secret".into()]);
+    fs::hard_link(outside.join("secret.log"), followed.log("linked.log")).unwrap();
+    let mut tail = followed.tail_config("*.log");
+    tail.links = Links::Follow;
+    let running = followed.start(tail);
+    assert!(eventually(Duration::from_secs(10), || !followed.delivered().is_empty()).await);
+    running.stop().await;
+    assert_eq!(followed.delivered(), vec!["secret"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_source_over_its_events_per_second_cap_reads_slower_and_loses_nothing() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.max_events_per_sec = NonZeroU32::new(100);
+    let burst = lines("burst", 0..200);
+    append(&fixture.log("app.log"), &burst);
+
+    let started = Instant::now();
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 200).await);
+    let took = started.elapsed();
+    running.stop().await;
+
+    // The bucket starts empty and refills at 100 a second, so 200 lines take 2 s.
+    assert!(
+        took >= Duration::from_millis(1900),
+        "200 lines took {took:?}"
+    );
+    assert_eq!(fixture.delivered(), burst);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

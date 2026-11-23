@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -484,8 +485,13 @@ pub struct FileSection {
     #[serde(default = "default_max_line_bytes")]
     #[schemars(range(min = MIN_LINE_BYTES))]
     pub max_line_bytes: usize,
-    /// Read through symbolic links. Off, so a user who can write a log directory cannot
-    /// point the agent at a file only the service account can read.
+    /// The most events this source sends in a second, from 1. Past it the source stops reading
+    /// until the next is due, and none is dropped. Left out, there is no cap.
+    #[serde(default)]
+    pub max_events_per_sec: Option<NonZeroU32>,
+    /// Read through symbolic links, and on Unix files with more than one hard link. Off, so a
+    /// user who can write a log directory cannot point the agent at a file only the service
+    /// account can read.
     #[serde(default)]
     pub follow_symlinks: bool,
     /// A file with no stored position, unmodified for this many seconds, is not read.
@@ -1703,6 +1709,7 @@ impl FileSection {
             poll_ms: default_poll_ms(),
             scan_ms: default_scan_ms(),
             max_line_bytes: default_max_line_bytes(),
+            max_events_per_sec: None,
             follow_symlinks: false,
             ignore_older_secs: None,
             clean_removed_secs: default_clean_removed_secs(),
@@ -1741,6 +1748,7 @@ impl FileSection {
             } else {
                 Links::Skip
             },
+            max_events_per_sec: self.max_events_per_sec,
             ignore_older: self.ignore_older_secs.map(Duration::from_secs),
             clean_removed: Duration::from_secs(self.clean_removed_secs),
             encoding: match self.encoding {
@@ -1912,7 +1920,7 @@ sink:
 ";
 
     #[test]
-    fn multiline_and_format_settings_reach_the_tail_config() {
+    fn file_source_settings_reach_the_tail_config() {
         let tail = |extra: &str| {
             let config =
                 load(&GOOD.replace("'^debug']", &format!("'^debug']\n    {extra}"))).unwrap();
@@ -1936,6 +1944,18 @@ sink:
         let plain = tail("poll_ms: 1000");
         assert!(plain.multiline.is_none());
         assert_eq!(plain.format, Format::Plain);
+        assert_eq!(plain.max_events_per_sec, None, "no cap unless set");
+        assert_eq!(
+            tail("max_events_per_sec: 50").max_events_per_sec,
+            NonZeroU32::new(50)
+        );
+        for rate in ["0", "-1", "fast"] {
+            let text = GOOD.replace(
+                "'^debug']",
+                &format!("'^debug']\n    max_events_per_sec: {rate}"),
+            );
+            assert!(load(&text).is_err(), "{rate} is not a count from 1");
+        }
 
         let multi = tail("multiline: { start: '^\\d{4}-' }").multiline.unwrap();
         assert_eq!(multi.max_lines, 500);

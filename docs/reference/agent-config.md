@@ -164,22 +164,23 @@
       - [6.1.1.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > ignore_older_secs`](#sources_items_oneOf_i0_ignore_older_secs)
       - [6.1.1.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > include`](#sources_items_oneOf_i0_include)
         - [6.1.1.8.1. AgentConfig > sources > sources items > oneOf > item 0 > include > include items](#sources_items_oneOf_i0_include_items)
-      - [6.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`](#sources_items_oneOf_i0_max_line_bytes)
-      - [6.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`](#sources_items_oneOf_i0_multiline)
-        - [6.1.1.10.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`](#sources_items_oneOf_i0_multiline_anyOf_i0)
-          - [6.1.1.10.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_lines)
-          - [6.1.1.10.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms)
-          - [6.1.1.10.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`](#sources_items_oneOf_i0_multiline_anyOf_i0_start)
-        - [6.1.1.10.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`](#sources_items_oneOf_i0_multiline_anyOf_i1)
-      - [6.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`](#sources_items_oneOf_i0_name)
-      - [6.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`](#sources_items_oneOf_i0_paths)
-        - [6.1.1.12.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items](#sources_items_oneOf_i0_paths_items)
-      - [6.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`](#sources_items_oneOf_i0_poll_ms)
-      - [6.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`](#sources_items_oneOf_i0_scan_ms)
-      - [6.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`](#sources_items_oneOf_i0_start)
-        - [6.1.1.15.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
-        - [6.1.1.15.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
-      - [6.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`](#sources_items_oneOf_i0_type)
+      - [6.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_events_per_sec`](#sources_items_oneOf_i0_max_events_per_sec)
+      - [6.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`](#sources_items_oneOf_i0_max_line_bytes)
+      - [6.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`](#sources_items_oneOf_i0_multiline)
+        - [6.1.1.11.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`](#sources_items_oneOf_i0_multiline_anyOf_i0)
+          - [6.1.1.11.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_lines)
+          - [6.1.1.11.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms)
+          - [6.1.1.11.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`](#sources_items_oneOf_i0_multiline_anyOf_i0_start)
+        - [6.1.1.11.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`](#sources_items_oneOf_i0_multiline_anyOf_i1)
+      - [6.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`](#sources_items_oneOf_i0_name)
+      - [6.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`](#sources_items_oneOf_i0_paths)
+        - [6.1.1.13.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items](#sources_items_oneOf_i0_paths_items)
+      - [6.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`](#sources_items_oneOf_i0_poll_ms)
+      - [6.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`](#sources_items_oneOf_i0_scan_ms)
+      - [6.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`](#sources_items_oneOf_i0_start)
+        - [6.1.1.16.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [6.1.1.16.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
+      - [6.1.1.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`](#sources_items_oneOf_i0_type)
     - [6.1.2. Property `AgentConfig > sources > sources items > oneOf > item 1`](#sources_items_oneOf_i1)
       - [6.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`](#sources_items_oneOf_i1_channel)
       - [6.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`](#sources_items_oneOf_i1_name)
@@ -2028,11 +2029,12 @@ Specific value: `"routes"`
 | - [clean_removed_secs](#sources_items_oneOf_i0_clean_removed_secs ) | No      | integer         | No         | -                          | The stored position of a file missing for this many seconds is dropped.                                                                                                                                                                                                                                                                                                                                                                                                      |
 | - [encoding](#sources_items_oneOf_i0_encoding )                     | No      | object          | No         | In #/$defs/EncodingSection | How file contents are decoded.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | - [exclude](#sources_items_oneOf_i0_exclude )                       | No      | array of string | No         | -                          | Drop lines matching any of these.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| - [follow_symlinks](#sources_items_oneOf_i0_follow_symlinks )       | No      | boolean         | No         | -                          | Read through symbolic links. Off, so a user who can write a log directory cannot<br />point the agent at a file only the service account can read.                                                                                                                                                                                                                                                                                                                           |
+| - [follow_symlinks](#sources_items_oneOf_i0_follow_symlinks )       | No      | boolean         | No         | -                          | Read through symbolic links, and on Unix files with more than one hard link. Off, so a<br />user who can write a log directory cannot point the agent at a file only the service<br />account can read.                                                                                                                                                                                                                                                                      |
 | - [format](#sources_items_oneOf_i0_format )                         | No      | object          | No         | In #/$defs/FormatSection   | How a record is split into fields. \`plain\` (the default) leaves the line as the<br />message. \`w3c\` reads the \`#Fields:\` lines of IIS style logs. \`csv\` splits RFC 4180<br />lines. Those three add \`event.fields\` and keep the line as \`event.message\`. \`cri\` and<br />\`docker-json\` unwrap container logs, and join the pieces of a long line first.<br />\`windows-dns-debug\` reads a Windows DNS Server debug log, one record per \`PACKET\`<br />line. |
 | - [identity](#sources_items_oneOf_i0_identity )                     | No      | object          | No         | In #/$defs/IdentitySection | How a file is told apart from others across renames.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | - [ignore_older_secs](#sources_items_oneOf_i0_ignore_older_secs )   | No      | integer or null | No         | -                          | A file with no stored position, unmodified for this many seconds, is not read.                                                                                                                                                                                                                                                                                                                                                                                               |
 | - [include](#sources_items_oneOf_i0_include )                       | No      | array of string | No         | -                          | Keep only lines matching one of these, when any are given.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| - [max_events_per_sec](#sources_items_oneOf_i0_max_events_per_sec ) | No      | integer or null | No         | -                          | The most events this source sends in a second, from 1. Past it the source stops reading<br />until the next is due, and none is dropped. Left out, there is no cap.                                                                                                                                                                                                                                                                                                          |
 | - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes. At least 2.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | - [multiline](#sources_items_oneOf_i0_multiline )                   | No      | Combination     | No         | -                          | Joins lines into records, for stack traces and other entries that span lines. Left<br />out, every line is a record.                                                                                                                                                                                                                                                                                                                                                         |
 | + [name](#sources_items_oneOf_i0_name )                             | No      | string          | No         | -                          | Unique among sources.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -2157,8 +2159,9 @@ Specific value: `"utf-16be"`
 | **Required** | No        |
 | **Default**  | `false`   |
 
-**Description:** Read through symbolic links. Off, so a user who can write a log directory cannot
-point the agent at a file only the service account can read.
+**Description:** Read through symbolic links, and on Unix files with more than one hard link. Off, so a
+user who can write a log directory cannot point the agent at a file only the service
+account can read.
 
 ##### <a name="sources_items_oneOf_i0_format"></a>6.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > format`
 
@@ -2486,7 +2489,23 @@ Specific value: `"fingerprint"`
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i0_max_line_bytes"></a>6.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`
+##### <a name="sources_items_oneOf_i0_max_events_per_sec"></a>6.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_events_per_sec`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `integer or null` |
+| **Required** | No                |
+| **Format**   | `uint32`          |
+| **Default**  | `null`            |
+
+**Description:** The most events this source sends in a second, from 1. Past it the source stops reading
+until the next is due, and none is dropped. Left out, there is no cap.
+
+| Restrictions |        |
+| ------------ | ------ |
+| **Minimum**  | &ge; 1 |
+
+##### <a name="sources_items_oneOf_i0_max_line_bytes"></a>6.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -2501,7 +2520,7 @@ Specific value: `"fingerprint"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 2 |
 
-##### <a name="sources_items_oneOf_i0_multiline"></a>6.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`
+##### <a name="sources_items_oneOf_i0_multiline"></a>6.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2518,7 +2537,7 @@ out, every line is a record.
 | [MultilineSection](#sources_items_oneOf_i0_multiline_anyOf_i0) |
 | [item 1](#sources_items_oneOf_i0_multiline_anyOf_i1)           |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0"></a>6.1.1.10.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0"></a>6.1.1.11.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -2539,7 +2558,7 @@ keeps the stored position at its first line, so a restart sends it whole.
 | - [max_wait_ms](#sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms ) | No      | integer | No         | -          | Milliseconds with no further line after which the record is sent. At least 10.                                     |
 | + [start](#sources_items_oneOf_i0_multiline_anyOf_i0_start )             | No      | string  | No         | -          | A regular expression. A line that matches begins a record.                                                         |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_lines"></a>6.1.1.10.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_lines"></a>6.1.1.11.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`
 
 |              |           |
 | ------------ | --------- |
@@ -2556,7 +2575,7 @@ next line begins another.
 | **Minimum**  | &ge; 1      |
 | **Maximum**  | &le; 100000 |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms"></a>6.1.1.10.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms"></a>6.1.1.11.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -2571,7 +2590,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_start"></a>6.1.1.10.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_start"></a>6.1.1.11.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`
 
 |              |          |
 | ------------ | -------- |
@@ -2580,14 +2599,14 @@ next line begins another.
 
 **Description:** A regular expression. A line that matches begins a record.
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i1"></a>6.1.1.10.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i1"></a>6.1.1.11.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-##### <a name="sources_items_oneOf_i0_name"></a>6.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`
+##### <a name="sources_items_oneOf_i0_name"></a>6.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -2596,7 +2615,7 @@ next line begins another.
 
 **Description:** Unique among sources.
 
-##### <a name="sources_items_oneOf_i0_paths"></a>6.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`
+##### <a name="sources_items_oneOf_i0_paths"></a>6.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2617,14 +2636,14 @@ next line begins another.
 | -------------------------------------------------- | ----------- |
 | [paths items](#sources_items_oneOf_i0_paths_items) | -           |
 
-###### <a name="sources_items_oneOf_i0_paths_items"></a>6.1.1.12.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items
+###### <a name="sources_items_oneOf_i0_paths_items"></a>6.1.1.13.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i0_poll_ms"></a>6.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`
+##### <a name="sources_items_oneOf_i0_poll_ms"></a>6.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -2639,7 +2658,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-##### <a name="sources_items_oneOf_i0_scan_ms"></a>6.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`
+##### <a name="sources_items_oneOf_i0_scan_ms"></a>6.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -2654,7 +2673,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-##### <a name="sources_items_oneOf_i0_start"></a>6.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`
+##### <a name="sources_items_oneOf_i0_start"></a>6.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -2672,7 +2691,7 @@ that appears later is read from its first byte.
 | [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>6.1.1.15.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>6.1.1.16.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2683,7 +2702,7 @@ that appears later is read from its first byte.
 
 Specific value: `"now"`
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>6.1.1.15.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>6.1.1.16.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2694,7 +2713,7 @@ Specific value: `"now"`
 
 Specific value: `"oldest"`
 
-##### <a name="sources_items_oneOf_i0_type"></a>6.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`
+##### <a name="sources_items_oneOf_i0_type"></a>6.1.1.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`
 
 |              |         |
 | ------------ | ------- |

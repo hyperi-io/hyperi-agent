@@ -22,6 +22,7 @@ dependencies = [
  "ipnet",
  "libc",
  "proptest",
+ "ratelimit",
  "rcgen",
  "regex",
  "reqwest",
@@ -2346,6 +2347,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5da7e78a036ce858e8d55b7e7dc8ba3a88b78350fd2155d3591bbd966b58589e"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "ratelimit"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e78b08065c51c82ff8c4a0d88e3dce3edfce39c375e946c3464210fff3433fb8"
+dependencies = [
+ "thiserror",
 ]
 
 [[package]]
