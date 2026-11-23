@@ -54,6 +54,7 @@ rustls-platform-verifier = { version = ">=0.7.1, <0.8" }
 schemars = { version = ">=1.2.3, <2", default-features = false, features = ["derive", "std"] }
 serde = { version = ">=1.0.229, <2", features = ["derive"] }
 serde_json = { version = ">=1.0.154, <2" }
+serde_ignored = { version = ">=0.1.14, <0.2" }
 sha2 = { version = ">=0.11.1, <0.12" }
 tempfile = { version = ">=3.27.0, <4" }
 thiserror = { version = ">=2.0.21, <3" }

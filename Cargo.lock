@@ -32,6 +32,7 @@ dependencies = [
  "scalo",
  "schemars",
  "serde",
+ "serde_ignored",
  "serde_json",
  "sha2",
  "syslog_rfc5424",
