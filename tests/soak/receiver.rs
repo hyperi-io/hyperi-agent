@@ -10,6 +10,7 @@
 //! tokio sockets because a flap has to close the listener and every open connection, which
 //! `axum::serve` does not let a caller do.
 
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -181,7 +182,8 @@ async fn serve(
         let body = match request {
             Ok(Some(body)) => body,
             Ok(None) => return,
-            Err(_) => {
+            Err(e) => {
+                eprintln!("soak: unreadable request: {e:#}");
                 counters.bad_requests.fetch_add(1, Ordering::Relaxed);
                 let _ = stream.write_all(&response(400, "Bad Request")).await;
                 return;
@@ -221,7 +223,20 @@ async fn read_request(stream: &mut TcpStream, buffered: &mut Vec<u8>) -> Result<
         if let Some(at) = find(buffered, b"\r\n\r\n") {
             break at;
         }
-        let n = stream.read_buf(buffered).await?;
+        let n = match stream.read_buf(buffered).await {
+            Ok(n) => n,
+            // Windows reports a client that left between requests as a reset, not an end.
+            Err(e)
+                if buffered.is_empty()
+                    && matches!(
+                        e.kind(),
+                        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+                    ) =>
+            {
+                0
+            }
+            Err(e) => return Err(e.into()),
+        };
         if n == 0 {
             return if buffered.is_empty() {
                 Ok(None)
