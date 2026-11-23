@@ -150,6 +150,15 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 for (section, reason) in &setup.chosen {
                     println!("{} ({}): {reason}", section.name(), section.kind());
                 }
+                if setup
+                    .chosen
+                    .iter()
+                    .any(|(section, _)| matches!(section, SourceSection::WindowsEventLog(_)))
+                {
+                    for line in platform.explain_audit() {
+                        println!("{line}");
+                    }
+                }
             }
             let heartbeat = match setup.config.pipeline.heartbeat_secs {
                 0 => String::new(),
@@ -246,7 +255,7 @@ impl Setup {
         let chosen = config.sources.as_ref().map_or_else(
             || {
                 platform
-                    .detect_sources(&facts)
+                    .detect_sources(&facts, &config.collection)
                     .into_iter()
                     .map(|Detected { section, reason }| (section, reason))
                     .collect()
@@ -486,6 +495,7 @@ impl Current {
 
 /// What a pipeline is built with besides its config.
 struct Shared<'a> {
+    platform: &'a Arc<dyn Platform>,
     stats: &'a Arc<PipelineStats>,
     /// When the agent started, so a restarted pipeline reports the agent's uptime.
     started: Instant,
@@ -515,6 +525,10 @@ fn assemble(
             setup.agent.clone(),
         )
         .since(shared.started)
+        .with_audit({
+            let platform = Arc::clone(shared.platform);
+            move || platform.audit()
+        })
         .reporting(Arc::clone(&sink));
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
@@ -612,6 +626,7 @@ async fn run(
         agent_core::heartbeat::INSTANCE.set(instance_id(&built.setup.state_dir, &built.setup.host));
     let counts = Arc::new(PipelineStats::default());
     let shared = Shared {
+        platform,
         stats: &counts,
         started: Instant::now(),
         limits: limits.as_deref(),
@@ -966,6 +981,7 @@ mod tests {
         let mut running = Current::of(&built.setup);
         let counts = Arc::new(PipelineStats::default());
         let shared = Shared {
+            platform: &platform,
             stats: &counts,
             started: Instant::now(),
             limits: None,

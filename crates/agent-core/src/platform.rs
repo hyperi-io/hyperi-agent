@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::catalogue::Catalogue;
-use crate::config::{ConfigError, SourceSection};
+use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
@@ -47,6 +47,22 @@ pub enum Role {
     DnsServer,
     /// IIS is installed.
     Iis,
+    /// An Active Directory domain controller.
+    DomainController,
+}
+
+impl Role {
+    /// Why an overlay keyed on this role is on.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::Sysmon => "Sysmon is installed",
+            Self::EventCollector => "this host collects forwarded events",
+            Self::DnsServer => "this host is a DNS server",
+            Self::Iis => "IIS is installed",
+            Self::DomainController => "this host is a domain controller",
+        }
+    }
 }
 
 /// Where things live on this OS when the config does not say.
@@ -127,8 +143,8 @@ pub trait Platform: Send + Sync {
     /// Default locations.
     fn paths(&self) -> DefaultPaths;
 
-    /// The sources this host should send when the config names none.
-    fn detect_sources(&self, host: &HostFacts) -> Vec<Detected>;
+    /// The sources this host should send when the config names none, at `collection`'s level.
+    fn detect_sources(&self, host: &HostFacts, collection: &CollectionSection) -> Vec<Detected>;
 
     /// Builds a source only this OS has. The core builds the shared ones itself.
     ///
@@ -150,6 +166,17 @@ pub trait Platform: Send + Sync {
     /// A definition names a handler this build does not have.
     fn services(&self, _catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
         Ok(Vec::new())
+    }
+
+    /// Whether the host is set to write the events the agent reads, as far as the service
+    /// account can tell. The heartbeat carries it as `audit`.
+    fn audit(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// The audit settings `validate --explain` prints, one line each.
+    fn explain_audit(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// The gateway and the change signals location routes prove against.

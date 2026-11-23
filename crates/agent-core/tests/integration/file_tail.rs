@@ -185,7 +185,13 @@ async fn start_now_skips_what_is_there_at_the_first_listing_and_reads_later_file
     let mut tail = fixture.tail_config("*.log");
     tail.start = Start::Now;
     let running = fixture.start(tail);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The first listing records the file's start, and a line written before it is history.
+    assert!(
+        eventually(Duration::from_secs(10), || !fixture
+            .stored_streams()
+            .is_empty())
+        .await
+    );
     append(&log, &lines("live", 0..2));
     append(&fixture.log("later.log"), &lines("later", 0..2));
     assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 4).await);
@@ -292,7 +298,7 @@ async fn two_fingerprinted_files_sharing_their_head_are_both_read_and_each_resum
             .count()
     };
 
-    let running = fixture.start(tail.clone());
+    let running = fixture.start_bulk(tail.clone());
     assert!(
         eventually(Duration::from_secs(10), || count("only-a") == 3
             && count("only-b") == 3)
@@ -304,7 +310,7 @@ async fn two_fingerprinted_files_sharing_their_head_are_both_read_and_each_resum
 
     append(&a, &lines("later-a", 0..2));
     append(&b, &lines("later-b", 0..2));
-    let running = fixture.start(tail);
+    let running = fixture.start_bulk(tail);
     assert!(
         eventually(Duration::from_secs(10), || count("later-a") == 2
             && count("later-b") == 2)
@@ -326,7 +332,7 @@ async fn a_fingerprinted_file_waits_for_1024_bytes_and_keeps_its_position_across
     let log = fixture.log("app.log");
     let mut tail = fixture.tail_config("app.log*");
     tail.identity = Identity::Fingerprint;
-    let running = fixture.start(tail);
+    let running = fixture.start_bulk(tail);
 
     append(&log, &lines("short", 0..3));
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -460,7 +466,7 @@ async fn a_fingerprinted_file_truncated_and_refilled_is_read_once() {
     tail.identity = Identity::Fingerprint;
     // Both fills are over 1024 bytes (10 bytes a line), the second smaller than the first.
     append(&log, &lines("old", 0..150));
-    let running = fixture.start(tail);
+    let running = fixture.start_bulk(tail);
     assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
 
     fs::write(&log, lines("new", 0..110).join("\n") + "\n").unwrap();
@@ -783,7 +789,13 @@ async fn a_w3c_file_first_found_past_its_header_takes_the_names_from_its_head() 
     tail.start = Start::Now;
 
     let running = fixture.start(tail);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The first listing records the file's start, and a line written before it is history.
+    assert!(
+        eventually(Duration::from_secs(10), || !fixture
+            .stored_streams()
+            .is_empty())
+        .await
+    );
     append(&log, &strings(&["2024-01-01 00:00:09 PUT /z"]));
     assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
     running.stop().await;

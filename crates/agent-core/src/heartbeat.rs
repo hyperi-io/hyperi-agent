@@ -34,6 +34,9 @@ pub static INSTANCE: OnceLock<String> = OnceLock::new();
 
 const STREAM: &str = "agent:heartbeat";
 
+/// Reads the host's audit settings each time a heartbeat is built.
+type AuditReader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
+
 /// Sends a heartbeat record every `interval`.
 #[derive(Clone)]
 pub struct HeartbeatSource {
@@ -42,6 +45,7 @@ pub struct HeartbeatSource {
     host: Host,
     agent: AgentInfo,
     started: Instant,
+    audit: Option<AuditReader>,
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
@@ -66,6 +70,7 @@ impl HeartbeatSource {
             host,
             agent,
             started: Instant::now(),
+            audit: None,
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
@@ -85,6 +90,16 @@ impl HeartbeatSource {
     #[must_use]
     pub fn latest_version_file(mut self, file: PathBuf) -> Self {
         self.latest_version_file = Some(file);
+        self
+    }
+
+    /// Adds the host's audit settings to each heartbeat as `audit`, when `read` has them.
+    #[must_use]
+    pub fn with_audit(
+        mut self,
+        read: impl Fn() -> Option<serde_json::Value> + Send + Sync + 'static,
+    ) -> Self {
+        self.audit = Some(Arc::new(read));
         self
     }
 
@@ -158,6 +173,12 @@ impl HeartbeatSource {
             }
         }
         self.add_health(&mut event, now);
+        if let (Some(fields), Some(audit)) = (
+            event.as_object_mut(),
+            self.audit.as_ref().and_then(|read| read()),
+        ) {
+            fields.insert("audit".into(), audit);
+        }
         if let (Some(fields), Some(state)) = (
             event.as_object_mut(),
             self.sink.as_ref().and_then(|s| s.state()),
@@ -247,11 +268,7 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_heartbeat_carries_the_counts_and_the_version() {
-        let stats = Arc::new(PipelineStats::default());
-        stats.delivered.store(42, Ordering::Relaxed);
-        stats.rejected.store(2, Ordering::Relaxed);
+    fn source(stats: Arc<PipelineStats>) -> HeartbeatSource {
         let host = Host {
             id: None,
             name: "h".into(),
@@ -262,8 +279,15 @@ mod tests {
             version: "9.9.9".into(),
             id: "a".into(),
         };
-        let beat =
-            HeartbeatSource::new(Duration::from_secs(60), stats, host, agent).record(1, None);
+        HeartbeatSource::new(Duration::from_secs(60), stats, host, agent)
+    }
+
+    #[test]
+    fn a_heartbeat_carries_the_counts_and_the_version() {
+        let stats = Arc::new(PipelineStats::default());
+        stats.delivered.store(42, Ordering::Relaxed);
+        stats.rejected.store(2, Ordering::Relaxed);
+        let beat = source(stats).record(1, None);
         assert_eq!(beat.source.kind, "agent");
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
@@ -273,6 +297,7 @@ mod tests {
         assert_eq!(beat.event["version"], "9.9.9");
         assert_eq!(beat.event["clock_steps"], 0);
         assert!(beat.event.get("client_cert").is_none());
+        assert!(beat.event.get("audit").is_none());
         assert_eq!(
             beat.event["last_delivered"],
             serde_json::Value::Null,
@@ -289,18 +314,7 @@ mod tests {
     fn a_heartbeat_says_when_the_last_batch_was_stored() {
         let stats = Arc::new(PipelineStats::default());
         stats.record_delivery(5);
-        let host = Host {
-            id: None,
-            name: "h".into(),
-            os: "linux".into(),
-            via: None,
-        };
-        let agent = AgentInfo {
-            version: "9.9.9".into(),
-            id: "a".into(),
-        };
-        let beat =
-            HeartbeatSource::new(Duration::from_secs(60), stats, host, agent).record(1, None);
+        let beat = source(stats).record(1, None);
         let at = beat.event["last_delivered"].as_str().expect("a timestamp");
         let stored = OffsetDateTime::parse(at, &Rfc3339).expect("RFC 3339");
         assert!(
@@ -335,18 +349,7 @@ mod tests {
     async fn the_heartbeat_reads_the_latest_version_from_its_file_each_time() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("latest-version");
-        let host = Host {
-            id: None,
-            name: "h".into(),
-            os: "windows".into(),
-            via: None,
-        };
-        let agent = AgentInfo {
-            version: "1.0.0".into(),
-            id: "a".into(),
-        };
-        let beat = HeartbeatSource::new(Duration::from_secs(60), Arc::default(), host, agent)
-            .latest_version_file(file.clone());
+        let beat = source(Arc::default()).latest_version_file(file.clone());
         assert_eq!(beat.latest_version().await, None, "no file yet");
         std::fs::write(&file, "1.1.0\n").unwrap();
         let latest = beat.latest_version().await;
@@ -354,5 +357,17 @@ mod tests {
         assert_eq!(beat.record(1, latest).event["latest_version"], "1.1.0");
         std::fs::write(&file, "1.2.0\n").unwrap();
         assert_eq!(beat.latest_version().await.as_deref(), Some("1.2.0"));
+    }
+
+    #[test]
+    fn a_heartbeat_carries_audit_only_when_the_host_reports_it() {
+        let reported = serde_json::json!({"command_line": false, "script_blocks": true});
+        let with = {
+            let reported = reported.clone();
+            source(Arc::default()).with_audit(move || Some(reported.clone()))
+        };
+        assert_eq!(with.record(1, None).event["audit"], reported);
+        let without = source(Arc::default()).with_audit(|| None);
+        assert!(without.record(1, None).event.get("audit").is_none());
     }
 }

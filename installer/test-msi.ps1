@@ -70,6 +70,8 @@ $OriginalAccess = @{}
 foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 
 Msiexec 'i' $First 'install.log'
+$selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
+Check ($selection -eq 4) "the install placed the three levels and the dc overlay (found $selection)"
 foreach ($name in $Channels) {
     Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
 }
@@ -143,7 +145,7 @@ foreach ($name in $Channels) {
 Msiexec 'x' $Second 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
 Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
-Check (-not (Test-Path (Join-Path $Data 'queries.xml'))) 'the uninstall removed what it installed'
+Check (-not (Test-Path (Join-Path $Data 'hyperi-wef-*.xml'))) 'the uninstall removed what it installed'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'

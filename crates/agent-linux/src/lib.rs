@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
-use agent_core::config::{ConfigError, FileSection, JournaldSection, SourceSection, StartSection};
+use agent_core::config::{
+    CollectionSection, ConfigError, FileSection, JournaldSection, SourceSection, StartSection,
+};
 use agent_core::discover::Service;
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
@@ -68,7 +70,7 @@ impl Platform for LinuxPlatform {
         }
     }
 
-    fn detect_sources(&self, _host: &HostFacts) -> Vec<Detected> {
+    fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
         detect_auth(AUTH_LOGS, Path::new(JOURNALD_RUNNING))
     }
 

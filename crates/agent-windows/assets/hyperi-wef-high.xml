@@ -1,10 +1,11 @@
-<!-- The agent's default Event Log selection: the QueryList of edge-integration-windows wef/hyperi-wef-subscription.xml at 2fec6fe. Regenerate from there, never edit here. -->
+<!-- Regenerate from edge-integration-windows wef/hyperi-wef-high.xml at 0bfe7f1, never edit here. -->
+
 <QueryList>
   <Query Id="0" Path="System">
+    <!-- urgent -->
     <!-- Anti-malware *old* events, but only detect events (cuts down noise) -->
     <Select Path="System">*[System[Provider[@Name='Microsoft Antimalware'] and (EventID &gt;= 1116 and EventID &lt;= 1119)]]</Select>
   </Query>
-  <!-- AppLocker EXE events or Script events -->
   <Query Id="1" Path="Microsoft-Windows-AppLocker/EXE and DLL">
     <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[UserData[RuleAndFileData[PolicyName="EXE"]]]</Select>
     <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*</Select>
@@ -14,6 +15,7 @@
     <Select Path="Security">*[System[(EventID=5632)]]</Select>
   </Query>
   <Query Id="3" Path="Microsoft-Windows-TaskScheduler/Operational">
+    <!-- urgent -->
     <!-- Task scheduler Task Registered (106),  Task Registration Deleted (141), Task Deleted (142) -->
     <Select Path="Microsoft-Windows-TaskScheduler/Operational">*[System[Provider[@Name='Microsoft-Windows-TaskScheduler'] and (EventID=106 or EventID=141 or EventID=142 )]]</Select>
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-TaskScheduler'] and (EventID=106 or EventID=141 or EventID=142 )]]</Select>
@@ -23,6 +25,7 @@
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and (EventID=12 or EventID=13)]]</Select>
   </Query>
   <Query Id="5" Path="System">
+    <!-- urgent -->
     <!-- Service Install (7000), service start failure (7045), new service (4697) -->
     <Select Path="System">*[System[Provider[@Name='Service Control Manager'] and (EventID = 7000 or EventID=7045)]]</Select>
     <Select Path="Security">*[System[(EventID=4697)]]</Select>
@@ -36,6 +39,7 @@
     <Select Path="Security">*[System[(EventID=5140)]] and (*[EventData[Data[@Name="ShareName"]!="\\*\IPC$"]]) and (*[EventData[Data[@Name="ShareName"]!="\\*\NetLogon"]])</Select>
   </Query>
   <Query Id="8" Path="Security">
+    <!-- urgent -->
     <!-- System Time Change (4616)  -->
     <Select Path="Security">*[System[(EventID=4616)]]</Select>
   </Query>
@@ -43,11 +47,9 @@
     <!-- Shutdown initiate requests, with user, process and reason (if supplied) -->
     <Select Path="System">*[System[Provider[@Name='USER32'] and (EventID=1074)]]</Select>
   </Query>
-  <!-- AppLocker packaged (Modern UI) app execution -->
   <Query Id="10" Path="Microsoft-Windows-AppLocker/Packaged app-Execution">
     <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*</Select>
   </Query>
-  <!-- AppLocker packaged (Modern UI) app installation -->
   <Query Id="11" Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">
     <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*</Select>
   </Query>
@@ -56,6 +58,7 @@
     <Select Path="Application">*[System[Provider[@Name='EMET']]]</Select>
   </Query>
   <Query Id="13" Path="System">
+    <!-- urgent -->
     <!-- Event log service events -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
@@ -68,10 +71,12 @@
     <Select Path="Application">*[System[Provider[@Name='Windows Error Reporting']]] and (*[EventData[Data[3] ="APPCRASH"]])</Select>
   </Query>
   <Query Id="16" Path="Security">
+    <!-- urgent -->
     <!-- Security Log cleared events (1102), EventLog Service shutdown (1100)-->
     <Select Path="Security">*[System[(EventID=1102 or EventID = 1100)]]</Select>
   </Query>
   <Query Id="17" Path="System">
+    <!-- urgent -->
     <!-- Other Log cleared events (104)-->
     <Select Path="System">*[System[(EventID=104)]]</Select>
   </Query>
@@ -96,6 +101,7 @@
     <Select Path="Security">*[System[EventID=4688]]</Select>
   </Query>
   <Query Id="23" Path="Security">
+    <!-- urgent -->
     <!-- Event log service events specific to Security channel -->
     <Select Path="Security">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
@@ -105,18 +111,22 @@
     <Suppress Path="Security">*[EventData[Data[1]="S-1-5-18"]]</Suppress>
   </Query>
   <Query Id="25" Path="Security">
+    <!-- urgent -->
     <!-- New user added to local security group-->
     <Select Path="Security">*[System[(EventID=4732)]]</Select>
   </Query>
   <Query Id="26" Path="Security">
+    <!-- urgent -->
     <!-- New user added to global security group-->
     <Select Path="Security">*[System[(EventID=4728)]]</Select>
   </Query>
   <Query Id="27" Path="Security">
+    <!-- urgent -->
     <!-- New user added to universal security group-->
     <Select Path="Security">*[System[(EventID=4756)]]</Select>
   </Query>
   <Query Id="28" Path="Security">
+    <!-- urgent -->
     <!-- User removed from local Administrators group-->
     <Select Path="Security">*[System[(EventID=4733)]] and (*[EventData[Data[@Name="TargetUserName"]="Administrators"]])</Select>
   </Query>
@@ -129,6 +139,7 @@
     <Select Path="Security">*[System[(EventID=4886 or EventID=4887 or EventID=4888)]]</Select>
   </Query>
   <Query Id="31" Path="Security">
+    <!-- urgent -->
     <!-- New User Account Created(4720), User Account Enabled (4722), User Account Disabled (4725), User Account Deleted (4726) -->
     <Select Path="Security">*[System[(EventID=4720 or EventID=4722 or EventID=4725 or EventID=4726)]]</Select>
   </Query>
@@ -154,6 +165,7 @@
     <Select Path="Application">*[System[Provider[@Name='Application Hang'] and (EventID=1002)]]</Select>
   </Query>
   <Query Id="37" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- urgent -->
     <!-- Modern Windows Defender event provider Detection events (1006-1009) and (1116-1119) -->
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1006 and EventID &lt;= 1009) )]]</Select>
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1116 and EventID &lt;= 1119) )]]</Select>
@@ -175,6 +187,7 @@
     <Select Path="Microsoft-Windows-CAPI2/Operational">*[System[(EventID=11 or EventID=70 or EventID=90)]]</Select>
   </Query>
   <Query Id="42" Path="Security">
+    <!-- urgent -->
     <!-- CA stop/Start events CA Service Stopped (4880), CA Service Started (4881), CA DB row(s) deleted (4896), CA Template loaded (4898) -->
     <Select Path="Security">*[System[(EventID=4880 or EventID = 4881 or EventID = 4896 or EventID = 4898)]]</Select>
   </Query>
@@ -207,6 +220,7 @@
     <Select Path="Security">*[System[(EventID=4776 or EventID=4648)]]</Select>
   </Query>
   <Query Id="49" Path="Security">
+    <!-- urgent -->
     <!-- Registry modified events for Operations: New Registry Value created (%%1904), Existing Registry Value modified (%%1905), Registry Value Deleted (%%1906) -->
     <Select Path="Security">*[System[(EventID=4657)]] and ((*[EventData[Data[@Name="OperationType"] = "%%1904"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1905"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1906"]]))</Select>
   </Query>
@@ -215,6 +229,7 @@
     <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4103 or EventID=4104 or EventID=4105 or EventID=4106)]]</Select>
   </Query>
   <Query Id="51" Path="Microsoft-Windows-DriverFrameworks-UserMode/Operational">
+    <!-- urgent -->
     <!-- Detect User-Mode drivers loaded - for potential BadUSB detection. -->
     <Select Path="Microsoft-Windows-DriverFrameworks-UserMode/Operational">*[System[(EventID=2004)]]</Select>
   </Query>
@@ -222,24 +237,35 @@
     <!-- Legacy PowerShell pipeline execution details (800) -->
     <Select Path="Windows PowerShell">*[System[(EventID=800)]]</Select>
   </Query>
-  <Query Id="53" Path="Security">
-    <!-- Domain controllers: Kerberos TGT requested (4768), pre-authentication failed (4771) -->
-    <Select Path="Security">*[System[(EventID=4768 or EventID=4771)]]</Select>
+  <Query Id="58" Path="Application">
+    <!-- urgent -->
+    <!-- WEF flow test: the marker event Test-HyperiWefFlow.ps1 writes on a pilot host -->
+    <Select Path="Application">*[System[Provider[@Name='HyperI-WEF-Test']]]</Select>
   </Query>
-  <Query Id="54" Path="Security">
-    <!-- Domain controllers: service tickets with RC4 encryption or a failure status (4769), the Kerberoasting shape. Every 4769 is too many to forward -->
-    <Select Path="Security">*[System[(EventID=4769)]] and (*[EventData[Data[@Name="TicketEncryptionType"]="0x17"]] or *[EventData[Data[@Name="Status"]!="0x0"]])</Select>
+  <Query Id="59" Path="Security">
+    <!-- urgent -->
+    <!-- Audit policy changed (4719) -->
+    <Select Path="Security">*[System[(EventID=4719)]]</Select>
   </Query>
-  <Query Id="55" Path="Security">
-    <!-- Domain controllers: control access on a directory object (4662), which covers DCSync replication requests. Needs a SACL on the domain root -->
-    <Select Path="Security">*[System[(EventID=4662)]] and *[EventData[Data[@Name="AccessMask"]="0x100"]]</Select>
+  <Query Id="60" Path="System">
+    <!-- Service start type changed (7040) -->
+    <Select Path="System">*[System[Provider[@Name='Service Control Manager'] and (EventID=7040)]]</Select>
   </Query>
-  <Query Id="56" Path="Security">
-    <!-- Domain controllers: directory object modified (5136), created (5137), undeleted (5138), moved (5139), deleted (5141) -->
-    <Select Path="Security">*[System[(EventID=5136 or EventID=5137 or EventID=5138 or EventID=5139 or EventID=5141)]]</Select>
+  <Query Id="61" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">
+    <!-- RDP sessions: logon (21), shell start (22), logoff (23), disconnect (24), reconnect (25) -->
+    <Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">*[System[(EventID=21 or EventID=22 or EventID=23 or EventID=24 or EventID=25)]]</Select>
   </Query>
-  <Query Id="57" Path="Security">
-    <!-- Domain controllers: Directory Services Restore Mode administrator password set (4794) -->
-    <Select Path="Security">*[System[(EventID=4794)]]</Select>
+  <Query Id="62" Path="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational">
+    <!-- RDP user authentication succeeded (1149), with the source address -->
+    <Select Path="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational">*[System[(EventID=1149)]]</Select>
+  </Query>
+  <Query Id="63" Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">
+    <!-- urgent -->
+    <!-- Firewall rule added, changed or deleted: 2004-2006 and 2033, and 2097, 2099 and 2052 on Windows 11 and Server 2022 onwards -->
+    <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2004 or EventID=2005 or EventID=2006 or EventID=2033 or EventID=2052 or EventID=2097 or EventID=2099)]]</Select>
+  </Query>
+  <Query Id="64" Path="Microsoft-Windows-Bits-Client/Operational">
+    <!-- BITS transfer started (59) and stopped (60), with the URL -->
+    <Select Path="Microsoft-Windows-Bits-Client/Operational">*[System[(EventID=59 or EventID=60)]]</Select>
   </Query>
 </QueryList>

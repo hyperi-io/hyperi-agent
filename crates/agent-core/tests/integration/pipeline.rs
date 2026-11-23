@@ -358,9 +358,14 @@ mod disk_full {
             pipeline_config(),
         );
 
-        tokio::time::sleep(Duration::from_millis(500)).await;
         let marker = fixture.dir.path().display().to_string();
-        let failures = logs::matching(&marker, "cannot write the reject file");
+        let failing = || logs::matching(&marker, "cannot write the reject file");
+        assert!(
+            eventually(Duration::from_secs(10), || !failing().is_empty()).await,
+            "the failed reject write was never logged"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let failures = failing();
         assert_eq!(
             failures.len(),
             1,
