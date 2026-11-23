@@ -19,10 +19,10 @@
   <!-- NT SERVICE\HyperIAgent: S-1-5-80 then the SHA-1 of the upper-cased name as five words. -->
   <?define ServiceSid = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915" ?>
   <?define EventLogReaders = "S-1-5-32-573" ?>
-  <!-- Free space the state folder's drive needs beyond the program files. The state is the
-       cursors, the reject files and the agent log, 30 MB each at most, and 200 MB leaves room
-       for all three. Keep both lines the same figure. -->
-  <?define StateHeadroomMB = "200" ?>
+  <!-- Free space the state folder's drive needs beyond the program files, reserved on the
+       StateFolder component. The state is the cursors, the reject files and the agent log, 30 MB
+       each at most, and 200 MB leaves room for all three. InstallValidate refuses a drive with
+       less, and its message names the volume, the figure and the space available. -->
   <?define StateHeadroomBytes = "209715200" ?>
 
   <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
@@ -183,13 +183,7 @@
     <CustomAction Id="UnregisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
-    <!-- The reserve above makes the installer count the headroom against the state folder's
-         drive. OutOfDiskSpace is set once costing is done, and the message names the figure,
-         which the installer's own refusal does not. -->
-    <CustomAction Id="NotEnoughSpace" Error="There is not enough free disk space. HyperI Agent needs its program files plus $(StateHeadroomMB) MB for its state, free on the drives that hold [INSTALLFOLDER] and [STATEFOLDER]. Free some space and install again." />
-
     <InstallExecuteSequence>
-      <Custom Action="NotEnoughSpace" After="CostFinalize" Condition="OutOfDiskSpace = 1 AND NOT REMOVE" />
       <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />

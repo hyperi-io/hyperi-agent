@@ -193,7 +193,8 @@ try {
     WaitFor { Test-Path ('{0}:\' -f $smallLetter) } 30 "the 100 MB drive $smallLetter is mounted"
     $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) -Wait -PassThru
     Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
-    Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern 'needs its program files plus 200 MB' -Quiet) 'the log says how much space the install needs'
+    $said = "Volume: '${smallLetter}:'; required space: 204,800 KB"
+    Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern $said -Quiet) "the log names the drive and the 200 MB it needs ($said)"
     Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the refused install left no service'
 } finally {
     Invoke-Diskpart @("select vdisk file=`"$smallDisk`"", 'detach vdisk')
