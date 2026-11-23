@@ -768,8 +768,13 @@ impl Tail {
                 tracing::debug!(path = %tracked.path.display(), "file left the glob and went quiet; releasing it");
                 self.release(&stream)?;
             } else if tracked.idle_polls >= self.config.close_after_idle_polls {
-                tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
                 let stamp = Stamp::of(&tracked.file);
+                // Bytes written since the last read would sit under the stamp and never reopen it.
+                if stamp.len != tracked.read_at {
+                    tracked.idle_polls = 0;
+                    continue;
+                }
+                tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
                 self.close(&stream)?;
                 self.closed.insert(stream, stamp);
             }
