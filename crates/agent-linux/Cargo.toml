@@ -19,6 +19,10 @@ publish.workspace = true
 [dependencies]
 agent-core.workspace = true
 bytes.workspace = true
+libc.workspace = true
+netlink-packet-core.workspace = true
+netlink-packet-route.workspace = true
+netlink-sys.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
