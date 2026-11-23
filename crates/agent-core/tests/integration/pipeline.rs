@@ -7,12 +7,7 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Duration;
-
-use agent_core::memory::MemoryGate;
-use agent_core::pipeline::PipelineConfig;
-use scalo::memory::{MemoryGuard, MemoryGuardConfig, UsageSource};
 
 use crate::common::{Fixture, append, eventually, lines};
 
@@ -122,13 +117,21 @@ async fn the_start_record_goes_first_alone() {
     );
 }
 
-/// A process-status file reporting `kib` of resident memory.
+/// A process-status file reporting `kib` of resident memory. scalo reads it on Linux only.
+#[cfg(target_os = "linux")]
 fn set_resident_kib(dir: &std::path::Path, kib: u64) {
     std::fs::write(dir.join("status"), format!("VmRSS:\t{kib} kB\n")).unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
+    use std::sync::Arc;
+
+    use agent_core::memory::MemoryGate;
+    use agent_core::pipeline::PipelineConfig;
+    use scalo::memory::{MemoryGuard, MemoryGuardConfig, UsageSource};
+
     let fixture = Fixture::new();
     let proc_dir = tempfile::tempdir().unwrap();
     set_resident_kib(proc_dir.path(), 4096);
