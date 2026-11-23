@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod journald;
+#[cfg(target_os = "linux")]
 pub mod notify;
 pub mod services;
 
