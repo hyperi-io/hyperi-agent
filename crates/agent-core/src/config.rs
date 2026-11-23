@@ -129,7 +129,7 @@ pub struct AgentSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TapSection {
-    /// Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither.
+    /// Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
     pub enabled: bool,
 }
 

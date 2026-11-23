@@ -226,6 +226,12 @@ impl Pipeline {
         }
     }
 
+    /// The tap this pipeline offers its records to.
+    #[must_use]
+    pub const fn tap(&self) -> Option<&Arc<Tap>> {
+        self.config.tap.as_ref()
+    }
+
     /// Runs until `shutdown` is cancelled.
     ///
     /// # Errors
