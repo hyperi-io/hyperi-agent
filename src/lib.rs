@@ -629,7 +629,11 @@ fn start_record(
         fields.insert("instance".into(), instance.as_str().into());
     }
     Record {
-        id: derive_id(&[host.name.as_bytes(), b"agent-start", &nanos]),
+        id: derive_id(&[
+            agent_core::record::id_scope(host).as_bytes(),
+            b"agent-start",
+            &nanos,
+        ]),
         time: Some(collected),
         collected,
         host: host.clone(),
