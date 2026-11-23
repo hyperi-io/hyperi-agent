@@ -1,0 +1,512 @@
+# /// script
+# requires-python = ">=3.14"
+# dependencies = []
+# ///
+# Project:   hyperi-agent
+# File:      installer/admx/generate.py
+# Purpose:   Writes the Group Policy ADMX and en-US ADML from the agent's config schema
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Usage: uv run installer/admx/generate.py [--check]
+# --check writes nothing and fails when the committed files differ from what the schema gives.
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+SCHEMA = ROOT / "schema" / "agent-config.schema.json"
+ADMX = HERE / "hyperi-agent.admx"
+ADML = HERE / "en-US" / "hyperi-agent.adml"
+
+# scalo's managed layer reads HKLM\SOFTWARE\Policies\<windows_key>, a subkey per section.
+POLICY_KEY = r"Software\Policies\HyperI\Agent"
+
+# The last key segments scalo's managed layer rejects, alone or after `_`.
+SECRET_NAMES = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "credential",
+    "credentials",
+)
+
+# The most a decimal element can write, as a REG_DWORD.
+DWORD_MAX = 4_294_967_295
+
+INLINE_SYNTAX = (
+    "The text is read as an environment variable's value is: a list in [ ], and a section "
+    "in { } of key=value pairs. Quote a value that holds a comma or a bracket, and double "
+    'each backslash inside quotes: "C:\\\\Logs\\\\*.log".'
+)
+
+SECRETS_BY_FILE = (
+    "Every domain user can read Group Policy settings, so the agent rejects a password, "
+    "token or other secret set by policy. Give its file-path form instead, such as "
+    "token_file or password_file, naming a file only the agent's service account can read."
+)
+
+CATEGORIES = {
+    "Sink": "Sink",
+    "SinkTls": "Sink TLS",
+    "Discovery": "Service discovery",
+    "Sources": "Sources",
+    "Records": "Records",
+}
+
+
+@dataclass(frozen=True)
+class Choice:
+    """One policy: a config key, its category, and the words the schema lacks."""
+
+    path: str
+    category: str
+    title: str
+    label: str = ""
+    example: str = ""
+    note: str = ""
+
+
+# The settings an administrator sets for a fleet. Per-host tuning stays in the config file.
+CHOICES = (
+    Choice(
+        "sink.type",
+        "Sink",
+        "Sink type",
+        "Type",
+        note="Where records go, and so which of the other Sink policies apply.",
+    ),
+    Choice(
+        "sink.endpoints",
+        "Sink",
+        "HTTPS intake endpoints",
+        "Endpoints",
+        example=(
+            "[{url=https://intake.example.com/v1/events, auth={type=bearer, "
+            "token_file=C:\\ProgramData\\HyperI\\Agent\\intake.token}}]"
+        ),
+        note=SECRETS_BY_FILE,
+    ),
+    Choice(
+        "sink.proxy",
+        "Sink",
+        "HTTPS proxy",
+        "Proxy",
+        example="http://proxy.example.com:3128",
+    ),
+    Choice(
+        "sink.address",
+        "Sink",
+        "Syslog address",
+        "Address",
+        example="siem.example.com:6514",
+    ),
+    Choice("sink.transport", "Sink", "Syslog transport", "Transport"),
+    Choice(
+        "sink.url", "Sink", "gRPC URL", "URL", example="https://vector.example.com:6000"
+    ),
+    Choice(
+        "sink.tls.extra_ca",
+        "SinkTls",
+        "Extra trusted CA files",
+        "CA files",
+        example="C:\\ProgramData\\HyperI\\Agent\\intake-ca.pem",
+    ),
+    Choice("sink.tls.exclusive", "SinkTls", "Trust only the extra CA files"),
+    Choice(
+        "sink.tls.client_identity",
+        "SinkTls",
+        "Client certificate file",
+        "PEM file",
+        example="C:\\ProgramData\\HyperI\\Agent\\client.pem",
+        note="The file holds a private key, so only the agent's service account may read it.",
+    ),
+    Choice(
+        "discover.services",
+        "Discovery",
+        "Services to discover",
+        "Services",
+        example="all, none, or [iis, mssql]",
+    ),
+    Choice("discover.exclude", "Discovery", "Services to leave out", "Service ids"),
+    Choice(
+        "discover.definitions",
+        "Discovery",
+        "Extra service definitions",
+        "Files or globs",
+    ),
+    Choice(
+        "sources",
+        "Sources",
+        "Sources",
+        "Sources",
+        example=(
+            "[{type=file, name=app, paths=[C:\\Logs\\App\\*.log]}, "
+            "{type=windows_event_log, name=security, channel=Security}]"
+        ),
+        note="Set here, the list replaces the config file's sources rather than adding to them.",
+    ),
+    Choice("agent.tags", "Records", "Record tags", "Tags", example="site-syd"),
+    Choice("pipeline.heartbeat_secs", "Records", "Heartbeat interval", "Seconds"),
+)
+
+# Text read as a list or section, so its explanation says how to write one.
+INLINE_PATHS = {"sink.endpoints", "sources", "discover.services"}
+
+
+@dataclass(frozen=True)
+class Setting:
+    """A chosen key as the schema describes it."""
+
+    choice: Choice
+    kind: str  # boolean, decimal, enum, multitext or text
+    description: str
+    default: object
+    items: tuple[tuple[str, str], ...] = ()
+    minimum: int = 0
+    maximum: int = DWORD_MAX
+    variants: tuple[str, ...] = ()
+
+    @property
+    def value_name(self) -> str:
+        return self.choice.path.rpartition(".")[2]
+
+    @property
+    def key(self) -> str:
+        section = self.choice.path.rpartition(".")[0]
+        return "\\".join([POLICY_KEY, *section.split(".")]) if section else POLICY_KEY
+
+    @property
+    def name(self) -> str:
+        return "".join(p.title() for p in re.split(r"[._]", self.choice.path))
+
+
+def is_secret(name: str) -> bool:
+    leaf = name.lower()
+    return any(leaf == s or leaf.endswith("_" + s) for s in SECRET_NAMES)
+
+
+def prose(text: str) -> str:
+    """Schema text without code marks, its wrapped lines joined into paragraphs."""
+    paragraphs = re.split(r"\n\s*\n", text.replace("`", ""))
+    return "\n\n".join(" ".join(p.split()) for p in paragraphs)
+
+
+def ident(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "_", value)
+
+
+class Schema:
+    def __init__(self, doc: dict) -> None:
+        self.doc = doc
+
+    def resolve(self, node: dict) -> dict:
+        while "$ref" in node:
+            name = node["$ref"].removeprefix("#/$defs/")
+            rest = {k: v for k, v in node.items() if k != "$ref"}
+            node = {**self.doc["$defs"][name], **rest}
+        return node
+
+    def variants(self, node: dict) -> list[dict]:
+        node = self.resolve(node)
+        for key in ("oneOf", "anyOf"):
+            if key in node:
+                return [v for item in node[key] for v in self.variants(item)]
+        return [node]
+
+    def lookup(self, path: str) -> tuple[list[dict], list[str]]:
+        """The schemas at `path`, one per object variant that has the key, and those variants' types."""
+        nodes, tags = [self.doc], []
+        for segment in path.split("."):
+            found, tags = [], []
+            for node in nodes:
+                for variant in self.variants(node):
+                    props = variant.get("properties", {})
+                    if segment not in props:
+                        continue
+                    found.append(props[segment])
+                    if tag := props.get("type", {}).get("const"):
+                        tags.append(tag)
+            if not found:
+                raise SystemExit(f"{path}: no such key in {SCHEMA.name}")
+            nodes = found
+        return nodes, tags
+
+    def tagged(self, path: str) -> dict[str, dict]:
+        """The variants of the section at `path` by their `type`."""
+        return {
+            v["properties"]["type"]["const"]: v
+            for n in self.lookup(path)[0]
+            for v in self.variants(n)
+            if "const" in v.get("properties", {}).get("type", {})
+        }
+
+    def consts(self, nodes: list[dict]) -> list[tuple[str, str]]:
+        """Each const string with its description, or [] when any variant is something else."""
+        out = []
+        for node in nodes:
+            for variant in self.variants(node):
+                if variant.get("type") != "string" or "const" not in variant:
+                    return []
+                out.append((variant["const"], prose(variant.get("description", ""))))
+        return list(dict.fromkeys(out))
+
+    def setting(self, choice: Choice) -> Setting:
+        if any(is_secret(segment) for segment in choice.path.split(".")):
+            raise SystemExit(f"{choice.path}: managed policy can't hold a secret")
+        nodes, tags = self.lookup(choice.path)
+        node = self.resolve(nodes[0])
+        section = choice.path.rpartition(".")[0]
+        variants = ()
+        if tags and section and set(tags) < set(self.tagged(section)):
+            variants = tuple(dict.fromkeys(tags))
+        common = {
+            "choice": choice,
+            "description": prose(node.get("description", "")),
+            "default": node.get("default"),
+            "variants": variants,
+        }
+        if choice.path.endswith(".type") and tags:
+            kinds = self.tagged(section)
+            items = tuple((t, prose(kinds[t].get("description", ""))) for t in kinds)
+            return Setting(kind="enum", items=items, **common)
+        if items := self.consts(nodes):
+            return Setting(kind="enum", items=tuple(items), **common)
+        types = node.get("type")
+        types = [
+            t
+            for t in ([types] if isinstance(types, str) else types or [])
+            if t != "null"
+        ]
+        if types == ["boolean"]:
+            return Setting(kind="boolean", **common)
+        if types == ["integer"]:
+            return Setting(
+                kind="decimal",
+                minimum=int(node.get("minimum", 0)),
+                maximum=min(int(node.get("maximum", DWORD_MAX)), DWORD_MAX),
+                **common,
+            )
+        if (
+            types == ["array"]
+            and self.resolve(node.get("items", {})).get("type") == "string"
+        ):
+            return Setting(kind="multitext", **common)
+        return Setting(kind="text", **common)
+
+
+def explain(s: Setting) -> str:
+    parts = [s.description] if s.description else []
+    if s.variants:
+        parts.append(f"Applies when the sink type is {' or '.join(s.variants)}.")
+    if s.choice.note:
+        parts.append(s.choice.note)
+    if s.kind == "enum":
+        parts.append("\n".join(f"{v}: {d}" for v, d in s.items))
+    if s.choice.path in INLINE_PATHS:
+        parts.append(INLINE_SYNTAX)
+    if s.kind == "multitext":
+        parts.append("One per line.")
+    if s.choice.example:
+        parts.append(f"Example: {s.choice.example}")
+    if s.default not in (None, [], {}):
+        shown = s.default if isinstance(s.default, str) else json.dumps(s.default)
+        parts.append(f"Default: {shown}")
+    if s.kind == "boolean":
+        parts.append(
+            "Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value."
+        )
+    else:
+        parts.append("Not configured or Disabled leaves the config file's value.")
+    kind = {"decimal": "REG_DWORD", "multitext": "REG_MULTI_SZ"}.get(s.kind, "REG_SZ")
+    parts.append(
+        f"Registry: HKLM\\{s.key}, value {s.value_name} ({kind}). Config key: {s.choice.path}."
+    )
+    return "\n\n".join(parts)
+
+
+HEADER = (
+    'xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+    'revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions"'
+)
+NOTICE = "<!-- Generated by installer/admx/generate.py from schema/agent-config.schema.json. -->"
+
+
+def admx(settings: list[Setting]) -> str:
+    out = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        NOTICE,
+        f"<policyDefinitions {HEADER}>",
+        "  <policyNamespaces>",
+        '    <target prefix="hyperiagent" namespace="HyperI.Policies.Agent" />',
+        "  </policyNamespaces>",
+        '  <resources minRequiredRevision="1.0" />',
+        "  <supportedOn>",
+        "    <definitions>",
+        '      <definition name="SUPPORTED_HyperIAgent" displayName="$(string.SUPPORTED_HyperIAgent)" />',
+        "    </definitions>",
+        "  </supportedOn>",
+        "  <categories>",
+        '    <category name="HyperIAgent" displayName="$(string.HyperIAgent)" />',
+    ]
+    for name in CATEGORIES:
+        out += [
+            f'    <category name="{name}" displayName="$(string.Category_{name})">',
+            '      <parentCategory ref="HyperIAgent" />',
+            "    </category>",
+        ]
+    out += ["  </categories>", "  <policies>"]
+    for s in settings:
+        attrs = (
+            f'name="{s.name}" class="Machine" displayName="$(string.{s.name})" '
+            f'explainText="$(string.{s.name}_Help)" key={quoteattr(s.key)}'
+        )
+        head = [
+            f'      <parentCategory ref="{s.choice.category}" />',
+            '      <supportedOn ref="SUPPORTED_HyperIAgent" />',
+        ]
+        if s.kind == "boolean":
+            out += [
+                f'    <policy {attrs} valueName="{s.value_name}">',
+                *head,
+                "      <enabledValue><string>true</string></enabledValue>",
+                "      <disabledValue><string>false</string></disabledValue>",
+                "    </policy>",
+            ]
+            continue
+        out += [
+            f'    <policy {attrs} presentation="$(presentation.{s.name})">',
+            *head,
+            "      <elements>",
+        ]
+        common = f'id="{s.name}" valueName="{s.value_name}" required="true"'
+        match s.kind:
+            case "enum":
+                out.append(f"        <enum {common}>")
+                for value, _ in s.items:
+                    out += [
+                        f'          <item displayName="$(string.{s.name}_{ident(value)})">',
+                        f"            <value><string>{escape(value)}</string></value>",
+                        "          </item>",
+                    ]
+                out.append("        </enum>")
+            case "decimal":
+                out.append(
+                    f'        <decimal {common} minValue="{s.minimum}" maxValue="{s.maximum}" />'
+                )
+            case "multitext":
+                out.append(f"        <multiText {common} />")
+            case _:
+                out.append(f'        <text {common} maxLength="4096" />')
+        out += ["      </elements>", "    </policy>"]
+    out += ["  </policies>", "</policyDefinitions>", ""]
+    return "\n".join(out)
+
+
+def presentation(s: Setting) -> str:
+    label = escape(s.choice.label)
+    match s.kind:
+        case "enum":
+            default = next((i for i, (v, _) in enumerate(s.items) if v == s.default), 0)
+            return f'<dropdownList refId="{s.name}" noSort="true" defaultItem="{default}">{label}</dropdownList>'
+        case "decimal":
+            shown = f' defaultValue="{s.default}"' if isinstance(s.default, int) else ""
+            return f'<decimalTextBox refId="{s.name}"{shown}>{label}</decimalTextBox>'
+        case "multitext":
+            return f'<multiTextBox refId="{s.name}">{label}</multiTextBox>'
+        case _:
+            shown = (
+                f"<defaultValue>{escape(s.default)}</defaultValue>"
+                if isinstance(s.default, str)
+                else ""
+            )
+            return f'<textBox refId="{s.name}"><label>{label}</label>{shown}</textBox>'
+
+
+def adml(settings: list[Setting]) -> str:
+    strings = [
+        ("HyperIAgent", "HyperI Agent"),
+        (
+            "SUPPORTED_HyperIAgent",
+            "hyperi-agent on Windows Server 2016, Windows 10 or later",
+        ),
+        *((f"Category_{k}", v) for k, v in CATEGORIES.items()),
+    ]
+    presentations = []
+    for s in settings:
+        strings += [(s.name, s.choice.title), (f"{s.name}_Help", explain(s))]
+        strings += [(f"{s.name}_{ident(v)}", v) for v, _ in s.items]
+        if s.kind != "boolean":
+            presentations += [
+                f'      <presentation id="{s.name}">',
+                f"        {presentation(s)}",
+                "      </presentation>",
+            ]
+    out = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        NOTICE,
+        f"<policyDefinitionResources {HEADER}>",
+        "  <displayName>HyperI Agent</displayName>",
+        "  <description>Settings hyperi-agent reads at each config load.</description>",
+        "  <resources>",
+        "    <stringTable>",
+        *(f'      <string id="{i}">{escape(t)}</string>' for i, t in strings),
+        "    </stringTable>",
+        "    <presentationTable>",
+        *presentations,
+        "    </presentationTable>",
+        "  </resources>",
+        "</policyDefinitionResources>",
+        "",
+    ]
+    return "\n".join(out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Write the ADMX and ADML from the config schema."
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="write nothing, fail if the files are stale",
+    )
+    args = parser.parse_args()
+    schema = Schema(json.loads(SCHEMA.read_text(encoding="utf-8")))
+    settings = [schema.setting(c) for c in CHOICES]
+    stale = []
+    for path, text in ((ADMX, admx(settings)), (ADML, adml(settings))):
+        current = (
+            path.read_text(encoding="utf-8").replace("\r\n", "\n")
+            if path.exists()
+            else None
+        )
+        if current == text:
+            continue
+        stale.append(str(path.relative_to(ROOT)))
+        if not args.check:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+    if args.check and stale:
+        print(
+            f"{', '.join(stale)} stale: run uv run installer/admx/generate.py",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
