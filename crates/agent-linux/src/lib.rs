@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod journald;
+pub mod notify;
 pub mod services;
 
 use std::collections::BTreeSet;

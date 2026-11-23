@@ -411,6 +411,8 @@ async fn run(
     );
 
     tracing::info!(config = %setup.path.display(), version = agent_core::VERSION, "agent starting");
+    #[cfg(target_os = "linux")]
+    agent_linux::notify::started();
     pipeline.run(shutdown).await.context("pipeline stopped")?;
     tracing::info!("agent stopped");
     Ok(())

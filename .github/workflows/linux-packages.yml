@@ -1,0 +1,158 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/linux-packages.yml
+# Purpose:   Builds the static Linux binaries, packs the deb, rpm, apk and tarball, and tests installs
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Linux packages
+
+"on":
+  workflow_call:
+    inputs:
+      release-version:
+        type: string
+        default: ""
+        description: "A version hyperi-ci just released: build its tag. Empty builds the checkout."
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # One static musl binary per arch, each built natively.
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      # musl-gcc builds aws-lc and jemalloc, and scalo's gRPC build needs protoc.
+      - name: Install musl and protoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools protobuf-compiler
+          rustup target add ${{ matrix.arch }}-unknown-linux-musl
+
+      - name: Install uv
+        if: inputs.release-version != ''
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      # As msi.yml does: the tag is on the commit before hyperi-ci's version bump.
+      - name: Stamp the released version
+        if: inputs.release-version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          uvx --python 3.14 hyperi-ci stamp-version "$RELEASE_VERSION" --no-stamp-cmd
+          cargo update --workspace
+
+      - name: Build the agent
+        run: |
+          cargo build --release --locked --features jemalloc --target ${{ matrix.arch }}-unknown-linux-musl
+          bin=target/${{ matrix.arch }}-unknown-linux-musl/release/hyperi-agent
+          if readelf -l "$bin" | grep -q INTERP; then echo "$bin is not static"; exit 1; fi
+          mkdir -p dist && cp "$bin" dist/hyperi-agent-${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-binary-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  # nfpm packs every format and arch from the one spec, on one runner.
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NFPM_VERSION: 2.48.0
+      NFPM_SHA256: 6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-binary-*
+          path: bin
+          merge-multiple: true
+
+      - name: Install nfpm
+        run: |
+          curl -fsSL -o nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          echo "${NFPM_SHA256}  nfpm.tar.gz" | sha256sum -c -
+          tar -xzf nfpm.tar.gz nfpm && sudo install nfpm /usr/local/bin/
+
+      # The version comes from Cargo.toml, which the build stamped on a release.
+      - name: Pack
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          version=${RELEASE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}
+          sh installer/linux/pack.sh "$version" bin dist
+          ls -l dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-packages${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+          path: dist/
+          if-no-files-found: error
+
+  # Installs through install.sh in a container booted with its distro's service manager, then
+  # kills the agent and removes the package. The container holds CAP_DAC_READ_SEARCH for the
+  # unit to grant, and SYS_ADMIN to remount its own cgroup for systemd. OpenRC needs --init to reap.
+  test:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:26.04
+            boot: mount -o remount,rw /sys/fs/cgroup && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps >/dev/null && exec /usr/lib/systemd/systemd
+            ready: systemctl is-system-running --wait
+          - image: rockylinux/rockylinux:10
+            boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng >/dev/null && exec /usr/lib/systemd/systemd
+            ready: systemctl is-system-running --wait
+          - image: alpine:3.24
+            boot: apk add -q openrc && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
+            ready: test -f /ready
+            init: --init
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+          path: dist
+
+      - name: Install, kill and remove
+        env:
+          IMAGE: ${{ matrix.image }}
+          BOOT: ${{ matrix.boot }}
+          READY: ${{ matrix.ready }}
+          INIT: ${{ matrix.init }}
+        run: |
+          # shellcheck disable=SC2086 # INIT is empty or one flag.
+          docker run -d -t $INIT --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
+            --security-opt apparmor=unconfined --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+            -v "$PWD/dist:/pkgs:ro" -v "$PWD:/src:ro" "$IMAGE" sh -c "$BOOT"
+          for _ in $(seq 60); do
+            docker exec host sh -c "$READY" >/dev/null 2>&1 && break
+            sleep 5
+          done
+          docker exec host sh /src/installer/linux/test-package.sh /pkgs
