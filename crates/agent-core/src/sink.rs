@@ -60,6 +60,17 @@ pub trait Sink: Send + Sync + 'static {
         Box::pin(std::future::pending())
     }
 
+    /// Delivers `batch` past a hold the sink keeps on bulk records, such as a routed sink's on a
+    /// metered network, so a held agent still reports. `None`, by default and while no such
+    /// hold is on, and the batch takes the pipeline.
+    fn deliver_past_hold<'a>(
+        &'a self,
+        _batch: &'a [Record],
+        _deadline: Instant,
+    ) -> Option<DeliveryFuture<'a>> {
+        None
+    }
+
     /// What the heartbeat reports of the sink, if anything.
     fn state(&self) -> Option<serde_json::Value> {
         None
