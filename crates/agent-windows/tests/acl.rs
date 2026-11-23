@@ -103,18 +103,22 @@ fn the_service_account_may_read_a_secret_and_other_accounts_still_may_not() {
     let file = dir.path().join("token");
     std::fs::write(&file, "s3cret\r\n").unwrap();
     grant_read_by_sid(&file, SERVICE);
-    // Windows resolves the service's account only while the service is installed.
-    let installed = Command::new("sc.exe")
-        .args(["query", agent_windows::service::SERVICE_NAME])
-        .output()
+    // The check trusts the service's account only where Windows resolves its name, which a
+    // host can do with or without the service installed.
+    let script = format!(
+        "(New-Object System.Security.Principal.NTAccount('NT SERVICE', '{}')).Translate([System.Security.Principal.SecurityIdentifier]) | Out-Null",
+        agent_windows::service::SERVICE_NAME
+    );
+    let resolves = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .status()
         .unwrap()
-        .status
         .success();
     let first = check(&file, Readers::OwnerOnly);
-    assert_eq!(first.is_ok(), installed, "installed={installed}: {first:?}");
+    assert_eq!(first.is_ok(), resolves, "resolves={resolves}: {first:?}");
     icacls(&file, &["/grant", &format!("{USERS}:(R)")]);
     let why = check(&file, Readers::OwnerOnly).unwrap_err();
-    let named = if installed { "S-1-5-32-545" } else { "S-1-5-" };
+    let named = if resolves { "S-1-5-32-545" } else { "S-1-5-" };
     assert!(why.contains(named) && why.contains("may read it"), "{why}");
 }
 
