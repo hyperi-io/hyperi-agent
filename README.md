@@ -88,6 +88,7 @@ sink:
 ```
 
 - `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`, or with neither, the journal's auth and authpriv entries. On Windows it reads the Event Log selection the MSI installs for the `collection` level, `medium` by default, plus the overlays for the host's roles, such as `dc` on a domain controller. macOS needs it listed.
+- `collection.budget.eps`: events per second the default selection may send. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on Linux and macOS the budget only reports. Off by default.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
 - On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's own account.

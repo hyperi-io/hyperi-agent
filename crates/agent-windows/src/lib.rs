@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
-    CollectionSection, ConfigError, Level, LevelSetting, Overlay, SourceSection, StartSection,
+    CollectionSection, ConfigError, Level, Overlay, SourceSection, StartSection,
     WindowsEventLogSection,
 };
 use agent_core::discover::Service;
@@ -77,15 +77,14 @@ impl Platform for WindowsPlatform {
     fn detect_sources(&self, host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
         let config = self.paths().config;
         let dir = config.parent().unwrap_or(&config);
-        let why = if collection.level == LevelSetting::Auto {
-            "auto starts at medium"
-        } else {
-            "pinned by collection.level"
-        };
         let overlays = collection.overlays(&host.roles);
-        default_event_log(dir, collection.level.start(), why, &overlays)
+        default_event_log(dir, collection.current(), collection.why(), &overlays)
             .into_iter()
             .collect()
+    }
+
+    fn levels_change_selection(&self) -> bool {
+        true
     }
 
     fn build_source(

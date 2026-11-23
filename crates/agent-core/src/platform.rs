@@ -146,6 +146,12 @@ pub trait Platform: Send + Sync {
     /// The sources this host should send when the config names none, at `collection`'s level.
     fn detect_sources(&self, host: &HostFacts, collection: &CollectionSection) -> Vec<Detected>;
 
+    /// Whether [`Self::detect_sources`] picks different sources at each collection level, so the
+    /// load budget can step the level.
+    fn levels_change_selection(&self) -> bool {
+        false
+    }
+
     /// Builds a source only this OS has. The core builds the shared ones itself.
     ///
     /// # Errors

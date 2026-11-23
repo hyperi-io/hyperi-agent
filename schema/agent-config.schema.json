@@ -17,6 +17,9 @@
       "description": "How much the platform's default selection collects, when `sources` is left out.",
       "$ref": "#/$defs/CollectionSection",
       "default": {
+        "budget": {
+          "eps": null
+        },
         "level": "auto",
         "overlays": {
           "add": [],
@@ -218,6 +221,23 @@
         }
       ]
     },
+    "BudgetSection": {
+      "description": "The load budget of the default selection.",
+      "type": "object",
+      "properties": {
+        "eps": {
+          "description": "Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "CheckedSection": {
       "description": "The network a `checked` proof matches.",
       "type": "object",
@@ -247,6 +267,13 @@
       "description": "How much the platform's default selection collects.",
       "type": "object",
       "properties": {
+        "budget": {
+          "description": "A load budget that steps an `auto` level down and back up. Off unless set.",
+          "$ref": "#/$defs/BudgetSection",
+          "default": {
+            "eps": null
+          }
+        },
         "level": {
           "description": "`auto` starts at `medium`. `low`, `medium` or `high` pins that level.",
           "$ref": "#/$defs/LevelSetting",

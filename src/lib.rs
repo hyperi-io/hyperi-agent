@@ -26,6 +26,7 @@ use agent_core::file_tail::FileTailSource;
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
+use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
@@ -298,6 +299,52 @@ impl Setup {
         Ok(sources)
     }
 
+    /// Puts the default selection in `sources` under a [`LevelControl`], so the load budget can
+    /// step its level. None when the config lists its sources, as levels apply to the default
+    /// selection alone.
+    fn leveled(
+        &self,
+        platform: &Arc<dyn Platform>,
+        sources: &mut Vec<Arc<dyn Source>>,
+    ) -> Option<Arc<LevelControl>> {
+        if self.config.sources.is_some() {
+            if self.config.collection.budget.eps.is_some() {
+                tracing::warn!("collection.budget has no effect: the config lists its sources");
+            }
+            return None;
+        }
+        if sources.is_empty() {
+            return None;
+        }
+        let selection = if platform.levels_change_selection() {
+            Selection::ByLevel
+        } else {
+            Selection::Fixed
+        };
+        let control = LevelControl::new(&self.config.collection, selection);
+        let (platform, facts, host, agent) = (
+            Arc::clone(platform),
+            self.facts.clone(),
+            self.host.clone(),
+            self.agent.clone(),
+        );
+        let collection = self.config.collection.clone();
+        let build: BuildLevel = Arc::new(move |level| {
+            platform
+                .detect_sources(&facts, &collection.at(level))
+                .iter()
+                .map(|d| build_source(platform.as_ref(), &d.section, &host, &agent))
+                .collect()
+        });
+        let start = std::mem::take(sources);
+        sources.push(Arc::new(LeveledSource::new(
+            Arc::clone(&control),
+            build,
+            start,
+        )));
+        Some(control)
+    }
+
     /// Source names the config already uses: an explicit source wins over a discovered one.
     fn taken(&self) -> HashSet<String> {
         self.chosen
@@ -426,12 +473,15 @@ struct Built {
     sink: Arc<dyn Sink>,
     /// Watches the client certificate's expiry, when the sink has one.
     cert: Option<Arc<CertWatch>>,
+    /// Steps the default selection's level, when the config lists no sources.
+    level: Option<Arc<LevelControl>>,
 }
 
 /// Reads the config in `read` as the config at `path`, and builds its sources and sink.
 fn build(platform: &Arc<dyn Platform>, path: &Path, read: &Path) -> Result<Built> {
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
     let mut sources = setup.sources(platform)?;
+    let level = setup.leveled(platform, &mut sources);
     sources.extend(setup.services_source(platform)?);
     let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
     let cert = setup
@@ -444,6 +494,7 @@ fn build(platform: &Arc<dyn Platform>, path: &Path, read: &Path) -> Result<Built
         sources,
         sink,
         cert,
+        level,
     })
 }
 
@@ -504,6 +555,9 @@ struct Shared<'a> {
     limits: Option<&'a str>,
 }
 
+/// A pipeline, and the level control its default selection runs under.
+type Assembled = (Pipeline, Option<Arc<LevelControl>>);
+
 /// Builds the pipeline for `built`. `refused` is why the config at the path was not used, at
 /// boot.
 fn assemble(
@@ -511,12 +565,13 @@ fn assemble(
     shared: &Shared<'_>,
     start: Start,
     refused: Option<&str>,
-) -> Result<Pipeline> {
+) -> Result<Assembled> {
     let Built {
         setup,
         mut sources,
         sink,
         cert,
+        level,
     } = built;
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
@@ -538,6 +593,10 @@ fn assemble(
         if let Some(file) = latest_version_file() {
             beat = beat.latest_version_file(file);
         }
+        if let Some(level) = &level {
+            let level = Arc::clone(level);
+            beat = beat.with_collection(move || Some(level.report()));
+        }
         sources.push(Arc::new(beat));
     }
     sources.push(Arc::new(OwnEventsSource::new(
@@ -547,7 +606,7 @@ fn assemble(
     )));
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
-    Ok(Pipeline::new(
+    let pipeline = Pipeline::new(
         sources,
         sink,
         store,
@@ -555,7 +614,8 @@ fn assemble(
         start_record(&setup.host, &setup.agent, start, refused, shared.limits),
         setup.config.pipeline_config(),
         Arc::clone(shared.stats),
-    ))
+    );
+    Ok((pipeline, level))
 }
 
 /// Where the update task leaves the newest release it has seen: beside the binary.
@@ -580,7 +640,7 @@ fn reload_config(
     state: &Path,
     running: &mut Current,
     shared: &Shared<'_>,
-) -> Option<(Pipeline, Current)> {
+) -> Option<(Assembled, Current)> {
     let refused = |why: &anyhow::Error| {
         tracing::error!(
             config = %path.display(),
@@ -641,7 +701,7 @@ async fn run(
     let mut running = Current::of(&built.setup);
     logging::apply(running.log);
     let config = built.setup.path.display().to_string();
-    let mut pipeline = assemble(built, &shared, Start::Boot, refused.as_deref())?;
+    let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
 
     tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
     #[cfg(target_os = "linux")]
@@ -649,6 +709,9 @@ async fn run(
     loop {
         // A child token, so a reload can stop this pipeline and leave the agent running.
         let stop = shutdown.child_token();
+        if let Some(level) = &level {
+            level.spawn(stop.clone());
+        }
         let mut current = pin!(pipeline.run(stop.clone()));
         let (next, next_running) = loop {
             tokio::select! {
@@ -675,7 +738,7 @@ async fn run(
             tracing::info!("agent stopped");
             return Ok(());
         }
-        pipeline = next;
+        (pipeline, level) = next;
         running = next_running;
         tracing::info!(config = %config, "config reloaded; restarting from the stored cursors");
         tell_systemd_reloaded();
