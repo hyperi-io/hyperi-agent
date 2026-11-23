@@ -1,0 +1,145 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/feed.yml
+# Purpose:   Holds, stages or marks a release in the Windows update feed, and re-signs it before it expires
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Feed
+
+"on":
+  workflow_dispatch:
+    inputs:
+      hold:
+        type: string
+        default: ""
+        description: "Why the release is held: no host installs it. `none` lifts a hold. Empty leaves it."
+      minimum_safe:
+        type: string
+        default: ""
+        description: "The lowest version with no known security problem. Hosts below it install at once. `none` clears it. Empty leaves it."
+      rollout:
+        type: string
+        default: ""
+        description: 'Stages as JSON, such as [{"from":"2026-12-01T00:00:00Z","percent":10},{"from":"2026-12-03T00:00:00Z","percent":100}]. `none` offers it to every host. Empty leaves it.'
+  # Monthly, well inside the 90 days a feed is signed for, so a current host never reads an expired one.
+  schedule:
+    - cron: "17 4 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feed
+  cancel-in-progress: false
+
+jobs:
+  # Holds the signing key. Signs only a feed that the committed key verifies, so the job never
+  # puts its signature on bytes it didn't sign before.
+  sign:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    outputs:
+      prefix: ${{ steps.feed.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Change and sign the feed
+        id: feed
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          HOLD: ${{ inputs.hold }}
+          MINIMUM_SAFE: ${{ inputs.minimum_safe }}
+          ROLLOUT: ${{ inputs.rollout }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'UPDATE_SIGNING_KEY is not set, so the feed cannot be signed.' }
+          $utc = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+          $channel = (Select-String -Path .hyperi-ci.yaml -Pattern '^\s+channel:\s*(\S+)').Matches[0].Groups[1].Value
+          $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
+          $base = "https://downloads.hyperi.io/$prefix/latest"
+          Invoke-WebRequest -Uri "$base/feed.json" -OutFile current.json
+          Invoke-WebRequest -Uri "$base/feed.json.sig" -OutFile current.json.sig
+          $bytes = [IO.File]::ReadAllBytes("$PWD/current.json")
+          $signature = [Convert]::FromBase64String((Get-Content -Raw current.json.sig).Trim())
+          $verified = $false
+          foreach ($key in ((Get-Content -Raw installer/update-key.txt).Trim() -split ',')) {
+            $rsa = [Security.Cryptography.RSA]::Create()
+            $rsa.ImportParameters([Security.Cryptography.RSAParameters]@{ Modulus = [Convert]::FromBase64String($key.Trim()); Exponent = [byte[]](1, 0, 1) })
+            if ($rsa.VerifyData($bytes, $signature, 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { $verified = $true }
+          }
+          if (-not $verified) { throw "$base/feed.json is not signed by a committed update key." }
+          $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
+          if ($feed.channel -ne $channel) { throw "$base/feed.json is for $($feed.channel), not $channel." }
+
+          if ($env:HOLD -eq 'none') { $feed.Remove('hold') } elseif ($env:HOLD) { $feed.hold = $env:HOLD }
+          if ($env:MINIMUM_SAFE -eq 'none') {
+            $feed.Remove('minimum_safe')
+          } elseif ($env:MINIMUM_SAFE) {
+            $parsed = $null
+            if (-not [version]::TryParse($env:MINIMUM_SAFE, [ref] $parsed)) { throw "minimum_safe $env:MINIMUM_SAFE is not a version." }
+            if ($parsed -gt [version]$feed.version) { throw "minimum_safe $parsed is above the feed's release $($feed.version)." }
+            $feed.minimum_safe = "$parsed"
+          }
+          if ($env:ROLLOUT -eq 'none') {
+            $feed.Remove('rollout')
+          } elseif ($env:ROLLOUT) {
+            $stages = @($env:ROLLOUT | ConvertFrom-Json -AsHashtable)
+            foreach ($stage in $stages) {
+              $from = [DateTimeOffset]::MinValue
+              if (-not [DateTimeOffset]::TryParseExact([string]$stage.from, $utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $from)) {
+                throw "A rollout stage starts at $($stage.from), which is not a UTC time such as 2026-01-31T00:00:00Z."
+              }
+              if ($stage.percent -isnot [long] -and $stage.percent -isnot [int] -or $stage.percent -lt 0 -or $stage.percent -gt 100) {
+                throw "A rollout stage offers $($stage.percent) percent, and it takes a whole number from 0 to 100."
+              }
+              if ($stage.Keys.Count -ne 2) { throw 'A rollout stage takes from and percent alone.' }
+            }
+            $feed.rollout = $stages
+          }
+          $feed.expires = [DateTime]::UtcNow.AddDays(90).ToString($utc, [Globalization.CultureInfo]::InvariantCulture)
+
+          $feed | ConvertTo-Json -Depth 4 | Set-Content -Encoding ascii feed.json
+          $signer = [Security.Cryptography.RSA]::Create()
+          $signer.ImportFromPem($env:UPDATE_SIGNING_KEY)
+          $signed = $signer.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          [Convert]::ToBase64String($signed) | Set-Content -Encoding ascii -NoNewline feed.json.sig
+          Get-Content feed.json
+          "prefix=$prefix" | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feed
+          path: |
+            feed.json
+            feed.json.sig
+          if-no-files-found: error
+
+  # Holds the R2 keys and uploads the signed feed to latest/ alone. Each v<version>/ keeps the
+  # feed it was released with, which a rollback checks.
+  publish:
+    needs: sign
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: feed
+
+      - name: Publish the feed to R2
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+          PREFIX: ${{ needs.sign.outputs.prefix }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in 'feed.json', 'feed.json.sig') {
+            aws s3 cp $file "s3://bin-repo/$env:PREFIX/latest/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Published https://downloads.hyperi.io/$env:PREFIX/latest/feed.json"

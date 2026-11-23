@@ -53,12 +53,15 @@ pub struct HeartbeatSource {
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
-    latest_version_file: Option<PathBuf>,
+    update_status_file: Option<PathBuf>,
     hashes: Hashes,
 }
 
 /// Longest version string reported, so a damaged file cannot fill a heartbeat.
 const MAX_VERSION_LEN: usize = 64;
+
+/// Largest update status file read. The update task writes about 200 bytes.
+const MAX_STATUS_BYTES: u64 = 4096;
 
 impl HeartbeatSource {
     /// A heartbeat for the pipeline that owns `stats`.
@@ -80,7 +83,7 @@ impl HeartbeatSource {
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
-            latest_version_file: None,
+            update_status_file: None,
             hashes: Hashes::default(),
         }
     }
@@ -99,11 +102,11 @@ impl HeartbeatSource {
         self
     }
 
-    /// Reports the newest release the update task has seen, as `latest_version`. `file` holds
-    /// the version on its first line. A missing or unreadable file leaves the field out.
+    /// Reports what the update task last found, as `update`, from the JSON it writes to
+    /// `file`. A missing, unreadable or malformed file leaves the field out.
     #[must_use]
-    pub fn latest_version_file(mut self, file: PathBuf) -> Self {
-        self.latest_version_file = Some(file);
+    pub fn update_status_file(mut self, file: PathBuf) -> Self {
+        self.update_status_file = Some(file);
         self
     }
 
@@ -190,7 +193,7 @@ impl HeartbeatSource {
         )
     }
 
-    fn record(&self, sequence: u64, latest_version: Option<String>) -> Record {
+    fn record(&self, sequence: u64, update: Option<serde_json::Value>) -> Record {
         let now = OffsetDateTime::now_utc();
         let mut event = serde_json::json!({
             "message": "heartbeat",
@@ -218,8 +221,8 @@ impl HeartbeatSource {
                 u64::try_from((now - at).whole_seconds()).unwrap_or(0)
             });
             fields.insert("oldest_unread_age_secs".into(), waiting.into());
-            if let Some(latest) = latest_version {
-                fields.insert("latest_version".into(), latest.into());
+            if let Some(update) = update {
+                fields.insert("update".into(), update);
             }
         }
         self.add_health(&mut event, now);
@@ -265,13 +268,53 @@ impl HeartbeatSource {
         }
     }
 
-    /// What the latest-version file holds now.
-    async fn latest_version(&self) -> Option<String> {
-        let text = tokio::fs::read_to_string(self.latest_version_file.as_ref()?)
+    /// What the update status file holds now.
+    async fn update_status(&self) -> Option<serde_json::Value> {
+        use tokio::io::AsyncReadExt;
+        let file = tokio::fs::File::open(self.update_status_file.as_ref()?)
             .await
             .ok()?;
-        version_line(&text)
+        let mut text = String::new();
+        file.take(MAX_STATUS_BYTES + 1)
+            .read_to_string(&mut text)
+            .await
+            .ok()?;
+        (text.len() as u64 <= MAX_STATUS_BYTES)
+            .then(|| update_fields(&text))
+            .flatten()
     }
+}
+
+/// The update task's status fields the heartbeat passes on, each checked, or `None` when the
+/// text isn't a status with a known `state`.
+fn update_fields(text: &str) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let Value::Object(read) = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?
+    else {
+        return None;
+    };
+    let state = read
+        .get("state")?
+        .as_str()
+        .filter(|s| matches!(*s, "current" | "waiting" | "held" | "rolled_back"))?;
+    let mut update = serde_json::Map::new();
+    update.insert("state".into(), state.into());
+    for key in ["latest", "minimum_safe", "rolled_back_from"] {
+        if let Some(version) = read.get(key).and_then(Value::as_str).and_then(version_line) {
+            update.insert(key.into(), version.into());
+        }
+    }
+    if let Some(below) = read.get("below_minimum_safe").and_then(Value::as_bool) {
+        update.insert("below_minimum_safe".into(), below.into());
+    }
+    if let Some(checked) = read
+        .get("checked")
+        .and_then(Value::as_str)
+        .filter(|t| OffsetDateTime::parse(t, &Rfc3339).is_ok())
+    {
+        update.insert("checked".into(), checked.into());
+    }
+    Some(Value::Object(update))
 }
 
 /// The first line of `text`, when it looks like a version.
@@ -309,8 +352,8 @@ impl Source for HeartbeatSource {
                 due = false;
                 me.check_health(&mut clock);
                 sequence += 1;
-                let latest = me.latest_version().await;
-                let record = me.record(sequence, latest);
+                let update = me.update_status().await;
+                let record = me.record(sequence, update);
                 if me.sent_past_hold(&record).await {
                     continue;
                 }
@@ -378,8 +421,8 @@ mod tests {
         );
         assert_eq!(beat.event["oldest_unread_age_secs"], 0);
         assert!(
-            beat.event.get("latest_version").is_none(),
-            "no version file, no field"
+            beat.event.get("update").is_none(),
+            "no status file, no field"
         );
     }
 
@@ -454,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_version_is_the_first_line_of_the_file_when_it_looks_like_a_version() {
+    fn a_version_is_the_first_line_of_the_text_when_it_looks_like_one() {
         let longest = "9".repeat(MAX_VERSION_LEN);
         let too_long = "9".repeat(MAX_VERSION_LEN + 1);
         for (text, want) in [
@@ -474,18 +517,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_update_status_passes_on_known_fields_that_check_out() {
+        let full = r#"{"state":"rolled_back","latest":"1.3.0","minimum_safe":"1.2.0",
+            "below_minimum_safe":false,"rolled_back_from":"1.3.0","checked":"2026-11-24T03:00:00Z"}"#;
+        for (text, want) in [
+            (
+                full,
+                Some(
+                    serde_json::json!({"state": "rolled_back", "latest": "1.3.0",
+                    "minimum_safe": "1.2.0", "below_minimum_safe": false,
+                    "rolled_back_from": "1.3.0", "checked": "2026-11-24T03:00:00Z"}),
+                ),
+            ),
+            // Windows PowerShell may write a byte order mark. Nulls and unknown keys are dropped.
+            (
+                "\u{feff}{\"state\":\"current\",\"latest\":\"1.3.0\",\"minimum_safe\":null,\"extra\":1}",
+                Some(serde_json::json!({"state": "current", "latest": "1.3.0"})),
+            ),
+            (
+                r#"{"state":"waiting","latest":"<b>","below_minimum_safe":"yes","checked":"today"}"#,
+                Some(serde_json::json!({"state": "waiting"})),
+            ),
+            (r#"{"state":"installing","latest":"1.3.0"}"#, None),
+            (r#"{"latest":"1.3.0"}"#, None),
+            (r#"["current"]"#, None),
+            ("1.3.0\n", None),
+            ("", None),
+        ] {
+            assert_eq!(update_fields(text), want, "{text:?}");
+        }
+    }
+
     #[tokio::test]
-    async fn the_heartbeat_reads_the_latest_version_from_its_file_each_time() {
+    async fn the_heartbeat_reads_the_update_status_each_time_and_skips_an_oversized_file() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("latest-version");
-        let beat = source(Arc::default()).latest_version_file(file.clone());
-        assert_eq!(beat.latest_version().await, None, "no file yet");
-        std::fs::write(&file, "1.1.0\n").unwrap();
-        let latest = beat.latest_version().await;
-        assert_eq!(latest.as_deref(), Some("1.1.0"));
-        assert_eq!(beat.record(1, latest).event["latest_version"], "1.1.0");
-        std::fs::write(&file, "1.2.0\n").unwrap();
-        assert_eq!(beat.latest_version().await.as_deref(), Some("1.2.0"));
+        let file = dir.path().join("update-status.json");
+        let beat = source(Arc::default()).update_status_file(file.clone());
+        assert_eq!(beat.update_status().await, None, "no file yet");
+        std::fs::write(&file, r#"{"state":"waiting","latest":"1.1.0"}"#).unwrap();
+        let update = beat.update_status().await;
+        assert_eq!(beat.record(1, update).event["update"]["latest"], "1.1.0");
+        std::fs::write(&file, r#"{"state":"current","latest":"1.2.0"}"#).unwrap();
+        assert_eq!(beat.update_status().await.unwrap()["state"], "current");
+        let padding = " ".repeat(usize::try_from(MAX_STATUS_BYTES).unwrap());
+        std::fs::write(&file, format!(r#"{{"state":"current"}}{padding}"#)).unwrap();
+        assert_eq!(
+            beat.update_status().await,
+            None,
+            "over {MAX_STATUS_BYTES} bytes"
+        );
     }
 
     #[test]

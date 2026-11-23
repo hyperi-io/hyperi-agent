@@ -633,8 +633,8 @@ fn assemble(
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
         }
-        if let Some(file) = latest_version_file() {
-            beat = beat.latest_version_file(file);
+        if let Some(file) = update_status_file() {
+            beat = beat.update_status_file(file);
         }
         if let Some(level) = &level {
             let level = Arc::clone(level);
@@ -670,16 +670,16 @@ fn assemble(
     Ok((pipeline, level))
 }
 
-/// Where the update task leaves the newest release it has seen: beside the binary.
+/// Where the update task leaves what it last found: beside the binary.
 #[cfg(windows)]
-fn latest_version_file() -> Option<PathBuf> {
+fn update_status_file() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join("latest-version"))
+    Some(exe.parent()?.join("update-status.json"))
 }
 
 /// Linux and macOS agents are updated by the package manager, which leaves no such file.
 #[cfg(not(windows))]
-const fn latest_version_file() -> Option<PathBuf> {
+const fn update_status_file() -> Option<PathBuf> {
     None
 }
 

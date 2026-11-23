@@ -28,7 +28,15 @@
   <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
            UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
            InstallerVersion="500">
-    <MajorUpgrade DowngradeErrorMessage="A newer HyperI Agent is already installed." />
+    <!-- An older MSI replaces a newer agent only with ALLOWDOWNGRADE=1, which the update task's
+         rollback passes. A mistaken push of an old release is refused. -->
+    <MajorUpgrade AllowDowngrades="yes" />
+    <Upgrade Id="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC">
+      <UpgradeVersion Minimum="$(Version)" IncludeMinimum="no" OnlyDetect="yes" Property="NEWERAGENTFOUND" />
+    </Upgrade>
+    <Property Id="ALLOWDOWNGRADE" Secure="yes" />
+    <Launch Condition="Installed OR NOT NEWERAGENTFOUND OR ALLOWDOWNGRADE = &quot;1&quot;"
+            Message="A newer HyperI Agent is already installed. ALLOWDOWNGRADE=1 replaces it with this older one." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Shown in Add or Remove Programs, from graphics.hyperi.io/hyperi-hound/light. -->
@@ -152,6 +160,8 @@
     </Feature>
     <Property Id="UPDATEFEED" Secure="yes" />
     <Property Id="UPDATEKEY" Secure="yes" />
+    <!-- 0 to 99, the host's place in a staged rollout: 0 installs first. -->
+    <Property Id="UPDATERING" Secure="yes" />
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
          is not. An upgrade finds the account a member already. A domain controller has no local
@@ -186,9 +196,10 @@
 
     <!-- The script registers and removes its own task and its settings file. Every install and
          upgrade rewrites the settings, so a key this package ships reaches a task that is
-         running the upgrade. The old product's removal in an upgrade keeps both. -->
+         running the upgrade. The old product's removal in an upgrade keeps both. STATEFOLDER
+         ends in a backslash, which would escape the closing quote, so it goes with a dot. -->
     <SetProperty Id="RegisterUpdateTask" Sequence="execute" Before="RegisterUpdateTask"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot; -Ring &quot;[UPDATERING]&quot; -StateFolder &quot;[STATEFOLDER].&quot;" />
     <CustomAction Id="RegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="UnregisterUpdateTask" Sequence="execute" Before="UnregisterUpdateTask"
