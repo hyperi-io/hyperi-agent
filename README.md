@@ -93,8 +93,10 @@ sink:
 - On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's own account.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `state_dir`: where positions are kept. Defaults per OS.
-- `pipeline.heartbeat_secs`: how often the agent reports its counts, its client certificate's expiry and any clock step. 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
+- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
 - `pipeline.cpu_cap_percent`: the share of the host's CPU the Windows service may use. Defaults to 25, 0 turns the cap off. The service also runs at below-normal priority with low I/O priority.
+
+A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 

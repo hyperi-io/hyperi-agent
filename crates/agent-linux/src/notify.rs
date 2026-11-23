@@ -22,9 +22,7 @@ pub fn started() {
     let Some(socket) = std::env::var_os("NOTIFY_SOCKET") else {
         return;
     };
-    if let Err(e) = notify(&socket, "READY=1") {
-        tracing::warn!(error = %e, "telling systemd the agent is ready");
-    }
+    tell(&socket, "READY=1", "telling systemd the agent is ready");
     let Some(every) = std::env::var("WATCHDOG_USEC")
         .ok()
         .and_then(|usec| usec.parse::<u64>().ok())
@@ -37,11 +35,34 @@ pub fn started() {
         let mut tick = tokio::time::interval(every);
         loop {
             tick.tick().await;
-            if let Err(e) = notify(&socket, "WATCHDOG=1") {
-                tracing::warn!(error = %e, "pinging the systemd watchdog");
-            }
+            tell(&socket, "WATCHDOG=1", "pinging the systemd watchdog");
         }
     });
+}
+
+/// Sends `RELOADING=1`, so `systemctl reload` holds until [`reloaded`].
+pub fn reloading() {
+    if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+        tell(
+            &socket,
+            "RELOADING=1",
+            "telling systemd the agent is reloading",
+        );
+    }
+}
+
+/// Sends `READY=1` once a reload has finished, whether or not it took.
+pub fn reloaded() {
+    if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+        tell(&socket, "READY=1", "telling systemd the reload is done");
+    }
+}
+
+/// Sends `message`, and logs `what` when it fails.
+fn tell(socket: &OsStr, message: &str, what: &str) {
+    if let Err(e) = notify(socket, message) {
+        tracing::warn!(error = %e, "{what}");
+    }
 }
 
 /// Sends one message to `socket`, a path or, after `@`, an abstract socket name.

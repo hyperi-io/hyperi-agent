@@ -12,12 +12,13 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
-use agent_core::config::{AgentConfig, SinkSection, SourceSection};
+use agent_core::config::{AgentConfig, LogLevel, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
@@ -28,12 +29,16 @@ use agent_core::http_sink::HttpSink;
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use tokio::time::Instant;
+
+pub mod logging;
 
 /// Command-line arguments.
 #[derive(Debug, Parser)]
@@ -171,11 +176,14 @@ pub async fn dispatch(args: Args) -> Result<()> {
             config,
             service: false,
         } => {
+            let reload = ReloadRequest::default();
+            reload_on_sighup(&reload);
             run(
                 &platform,
                 config,
                 scalo::shutdown::install_signal_handler(),
                 false,
+                reload,
             )
             .await
         }
@@ -374,13 +382,13 @@ fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()>
     let log = platform.paths().state.join("agent.log");
     agent_windows::service::run_as_service(
         log,
-        Box::new(move |shutdown| {
+        Box::new(move |shutdown, reload| {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(run(&platform, path, shutdown, true))
+                .block_on(run(&platform, path, shutdown, true, reload))
                 .map_err(|e| format!("{e:#}"))
         }),
     )
@@ -392,73 +400,290 @@ fn run_service(_platform: Arc<dyn Platform>, _path: Option<PathBuf>) -> Result<(
     bail!("--service runs under the Windows service control manager, which this OS does not have")
 }
 
+/// Asks for a reload each time the process gets SIGHUP.
+#[cfg(unix)]
+fn reload_on_sighup(reload: &ReloadRequest) {
+    let mut watch = scalo::config::watch::ConfigWatch::new(None, Duration::ZERO).with_sighup(true);
+    let reload = reload.clone();
+    tokio::spawn(async move {
+        loop {
+            watch.next_trigger().await;
+            reload.request();
+        }
+    });
+}
+
+/// Windows has no SIGHUP: the service control manager's parameter change asks instead.
+#[cfg(not(unix))]
+const fn reload_on_sighup(_reload: &ReloadRequest) {}
+
+/// A config read and built into everything a run of the pipeline needs.
+struct Built {
+    setup: Setup,
+    sources: Vec<Arc<dyn Source>>,
+    sink: Arc<dyn Sink>,
+    /// Watches the client certificate's expiry, when the sink has one.
+    cert: Option<Arc<CertWatch>>,
+}
+
+/// Reads the config in `read` as the config at `path`, and builds its sources and sink.
+fn build(platform: &Arc<dyn Platform>, path: &Path, read: &Path) -> Result<Built> {
+    let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
+    let mut sources = setup.sources(platform)?;
+    sources.extend(setup.services_source(platform)?);
+    let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
+    let cert = setup
+        .config
+        .client_identity()
+        .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
+    let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
+    Ok(Built {
+        setup,
+        sources,
+        sink,
+        cert,
+    })
+}
+
+/// What a pipeline start follows from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// The agent started.
+    Boot,
+    /// A reload replaced the pipeline.
+    Reload,
+}
+
+/// What a running pipeline was built from, to tell what a reload changes.
+struct Current {
+    /// Everything in the config but the log, with the sources chosen and the service
+    /// definitions. None when it could not be written down, which no reload equals.
+    fingerprint: Option<serde_json::Value>,
+    log: LogLevel,
+}
+
+impl Current {
+    fn of(setup: &Setup) -> Self {
+        let fingerprint = serde_json::to_value(&setup.config)
+            .ok()
+            .and_then(|mut config| {
+                config.as_object_mut()?.remove("log");
+                Some(serde_json::json!({
+                    "config": config,
+                    "sources": serde_json::to_value(&setup.chosen).ok()?,
+                    "catalogue": setup
+                        .config
+                        .catalogue
+                        .entries()
+                        .iter()
+                        .map(|entry| (entry.id.clone(), entry.source.to_string()))
+                        .collect::<Vec<_>>(),
+                }))
+            });
+        Self {
+            fingerprint,
+            log: setup.config.log.level,
+        }
+    }
+
+    /// Whether the log level is all `next` changes. A reload that changes nothing is not that:
+    /// it restarts the pipeline, which re-reads the files the config names.
+    fn only_the_log_differs(&self, next: &Self) -> bool {
+        self.fingerprint.is_some() && self.fingerprint == next.fingerprint && self.log != next.log
+    }
+}
+
+/// What a pipeline is built with besides its config.
+struct Shared<'a> {
+    platform: &'a Arc<dyn Platform>,
+    stats: &'a Arc<PipelineStats>,
+    /// When the agent started, so a restarted pipeline reports the agent's uptime.
+    started: Instant,
+    limits: Option<&'a str>,
+}
+
+/// Builds the pipeline for `built`. `refused` is why the config at the path was not used, at
+/// boot.
+fn assemble(
+    built: Built,
+    shared: &Shared<'_>,
+    start: Start,
+    refused: Option<&str>,
+) -> Result<Pipeline> {
+    let Built {
+        setup,
+        mut sources,
+        sink,
+        cert,
+    } = built;
+    if setup.config.pipeline.heartbeat_secs > 0 {
+        let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
+        let mut beat = HeartbeatSource::new(
+            every,
+            Arc::clone(shared.stats),
+            setup.host.clone(),
+            setup.agent.clone(),
+        )
+        .since(shared.started)
+        .with_audit({
+            let platform = Arc::clone(shared.platform);
+            move || platform.audit()
+        })
+        .reporting(Arc::clone(&sink));
+        if let Some(cert) = cert {
+            beat = beat.with_cert_watch(cert);
+        }
+        if let Some(file) = latest_version_file() {
+            beat = beat.latest_version_file(file);
+        }
+        sources.push(Arc::new(beat));
+    }
+    let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
+        .context("opening the cursor store")?;
+    Ok(Pipeline::new(
+        sources,
+        sink,
+        store,
+        AgentConfig::reject_file(&setup.state_dir),
+        start_record(&setup.host, &setup.agent, start, refused, shared.limits),
+        setup.config.pipeline_config(),
+        Arc::clone(shared.stats),
+    ))
+}
+
+/// Where the update task leaves the newest release it has seen: beside the binary.
+#[cfg(windows)]
+fn latest_version_file() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join("latest-version"))
+}
+
+/// Linux and macOS agents are updated by the package manager, which leaves no such file.
+#[cfg(not(windows))]
+const fn latest_version_file() -> Option<PathBuf> {
+    None
+}
+
+/// Re-reads the config at `path`. Returns the pipeline to replace the running one with, or
+/// nothing when the running one stays: the config was refused, or only the log level changed
+/// and was applied.
+fn reload_config(
+    platform: &Arc<dyn Platform>,
+    path: &Path,
+    state: &Path,
+    running: &mut Current,
+    shared: &Shared<'_>,
+) -> Option<(Pipeline, Current)> {
+    let refused = |why: &anyhow::Error| {
+        tracing::error!(
+            config = %path.display(),
+            error = %format!("{why:#}"),
+            "config reload refused; still running the current config"
+        );
+    };
+    let built = match build_once(state, path, |read| build(platform, path, read)) {
+        Ok(built) => built,
+        Err(why) => {
+            refused(&why);
+            return None;
+        }
+    };
+    let next = Current::of(&built.setup);
+    if running.only_the_log_differs(&next) {
+        tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
+        logging::apply(next.log);
+        running.log = next.log;
+        return None;
+    }
+    match assemble(built, shared, Start::Reload, None) {
+        Ok(pipeline) => {
+            logging::apply(next.log);
+            Some((pipeline, next))
+        }
+        Err(why) => {
+            refused(&why);
+            None
+        }
+    }
+}
+
 async fn run(
     platform: &Arc<dyn Platform>,
     path: Option<PathBuf>,
     shutdown: tokio_util::sync::CancellationToken,
     service: bool,
+    reload: ReloadRequest,
 ) -> Result<()> {
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
-    let ((setup, mut sources, sink, cert), refused) =
-        with_last_good(&platform.paths().state, &path, |read| {
-            let setup = Setup::load_reading(platform.as_ref(), path.clone(), read)?;
-            let mut sources = setup.sources(platform)?;
-            sources.extend(setup.services_source(platform)?);
-            let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
-            let cert = setup
-                .config
-                .client_identity()
-                .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
-            let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
-            Ok((setup, sources, sink, cert))
-        })?;
+    let state_dir = platform.paths().state;
+    let (built, refused) = with_last_good(&state_dir, &path, |read| build(platform, &path, read))?;
     let limits = service
-        .then(|| limit_resources(setup.config.pipeline.cpu_cap_percent))
+        .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
         .flatten();
-    let stats = Arc::new(PipelineStats::default());
-    if setup.config.pipeline.heartbeat_secs > 0 {
-        let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
-        let audit = Arc::clone(platform);
-        let mut beat = HeartbeatSource::new(
-            every,
-            Arc::clone(&stats),
-            setup.host.clone(),
-            setup.agent.clone(),
-        )
-        .with_audit(move || audit.audit())
-        .reporting(Arc::clone(&sink));
-        if let Some(cert) = cert {
-            beat = beat.with_cert_watch(cert);
-        }
-        sources.push(Arc::new(beat));
-    }
-    let _ = agent_core::heartbeat::INSTANCE.set(instance_id(&setup.state_dir, &setup.host));
-    let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
-        .context("opening the cursor store")?;
-    let pipeline = Pipeline::new(
-        sources,
-        sink,
-        store,
-        AgentConfig::reject_file(&setup.state_dir),
-        start_record(
-            &setup.host,
-            &setup.agent,
-            refused.as_deref(),
-            limits.as_deref(),
-        ),
-        setup.config.pipeline_config(),
-        stats,
-    );
+    let _ =
+        agent_core::heartbeat::INSTANCE.set(instance_id(&built.setup.state_dir, &built.setup.host));
+    let counts = Arc::new(PipelineStats::default());
+    let shared = Shared {
+        platform,
+        stats: &counts,
+        started: Instant::now(),
+        limits: limits.as_deref(),
+    };
+    let mut running = Current::of(&built.setup);
+    logging::apply(running.log);
+    let config = built.setup.path.display().to_string();
+    let mut pipeline = assemble(built, &shared, Start::Boot, refused.as_deref())?;
 
-    tracing::info!(config = %setup.path.display(), version = agent_core::VERSION, "agent starting");
+    tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
     #[cfg(target_os = "linux")]
     agent_linux::notify::started();
-    pipeline.run(shutdown).await.context("pipeline stopped")?;
-    tracing::info!("agent stopped");
-    Ok(())
+    loop {
+        // A child token, so a reload can stop this pipeline and leave the agent running.
+        let stop = shutdown.child_token();
+        let mut current = pin!(pipeline.run(stop.clone()));
+        let (next, next_running) = loop {
+            tokio::select! {
+                outcome = &mut current => {
+                    outcome.context("pipeline stopped")?;
+                    tracing::info!("agent stopped");
+                    return Ok(());
+                }
+                () = reload.requested() => {
+                    tell_systemd_reloading();
+                    match reload_config(platform, &path, &state_dir, &mut running, &shared) {
+                        Some(replaced) => break replaced,
+                        None => tell_systemd_reloaded(),
+                    }
+                }
+            }
+        };
+        // The old pipeline stops, its sources first and then the batch in hand, with its
+        // cursors stored, before the new one reads them. So no batch read under the old
+        // config is acknowledged into the new.
+        stop.cancel();
+        current.await.context("pipeline stopped")?;
+        if shutdown.is_cancelled() {
+            tracing::info!("agent stopped");
+            return Ok(());
+        }
+        pipeline = next;
+        running = next_running;
+        tracing::info!(config = %config, "config reloaded; restarting from the stored cursors");
+        tell_systemd_reloaded();
+    }
 }
+
+/// systemd is told when a reload begins and ends, on Linux.
+#[cfg(target_os = "linux")]
+use agent_linux::notify::{reloaded as tell_systemd_reloaded, reloading as tell_systemd_reloading};
+
+#[cfg(not(target_os = "linux"))]
+const fn tell_systemd_reloading() {}
+
+#[cfg(not(target_os = "linux"))]
+const fn tell_systemd_reloaded() {}
 
 /// Lowers the service's CPU and I/O priority and caps its CPU, and says what took effect for the
 /// start record. A failed step is logged and the agent runs without it.
@@ -584,6 +809,15 @@ fn new_id() -> String {
     format!("{:016x}{:016x}", half(), half())
 }
 
+/// Builds from the config at `path`, and keeps a copy of it once it builds.
+fn build_once<T>(state: &Path, path: &Path, make: impl Fn(&Path) -> Result<T>) -> Result<T> {
+    let built = make(path)?;
+    if let Err(e) = keep_copy(state, path, &state.join(LAST_GOOD)) {
+        tracing::warn!(error = %e, "the config builds, but no copy of it was kept");
+    }
+    Ok(built)
+}
+
 /// Builds from the config at `path`, keeping a copy of it once it builds. When it fails and a
 /// copy is kept, builds from the copy and returns why the config was refused.
 fn with_last_good<T>(
@@ -592,13 +826,8 @@ fn with_last_good<T>(
     make: impl Fn(&Path) -> Result<T>,
 ) -> Result<(T, Option<String>)> {
     let copy = state.join(LAST_GOOD);
-    match make(path) {
-        Ok(built) => {
-            if let Err(e) = keep_copy(state, path, &copy) {
-                tracing::warn!(error = %e, "the config builds, but no copy of it was kept");
-            }
-            Ok((built, None))
-        }
+    match build_once(state, path, &make) {
+        Ok(built) => Ok((built, None)),
         Err(refused) if copy.exists() => {
             let reason = format!("{refused:#}");
             let built = make(&copy).map_err(|_| refused)?;
@@ -624,21 +853,25 @@ fn keep_copy(state: &Path, path: &Path, copy: &Path) -> std::io::Result<()> {
 fn start_record(
     host: &Host,
     agent: &AgentInfo,
+    start: Start,
     refused: Option<&str>,
     limits: Option<&str>,
 ) -> Record {
     let collected = time::OffsetDateTime::now_utc();
     let nanos = collected.unix_timestamp_nanos().to_le_bytes();
-    let mut event = refused.map_or_else(
-        || serde_json::json!({ "message": "agent started", "version": agent_core::VERSION }),
-        |reason| {
-            serde_json::json!({
-                "message": "agent started on its last good config",
-                "version": agent_core::VERSION,
-                "config_refused": reason,
-            })
-        },
-    );
+    let mut event = match (start, refused) {
+        (Start::Reload, _) => {
+            serde_json::json!({ "message": "agent config reloaded", "version": agent_core::VERSION })
+        }
+        (Start::Boot, None) => {
+            serde_json::json!({ "message": "agent started", "version": agent_core::VERSION })
+        }
+        (Start::Boot, Some(reason)) => serde_json::json!({
+            "message": "agent started on its last good config",
+            "version": agent_core::VERSION,
+            "config_refused": reason,
+        }),
+    };
     if let (Some(limits), Some(map)) = (limits, event.as_object_mut()) {
         map.insert("limits".into(), limits.into());
     }
@@ -812,6 +1045,129 @@ mod tests {
             "bad config: bad 4",
             "a copy that fails too gives the config's own error"
         );
+    }
+
+    /// A config tailing logs into a file sink, with `extra` appended.
+    fn reload_config_text(dir: &Path, extra: &str) -> String {
+        format!(
+            "state_dir: '{d}/state'\nsources:\n  - {{ type: file, name: logs, paths: ['{d}/*.log'] }}\nsink: {{ type: file, path: '{d}/out.ndjson' }}\n{extra}",
+            d = dir.display()
+        )
+    }
+
+    #[test]
+    fn a_reload_restarts_unless_only_the_log_level_changed_or_the_config_is_refused() {
+        #[derive(Debug, PartialEq)]
+        enum Reloaded {
+            Restarts,
+            KeepsRunning,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (state_dir, config) = (dir.path().join("state"), dir.path().join("agent.yaml"));
+        let platform = platform();
+        let write =
+            |extra: &str| std::fs::write(&config, reload_config_text(dir.path(), extra)).unwrap();
+        write("");
+        let (built, _) =
+            with_last_good(&state_dir, &config, |read| build(&platform, &config, read)).unwrap();
+        let mut running = Current::of(&built.setup);
+        let counts = Arc::new(PipelineStats::default());
+        let shared = Shared {
+            platform: &platform,
+            stats: &counts,
+            started: Instant::now(),
+            limits: None,
+        };
+        let cases = [
+            (
+                "nothing changed re-reads the files",
+                "",
+                Reloaded::Restarts,
+                LogLevel::Info,
+            ),
+            (
+                "only the log level",
+                "log: { level: debug }\n",
+                Reloaded::KeepsRunning,
+                LogLevel::Debug,
+            ),
+            (
+                "the same level again",
+                "log: { level: debug }\n",
+                Reloaded::Restarts,
+                LogLevel::Debug,
+            ),
+            (
+                "a pipeline setting with the level",
+                "log: { level: warn }\npipeline: { max_events: 9 }\n",
+                Reloaded::Restarts,
+                LogLevel::Warn,
+            ),
+            (
+                "a refused config",
+                "pipeline: { no_such_key: 1 }\n",
+                Reloaded::KeepsRunning,
+                LogLevel::Warn,
+            ),
+            (
+                "a bad log level",
+                "log: { level: loud }\n",
+                Reloaded::KeepsRunning,
+                LogLevel::Warn,
+            ),
+        ];
+        let mut good = std::fs::read(state_dir.join(LAST_GOOD)).unwrap();
+        for (name, extra, want, level) in cases {
+            write(extra);
+            let got = reload_config(&platform, &config, &state_dir, &mut running, &shared);
+            let outcome = if let Some((_, next)) = got {
+                running = next;
+                Reloaded::Restarts
+            } else {
+                Reloaded::KeepsRunning
+            };
+            assert_eq!(outcome, want, "{name}");
+            assert_eq!(running.log, level, "{name}");
+            let kept = std::fs::read(state_dir.join(LAST_GOOD)).unwrap();
+            if name.contains("refused") || name.contains("bad") {
+                assert_eq!(kept, good, "{name}: a refused config is not kept");
+            } else {
+                assert_eq!(
+                    kept,
+                    std::fs::read(&config).unwrap(),
+                    "{name}: a good config is kept"
+                );
+                good = kept;
+            }
+        }
+    }
+
+    #[test]
+    fn a_start_record_says_how_the_pipeline_came_to_start() {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "1".into(),
+            id: "a".into(),
+        };
+        for (start, refused, message, says_refused) in [
+            (Start::Boot, None, "agent started", false),
+            (
+                Start::Boot,
+                Some("bad"),
+                "agent started on its last good config",
+                true,
+            ),
+            (Start::Reload, None, "agent config reloaded", false),
+        ] {
+            let record = start_record(&host, &agent, start, refused, None);
+            assert_eq!(record.event["message"], message);
+            assert_eq!(record.event.get("config_refused").is_some(), says_refused);
+        }
     }
 
     #[test]

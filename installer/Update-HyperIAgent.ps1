@@ -65,6 +65,8 @@ $TaskPath = '\HyperI\'
 $TaskName = 'Agent update'
 $ProductName = 'HyperI Agent'
 $SettingsFile = Join-Path $PSScriptRoot 'update-settings.json'
+# The newest release the feed has offered, for the agent's heartbeat.
+$LatestVersionFile = Join-Path $PSScriptRoot 'latest-version'
 
 function ConvertTo-KeyList([string[]] $Keys) {
     return @($Keys | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'none' })
@@ -184,7 +186,7 @@ function Get-FeedField($Release, [string] $Name) {
 
 if ($Unregister) {
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $SettingsFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile, $LatestVersionFile -Force -ErrorAction SilentlyContinue
     exit 0
 }
 if ($Register) {
@@ -229,6 +231,9 @@ try {
     if ($installed -and $wanted -lt $installed) {
         throw "feed.json offers $wanted, which is older than the installed $installed."
     }
+    $latestPending = "$LatestVersionFile.new"
+    [IO.File]::WriteAllText($latestPending, "$wanted`n", (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $latestPending -Destination $LatestVersionFile -Force
     if ($installed -and $wanted -eq $installed) {
         Write-Output "Up to date: $installed installed, the feed has $wanted."
         exit 0
