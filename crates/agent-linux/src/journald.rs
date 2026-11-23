@@ -33,6 +33,7 @@ use agent_core::cursor::{Cursor, StreamId};
 use agent_core::platform::BuildError;
 use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use agent_core::source_stats::SourceStats;
 use bytes::Bytes;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -174,6 +175,7 @@ impl Source for JournaldSource {
         let run = Run {
             config: Arc::clone(&self.config),
             stream: self.stream.clone(),
+            stats: ctx.registry.source(&self.config.name),
             ctx,
             position: Position::Oldest,
             audit_lost: None,
@@ -231,6 +233,8 @@ enum Halt {
 struct Run {
     config: Arc<JournaldConfig>,
     stream: StreamId,
+    /// What the source reports to the heartbeat.
+    stats: Arc<SourceStats>,
     ctx: SourceCtx,
     /// After the last entry sent.
     position: Position,
@@ -407,9 +411,14 @@ impl Run {
                     source = %self.config.name,
                     "skipping a line journalctl printed: {why}"
                 );
+                self.stats.note_read();
+                self.stats.note_dropped();
+                self.stats
+                    .note_error(&format!("skipping a line journalctl printed: {why}"));
                 return Ok(());
             }
         };
+        self.stats.note_read();
         let record = self.record(&entry);
         if let Some(gap) = self.upstream_gap(&entry) {
             // Sent at the position before the entry, so a crash between the two replays both and
@@ -486,6 +495,8 @@ impl Run {
     }
 
     fn oversize(&self) -> Result<(), Halt> {
+        self.stats.note_read();
+        self.stats.note_dropped();
         let after = self.position.text();
         let gap = self.gap_record(
             "entry_too_long",
@@ -549,9 +560,8 @@ impl Run {
             cursor: position.encode(),
             start_no: self.ctx.start_no,
         };
-        self.ctx
-            .out
-            .blocking_send(envelope)
+        self.stats
+            .send_blocking(&self.ctx.out, envelope)
             .map_err(|_| Halt::Closed)
     }
 }
@@ -982,11 +992,13 @@ mod tests {
         let run = Run {
             config: Arc::new(JournaldConfig::from_section(&section, &host, &agent)),
             stream: StreamId("journald:journal".into()),
+            stats: Arc::default(),
             ctx: SourceCtx {
                 cursors: agent_core::cursor::Cursors::new(),
                 out,
                 shutdown: tokio_util::sync::CancellationToken::new(),
                 start_no: 1,
+                registry: std::sync::Arc::default(),
             },
             position,
             audit_lost: None,

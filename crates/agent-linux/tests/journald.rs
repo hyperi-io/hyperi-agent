@@ -133,6 +133,7 @@ fn start(config: JournaldConfig, cursors: Cursors) -> Running {
         out,
         shutdown: shutdown.clone(),
         start_no: 1,
+        registry: std::sync::Arc::default(),
     });
     Running {
         out: receiver,
@@ -397,6 +398,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
         out,
         shutdown: shutdown.clone(),
         start_no: 1,
+        registry: std::sync::Arc::default(),
     });
     sleep(Duration::from_millis(500)).await;
     let mut seen = Vec::new();

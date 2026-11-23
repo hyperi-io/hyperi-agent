@@ -1,0 +1,402 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/source_stats.rs
+// Purpose:   What each source has read, dropped and failed on, for the heartbeat
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! What each source has read, dropped and failed on, for the heartbeat.
+//!
+//! A source counts with relaxed atomics, so a record costs it one add. The heartbeat reads the
+//! counters as they stand, so two figures can differ by the few records in flight between them.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde::Serialize;
+use tokio::sync::mpsc;
+
+use crate::source::Envelope;
+
+/// Sources the heartbeat lists. Those with errors or gaps come first, then the busiest, so a
+/// failing source is never the one left out.
+pub const REPORTED_SOURCES: usize = 20;
+
+/// Bytes of a source's last error text kept, so a long message can't fill a heartbeat.
+pub const MAX_ERROR_BYTES: usize = 160;
+
+/// The pipeline has closed its channel, so the source stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the pipeline has closed")]
+pub struct PipelineClosed;
+
+/// One source's counts. Created through [`SourceRegistry::source`].
+#[derive(Debug, Default)]
+pub struct SourceStats {
+    /// Whether the source runs under the current pipeline.
+    active: AtomicBool,
+    read: AtomicU64,
+    dropped: AtomicU64,
+    errors: AtomicU64,
+    gaps: AtomicU64,
+    /// Records sent into the pipeline's channel and not yet taken out of it. Signed because
+    /// the receiver can count a record before the sender's add is visible to a reader.
+    queued: AtomicI64,
+    held_deleted_bytes: AtomicU64,
+    last_error: Mutex<Option<String>>,
+}
+
+impl SourceStats {
+    /// Counts a record the source read from where it reads, whether or not it was sent on.
+    pub fn note_read(&self) {
+        self.read.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a record that was read and not sent: dropped by the source's include and exclude
+    /// patterns, or a line it couldn't use.
+    pub fn note_dropped(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a gap record the source sent.
+    pub fn note_gap(&self) {
+        self.gaps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts an error and keeps its text, cut to [`MAX_ERROR_BYTES`], as the last one.
+    pub fn note_error(&self, text: &str) {
+        self.errors.fetch_add(1, Ordering::Relaxed);
+        *self
+            .last_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(bounded(text));
+    }
+
+    /// Counts a record the pipeline took out of its channel.
+    pub fn note_left_channel(&self) {
+        self.queued.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Sets the bytes held in files the source has open and that were deleted.
+    pub fn set_held_deleted_bytes(&self, bytes: u64) {
+        self.held_deleted_bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Sends `envelope` to the pipeline from a blocking thread. A record counts toward the
+    /// source's channel depth until the pipeline takes it, and a gap record counts as a gap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PipelineClosed`] when the pipeline has closed the channel.
+    pub fn send_blocking(
+        &self,
+        out: &mpsc::Sender<Envelope>,
+        envelope: Envelope,
+    ) -> Result<(), PipelineClosed> {
+        let is_gap = envelope.record.as_ref().map(|r| r.event["gap"] == true);
+        if let Some(gap) = is_gap {
+            self.queued.fetch_add(1, Ordering::Relaxed);
+            if gap {
+                self.note_gap();
+            }
+        }
+        let sent = out.blocking_send(envelope);
+        if sent.is_err() && is_gap.is_some() {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+        }
+        sent.map_err(|_| PipelineClosed)
+    }
+
+    /// The counts as they stand, listed under `name`.
+    #[must_use]
+    pub fn snapshot(&self, name: &str) -> SourceSnapshot {
+        SourceSnapshot {
+            name: name.to_owned(),
+            read: self.read.load(Ordering::Relaxed),
+            dropped: self.dropped.load(Ordering::Relaxed),
+            errors: self.errors.load(Ordering::Relaxed),
+            gaps: self.gaps.load(Ordering::Relaxed),
+            depth: u64::try_from(self.queued.load(Ordering::Relaxed)).unwrap_or(0),
+            last_error: self
+                .last_error
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        }
+    }
+}
+
+/// `text`, cut to [`MAX_ERROR_BYTES`] on a character boundary, with `...` marking a cut.
+fn bounded(text: &str) -> String {
+    if text.len() <= MAX_ERROR_BYTES {
+        return text.to_owned();
+    }
+    let mut end = MAX_ERROR_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
+}
+
+/// One source's counts at a moment, as the heartbeat lists them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceSnapshot {
+    /// The configured source name.
+    pub name: String,
+    /// Records read, those dropped included.
+    pub read: u64,
+    /// Records read and not sent.
+    pub dropped: u64,
+    /// Errors since the agent started.
+    pub errors: u64,
+    /// Gap records sent.
+    pub gaps: u64,
+    /// Records sent into the pipeline's channel and not yet taken out of it.
+    pub depth: u64,
+    /// The last error's text, when there has been one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+/// The sources listed in a heartbeat, and how many more there were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceReport {
+    /// At most [`REPORTED_SOURCES`].
+    pub sources: Vec<SourceSnapshot>,
+    /// Sources running that the list leaves out.
+    pub omitted: usize,
+}
+
+/// Every source's [`SourceStats`], by configured name. It outlives a config reload, so a
+/// source the config keeps across it counts on from where it was.
+#[derive(Debug, Default)]
+pub struct SourceRegistry {
+    sources: Mutex<BTreeMap<String, Arc<SourceStats>>>,
+}
+
+impl SourceRegistry {
+    /// The counts of `name`, made on first use. A source calls this as it starts, which marks
+    /// it as running.
+    pub fn source(&self, name: &str) -> Arc<SourceStats> {
+        let mut all = self.sources.lock().unwrap_or_else(PoisonError::into_inner);
+        let stats = Arc::clone(all.entry(name.to_owned()).or_default());
+        drop(all);
+        stats.active.store(true, Ordering::Relaxed);
+        stats
+    }
+
+    /// The counts of `name`, if a source of that name has started.
+    #[must_use]
+    pub fn find(&self, name: &str) -> Option<Arc<SourceStats>> {
+        self.sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .map(Arc::clone)
+    }
+
+    /// Starts a pipeline: no source is running yet, and nothing is in its channel, whatever a
+    /// stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
+    pub fn begin_run(&self) {
+        for stats in self
+            .sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+        {
+            stats.active.store(false, Ordering::Relaxed);
+            stats.queued.store(0, Ordering::Relaxed);
+            stats.held_deleted_bytes.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Bytes held in deleted files by every running source.
+    #[must_use]
+    pub fn held_deleted_bytes(&self) -> u64 {
+        self.sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|s| s.active.load(Ordering::Relaxed))
+            .map(|s| s.held_deleted_bytes.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    /// The running sources' counts: those with errors and gaps first, then the busiest, up to
+    /// [`REPORTED_SOURCES`].
+    #[must_use]
+    pub fn report(&self) -> SourceReport {
+        let mut sources: Vec<SourceSnapshot> = self
+            .sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, s)| s.active.load(Ordering::Relaxed))
+            .map(|(name, s)| s.snapshot(name))
+            .collect();
+        sources.sort_by(|a, b| {
+            let trouble = |s: &SourceSnapshot| s.errors.saturating_add(s.gaps);
+            trouble(b)
+                .cmp(&trouble(a))
+                .then_with(|| b.read.cmp(&a.read))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        let omitted = sources.len().saturating_sub(REPORTED_SOURCES);
+        sources.truncate(REPORTED_SOURCES);
+        SourceReport { sources, omitted }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cursor::{Cursor, StreamId};
+    use crate::record::tests_support::record;
+
+    fn envelope(record: Option<crate::record::Record>) -> Envelope {
+        Envelope {
+            stream: StreamId("s".into()),
+            record,
+            cursor: Cursor::forget(),
+            start_no: 1,
+        }
+    }
+
+    fn gap() -> crate::record::Record {
+        let mut gap = record("gap");
+        gap.event["gap"] = true.into();
+        gap
+    }
+
+    /// One thing a source does, and the counts after it.
+    type Step = (&'static str, fn(&SourceStats));
+
+    #[test]
+    fn each_count_moves_alone() {
+        let steps: [Step; 5] = [
+            ("read", SourceStats::note_read),
+            ("dropped", SourceStats::note_dropped),
+            ("gaps", SourceStats::note_gap),
+            ("errors", |s| s.note_error("e")),
+            ("depth", |s| {
+                s.queued.fetch_add(1, Ordering::Relaxed);
+            }),
+        ];
+        for (field, step) in steps {
+            let stats = SourceStats::default();
+            step(&stats);
+            let json = serde_json::to_value(stats.snapshot("n")).unwrap();
+            for key in ["read", "dropped", "errors", "gaps", "depth"] {
+                assert_eq!(json[key], u64::from(key == field), "{field} moved {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_error_is_the_latest_and_is_cut_on_a_character_boundary() {
+        let stats = SourceStats::default();
+        assert_eq!(stats.snapshot("n").last_error, None);
+        stats.note_error("first");
+        stats.note_error("second");
+        let snap = stats.snapshot("n");
+        assert_eq!(
+            (snap.errors, snap.last_error.as_deref()),
+            (2, Some("second"))
+        );
+
+        // A multi-byte character straddling the limit is dropped whole.
+        let long = format!("{}{}", "a".repeat(MAX_ERROR_BYTES - 1), "\u{e9}tail");
+        stats.note_error(&long);
+        let kept = stats.snapshot("n").last_error.unwrap();
+        assert_eq!(kept, format!("{}...", "a".repeat(MAX_ERROR_BYTES - 1)));
+        let exact = "b".repeat(MAX_ERROR_BYTES);
+        stats.note_error(&exact);
+        assert_eq!(stats.snapshot("n").last_error.unwrap(), exact, "not cut");
+    }
+
+    #[test]
+    fn depth_counts_records_from_send_to_take_and_gaps_count_as_gaps() {
+        let stats = SourceStats::default();
+        let (tx, mut rx) = mpsc::channel(8);
+        for sent in [
+            envelope(Some(record("a"))),
+            envelope(Some(gap())),
+            envelope(None),
+        ] {
+            stats.send_blocking(&tx, sent).unwrap();
+        }
+        let snap = stats.snapshot("n");
+        assert_eq!((snap.depth, snap.gaps), (2, 1), "a marker is no record");
+        while let Ok(taken) = rx.try_recv() {
+            if taken.record.is_some() {
+                stats.note_left_channel();
+            }
+        }
+        assert_eq!(stats.snapshot("n").depth, 0);
+
+        drop(rx);
+        assert!(
+            stats
+                .send_blocking(&tx, envelope(Some(record("b"))))
+                .is_err()
+        );
+        assert_eq!(
+            stats.snapshot("n").depth,
+            0,
+            "a rejected send is not queued"
+        );
+
+        stats.note_left_channel();
+        assert_eq!(stats.snapshot("n").depth, 0, "never negative");
+    }
+
+    #[test]
+    fn the_report_lists_running_sources_with_trouble_first_and_says_what_it_left_out() {
+        let registry = SourceRegistry::default();
+        let total = REPORTED_SOURCES + 3;
+        for n in 0..total {
+            let stats = registry.source(&format!("s{n:02}"));
+            for _ in 0..n {
+                stats.note_read();
+            }
+        }
+        // The two least busy sources have an error and a gap, and still come first.
+        registry.source("s00").note_error("cannot open");
+        registry.source("s01").note_gap();
+        let report = registry.report();
+        assert_eq!(report.sources.len(), REPORTED_SOURCES);
+        assert_eq!(report.omitted, 3);
+        let names: Vec<&str> = report.sources.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names[..4], ["s01", "s00", "s22", "s21"], "{names:?}");
+        assert!(!names.contains(&"s02"), "the quietest are left out");
+    }
+
+    #[test]
+    fn a_new_run_forgets_sources_it_has_not_restarted_and_keeps_counts() {
+        let registry = SourceRegistry::default();
+        let kept = registry.source("kept");
+        kept.note_read();
+        kept.set_held_deleted_bytes(10);
+        kept.queued.store(4, Ordering::Relaxed);
+        registry.source("removed").set_held_deleted_bytes(5);
+        assert_eq!(registry.held_deleted_bytes(), 15);
+
+        registry.begin_run();
+        assert!(registry.report().sources.is_empty(), "none running yet");
+        assert_eq!(registry.held_deleted_bytes(), 0);
+
+        let again = registry.source("kept");
+        assert!(Arc::ptr_eq(&kept, &again));
+        let report = registry.report();
+        assert_eq!(report.sources.len(), 1);
+        assert_eq!(
+            (report.sources[0].read, report.sources[0].depth),
+            (1, 0),
+            "the count stays and the stale queue is gone"
+        );
+        assert!(registry.find("removed").is_some());
+        assert!(registry.find("never").is_none());
+    }
+}

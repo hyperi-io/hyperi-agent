@@ -23,6 +23,7 @@ use agent_core::parse_guard::catch_parse;
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use agent_core::source_stats::SourceStats;
 use bytes::Bytes;
 use tokio::task::JoinHandle;
 
@@ -223,6 +224,8 @@ struct Stream {
 struct Reader {
     config: Arc<EventLogConfig>,
     prefix: String,
+    /// What the source reports to the heartbeat.
+    stats: Arc<SourceStats>,
     ctx: SourceCtx,
     streams: Vec<Stream>,
     pending: Vec<Pending>,
@@ -234,6 +237,7 @@ struct Reader {
 impl Reader {
     fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
+            stats: ctx.registry.source(&config.name),
             config,
             prefix,
             ctx,
@@ -595,6 +599,8 @@ impl Reader {
             // Sent as a record naming the event, so the cursor never passes it unreported.
             Err(code) => {
                 tracing::warn!(source = %config.name, %channel, error = %code, "event not rendered");
+                self.stats
+                    .note_error(&format!("{channel}: event not rendered: {code}"));
                 Some(event::unrendered_record(
                     &cursor,
                     &code.to_string(),
@@ -605,6 +611,7 @@ impl Reader {
                 ))
             }
         };
+        self.stats.note_read();
         self.send(&id, record, Bytes::from(cursor))
     }
 
@@ -626,9 +633,8 @@ impl Reader {
             cursor: Cursor(cursor),
             start_no: self.ctx.start_no,
         };
-        self.ctx
-            .out
-            .blocking_send(envelope)
+        self.stats
+            .send_blocking(&self.ctx.out, envelope)
             .map_err(|_| Stop::Shutdown)
     }
 

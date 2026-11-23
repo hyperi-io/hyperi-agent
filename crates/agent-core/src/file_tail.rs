@@ -47,6 +47,7 @@ use crate::cursor::{Cursor, StreamId};
 use crate::parse_guard::catch_parse;
 use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+use crate::source_stats::SourceStats;
 use crate::throttle::Throttle;
 
 mod container;
@@ -624,6 +625,8 @@ struct Tail {
     /// Paces every record of the source, when it has a cap.
     throttle: Option<Throttle>,
     last_scan: Option<Instant>,
+    /// What the source reports to the heartbeat.
+    stats: Arc<SourceStats>,
 }
 
 /// Records why `path` would not open. Returns whether that cause is new for it.
@@ -637,6 +640,13 @@ fn note_unopened(
 
 /// The pipeline has closed. Not an error: the source stops.
 struct Closed;
+
+impl Drop for Tail {
+    /// A stopped tail has closed its files, so they hold nothing.
+    fn drop(&mut self) {
+        self.stats.set_held_deleted_bytes(0);
+    }
+}
 
 /// A file's size and modified time, to tell whether a closed file has changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -658,6 +668,7 @@ impl Stamp {
 impl Tail {
     fn new(config: Arc<FileTailConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
+            stats: ctx.registry.source(&config.name),
             throttle: config.max_events_per_sec.map(Throttle::new),
             config,
             prefix,
@@ -752,7 +763,18 @@ impl Tail {
         }
         self.closed.retain(|stream, _| seen.contains(stream));
         self.seen = seen;
+        self.publish_held();
         self.clean_removed()
+    }
+
+    /// Reports the bytes held in files that are open here and deleted from disk.
+    fn publish_held(&self) {
+        let held = self
+            .tracked
+            .values()
+            .filter_map(|t| deleted_len(&t.file, &t.path))
+            .sum();
+        self.stats.set_held_deleted_bytes(held);
     }
 
     /// Reads every tracked stream once. Returns whether one filled its chunk, so the caller
@@ -766,8 +788,14 @@ impl Tail {
             let Some(tracked) = self.tracked.get_mut(&stream) else {
                 continue;
             };
-            shaper(&self.config, &self.ctx, self.throttle.as_ref(), &stream)
-                .send_if_due(tracked)?;
+            shaper(
+                &self.config,
+                &self.stats,
+                &self.ctx,
+                self.throttle.as_ref(),
+                &stream,
+            )
+            .send_if_due(tracked)?;
             tracked.idle_polls = if growth == Growth::Idle {
                 tracked.idle_polls + 1
             } else {
@@ -800,12 +828,19 @@ impl Tail {
         let Some(mut tracked) = self.tracked.remove(stream) else {
             return Ok(());
         };
-        let shaper = shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream);
+        let shaper = shaper(
+            &self.config,
+            &self.stats,
+            &self.ctx,
+            self.throttle.as_ref(),
+            stream,
+        );
         shaper.send_last_line(&mut tracked)?;
         shaper.flush(&mut tracked)?;
         self.ctx
             .cursors
             .insert(stream.clone(), tracked.cursor(tracked.consumed));
+        self.publish_held();
         Ok(())
     }
 
@@ -815,13 +850,21 @@ impl Tail {
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
-        shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream).flush(tracked)?;
+        shaper(
+            &self.config,
+            &self.stats,
+            &self.ctx,
+            self.throttle.as_ref(),
+            stream,
+        )
+        .flush(tracked)?;
         let Some(tracked) = self.tracked.remove(stream) else {
             return Ok(());
         };
         self.ctx
             .cursors
             .insert(stream.clone(), tracked.cursor(tracked.consumed));
+        self.publish_held();
         Ok(())
     }
 
@@ -835,6 +878,8 @@ impl Tail {
                 Ok(split) => split,
                 Err(e) => {
                     tracing::error!(%pattern, error = %e, "bad glob pattern");
+                    self.stats
+                        .note_error(&format!("bad glob pattern {pattern}: {e}"));
                     continue;
                 }
             };
@@ -848,6 +893,9 @@ impl Tail {
                 limit = MAX_SCAN_ENTRIES,
                 "listing stopped at the entry limit; some files may not be read until the patterns are narrowed"
             );
+            self.stats.note_error(&format!(
+                "listing stopped at {MAX_SCAN_ENTRIES} entries; some files may not be read until the patterns are narrowed"
+            ));
         }
         walk.found
     }
@@ -864,6 +912,10 @@ impl Tail {
         {
             if self.refused.insert(fixed.to_path_buf()) {
                 tracing::warn!(link = %link.display(), "a link on the path is owned by neither root nor the agent's account; not reading below it");
+                self.stats.note_error(&format!(
+                    "not reading below {}: the link is owned by neither root nor the agent's account",
+                    link.display()
+                ));
             }
             return None;
         }
@@ -907,6 +959,8 @@ impl Tail {
             Err(e) => {
                 if note_unopened(&mut self.unopened, path, e.kind()) {
                     tracing::warn!(path = %path.display(), error = %e, "cannot open file; will retry, and warn again only if the cause changes");
+                    self.stats
+                        .note_error(&format!("cannot open file: {e}: {}", path.display()));
                 } else {
                     tracing::debug!(path = %path.display(), error = %e, "cannot open file; will retry");
                 }
@@ -1077,7 +1131,14 @@ impl Tail {
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
-        shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream).flush(tracked)?;
+        shaper(
+            &self.config,
+            &self.stats,
+            &self.ctx,
+            self.throttle.as_ref(),
+            stream,
+        )
+        .flush(tracked)?;
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
         let cursor = tracked.cursor(lost_after);
@@ -1138,6 +1199,10 @@ impl Tail {
             Ok(chunk) => chunk,
             Err(e) => {
                 tracing::warn!(path = %tracked.path.display(), error = %e, "read failed; will retry");
+                self.stats.note_error(&format!(
+                    "cannot read file: {e}: {}",
+                    tracked.path.display()
+                ));
                 return Ok(Growth::Idle);
             }
         };
@@ -1162,8 +1227,14 @@ impl Tail {
         tracked.partial.extend_from_slice(&chunk);
 
         let lines = take_lines(tracked, self.config.max_line_bytes);
-        shaper(&self.config, &self.ctx, self.throttle.as_ref(), stream)
-            .lines(tracked, lines, before)?;
+        shaper(
+            &self.config,
+            &self.stats,
+            &self.ctx,
+            self.throttle.as_ref(),
+            stream,
+        )
+        .lines(tracked, lines, before)?;
         Ok(if full { Growth::Full } else { Growth::Grew })
     }
 
@@ -1195,13 +1266,16 @@ impl Tail {
             cursor,
             start_no: self.ctx.start_no,
         };
-        self.ctx.out.blocking_send(envelope).map_err(|_| Closed)
+        self.stats
+            .send_blocking(&self.ctx.out, envelope)
+            .map_err(|_| Closed)
     }
 }
 
 /// Turns the lines read from one stream into records and sends them with their cursors.
 struct Shaper<'a> {
     config: &'a FileTailConfig,
+    stats: &'a SourceStats,
     out: &'a mpsc::Sender<Envelope>,
     shutdown: &'a CancellationToken,
     throttle: Option<&'a Throttle>,
@@ -1211,12 +1285,14 @@ struct Shaper<'a> {
 
 const fn shaper<'a>(
     config: &'a FileTailConfig,
+    stats: &'a SourceStats,
     ctx: &'a SourceCtx,
     throttle: Option<&'a Throttle>,
     stream: &'a StreamId,
 ) -> Shaper<'a> {
     Shaper {
         config,
+        stats,
         out: &ctx.out,
         shutdown: &ctx.shutdown,
         throttle,
@@ -1233,7 +1309,9 @@ impl Shaper<'_> {
             cursor: tracked.cursor(offset),
             start_no: self.start_no,
         };
-        self.out.blocking_send(envelope).map_err(|_| Closed)
+        self.stats
+            .send_blocking(self.out, envelope)
+            .map_err(|_| Closed)
     }
 
     /// Sends the records `lines` make, then moves the cursor over what made none. `sent` is
@@ -1501,22 +1579,25 @@ impl Shaper<'_> {
                 return Ok(None);
             }
         }
+        self.stats.note_read();
         let mut packet = None;
         if let Format::WindowsDnsDebug { date_order } = format {
             match catch_parse("windows-dns-debug", || {
                 dns::parse(&message, *date_order, dns::host_offset)
             }) {
-                Ok(None) => return Ok(None),
+                Ok(None) => {
+                    self.stats.note_dropped();
+                    return Ok(None);
+                }
                 Ok(parsed) => packet = parsed,
                 Err(reason) => packet = Some(Err(reason)),
             }
         }
-        if self.config.exclude.iter().any(|re| re.is_match(&message)) {
-            return Ok(None);
-        }
-        if !self.config.include.is_empty()
-            && !self.config.include.iter().any(|re| re.is_match(&message))
-        {
+        let excluded = self.config.exclude.iter().any(|re| re.is_match(&message));
+        let unmatched = !self.config.include.is_empty()
+            && !self.config.include.iter().any(|re| re.is_match(&message));
+        if excluded || unmatched {
+            self.stats.note_dropped();
             return Ok(None);
         }
         let mut event = serde_json::json!({ "message": message, "path": tracked.path_text, "offset": line.start });
@@ -1766,6 +1847,24 @@ fn open_file(path: &Path, links: Links, expected: &Path) -> io::Result<File> {
         ));
     }
     Ok(file)
+}
+
+/// The size of `file` when it is open but its name is gone from disk, so deleting it has freed
+/// nothing yet. Unix says so from the link count. Elsewhere the check is whether `path` still
+/// resolves, so a file moved out from under the patterns counts as well.
+#[cfg(unix)]
+fn deleted_len(file: &File, _path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().ok()?;
+    (meta.nlink() == 0).then_some(meta.len())
+}
+
+#[cfg(not(unix))]
+fn deleted_len(file: &File, path: &Path) -> Option<u64> {
+    if !matches!(fs::metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        return None;
+    }
+    file.metadata().ok().map(|meta| meta.len())
 }
 
 /// Whether the file has a second name. No owner is trusted: a hard link keeps the owner of the

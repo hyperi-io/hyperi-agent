@@ -302,13 +302,23 @@ impl Source for ServicesSource {
         tokio::spawn(async move {
             let mut children: HashMap<String, JoinHandle<Result<(), SourceError>>> = HashMap::new();
             loop {
-                children.retain(|name, child| {
-                    let running = !child.is_finished();
-                    if !running {
-                        tracing::warn!(source = %name, "discovered source stopped; it restarts at the next rescan");
-                    }
-                    running
-                });
+                let stopped: Vec<String> = children
+                    .iter()
+                    .filter(|(_, child)| child.is_finished())
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for name in stopped {
+                    let Some(child) = children.remove(&name) else {
+                        continue;
+                    };
+                    tracing::warn!(source = %name, "discovered source stopped; it restarts at the next rescan");
+                    let why = match child.await {
+                        Ok(Ok(())) => "stopped without being asked to".to_owned(),
+                        Ok(Err(e)) => e.message,
+                        Err(e) => format!("ended abnormally: {e}"),
+                    };
+                    ctx.registry.source(&name).note_error(&why);
+                }
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
                 let report = tokio::task::spawn_blocking(move || find_all(&services, &section))
                     .await
@@ -331,6 +341,7 @@ impl Source for ServicesSource {
                                 out: ctx.out.clone(),
                                 shutdown: ctx.shutdown.clone(),
                                 start_no: ctx.start_no,
+                                registry: Arc::clone(&ctx.registry),
                             };
                             children.insert(name, source.spawn(child_ctx));
                         }
