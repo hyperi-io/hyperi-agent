@@ -566,7 +566,7 @@ impl<'p> Batcher<'p> {
         let shutdown = self.shutdown.clone();
         let mut work = pin!(work);
         loop {
-            let room = self.has_room();
+            let room = self.has_room() && !self.check_memory();
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {

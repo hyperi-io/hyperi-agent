@@ -123,6 +123,31 @@ fn set_resident_kib(dir: &std::path::Path, kib: u64) {
     std::fs::write(dir.join("status"), format!("VmRSS:\t{kib} kB\n")).unwrap();
 }
 
+/// A sink whose first delivery, the start record, takes 300 ms: sources have emitted their
+/// start markers by the time it lands, whatever the host's speed.
+#[cfg(target_os = "linux")]
+struct SlowStart {
+    inner: agent_core::file_sink::FileSink,
+    first: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl agent_core::sink::Sink for SlowStart {
+    fn deliver<'a>(
+        &'a self,
+        batch: &'a [agent_core::record::Record],
+        deadline: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        let slow = self.first.swap(false, std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            if slow {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            self.inner.deliver(batch, deadline).await
+        })
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
@@ -149,15 +174,16 @@ async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
     let written = lines("m", 0..30);
     append(&fixture.log("app.log"), &written);
 
-    let sink = Arc::new(agent_core::file_sink::FileSink::new(
-        agent_core::file_sink::NdjsonFile::new(
+    let sink = Arc::new(SlowStart {
+        inner: agent_core::file_sink::FileSink::new(agent_core::file_sink::NdjsonFile::new(
             fixture.out(),
             agent_core::file_sink::Rotation {
                 max_bytes: u64::MAX,
                 keep: 1,
             },
-        ),
-    ));
+        )),
+        first: std::sync::atomic::AtomicBool::new(true),
+    });
     let running = fixture.start_with(fixture.tail_config("*.log"), sink, config);
 
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -165,10 +191,8 @@ async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
         fixture.delivered().is_empty(),
         "records were read while memory was over the limit"
     );
-    assert!(
-        fixture.stored_streams().is_empty(),
-        "a cursor moved while paused"
-    );
+    let stored = fixture.stored_streams();
+    assert!(stored.is_empty(), "a cursor moved while paused: {stored:?}");
 
     set_resident_kib(proc_dir.path(), 0);
     assert!(
