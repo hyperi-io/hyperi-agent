@@ -512,6 +512,125 @@ async fn a_file_replaced_while_the_agent_was_stopped_is_read_from_its_start() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_rewritten_under_a_fixed_header_while_the_agent_was_stopped_is_read_from_its_start()
+{
+    let fixture = Fixture::new();
+    let log = fixture.log("audit.log");
+    // The header alone is over 2 KiB, so the first 1024 bytes are the same in every fill.
+    let header: Vec<String> = (0..30)
+        .map(|i| format!("# header {i:02} {}", "-".repeat(60)))
+        .collect();
+    let fill = |name: &str, count: usize| -> String {
+        let all: Vec<String> = header
+            .iter()
+            .cloned()
+            .chain(lines(name, 0..count))
+            .collect();
+        all.join("\n") + "\n"
+    };
+    fs::write(&log, fill("old", 10)).unwrap();
+    assert!(fs::metadata(&log).unwrap().len() > 2048);
+    let tail = fixture.tail_config("*.log");
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 40).await);
+    running.stop().await;
+
+    // Appended to across a restart: it resumes at the offset and sends no gap.
+    append(&log, &lines("more", 0..5));
+    let running = fixture.start(tail.clone());
+    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 45).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    let delivered = fixture.delivered();
+    assert_eq!(delivered.len(), 45, "{:?}", &delivered[40..]);
+    assert_eq!(&delivered[40..], lines("more", 0..5).as_slice());
+
+    // The same header and different lines, grown past the stored offset while nothing watched.
+    fs::write(&log, fill("new", 60)).unwrap();
+    let running = fixture.start(tail);
+    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 136).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+
+    let delivered = fixture.delivered();
+    let gaps: Vec<&String> = delivered
+        .iter()
+        .filter(|m| m.starts_with("possible gap in"))
+        .collect();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!(gaps[0].ends_with(": rewritten"), "{}", gaps[0]);
+    assert_eq!(delivered[45], *gaps[0], "the gap comes after the old fill");
+    let mut want: Vec<String> = header.clone();
+    want.extend(lines("new", 0..60));
+    assert_eq!(
+        &delivered[46..],
+        want.as_slice(),
+        "lines of the new file lost or repeated"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cursor_stored_by_an_older_agent_resumes_at_its_offset_in_each_shape_it_had() {
+    use agent_core::cursor::{Cursor, CursorStore};
+    use bytes::Bytes;
+
+    // What an agent before tail checks stored: the offset alone, the offset and head, and
+    // those with the field names. The current cursor holds the 19 bytes of the check at 26..45.
+    type Shape = fn(&[u8]) -> Vec<u8>;
+    let shapes: [(&str, Shape); 4] = [
+        ("current", |c| c.to_vec()),
+        ("offset alone", |c| c[..8].to_vec()),
+        ("offset and head", |c| c[..26].to_vec()),
+        ("offset, head and names", |c| [&c[..26], &c[45..]].concat()),
+    ];
+    for (shape, older) in shapes {
+        let fixture = Fixture::new();
+        let log = fixture.log("iis.log");
+        let mut tail = fixture.tail_config("*.log");
+        tail.format = Format::W3c;
+        append(
+            &log,
+            &strings(&[
+                "#Fields: date time cs-method cs-uri-stem",
+                "2024-01-01 00:00:01 GET /a",
+                "2024-01-01 00:00:02 GET /b",
+            ]),
+        );
+        let running = fixture.start(tail.clone());
+        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+        running.stop().await;
+
+        let store = CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
+        for (stream, cursor) in store.load().unwrap() {
+            if !stream.0.starts_with("file:logs:") {
+                continue;
+            }
+            assert!(cursor.0.len() > 45, "{shape}: the cursor holds names");
+            store
+                .save(&stream, &Cursor(Bytes::from(older(&cursor.0))))
+                .unwrap();
+        }
+
+        append(&log, &strings(&["2024-01-01 00:00:03 GET /c"]));
+        let running = fixture.start(tail);
+        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        running.stop().await;
+        assert_eq!(
+            fixture.delivered(),
+            [
+                "2024-01-01 00:00:01 GET /a",
+                "2024-01-01 00:00:02 GET /b",
+                "2024-01-01 00:00:03 GET /c"
+            ],
+            "{shape}"
+        );
+        let events = file_events(&fixture);
+        assert_eq!(events[2]["fields"]["cs-uri-stem"], "/c", "{shape}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_empty_when_found_takes_its_encoding_from_the_byte_order_mark_that_arrives() {
     let fixture = Fixture::new();
     let log = fixture.log("wide.log");

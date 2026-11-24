@@ -22,6 +22,7 @@
 //! format makes a record of each `PACKET` line of a DNS Server debug log and drops the rest.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -63,6 +64,16 @@ pub use format::{Format, MAX_NAMES_BYTES};
 
 /// Bytes hashed for a fingerprint identity, and re-read to spot a rewritten file.
 pub const FINGERPRINT_BYTES: usize = 1024;
+
+/// The most bytes before a stored offset that are hashed to spot a file rewritten under it.
+const TAIL_BYTES: u64 = 64;
+
+/// How much of a file is read at once to serve the tail checks of the cursors that follow.
+const TAIL_WINDOW: u64 = 4096;
+
+/// Marks a cursor that holds a tail check, in the byte where field names would begin. No
+/// names tag has this value, so a cursor written without a tail check never carries it.
+const TAIL_MARK: u8 = 0xF0;
 
 /// The most bytes read from one file in one go.
 const READ_CHUNK: u64 = 1 << 20;
@@ -364,22 +375,32 @@ impl Head {
     }
 }
 
-/// A stored position: where reading resumes, the head of the file it was taken in, and the
-/// field names in force there. A cursor of 8 bytes, written before heads were stored, is an
-/// offset alone.
+/// A stored position: where reading resumes, the head of the file it was taken in, a hash of
+/// the bytes just before the offset, and the field names in force there. A cursor of 8 bytes,
+/// written before heads were stored, is an offset alone. One with a head and no `tail` was
+/// written before tail checks were stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Position {
     offset: u64,
     head: Option<Head>,
+    tail: Option<Head>,
     names: Option<Names>,
 }
 
-fn encode_position(offset: u64, head: Head, names: Option<&Names>) -> Cursor {
+/// The cursor layout is the offset (8 bytes), the head (2 length, 16 hash), then either field
+/// names or `TAIL_MARK`, the tail check (2 length, 16 hash) and field names. Names begin with
+/// a tag of 1 or 2, so the mark tells the two apart.
+fn encode_position(offset: u64, head: Head, tail: Option<Head>, names: Option<&Names>) -> Cursor {
     let stored = names.and_then(Names::stored).unwrap_or_default();
-    let mut bytes = Vec::with_capacity(26 + stored.len());
+    let mut bytes = Vec::with_capacity(45 + stored.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
     bytes.extend_from_slice(&head.len.to_le_bytes());
     bytes.extend_from_slice(&head.hash);
+    if let Some(tail) = tail {
+        bytes.push(TAIL_MARK);
+        bytes.extend_from_slice(&tail.len.to_le_bytes());
+        bytes.extend_from_slice(&tail.hash);
+    }
     bytes.extend_from_slice(stored);
     Cursor(Bytes::from(bytes))
 }
@@ -391,23 +412,55 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
         return Some(Position {
             offset,
             head: None,
+            tail: None,
             names: None,
         });
     }
-    let (len, rest) = rest.split_first_chunk::<2>()?;
-    let (hash, names) = rest.split_first_chunk::<16>()?;
+    let (head, rest) = split_head(rest)?;
+    let (tail, names) = match rest.split_first() {
+        Some((&TAIL_MARK, after)) => {
+            let (tail, names) = split_head(after)?;
+            (Some(tail), names)
+        }
+        _ => (None, rest),
+    };
     Some(Position {
         offset,
-        head: Some(Head {
-            len: u16::from_le_bytes(*len),
-            hash: *hash,
-        }),
+        head: Some(head),
+        tail,
         names: if names.is_empty() {
             None
         } else {
             Some(Names::decode(names)?)
         },
     })
+}
+
+/// A head as stored in a cursor, and what follows it.
+fn split_head(bytes: &[u8]) -> Option<(Head, &[u8])> {
+    let (len, rest) = bytes.split_first_chunk::<2>()?;
+    let (hash, rest) = rest.split_first_chunk::<16>()?;
+    let head = Head {
+        len: u16::from_le_bytes(*len),
+        hash: *hash,
+    };
+    Some((head, rest))
+}
+
+/// File bytes held to serve the tail checks of the cursors sent in a run.
+#[derive(Default)]
+struct TailWindow {
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+impl TailWindow {
+    /// The file bytes from `start` up to `end`, when the window holds them all.
+    fn slice(&self, start: u64, end: u64) -> Option<&[u8]> {
+        let from = usize::try_from(start.checked_sub(self.start)?).ok()?;
+        let to = usize::try_from(end.checked_sub(self.start)?).ok()?;
+        self.bytes.get(from..to)
+    }
 }
 
 struct Tracked {
@@ -448,6 +501,8 @@ struct Tracked {
     holding: Option<u64>,
     /// The field names in force after the last record taken.
     names: Option<Names>,
+    /// Bytes read from the file for the tail check of a cursor.
+    tail_window: RefCell<TailWindow>,
 }
 
 impl Tracked {
@@ -476,9 +531,37 @@ impl Tracked {
         self.path = path;
     }
 
-    /// The cursor for `offset`, with the head and field names in force.
+    /// The cursor for `offset`, with the head, the tail check and the field names in force.
     fn cursor(&self, offset: u64) -> Cursor {
-        encode_position(offset, self.head, self.names.as_ref())
+        encode_position(
+            offset,
+            self.head,
+            Some(self.tail(offset)),
+            self.names.as_ref(),
+        )
+    }
+
+    /// The check of the bytes just before `offset`. A read that fails gives the empty check,
+    /// which matches any file.
+    fn tail(&self, offset: u64) -> Head {
+        let len = tail_len(offset, self.first);
+        if len == 0 {
+            return Head::of(b"");
+        }
+        let start = offset - len;
+        let mut window = self.tail_window.borrow_mut();
+        if window.slice(start, offset).is_none() {
+            let span = TAIL_WINDOW.min(self.read_at.saturating_sub(start));
+            let mut file = &self.file;
+            window.bytes = usize::try_from(span)
+                .ok()
+                .and_then(|span| read_span(&mut file, start, span).ok())
+                .unwrap_or_default();
+            window.start = start;
+        }
+        window
+            .slice(start, offset)
+            .map_or_else(|| Head::of(b""), Head::of)
     }
 }
 
@@ -1044,16 +1127,33 @@ impl Tail {
         let had_cursor = stored.is_some();
         let format = &self.config.format;
         let mut names = format.initial_names();
-        let offset = match stored {
+        let replaced = match &stored {
+            Some(Position {
+                head: Some(was), ..
+            }) if !was.matches(&head_bytes) => true,
             Some(Position {
                 offset,
-                head: Some(was),
+                tail: Some(tail),
                 ..
-            }) if !was.matches(&head_bytes) => {
+            }) if *offset <= size => {
+                let Ok(same) = tail_matches(&mut file, *offset, *tail) else {
+                    return Ok(());
+                };
+                !same
+            }
+            _ => false,
+        };
+        let no_tail = Some(Head::of(b""));
+        let offset = match stored {
+            Some(Position { offset, .. }) if replaced => {
                 tracing::warn!(path = %path.display(), "file was replaced since its cursor was stored; reading from the start");
                 let gap =
                     self.gap_record(&stream, &path.display().to_string(), "rewritten", offset);
-                self.send_cursor(stream.clone(), Some(gap), encode_position(bom, head, None))?;
+                self.send_cursor(
+                    stream.clone(),
+                    Some(gap),
+                    encode_position(bom, head, no_tail, None),
+                )?;
                 bom
             }
             Some(Position {
@@ -1072,7 +1172,11 @@ impl Tail {
                     "shorter_than_cursor",
                     offset,
                 );
-                self.send_cursor(stream.clone(), Some(gap), encode_position(bom, head, None))?;
+                self.send_cursor(
+                    stream.clone(),
+                    Some(gap),
+                    encode_position(bom, head, no_tail, None),
+                )?;
                 bom
             }
             None => match dormant {
@@ -1090,7 +1194,8 @@ impl Tail {
             names = scan_names(&mut file, text, format, bom, offset);
         }
         if !had_cursor {
-            let cursor = encode_position(offset, head, names.as_ref());
+            let tail = tail_at(&mut file, offset, bom);
+            let cursor = encode_position(offset, head, Some(tail), names.as_ref());
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
@@ -1115,6 +1220,7 @@ impl Tail {
             dropping: [false, false],
             holding: None,
             names,
+            tail_window: RefCell::default(),
         };
         tracked.set_path(path, &self.config.format);
         self.dormant.remove(&stream);
@@ -2129,6 +2235,47 @@ fn read_head(file: &mut File, max: usize) -> io::Result<Vec<u8>> {
     Ok(head)
 }
 
+/// How many bytes before `offset` the tail check covers: none at the first line.
+fn tail_len(offset: u64, first: u64) -> u64 {
+    offset.saturating_sub(first).min(TAIL_BYTES)
+}
+
+/// `len` bytes of `file` from `start`, leaving its position where it was.
+fn read_span<F: Read + Seek>(file: &mut F, start: u64, len: usize) -> io::Result<Vec<u8>> {
+    let position = file.stream_position()?;
+    let read = file.seek(SeekFrom::Start(start)).and_then(|_| {
+        let mut bytes = vec![0; len];
+        file.read_exact(&mut bytes)?;
+        Ok(bytes)
+    });
+    file.seek(SeekFrom::Start(position))?;
+    read
+}
+
+/// The check of the bytes of `file` just before `offset`, the empty check when they can't be
+/// read.
+fn tail_at<F: Read + Seek>(file: &mut F, offset: u64, first: u64) -> Head {
+    let len = tail_len(offset, first);
+    usize::try_from(len)
+        .ok()
+        .filter(|len| *len > 0)
+        .and_then(|len| read_span(file, offset - len as u64, len).ok())
+        .map_or_else(|| Head::of(b""), |bytes| Head::of(&bytes))
+}
+
+/// Whether the bytes of `file` just before `offset` are the ones `check` was taken from.
+fn tail_matches<F: Read + Seek>(file: &mut F, offset: u64, check: Head) -> io::Result<bool> {
+    let len = u64::from(check.len);
+    let Some(start) = offset.checked_sub(len) else {
+        return Ok(false);
+    };
+    if len == 0 {
+        return Ok(Head::of(b"") == check);
+    }
+    let bytes = read_span(file, start, usize::from(check.len))?;
+    Ok(Head::of(&bytes) == check)
+}
+
 fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     let size = tracked.file.metadata()?.len();
     if size < u64::from(tracked.head.len) {
@@ -2160,6 +2307,7 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     tracked.runs = [None, None];
     tracked.dropping = [false, false];
     tracked.names = config.format.initial_names();
+    tracked.tail_window.get_mut().bytes.clear();
     Ok(())
 }
 
@@ -2842,37 +2990,118 @@ mod tests {
     #[test]
     fn a_cursor_with_a_head_round_trips_and_an_offset_alone_still_loads() {
         let head = Head::of(b"first line\n");
-        let with_head = encode_position(42, head, None);
-        assert_eq!(
-            decode_position(&with_head),
-            Some(Position {
-                offset: 42,
-                head: Some(head),
-                names: None,
-            })
-        );
+        let tail = Head::of(b"last line\n");
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
-        let with_names = encode_position(42, head, names.as_ref());
-        assert_eq!(
-            decode_position(&with_names),
-            Some(Position {
+        // Every shape a release has written: offset alone, then a head, then a head with names,
+        // then each of those two with a tail check.
+        let shapes = [
+            (None, None, 26),
+            (
+                None,
+                names.clone(),
+                26 + names.as_ref().unwrap().stored().unwrap().len(),
+            ),
+            (Some(tail), None, 45),
+            (
+                Some(tail),
+                names.clone(),
+                45 + names.as_ref().unwrap().stored().unwrap().len(),
+            ),
+        ];
+        for (tail, names, len) in shapes {
+            let cursor = encode_position(42, head, tail, names.as_ref());
+            assert_eq!(cursor.0.len(), len);
+            let want = Position {
                 offset: 42,
                 head: Some(head),
+                tail,
                 names,
-            })
-        );
+            };
+            assert_eq!(decode_position(&cursor), Some(want));
+        }
         let legacy = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
         assert_eq!(
             decode_position(&legacy),
             Some(Position {
                 offset: 7,
                 head: None,
+                tail: None,
                 names: None,
             })
         );
-        for bad in [&b""[..], &[1, 2, 3], &[0; 9], &[0; 10], &[0; 27]] {
+        let mut marked = encode_position(42, head, Some(tail), None).0.to_vec();
+        marked.truncate(40);
+        for bad in [&b""[..], &[1, 2, 3], &[0; 9], &[0; 10], &[0; 27], &marked] {
             assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
+        }
+    }
+
+    #[test]
+    fn the_tail_mark_is_no_names_tag_so_no_older_cursor_reads_as_one_with_a_tail() {
+        assert!(Names::decode(&[TAIL_MARK]).is_none());
+        let mut names = None;
+        assert!(Format::W3c.takes_state("#Fields: a", &mut names, false));
+        let stored = names.unwrap().stored().unwrap().to_vec();
+        assert_ne!(stored[0], TAIL_MARK);
+    }
+
+    fn pattern(len: usize) -> Vec<u8> {
+        (0..len)
+            .map(|i| u8::try_from(i * 7 % 251).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_tail_check_covers_the_bytes_before_the_offset_and_leaves_the_file_position() {
+        let bytes = pattern(300);
+        let mut file = io::Cursor::new(bytes.clone());
+        file.set_position(11);
+        // (offset, first, the bytes before the offset that the check covers).
+        let cases: [(u64, u64, &[u8]); 5] = [
+            (200, 0, &bytes[136..200]),
+            (64, 0, &bytes[..64]),
+            (10, 0, &bytes[..10]),
+            (10, 10, b""),
+            (0, 0, b""),
+        ];
+        for (offset, first, covered) in cases {
+            let check = tail_at(&mut file, offset, first);
+            assert_eq!(check, Head::of(covered), "offset {offset} first {first}");
+            assert!(tail_matches(&mut file, offset, check).unwrap());
+            assert_eq!(file.position(), 11, "the position moved");
+        }
+
+        let check = tail_at(&mut file, 200, 0);
+        let mut other = bytes.clone();
+        other[150] ^= 1;
+        assert!(!tail_matches(&mut io::Cursor::new(other), 200, check).unwrap());
+        let mut before = bytes.clone();
+        before[135] ^= 1;
+        assert!(
+            tail_matches(&mut io::Cursor::new(before), 200, check).unwrap(),
+            "a byte past the 64 is not checked"
+        );
+        assert!(
+            !tail_matches(&mut file, 10, check).unwrap(),
+            "offset before the check"
+        );
+        assert!(tail_matches(&mut io::Cursor::new(bytes[..100].to_vec()), 200, check).is_err());
+    }
+
+    #[test]
+    fn a_cursor_tail_is_served_from_a_window_that_refills_when_the_offset_leaves_it() {
+        use std::io::Write as _;
+        let bytes = pattern(10_000);
+        let (mut temp, mut tracked) = tracked_with(b"", Text::Utf8);
+        temp.write_all(&bytes).unwrap();
+        tracked.read_at = bytes.len() as u64;
+        tracked.file.seek(SeekFrom::Start(77)).unwrap();
+        for offset in [5000_u64, 5001, 9000, 4999, 100, 63, 0, 9936, 10_000] {
+            let start = usize::try_from(offset.saturating_sub(TAIL_BYTES)).unwrap();
+            let covered = &bytes[start..usize::try_from(offset).unwrap()];
+            assert_eq!(tracked.tail(offset), Head::of(covered), "offset {offset}");
+            assert_eq!(tracked.file.stream_position().unwrap(), 77);
         }
     }
 
@@ -2982,6 +3211,7 @@ mod tests {
             dropping: [false, false],
             holding: None,
             names: None,
+            tail_window: RefCell::default(),
         };
         (temp, tracked)
     }
