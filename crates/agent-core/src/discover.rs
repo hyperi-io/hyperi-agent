@@ -19,7 +19,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::catalogue::{Catalogue, Origin};
-use crate::config::{DiscoverSection, FileSection, ServiceOverride, SourceSection};
+use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride, SourceSection};
 use crate::cursor::StreamId;
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
@@ -101,6 +101,12 @@ pub trait Service: Send + Sync {
     ///
     /// Why the config names none the agent can read.
     fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String>;
+
+    /// The filter rules of the log labelled `part` under the named profile, or `None` when the
+    /// service has no profiles.
+    fn filters_for(&self, _part: &str, _profile: &str) -> Option<Vec<FilterSection>> {
+        None
+    }
 }
 
 /// What one pass over the selected services found.
@@ -175,6 +181,7 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
         }
     };
     let filters = overrides.and_then(|o| o.filters.clone());
+    let profile = overrides.and_then(|o| o.profile.as_deref());
     if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
         let details: Vec<&str> = copies.iter().map(|copy| copy.detail.as_str()).collect();
         let mut section =
@@ -215,6 +222,10 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
                     section.set_name(format!("{base}-{}", log.part));
                     if let Some(filters) = &filters {
                         section.set_filters(filters.clone());
+                    } else if let Some(profile) = profile
+                        && let Some(rules) = service.filters_for(&log.part, profile)
+                    {
+                        section.set_filters(rules);
                     }
                     report.found.push(Detected {
                         section,

@@ -59,6 +59,24 @@ pub struct Definition {
     /// Step 3: the logs.
     #[serde(default)]
     pub logs: Vec<Log>,
+    /// The profile a part's `profiles` apply when `discover.overrides.<id>.profile` names none.
+    #[serde(default)]
+    pub default_profile: Option<String>,
+}
+
+impl Definition {
+    /// Every profile name a log of this definition has, sorted.
+    #[must_use]
+    pub fn profile_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .logs
+            .iter()
+            .flat_map(|log| log.profiles.keys().map(String::as_str))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
 }
 
 /// An OS a definition is for.
@@ -218,6 +236,9 @@ pub struct Lookup {
     pub registry_matching: Option<String>,
     /// A `DWORD` value of the registry key step 2 found, in decimal.
     pub registry_dword: Option<String>,
+    /// With `registry` or `registry_dword`: this key in place of the one step 2 found. It is
+    /// under `HKLM`, or under `HKU` when it starts with `HKU\`.
+    pub registry_key: Option<String>,
     /// An environment variable of the agent's process.
     pub env: Option<String>,
     /// Fixed text.
@@ -355,9 +376,27 @@ pub struct Log {
     pub fields: Option<FormatSection>,
     /// With a file: its character encoding, where it is not UTF-8.
     pub encoding: Option<EncodingSection>,
+    /// With a `windows-dns-debug` format: a template that renders to the order of the date, or
+    /// to a date pattern such as `d/MM/yyyy` whose d, M and y letters give it.
+    #[serde(default)]
+    pub date_order: Option<String>,
     /// The source's default filter rules. `discover.overrides.<id>.filters` replaces them.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
+    /// Named sets of filter rules, chosen by `discover.overrides.<id>.profile` or else the
+    /// definition's `default_profile`. A chosen profile this log has replaces `filters`.
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Vec<FilterSection>>,
+}
+
+impl Log {
+    /// The filter rules for `profile`: its own when this log has it, else `filters`.
+    #[must_use]
+    pub fn rules(&self, profile: Option<&str>) -> &[FilterSection] {
+        profile
+            .and_then(|name| self.profiles.get(name))
+            .map_or(self.filters.as_slice(), Vec::as_slice)
+    }
 }
 
 /// One string or several.

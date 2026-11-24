@@ -16,11 +16,14 @@ use std::sync::Arc;
 
 use agent_core::catalogue::{Catalogue, Unread};
 use agent_core::config::{
-    DiscoverSection, EncodingSection, FormatSection, SelectionKeyword, ServiceSelection,
-    SourceSection,
+    DateOrderSection, DiscoverSection, EncodingSection, FilterActionSection, FilterSection,
+    FormatSection, SelectionKeyword, ServiceOverride, ServiceSelection, SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Service, discover};
+use agent_core::filter::RecordFilter;
+use agent_core::record::Record;
 use agent_windows::services::{Machine, catalogue, iis};
+use serde_json::json;
 
 const APPLICATION_HOST: &str = include_str!("fixtures/applicationHost.config");
 const IAS: &str = include_str!("fixtures/ias.xml");
@@ -227,7 +230,7 @@ fn the_catalogue_has_every_windows_entry_in_order() {
         .map(|entry| entry.id.as_str())
         .collect();
     assert_eq!(ids, want);
-    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.len(), 8);
 }
 
 #[test]
@@ -880,4 +883,199 @@ fn the_registry_machine_reads_the_real_registry() {
     let values = machine.string_values(VERSION).unwrap();
     assert!(values.iter().any(|(name, _)| name == "ProductName"));
     assert_eq!(machine.string_values(r"SOFTWARE\HyperI\NoSuchKey"), None);
+    let short_date = machine.string(INTERNATIONAL, "sShortDate");
+    assert!(
+        short_date.is_some_and(|pattern| pattern.to_lowercase().contains('y')),
+        "the LocalSystem short date is read under HKU"
+    );
+}
+
+const DNS_PARAMS: &str = r"SYSTEM\CurrentControlSet\Services\DNS\Parameters";
+const INTERNATIONAL: &str = r"HKU\.DEFAULT\Control Panel\International";
+
+fn dns_host() -> Host {
+    Host::new()
+        .key(r"SYSTEM\CurrentControlSet\Services\DNS")
+        .key(DNS_PARAMS)
+}
+
+fn dns_logs(host: Host) -> Result<Vec<LogSource>, String> {
+    resolve(defined("dns", &host.machine()).as_ref()).map(|mut found| found.remove(0).2)
+}
+
+fn dns_order(logs: &[LogSource]) -> DateOrderSection {
+    match &files_of(&logs[0]).format {
+        FormatSection::WindowsDnsDebug(dns) => dns.date_order,
+        other => panic!("not the DNS debug format: {other:?}"),
+    }
+}
+
+#[test]
+fn dns_debug_log_follows_the_level_the_rollover_and_the_path() {
+    let on = || dns_host().number(DNS_PARAMS, "LogLevel", 0x8100);
+    let default = r"C:\Windows\System32\dns\dns.log";
+    let cases = [
+        ("level unset", dns_host(), Err("level is 0")),
+        (
+            "level 0",
+            dns_host().number(DNS_PARAMS, "LogLevel", 0),
+            Err("level is 0"),
+        ),
+        ("default path", on(), Ok(default.to_owned())),
+        (
+            "moved",
+            on().text(DNS_PARAMS, "LogFilePath", r"E:\dns logs\dns.log"),
+            Ok(r"E:\dns logs\dns.log".to_owned()),
+        ),
+        (
+            "moved with a variable",
+            on().text(DNS_PARAMS, "LogFilePath", r"%SystemDrive%\dns.log"),
+            Ok(r"C:\dns.log".to_owned()),
+        ),
+        (
+            "rollover off",
+            on().number(DNS_PARAMS, "EnableLogFileRollover", 0),
+            Ok(default.to_owned()),
+        ),
+        (
+            "rollover on",
+            on().number(DNS_PARAMS, "EnableLogFileRollover", 1),
+            Ok(format!("{default}*")),
+        ),
+    ];
+    for (label, host, want) in cases {
+        match (dns_logs(host), want) {
+            (Ok(logs), Ok(path)) => {
+                assert_eq!(parts(&logs), ["debug"], "{label}");
+                assert_eq!(files_of(&logs[0]).paths, [path], "{label}");
+            }
+            (Err(why), Err(needle)) => assert!(why.contains(needle), "{label}: {why}"),
+            (got, want) => panic!("{label}: got {got:?}, want {want:?}"),
+        }
+    }
+    let absent = defined("dns", &Host::new().machine());
+    assert!(absent.installed().unwrap_err().contains("DNS"));
+}
+
+#[test]
+fn dns_dates_are_read_in_the_order_of_the_host_short_date() {
+    let on = || dns_host().number(DNS_PARAMS, "LogLevel", 1);
+    let cases = [
+        ("d/MM/yyyy", DateOrderSection::Dmy),
+        ("M/d/yyyy", DateOrderSection::Mdy),
+        ("yyyy-MM-dd", DateOrderSection::Ymd),
+        ("dd.MM.yyyy", DateOrderSection::Dmy),
+        ("odd", DateOrderSection::Mdy),
+    ];
+    for (pattern, want) in cases {
+        let logs = dns_logs(on().text(INTERNATIONAL, "sShortDate", pattern)).unwrap();
+        assert_eq!(dns_order(&logs), want, "{pattern}");
+    }
+    let logs = dns_logs(on()).unwrap();
+    assert_eq!(dns_order(&logs), DateOrderSection::Mdy, "unreadable");
+    let rolled = dns_logs(on().number(DNS_PARAMS, "EnableLogFileRollover", 1).text(
+        INTERNATIONAL,
+        "sShortDate",
+        "d/MM/yyyy",
+    ))
+    .unwrap();
+    assert_eq!(dns_order(&rolled), DateOrderSection::Dmy, "with rollover");
+}
+
+/// A DNS debug record of a packet in `direction` of `kind`, as the file tail emits it.
+fn dns_record(direction: &str, kind: &str) -> Record {
+    serde_json::from_value(json!({
+        "id": "1",
+        "collected": "2026-11-23T00:00:00Z",
+        "host": {"name": "h", "os": "windows"},
+        "agent": {"version": "0", "id": "a"},
+        "source": {"type": "file", "name": "dns-debug"},
+        "event": {"dns": {"type": kind}, "network": {"direction": direction}},
+    }))
+    .unwrap()
+}
+
+#[test]
+fn each_dns_profile_keeps_the_legs_it_names() {
+    let host = dns_host().number(DNS_PARAMS, "LogLevel", 1);
+    let service = defined("dns", &host.machine());
+    let legs = [
+        ("inbound", "query"),
+        ("outbound", "answer"),
+        ("outbound", "query"),
+        ("inbound", "answer"),
+    ];
+    // None is the definition's default.
+    let cases: [(Option<&str>, [bool; 4]); 4] = [
+        (None, [true, true, false, false]),
+        (Some("targeted"), [true, true, false, false]),
+        (Some("standard"), [false, true, false, false]),
+        (Some("full"), [true, true, true, true]),
+    ];
+    let default_rules = || {
+        let copy = service.installed().unwrap().remove(0);
+        let config = service.config_of(&copy).unwrap();
+        let found = service.logs_from(&copy, &config).unwrap().sources;
+        found[0].section.filters().to_vec()
+    };
+    for (profile, kept) in cases {
+        let rules = profile.map_or_else(default_rules, |name| {
+            service.filters_for("debug", name).unwrap()
+        });
+        let filter = RecordFilter::new(&rules, false, Arc::new(|| {})).unwrap();
+        for ((direction, kind), want) in legs.into_iter().zip(kept) {
+            let got = filter
+                .as_ref()
+                .is_none_or(|f| f.keeps(&dns_record(direction, kind)));
+            assert_eq!(got, want, "{profile:?} {direction} {kind}");
+        }
+    }
+}
+
+#[test]
+fn a_profile_override_picks_the_rules_and_filters_override_it() {
+    let host = dns_host().number(DNS_PARAMS, "LogLevel", 1);
+    let services = all(&host.machine());
+    let run = |over: ServiceOverride| -> Vec<String> {
+        let section = DiscoverSection {
+            services: ServiceSelection::List(vec!["dns".into()]),
+            overrides: BTreeMap::from([("dns".into(), over)]),
+            ..DiscoverSection::default()
+        };
+        let report = discover(&built_in(), &services, &section);
+        assert_eq!(report.found.len(), 1, "{:?}", report.skipped);
+        let rules = report.found[0].section.filters();
+        rules.iter().map(|f| f.expression.clone()).collect()
+    };
+    assert_eq!(
+        run(ServiceOverride::default()).len(),
+        2,
+        "targeted is the default"
+    );
+    let standard = ServiceOverride {
+        profile: Some("standard".into()),
+        ..ServiceOverride::default()
+    };
+    assert_eq!(
+        run(standard),
+        [r#"!(event.network.direction == "outbound" && event.dns.type == "answer")"#]
+    );
+    let full = ServiceOverride {
+        profile: Some("full".into()),
+        ..ServiceOverride::default()
+    };
+    assert_eq!(run(full).len(), 0);
+    let both = ServiceOverride {
+        profile: Some("full".into()),
+        filters: Some(vec![FilterSection {
+            expression: r#"event.dns.type == "query""#.into(),
+            action: FilterActionSection::Drop,
+        }]),
+        ..ServiceOverride::default()
+    };
+    assert_eq!(
+        run(both),
+        [r#"event.dns.type == "query""#],
+        "filters win over a profile"
+    );
 }

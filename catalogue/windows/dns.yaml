@@ -1,0 +1,50 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/dns.yaml
+# Purpose:   DNS Server: the debug log, from the file and level its registry parameters name
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The server writes the date in the short date format of the host, read from the LocalSystem
+# profile the service runs under, and a time in host-local time. With rollover on it suffixes a
+# timestamp to the file name. Without it, a file at MaxMBFileSize starts again, which the file
+# tail reads as a truncate.
+#
+# Profiles, set with discover.overrides.dns.profile: `targeted` (the default) keeps the
+# client's query and the answer to the client and drops the server's own upstream legs,
+# `standard` keeps the answer to the client alone, and `full` keeps every leg. Dropping loopback
+# clients or reverse (in-addr.arpa) lookups is left to a site's own filters, as either can hide
+# an attacker's reconnaissance.
+
+id: dns
+name: DNS Server
+os: windows
+installed:
+  - service: DNS
+config:
+  - registry_key: 'SYSTEM\CurrentControlSet\Services\DNS\Parameters'
+values:
+  level: { registry_dword: LogLevel, default: 0 }
+  rollover: { registry_dword: EnableLogFileRollover, default: 0 }
+  path: { registry: LogFilePath, default: '%SystemRoot%\System32\dns\dns.log', expand_env: true }
+  short_date: { registry: sShortDate, registry_key: 'HKU\.DEFAULT\Control Panel\International' }
+default_profile: targeted
+logs:
+  - part: debug
+    when: [{ value: level, not: 0 }, { value: rollover, is: off }]
+    file: '{path}'
+    fields: &fields { windows-dns-debug: {} }
+    date_order: &date_order '{short_date}'
+    profiles: &profiles
+      targeted:
+        - expression: 'event.network.direction == "outbound" && event.dns.type == "query"'
+        - expression: 'event.network.direction == "inbound" && event.dns.type == "answer"'
+      standard:
+        - expression: '!(event.network.direction == "outbound" && event.dns.type == "answer")'
+      full: []
+  - part: debug
+    when: [{ value: level, not: 0 }, { value: rollover, is: on }]
+    file: '{path}*'
+    fields: *fields
+    date_order: *date_order
+    profiles: *profiles

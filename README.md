@@ -19,7 +19,7 @@ Collects a host's logs and ships them over HTTPS
 - Opens no network port. It never changes what the host logs.
 - Shows records live as they pass with `hyperi-agent tap`, to root or the agent's account on Linux and macOS, and to an elevated administrator on Windows.
 
-On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds IIS, SQL Server, AD CS, AD FS, DHCP, NPS and Exchange and reads the logs their config names. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place. The service logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
+On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds IIS, SQL Server, AD CS, AD FS, DHCP, DNS, NPS and Exchange and reads the logs their config names. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place. The service logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
 On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
 

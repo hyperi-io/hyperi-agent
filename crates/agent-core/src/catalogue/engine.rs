@@ -24,7 +24,10 @@ use super::definition::{
 use super::found::{Found, dollar_variable, glob_pattern, percent_variable, whole_segment};
 use super::probe::Probe;
 use super::unit::{Unit, unit_file};
-use crate::config::{SourceSection, StartSection, WindowsEventLogSection};
+use crate::config::{
+    DateOrderSection, FilterSection, FormatSection, SourceSection, StartSection,
+    WindowsEventLogSection,
+};
 use crate::discover::{Installed, Logs, Service, escape_glob};
 
 /// A service a [`Definition`] describes.
@@ -124,6 +127,14 @@ impl DefinedService {
             .into_iter()
             .find(|(n, _, _)| n == name)
             .map(|(_, copy, _)| copy)
+    }
+
+    /// The filter rules of the log labelled `part` under `profile`, else under the definition's
+    /// default profile. `None` when no log has that label.
+    fn resolve_filters(&self, part: &str, profile: Option<&str>) -> Option<Vec<FilterSection>> {
+        let log = self.definition.logs.iter().find(|l| l.part == part)?;
+        let chosen = profile.or(self.definition.default_profile.as_deref());
+        Some(log.rules(chosen).to_vec())
     }
 
     /// One step 2 lookup: found, missed so the next is tried, or a stop naming what is wrong.
@@ -345,6 +356,10 @@ impl Service for DefinedService {
         ))
     }
 
+    fn filters_for(&self, part: &str, profile: &str) -> Option<Vec<FilterSection>> {
+        self.resolve_filters(part, Some(profile))
+    }
+
     fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String> {
         if let Some(handler) = &self.handler {
             return handler.logs_from(self.probe.as_ref(), installed, config);
@@ -386,10 +401,10 @@ impl Service for DefinedService {
         }
         let mut logs = found.done(self.probe.as_ref(), passed)?;
         for source in &mut logs.sources {
-            if let Some(log) = self.definition.logs.iter().find(|l| l.part == source.part)
-                && !log.filters.is_empty()
+            if let Some(filters) = self.resolve_filters(&source.part, None)
+                && !filters.is_empty()
             {
-                source.section.set_filters(log.filters.clone());
+                source.section.set_filters(filters);
             }
         }
         Ok(logs)
@@ -578,7 +593,7 @@ impl Scope<'_> {
                         .is_some_and(|f| sections.iter().any(|s| fold(s) == fold(f)))
             }),
             Selector::Registry(name) => {
-                let key = self.registry_key()?;
+                let key = self.key_of(lookup)?;
                 one(self.service.probe.string(&key, name))
             }
             Selector::RegistryMatching(pattern) => {
@@ -605,7 +620,7 @@ impl Scope<'_> {
                     .collect()
             }
             Selector::RegistryDword(name) => {
-                let key = self.registry_key()?;
+                let key = self.key_of(lookup)?;
                 one(self.service.probe.dword(&key, name).map(|n| n.to_string()))
             }
             Selector::Path(template) => one(Some(self.render(template, Insert::Raw, None)?)),
@@ -791,6 +806,14 @@ impl Scope<'_> {
         read
     }
 
+    /// The registry key `lookup` reads: its own `registry_key`, else the one step 2 found.
+    fn key_of(&self, lookup: &Lookup) -> Result<String, String> {
+        lookup
+            .registry_key
+            .as_ref()
+            .map_or_else(|| self.registry_key(), |key| Ok(key.clone()))
+    }
+
     /// The registry key step 2 found.
     fn registry_key(&self) -> Result<String, String> {
         self.config
@@ -940,12 +963,29 @@ impl Scope<'_> {
                 log.part
             ));
         }
+        let order = log.date_order.as_ref().map(|template| {
+            let pattern = self.render(template, Insert::Raw, value);
+            pattern
+                .ok()
+                .as_deref()
+                .and_then(date_order_of)
+                .unwrap_or_else(|| {
+                    tracing::warn!(
+                        service = %self.service.definition.id,
+                        "the date order is unreadable, so dates are read month first"
+                    );
+                    DateOrderSection::Mdy
+                })
+        });
         found.tuned(&log.part, pattern, |file| {
             file.include.clone_from(&log.include);
             file.exclude.clone_from(&log.exclude);
             file.multiline.clone_from(&log.multiline);
             if let Some(fields) = &log.fields {
                 file.format = fields.clone();
+            }
+            if let (Some(order), FormatSection::WindowsDnsDebug(dns)) = (order, &mut file.format) {
+                dns.date_order = order;
             }
             if let Some(encoding) = log.encoding {
                 file.encoding = encoding;
@@ -1047,6 +1087,22 @@ fn fits(patterns: Option<&OneOrMany>, value: &str) -> bool {
             .iter()
             .any(|p| glob::Pattern::new(p).is_ok_and(|p| p.matches_with(value, options)))
     })
+}
+
+/// The order the d, M and y letters of a date pattern come in, as `M/d/yyyy` or `mdy` write it.
+fn date_order_of(pattern: &str) -> Option<DateOrderSection> {
+    let mut letters = String::new();
+    for c in pattern.chars().map(|c| c.to_ascii_lowercase()) {
+        if matches!(c, 'd' | 'm' | 'y') && !letters.contains(c) {
+            letters.push(c);
+        }
+    }
+    match letters.as_str() {
+        "mdy" => Some(DateOrderSection::Mdy),
+        "dmy" => Some(DateOrderSection::Dmy),
+        "ymd" => Some(DateOrderSection::Ymd),
+        _ => None,
+    }
 }
 
 fn eventlog(channel: &EventLog) -> SourceSection {
@@ -1172,4 +1228,29 @@ pub fn expand_percent(raw: &str, env: &dyn Fn(&str) -> Option<String>) -> Result
     }
     out.push_str(rest);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_order_comes_from_the_order_of_the_d_m_and_y_letters() {
+        use DateOrderSection::{Dmy, Mdy, Ymd};
+        let cases = [
+            ("M/d/yyyy", Some(Mdy)),
+            ("MM/dd/yy", Some(Mdy)),
+            ("d/MM/yyyy", Some(Dmy)),
+            ("dd.MM.yyyy", Some(Dmy)),
+            ("yyyy-MM-dd", Some(Ymd)),
+            ("yy/M/d", Some(Ymd)),
+            ("dmy", Some(Dmy)),
+            ("yyyy/dd/MM", None),
+            ("d/M", None),
+            ("", None),
+        ];
+        for (pattern, want) in cases {
+            assert_eq!(date_order_of(pattern), want, "{pattern}");
+        }
+    }
 }

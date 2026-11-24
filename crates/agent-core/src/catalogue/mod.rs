@@ -160,6 +160,10 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/windows/dhcp.yaml"),
     ),
     (
+        "catalogue/windows/dns.yaml",
+        include_str!("../../../../catalogue/windows/dns.yaml"),
+    ),
+    (
         "catalogue/windows/iis.yaml",
         include_str!("../../../../catalogue/windows/iis.yaml"),
     ),
@@ -593,6 +597,23 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         // Complex rules are allowed here, as the config decides whether they run.
         crate::filter::RecordFilter::check(&log.filters, true)
             .map_err(|(j, m)| (format!("logs[{i}].filters[{j}]"), m))?;
+        for (name, rules) in &log.profiles {
+            crate::filter::RecordFilter::check(rules, true)
+                .map_err(|(j, m)| (format!("logs[{i}].profiles.{name}[{j}]"), m))?;
+        }
+        if let Some(template) = &log.date_order {
+            let mut with_value = known.clone();
+            with_value.push("value");
+            names_only(template, &with_value).map_err(|m| (format!("logs[{i}].date_order"), m))?;
+        }
+    }
+    if let Some(name) = &def.default_profile
+        && !def.profile_names().contains(&name.as_str())
+    {
+        return Err((
+            "default_profile".into(),
+            format!("`{name}` is not a profile of any log"),
+        ));
     }
     Ok(())
 }
@@ -669,6 +690,11 @@ fn check_lookup(
     }
     if let Some(Scalar::Text(text)) = &lookup.default {
         names_only(text, known)?;
+    }
+    if lookup.registry_key.is_some()
+        && !matches!(selector, Selector::Registry(_) | Selector::RegistryDword(_))
+    {
+        return Err("`registry_key` goes with `registry` or `registry_dword`".into());
     }
     if lookup.documented && !matches!(selector, Selector::Directive(..) | Selector::Setting(..)) {
         return Err("`documented` reads a `directive` or a `setting`".into());
