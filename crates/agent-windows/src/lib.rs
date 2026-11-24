@@ -25,6 +25,8 @@ mod ffi;
 #[doc(hidden)]
 pub mod fuzz;
 #[cfg(windows)]
+pub mod links;
+#[cfg(windows)]
 pub mod net;
 #[cfg(windows)]
 pub mod priority;

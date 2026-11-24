@@ -182,6 +182,15 @@ pub fn check_owner(object: &impl AsRawHandle) -> Result<(), String> {
     }
 }
 
+/// Whether `sid` is one of the accounts [`check`] trusts.
+pub(crate) fn trusted_account(sid: &str) -> Result<bool, String> {
+    Ok(is_trusted(
+        sid,
+        &process_user()?,
+        service_account().as_deref(),
+    ))
+}
+
 /// SYSTEM, Administrators, `TrustedInstaller`, the account this process runs as and the
 /// service's own account, which an administrator running `validate` is not.
 fn is_trusted(sid: &str, own: &str, service: Option<&str>) -> bool {
@@ -355,7 +364,7 @@ pub(crate) fn allowed_entries(dacl: *mut ACL) -> Result<Vec<(String, u32)>, Stri
     Ok(entries)
 }
 
-fn sid_string(sid: PSID) -> Result<String, String> {
+pub(crate) fn sid_string(sid: PSID) -> Result<String, String> {
     let mut text: *mut u16 = ptr::null_mut();
     #[allow(unsafe_code)]
     // SAFETY: sid points at a valid SID, and text is a local the call fills.

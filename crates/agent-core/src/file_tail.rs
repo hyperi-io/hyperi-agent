@@ -96,9 +96,10 @@ pub enum Start {
 /// Whether a path through a symbolic link is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Links {
-    /// A link below the fixed part of a pattern, or a link as the file, is skipped. On Unix a
-    /// link on the fixed part is followed only if root or the agent's own account owns it, and a
-    /// file with more than one hard link is skipped too. Windows checks neither.
+    /// A link below the fixed part of a pattern, or a link as the file, is skipped. A link on
+    /// the fixed part is followed only if root or the agent's own account owns it, or on Windows
+    /// SYSTEM, Administrators, `TrustedInstaller` or the agent's account. A file with more than
+    /// one hard link is skipped too.
     Skip,
     /// Links are followed.
     Follow,
@@ -926,9 +927,9 @@ impl Tail {
             && let Some(link) = untrusted_link(fixed, own_uid())
         {
             if self.refused.insert(fixed.to_path_buf()) {
-                tracing::warn!(link = %link.display(), "a link on the path is owned by neither root nor the agent's account; not reading below it");
+                tracing::warn!(link = %link.display(), "a link on the path is owned by an account the agent does not trust; not reading below it");
                 self.stats.note_error(&format!(
-                    "not reading below {}: the link is owned by neither root nor the agent's account",
+                    "not reading below {}: the link is owned by an account the agent does not trust",
                     link.display()
                 ));
             }
@@ -1821,10 +1822,51 @@ fn untrusted_link(fixed: &Path, own: Option<u32>) -> Option<PathBuf> {
     None
 }
 
-/// No link on a Windows path is judged by its owner here.
+/// The first link or junction on `fixed` whose owner the installed [`LinkCheck`] does not
+/// trust. Without a check no link is trusted.
 #[cfg(not(unix))]
-const fn untrusted_link(_fixed: &Path, _own: Option<u32>) -> Option<PathBuf> {
+fn untrusted_link(fixed: &Path, _own: Option<u32>) -> Option<PathBuf> {
+    let mut at = PathBuf::new();
+    for component in fixed.components() {
+        at.push(component);
+        // A bare drive such as `C:` names that drive's working folder, not a step of the path.
+        if matches!(component, Component::Prefix(_)) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&at) else {
+            return None;
+        };
+        if meta.file_type().is_symlink()
+            && !LINK_CHECK
+                .get()
+                .is_some_and(|check| (check.trusted_owner)(&at).unwrap_or(false))
+        {
+            return Some(at);
+        }
+    }
     None
+}
+
+/// What the file tail needs to know about links on Windows, which this crate can't ask
+/// without unsafe code.
+#[derive(Debug, Clone, Copy)]
+pub struct LinkCheck {
+    /// Whether an account the agent trusts owns the link or junction at the path itself.
+    pub trusted_owner: fn(&Path) -> io::Result<bool>,
+    /// The path Windows gives an open file, with every link and junction on it resolved.
+    pub final_path: fn(&File) -> io::Result<PathBuf>,
+    /// How many hard links an open file has.
+    pub hard_links: fn(&File) -> io::Result<u32>,
+}
+
+static LINK_CHECK: std::sync::OnceLock<LinkCheck> = std::sync::OnceLock::new();
+
+/// Sets the link check Windows applies, once, at start.
+///
+/// The Windows binary sets it. Without one, a link on the fixed part of a pattern is not
+/// followed, and hard links and the opened path go unchecked.
+pub fn set_link_check(check: LinkCheck) {
+    let _ = LINK_CHECK.set(check);
 }
 
 /// The account the agent runs as: the owner of its `/proc` entry. Linux only.
@@ -1841,9 +1883,9 @@ const fn own_uid() -> Option<u32> {
 
 /// Opens a regular file for reading. The open never blocks, so a pipe swapped in for the file
 /// does not hold the source. With [`Links::Skip`] a symbolic link as the file is refused at
-/// the open itself, so is a file with a second hard link, and on Linux the open file must be
-/// the one the listing named, so a folder swapped for a link in between is caught too. With
-/// `owners`, the open file must belong to one of them.
+/// the open itself, so is a file with a second hard link, and on Linux and Windows the open
+/// file must be the one the listing named, so a folder swapped for a link in between is caught
+/// too. With `owners`, the open file must belong to one of them.
 fn open_file(
     path: &Path,
     links: Links,
@@ -1864,7 +1906,7 @@ fn open_file(
     if !file_type.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
-    if links == Links::Skip && hard_linked(&meta) {
+    if links == Links::Skip && hard_linked(&file, &meta)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "more than one hard link, and links are not followed",
@@ -1963,15 +2005,21 @@ fn deleted_len(file: &File, path: &Path) -> Option<u64> {
 /// Whether the file has a second name. No owner is trusted: a hard link keeps the owner of the
 /// file it names, so a root-owned secret linked into a log folder still reads as root's.
 #[cfg(unix)]
-fn hard_linked(meta: &fs::Metadata) -> bool {
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the Windows check, which can fail"
+)]
+fn hard_linked(_file: &File, meta: &fs::Metadata) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    meta.nlink() > 1
+    Ok(meta.nlink() > 1)
 }
 
-/// Windows leaves hard links alone.
+/// Windows counts the links from the open file, through the installed [`LinkCheck`].
 #[cfg(not(unix))]
-const fn hard_linked(_meta: &fs::Metadata) -> bool {
-    false
+fn hard_linked(file: &File, _meta: &fs::Metadata) -> io::Result<bool> {
+    LINK_CHECK
+        .get()
+        .map_or(Ok(false), |check| Ok((check.hard_links)(file)? > 1))
 }
 
 #[cfg(unix)]
@@ -1997,7 +2045,7 @@ fn open_flags(options: &mut OpenOptions, links: Links) {
 #[cfg(not(any(unix, windows)))]
 const fn open_flags(_options: &mut OpenOptions, _links: Links) {}
 
-/// Whether the kernel's own path for the open file is `expected`. Only Linux can say.
+/// Whether the kernel's own path for the open file is `expected`. macOS can't say.
 #[cfg(target_os = "linux")]
 fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
@@ -2005,13 +2053,55 @@ fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
     Ok(real == expected)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
+fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
+    let Some(check) = LINK_CHECK.get() else {
+        return Ok(true);
+    };
+    Ok(same_path(&(check.final_path)(file)?, expected))
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 #[allow(
     clippy::unnecessary_wraps,
     reason = "the same signature as the Linux check, which can fail"
 )]
 const fn opened_as(_file: &File, _expected: &Path) -> io::Result<bool> {
     Ok(true)
+}
+
+/// Whether two Windows paths name the same file: `\\?\` and drive letter forms match, and
+/// ASCII letters match in either case, as NTFS does.
+#[cfg(not(unix))]
+fn same_path(a: &Path, b: &Path) -> bool {
+    use std::path::Prefix;
+
+    const fn plain(prefix: Prefix<'_>) -> Prefix<'_> {
+        match prefix {
+            Prefix::VerbatimDisk(drive) => Prefix::Disk(drive),
+            Prefix::VerbatimUNC(server, share) => Prefix::UNC(server, share),
+            other => other,
+        }
+    }
+
+    fn same(a: Component<'_>, b: Component<'_>) -> bool {
+        match (a, b) {
+            (Component::Prefix(a), Component::Prefix(b)) => {
+                match (plain(a.kind()), plain(b.kind())) {
+                    (Prefix::Disk(a), Prefix::Disk(b)) => a.eq_ignore_ascii_case(&b),
+                    (Prefix::UNC(a, a_share), Prefix::UNC(b, b_share)) => {
+                        a.eq_ignore_ascii_case(b) && a_share.eq_ignore_ascii_case(b_share)
+                    }
+                    (a, b) => a == b,
+                }
+            }
+            (Component::Normal(a), Component::Normal(b)) => a.eq_ignore_ascii_case(b),
+            (a, b) => a == b,
+        }
+    }
+
+    a.components().count() == b.components().count()
+        && a.components().zip(b.components()).all(|(a, b)| same(a, b))
 }
 
 /// The identity of an open file, as `device-inode`.
@@ -2711,6 +2801,29 @@ mod tests {
                 want,
                 "{} as {own:?}",
                 path.display()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_match_across_the_verbatim_prefix_and_letter_case() {
+        // (the path Windows gives the open file, the listed path, the same file).
+        let cases = [
+            (r"\\?\C:\Logs\app.log", r"C:\Logs\app.log", true),
+            (r"\\?\C:\Logs\app.log", r"c:\logs\APP.LOG", true),
+            (r"\\?\UNC\host\share\a.log", r"\\HOST\Share\a.log", true),
+            (r"\\?\C:\Logs\app.log", r"\\?\C:\Logs\app.log", true),
+            (r"\\?\C:\Other\app.log", r"C:\Logs\app.log", false),
+            (r"\\?\D:\Logs\app.log", r"C:\Logs\app.log", false),
+            (r"\\?\C:\Logs\sub\app.log", r"C:\Logs\app.log", false),
+            (r"\\?\UNC\other\share\a.log", r"\\host\share\a.log", false),
+        ];
+        for (opened, listed, same) in cases {
+            assert_eq!(
+                same_path(Path::new(opened), Path::new(listed)),
+                same,
+                "{opened} {listed}"
             );
         }
     }

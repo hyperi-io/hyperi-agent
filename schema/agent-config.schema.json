@@ -1301,7 +1301,7 @@
               }
             },
             "follow_symlinks": {
-              "description": "Read through symbolic links, and on Unix files with more than one hard link. Off, a link\nbelow the fixed part of a pattern, or as the file, is skipped. On Unix a link on the fixed\npart is followed only when root or the agent's account owns it, and a hard-linked file is\nskipped, so a user who can write a log directory cannot point the agent at a file only the\nservice account can read. Windows checks neither.",
+              "description": "Read through symbolic links and junctions, and files with more than one hard link. Off, a\nlink below the fixed part of a pattern, or as the file, is skipped. A link on the fixed\npart is followed only when root or the agent's account owns it, or on Windows SYSTEM,\nAdministrators, `TrustedInstaller` or the agent's account, and a hard-linked file is\nskipped, so a user who can write a log directory cannot point the agent at a file only the\nservice account can read.",
               "type": "boolean",
               "default": false
             },
