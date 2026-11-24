@@ -151,7 +151,8 @@ jobs:
           if-no-files-found: ignore
 
 
-  # The Group Policy templates, checked against the config schema and kept beside the MSI.
+  # The Group Policy templates and the Jamf schema, checked against the config schema and
+  # published beside the MSI.
   admx:
     runs-on: ${{ vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
     timeout-minutes: 10
@@ -172,6 +173,8 @@ jobs:
           path: |
             installer/admx/hyperi-agent.admx
             installer/admx/en-US/hyperi-agent.adml
+            installer/jamf/io.hyperi.agent.json
+            installer/jamf/io.hyperi.agent.example.mobileconfig
           if-no-files-found: error
 
   # Holds the signing key and runs nothing but the signing, on the MSI the msi job tested.
@@ -226,7 +229,7 @@ jobs:
   # Holds the R2 keys and runs nothing but the upload, of the MSI that was tested and the feed
   # that was signed.
   publish:
-    needs: [msi, sign]
+    needs: [msi, sign, admx]
     if: inputs.release-version != ''
     runs-on: ${{ vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
     timeout-minutes: 10
@@ -238,6 +241,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: feed-${{ inputs.release-version }}
+
+      # admx/ and jamf/, below the folder the artifact's paths share.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admx-${{ inputs.release-version }}
+          path: policy
 
       # Beside hyperi-ci's files, not among them: it prunes <project>/<channel>/latest/ to its own.
       - name: Publish the MSI and its feed to R2
@@ -263,5 +272,7 @@ jobs:
               aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
+            aws s3 cp policy "s3://bin-repo/$env:PREFIX/$dir/policy/" --recursive --endpoint-url $env:R2_ENDPOINT --only-show-errors
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Write-Host "Published https://downloads.hyperi.io/$env:PREFIX/latest/feed.json for $env:VERSION"
