@@ -74,7 +74,7 @@ jobs:
           cargo build --release --locked --features jemalloc
           [ "$(lipo -archs target/release/hyperi-agent)" = "${{ matrix.lipo }}" ] || { echo "the runner built $(lipo -archs target/release/hyperi-agent)"; exit 1; }
           mkdir -p pack dist
-          cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist pack/
+          cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist installer/linux/preinstall.sh pack/
           env COPYFILE_DISABLE=1 tar -czf dist/hyperi-agent-macos-${{ matrix.arch }}.tar.gz -C pack .
 
       - name: Install, reload, kill and remove

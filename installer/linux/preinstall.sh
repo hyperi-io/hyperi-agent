@@ -1,7 +1,7 @@
 #!/bin/sh
 # Project:   hyperi-agent
 # File:      installer/linux/preinstall.sh
-# Purpose:   Refuses a first install when the state folder's filesystem has under 200 MB free
+# Purpose:   Refuses a first install when the state folder's filesystem has under 200 MB free, on Linux and macOS
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -11,6 +11,7 @@
 set -eu
 
 # deb passes `upgrade` and rpm `2` on an upgrade, which keeps its state and may be the fix for a full disk.
+# install.sh passes `upgrade` on macOS when the agent is there.
 case "${1:-}" in
 upgrade | 2) exit 0 ;;
 *) ;;
@@ -18,6 +19,7 @@ esac
 
 min_mb=200
 dir=/var/lib/hyperi-agent
+[ "$(uname -s)" = Darwin ] && dir="/Library/Application Support/HyperI/Agent"
 
 # The folder is made at the first start, so until then its filesystem is the nearest parent's.
 while [ ! -d "${dir}" ]; do dir=$(dirname "${dir}"); done
