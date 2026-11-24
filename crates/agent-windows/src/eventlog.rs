@@ -94,8 +94,7 @@ pub fn build(
     let channels = if let Some(text) = &section.query_list_text {
         query::from_query_list(text).map_err(|e| invalid(e.to_string()))?
     } else if let Some(path) = &section.query_list {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?;
+        let text = crate::read_query_list(path).map_err(|e| invalid(format!("query_list {e}")))?;
         query::from_query_list(&text)
             .map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?
     } else if let Some(channel) = &section.channel {
@@ -230,8 +229,24 @@ struct Reader {
     streams: Vec<Stream>,
     pending: Vec<Pending>,
     buffer: Vec<u16>,
-    /// Each provider's message tables, or `None` where it has none here.
-    publishers: HashMap<String, Option<EvtHandle>>,
+    publishers: HashMap<String, Publisher>,
+}
+
+/// A provider's message tables in en-US, so every host ships the same text, and in the host's
+/// own language for an event the en-US tables lack. `None` where it has none here.
+struct Publisher {
+    english: Option<EvtHandle>,
+    /// Opened the first time the en-US tables give no text.
+    local: Option<EvtHandle>,
+    local_tried: bool,
+}
+
+fn open_publisher(provider: &str, locale: u32) -> Option<EvtHandle> {
+    ffi::open_publisher(provider, locale)
+        .inspect_err(|code| {
+            tracing::debug!(provider, locale, error = %code, "no message tables for this provider");
+        })
+        .ok()
 }
 
 impl Reader {
@@ -538,17 +553,31 @@ impl Reader {
         let publisher = self
             .publishers
             .entry(provider.to_owned())
-            .or_insert_with(|| {
-                ffi::open_publisher(provider)
-                    .inspect_err(|code| {
-                        tracing::debug!(provider, error = %code, "no message tables for this provider");
-                    })
-                    .ok()
+            .or_insert_with(|| Publisher {
+                english: open_publisher(provider, ffi::EN_US),
+                local: None,
+                local_tried: false,
             });
-        let Some(publisher) = publisher else {
+        if let Some(english) = &publisher.english
+            && let Ok(text) = ffi::render_event_text(english, event, &mut self.buffer)
+        {
+            return text;
+        }
+        if !publisher.local_tried {
+            publisher.local_tried = true;
+            publisher.local = open_publisher(provider, ffi::HOST_LOCALE);
+        }
+        let Some(local) = &publisher.local else {
             return xml;
         };
-        ffi::render_event_text(publisher, event, &mut self.buffer).unwrap_or(xml)
+        match ffi::render_event_text(local, event, &mut self.buffer) {
+            Ok(text) => {
+                // A provider with no en-US text installed goes straight to the host's.
+                publisher.english = None;
+                text
+            }
+            Err(_) => xml,
+        }
     }
 
     fn send_event(&mut self, i: usize, event: &EvtHandle) -> Result<(), Stop> {

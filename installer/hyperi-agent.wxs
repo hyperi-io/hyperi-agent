@@ -173,11 +173,19 @@
     <!-- 0 to 99, the host's place in a staged rollout: 0 installs first. -->
     <Property Id="UPDATERING" Secure="yes" />
 
+    <!-- The recovery actions run on an error stop as well as a crash, as the agent stops with an
+         error on a fault a restart may clear. util:ServiceConfig has no setting for this. -->
+    <SetProperty Id="RestartOnErrorStop" Sequence="execute" Before="RestartOnErrorStop"
+                 Value="&quot;[System64Folder]sc.exe&quot; failureflag $(ServiceName) 1" />
+    <CustomAction Id="RestartOnErrorStop" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
+
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
-         is not. An upgrade finds the account a member already. A domain controller has no local
-         groups, and a service account cannot join an AD group, so there the join is skipped. -->
+         is not. An upgrade finds the account a member already, which Add-LocalGroupMember
+         reports as MemberExists. A domain controller has no local groups, and a service account
+         cannot join an AD group, so there the join is skipped. -->
     <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if ((Get-LocalGroup -SID $(EventLogReaders) -ErrorAction SilentlyContinue) -and -not (Get-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue)) { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if (Get-LocalGroup -SID $(EventLogReaders) -ErrorAction SilentlyContinue) { try { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists,*') { throw } } }&quot;" />
     <CustomAction Id="JoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="LeaveEventLogReaders" Sequence="execute" Before="LeaveEventLogReaders"
@@ -185,10 +193,10 @@
     <CustomAction Id="LeaveEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
-    <!-- CAPI2, SMBClient and, on a domain controller, Security deny Event Log Readers. The
-         script adds the account's read entry and keeps each original, which a full uninstall
-         puts back. A failure leaves the agent warning at start for that channel, not a failed
-         install. -->
+    <!-- CAPI2, SMBClient, IIS-Configuration and, on a domain controller, Security deny Event Log
+         Readers. The script adds the account's read entry and keeps each original, which a full
+         uninstall puts back. A failure leaves the agent warning at start for that channel, not a
+         failed install. -->
     <SetProperty Id="GrantChannelAccess" Sequence="execute" Before="GrantChannelAccess"
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Grant -Sid $(ServiceSid)" />
     <CustomAction Id="GrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
@@ -218,6 +226,7 @@
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
     <InstallExecuteSequence>
+      <Custom Action="RestartOnErrorStop" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />

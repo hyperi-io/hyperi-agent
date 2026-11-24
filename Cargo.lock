@@ -74,6 +74,7 @@ dependencies = [
  "agent-core",
  "block2",
  "dispatch2",
+ "libc",
  "objc2-io-kit",
  "tokio",
  "tracing",

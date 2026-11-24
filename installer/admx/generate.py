@@ -57,9 +57,12 @@ INLINE_SYNTAX = (
 )
 
 SECRETS_BY_FILE = (
-    "Every domain user can read Group Policy settings, so the agent rejects a password, "
-    "token or other secret set by policy. Give its file-path form instead, such as "
-    "token_file or password_file, naming a file only the agent's service account can read."
+    "Every domain user can read Group Policy settings, so the agent rejects a setting whose "
+    "name ends in password, passwd, secret, token, api_key, apikey, private_key, credential "
+    "or credentials. The check goes by name, so a password in a URL's user info or in a "
+    "header value gets through. Keep those out of policy. Give the file-path form instead, "
+    "such as token_file or password_file, naming a file only the agent's service account "
+    "can read."
 )
 
 CATEGORIES = {

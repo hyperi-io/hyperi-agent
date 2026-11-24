@@ -23,7 +23,7 @@ On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds 
 
 On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
 
-The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH` and writes only `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
+The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write only `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC confines it to that user and capability alone. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
 On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
 
