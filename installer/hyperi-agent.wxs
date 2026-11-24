@@ -45,13 +45,17 @@
 
     <!-- The config is the site's, placed by its deployment tool, or written once from ENDPOINT
          and TOKENFILE when there is none. The MSI never replaces or removes it, and starts the
-         service only when it is there. -->
+         service when it is there or when Group Policy sets the sink. -->
     <Property Id="ENDPOINT" Secure="yes" />
     <Property Id="TOKENFILE" Secure="yes" />
     <Property Id="CONFIGPRESENT">
       <DirectorySearch Id="DataFolderSearch" Path="[CommonAppDataFolder]HyperI\Agent" Depth="0">
         <FileSearch Name="agent.yaml" />
       </DirectorySearch>
+    </Property>
+    <Property Id="POLICYSINK">
+      <RegistrySearch Id="PolicySinkSearch" Root="HKLM" Key="SOFTWARE\Policies\HyperI\Agent\sink"
+                      Name="type" Type="raw" Bitness="always64" />
     </Property>
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -112,7 +116,7 @@
         <File Id="WriteConfigScript" Source="installer\Write-AgentConfig.ps1" KeyPath="yes" />
       </Component>
 
-      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT OR ENDPOINT"
+      <Component Id="StartService" Directory="INSTALLFOLDER" Condition="CONFIGPRESENT OR ENDPOINT OR POLICYSINK"
                  Guid="6EF29FB7-2E81-4C49-9500-6B12FD4D7EF6">
         <CreateFolder />
         <ServiceControl Id="Start" Name="$(ServiceName)" Start="install" Wait="no" />
