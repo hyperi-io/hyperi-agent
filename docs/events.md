@@ -1,6 +1,6 @@
 # The agent's own events
 
-The agent reports its own trouble two ways: as events in the Windows Application log, and as records in the stream it ships. Both work with the sink down, which is when they matter most.
+The agent reports its own trouble two ways: as events in the Windows Application log, and as records in the stream it ships. Both work with the sink down.
 
 ## Windows Application log
 
@@ -67,10 +67,11 @@ The agent sends a heartbeat every `pipeline.heartbeat_secs`, with its own counts
 
 - `last_delivered` is when a batch last reached the receiver. `oldest_unread_age_secs` is the age of the oldest record not yet sent, 0 when nothing waits.
 - `sources` lists up to 20 sources, those with errors or gaps first and then the busiest, and `sources_omitted` counts the rest. Each has `read`, `dropped` (read and not sent, by its filters and its `include` and `exclude` patterns), `errors` with `last_error` (160 bytes at most), `gaps` and `depth` (its records waiting in the pipeline). A file the source rejects, such as one with a second hard link, counts as an error.
-- `filtered` counts records the sink's filters dropped.
+- `delivered`, `rejected`, `retries`, `restarts` and `filtered` count records the sink stored, records sent to the reject file, delivery attempts answered with a retry, source restarts after a failure, and records the sink's filters dropped.
+- `uptime_secs`, `version` and `instance`, this install's id, say which agent sent it. `clock_steps` counts jumps of the system clock of more than 5 minutes between heartbeats, and `client_cert` has the client certificate's `not_after` and `days_left`.
+- `sink`, with `sink.type: routes`, has the `route` in use and its `proof`, why records are `held` when no route is proven, `holds` and `held_secs`, `metered`, `network_source`, `reach` and `bulk_held`, and `dns_findings`, which names a hijack per route ([delivery.md](delivery.md)).
 - `held_deleted_bytes` is the size of deleted files the agent still holds open, which keep their disk space until it lets go.
-- `memory_paused` and `memory_pauses` report `pipeline.memory_limit_mb`. The limit is off by default. Over it the agent stops reading, so no cursor moves and nothing is dropped, and it resumes below 90% of the limit. On Linux it reads the cgroup or `VmRSS`, and on a host with no readable usage it never trips, which the log says at start.
-- `collection` has the default selection's level and load budget ([collection.md](collection.md)).
-- `update`, on Windows with the update task on, has the task's state (`current`, `waiting`, `held` or `rolled_back`), the feed's `latest` and `minimum_safe`, and when it last checked.
+- `memory_paused` and `memory_pauses` report `pipeline.memory_limit_mb`. The limit is off by default. Over it the agent stops reading, so no cursor moves and nothing is dropped, and it resumes below 90% of the limit. It reads the cgroup or `VmRSS` on Linux, the working set on Windows and the resident size on macOS. On a host with no readable usage it never trips, which the log says at start.
+- `collection` has the default selection's level and load budget ([collection.md](collection.md)). On Windows `audit` says whether command lines in event 4688 and script block logging (4104) are on, and with the update task on, `update` has the task's state (`current`, `waiting`, `held` or `rolled_back`), the feed's `latest` and `minimum_safe`, and when it last checked.
 
 The start record and every heartbeat carry `config_hash` and `binary_hash`, both SHA-256. The config is hashed as loaded, keys in order, without its `log` section, so whitespace, comments and the log level change nothing. Credentials, header values and URL user info are masked first, so a rotated credential changes nothing either.
