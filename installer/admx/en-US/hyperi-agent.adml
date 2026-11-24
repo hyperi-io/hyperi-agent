@@ -12,6 +12,7 @@
       <string id="Category_Discovery">Service discovery</string>
       <string id="Category_Sources">Sources</string>
       <string id="Category_Records">Records</string>
+      <string id="Category_Metrics">Metrics</string>
       <string id="Category_Tap">Live view</string>
       <string id="SinkType">Sink type</string>
       <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
@@ -177,6 +178,22 @@ Default: 300
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
+      <string id="MetricsHostEnabled">Measure the host</string>
+      <string id="MetricsHostEnabled_Help">Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
+
+Default: true
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\host, value enabled (REG_SZ). Config key: metrics.host.enabled.</string>
+      <string id="MetricsIntervalSecs">Metrics interval</string>
+      <string id="MetricsIntervalSecs_Help">Seconds between samples, of the host and of the agent's counts. At least 10.
+
+Default: 60
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics, value interval_secs (REG_DWORD). Config key: metrics.interval_secs.</string>
       <string id="TapEnabled">Let administrators watch records live</string>
       <string id="TapEnabled_Help">Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
 
@@ -228,6 +245,9 @@ Registry: HKLM\Software\Policies\HyperI\Agent\tap, value enabled (REG_SZ). Confi
       </presentation>
       <presentation id="PipelineHeartbeatSecs">
         <decimalTextBox refId="PipelineHeartbeatSecs" defaultValue="300">Seconds</decimalTextBox>
+      </presentation>
+      <presentation id="MetricsIntervalSecs">
+        <decimalTextBox refId="MetricsIntervalSecs" defaultValue="60">Seconds</decimalTextBox>
       </presentation>
     </presentationTable>
   </resources>

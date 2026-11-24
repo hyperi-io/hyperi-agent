@@ -885,6 +885,38 @@
         }
       }
     },
+    "metrics": {
+      "title": "Metrics",
+      "type": "object",
+      "properties": {
+        "host": {
+          "title": "Host",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "title": "Measure the host",
+              "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records. Default: true",
+              "property_order": 16,
+              "type": "boolean",
+              "options": {
+                "infoText": "Config key: metrics.host.enabled"
+              }
+            }
+          }
+        },
+        "interval_secs": {
+          "title": "Metrics interval",
+          "description": "Seconds between samples, of the host and of the agent's counts. At least 10. Default: 60",
+          "property_order": 17,
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 4294967295,
+          "options": {
+            "infoText": "Config key: metrics.interval_secs"
+          }
+        }
+      }
+    },
     "tap": {
       "title": "Tap",
       "type": "object",
@@ -892,7 +924,7 @@
         "enabled": {
           "title": "Let administrators watch records live",
           "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
-          "property_order": 16,
+          "property_order": 18,
           "type": "boolean",
           "options": {
             "infoText": "Config key: tap.enabled"

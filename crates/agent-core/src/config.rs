@@ -54,6 +54,8 @@ const MIN_ATTEMPT_TIMEOUT_MS: u64 = 1;
 const MIN_BACKOFF_MAX_SECS: u64 = 1;
 /// Shortest wait between reads of a file, in milliseconds.
 const MIN_POLL_MS: u64 = 10;
+/// Shortest wait between metric samples, in seconds.
+pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
 
 /// How long a file in the glob stays open with nothing new before it is closed.
 const CLOSE_IDLE_MS: u64 = 5 * 60 * 1000;
@@ -105,6 +107,9 @@ pub struct AgentConfig {
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
+    /// What the agent measures about the host and about itself.
+    #[serde(default)]
+    pub metrics: MetricsSection,
     /// Where to send it.
     pub sink: SinkSection,
     /// The service definitions, built in and the site's own, read when the file is loaded.
@@ -137,6 +142,126 @@ pub struct TapSection {
 impl Default for TapSection {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+
+/// What the agent measures about the host and about itself.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MetricsSection {
+    /// Seconds between samples, of the host and of the agent's counts. At least 10.
+    #[schemars(range(min = MIN_METRICS_INTERVAL_SECS))]
+    pub interval_secs: u64,
+    /// The host's CPU, memory, filesystems and network.
+    pub host: HostMetricsSection,
+}
+
+impl Default for MetricsSection {
+    fn default() -> Self {
+        Self {
+            interval_secs: 60,
+            host: HostMetricsSection::default(),
+        }
+    }
+}
+
+/// The host's CPU, memory, filesystems and network.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostMetricsSection {
+    /// Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
+    pub enabled: bool,
+    /// Which filesystems are reported.
+    pub filesystems: FilesystemMetricsSection,
+    /// Which network interfaces are reported.
+    pub interfaces: InterfaceMetricsSection,
+}
+
+impl Default for HostMetricsSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            filesystems: FilesystemMetricsSection::default(),
+            interfaces: InterfaceMetricsSection::default(),
+        }
+    }
+}
+
+/// Filesystem types that are the kernel's, memory's or a container layer's, never storage an administrator sizes.
+pub const PSEUDO_FILESYSTEMS: &[&str] = &[
+    "autofs",
+    "binfmt_misc",
+    "bpf",
+    "cgroup",
+    "cgroup2",
+    "configfs",
+    "debugfs",
+    "devfs",
+    "devpts",
+    "devtmpfs",
+    "efivarfs",
+    "fusectl",
+    "hugetlbfs",
+    "mqueue",
+    "nsfs",
+    "overlay",
+    "proc",
+    "pstore",
+    "ramfs",
+    "securityfs",
+    "squashfs",
+    "sysfs",
+    "tmpfs",
+    "tracefs",
+];
+
+/// Interface names of the loopback on Linux, macOS and Windows.
+pub const LOOPBACK_INTERFACES: &[&str] = &["lo", "lo0", "Loopback*"];
+
+/// Which filesystems are reported: those that pass every list that is set.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct FilesystemMetricsSection {
+    /// Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.
+    pub include_mountpoints: Vec<String>,
+    /// Mount point patterns to leave out.
+    pub exclude_mountpoints: Vec<String>,
+    /// Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.
+    pub include_types: Vec<String>,
+    /// Filesystem types to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs. Setting it replaces that list.
+    pub exclude_types: Vec<String>,
+}
+
+impl Default for FilesystemMetricsSection {
+    fn default() -> Self {
+        Self {
+            include_mountpoints: Vec::new(),
+            exclude_mountpoints: Vec::new(),
+            include_types: Vec::new(),
+            exclude_types: PSEUDO_FILESYSTEMS.iter().map(|t| (*t).to_owned()).collect(),
+        }
+    }
+}
+
+/// Which network interfaces are reported: those that pass both lists.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct InterfaceMetricsSection {
+    /// Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.
+    pub include: Vec<String>,
+    /// Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.
+    pub exclude: Vec<String>,
+}
+
+impl Default for InterfaceMetricsSection {
+    fn default() -> Self {
+        Self {
+            include: Vec::new(),
+            exclude: LOOPBACK_INTERFACES
+                .iter()
+                .map(|n| (*n).to_owned())
+                .collect(),
+        }
     }
 }
 
@@ -951,6 +1076,18 @@ pub enum SinkSection {
 }
 
 impl SinkSection {
+    /// The `type` value, as written in the file.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Http(_) => "http",
+            Self::Syslog(_) => "syslog",
+            Self::Grpc(_) => "grpc",
+            Self::File(_) => "file",
+            Self::Routes(_) => "routes",
+        }
+    }
+
     /// The rules every record passes before it is sent.
     #[must_use]
     pub fn filters(&self) -> &[FilterSection] {
@@ -1660,6 +1797,7 @@ impl AgentConfig {
         self.validate_pipeline(&check)?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
+        self.validate_metrics(&check)?;
         if let Some(eps) = self.collection.budget.eps {
             check.at_least("collection.budget.eps", eps, 1)?;
         }
@@ -1948,6 +2086,34 @@ impl AgentConfig {
         Ok(())
     }
 
+    fn validate_metrics(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
+        let m = &self.metrics;
+        check.at_least(
+            "metrics.interval_secs",
+            m.interval_secs,
+            MIN_METRICS_INTERVAL_SECS,
+        )?;
+        let (filesystems, interfaces) = (&m.host.filesystems, &m.host.interfaces);
+        for (key, patterns) in [
+            (
+                "metrics.host.filesystems.include_mountpoints",
+                &filesystems.include_mountpoints,
+            ),
+            (
+                "metrics.host.filesystems.exclude_mountpoints",
+                &filesystems.exclude_mountpoints,
+            ),
+            ("metrics.host.interfaces.include", &interfaces.include),
+            ("metrics.host.interfaces.exclude", &interfaces.exclude),
+        ] {
+            for (j, pattern) in patterns.iter().enumerate() {
+                glob::Pattern::new(pattern)
+                    .map_err(|e| check.invalid(format!("{key}[{j}]"), e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     fn validate_sink(
         check: &Checker<'_>,
         key: &str,
@@ -2158,6 +2324,7 @@ impl AgentConfig {
             ),
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
             sink_failing_after: Duration::from_secs(p.sink_failing_secs),
+            transport: self.sink.kind(),
             labels: Labels {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
@@ -2930,6 +3097,46 @@ sink:
                 "collection.budget.eps: 0 is below the minimum, 1",
             ),
             (
+                &GOOD.replace("state_dir:", "metrics: { interval_secs: 9 }\nstate_dir:"),
+                "metrics.interval_secs: 9 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("state_dir:", "metrics: { interval_secs: 0 }\nstate_dir:"),
+                "metrics.interval_secs: 0 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { filesystems: { include_mountpoints: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.filesystems.include_mountpoints[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { filesystems: { exclude_mountpoints: ['/ok', '[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.filesystems.exclude_mountpoints[1]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { interfaces: { include: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.interfaces.include[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { interfaces: { exclude: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.interfaces.exclude[0]",
+            ),
+            (
+                &GOOD.replace("state_dir:", "metrics: { host: { cpu: true } }\nstate_dir:"),
+                "unknown field `cpu`, expected one of enabled, filesystems, interfaces",
+            ),
+            (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),
                 "sources[0].multiline.start",
             ),
@@ -3030,6 +3237,43 @@ sink:
             let config =
                 load(&GOOD.replace("state_dir:", &format!("{tap}state_dir:"))).expect("loads");
             assert_eq!(config.tap.enabled, enabled, "{tap:?}");
+        }
+    }
+
+    #[test]
+    fn metrics_sample_every_minute_and_leave_out_pseudo_filesystems_and_the_loopback() {
+        // config, interval, host on, exclude_types lists tmpfs, exclude lists the loopback
+        let cases = [
+            ("", 60, true, true, true),
+            ("metrics: { interval_secs: 10 }\n", 10, true, true, true),
+            (
+                "metrics: { host: { enabled: false } }\n",
+                60,
+                false,
+                true,
+                true,
+            ),
+            (
+                "metrics: { host: { filesystems: { exclude_types: [] }, interfaces: { exclude: [] } } }\n",
+                60,
+                true,
+                false,
+                false,
+            ),
+        ];
+        for (metrics, interval, host, pseudo, loopback) in cases {
+            let config =
+                load(&GOOD.replace("state_dir:", &format!("{metrics}state_dir:"))).expect("loads");
+            let m = &config.metrics;
+            assert_eq!(m.interval_secs, interval, "{metrics:?}");
+            assert_eq!(m.host.enabled, host, "{metrics:?}");
+            let listed = |list: &[String], name: &str| list.iter().any(|t| t == name);
+            assert_eq!(listed(&m.host.filesystems.exclude_types, "tmpfs"), pseudo);
+            assert_eq!(listed(&m.host.interfaces.exclude, "lo"), loopback);
+            assert!(
+                m.host.filesystems.include_mountpoints.is_empty(),
+                "{metrics:?}"
+            );
         }
     }
 

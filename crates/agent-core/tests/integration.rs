@@ -8,6 +8,8 @@
 
 //! Integration tests, compiled as one binary.
 
+#[path = "integration/agent_metrics.rs"]
+mod agent_metrics;
 #[path = "common/mod.rs"]
 mod common;
 #[path = "integration/discover.rs"]

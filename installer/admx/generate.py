@@ -70,6 +70,7 @@ CATEGORIES = {
     "Discovery": "Service discovery",
     "Sources": "Sources",
     "Records": "Records",
+    "Metrics": "Metrics",
     "Tap": "Live view",
 }
 
@@ -167,6 +168,8 @@ CHOICES = (
     ),
     Choice("agent.tags", "Records", "Record tags", "Tags", example="site-syd"),
     Choice("pipeline.heartbeat_secs", "Records", "Heartbeat interval", "Seconds"),
+    Choice("metrics.host.enabled", "Metrics", "Measure the host"),
+    Choice("metrics.interval_secs", "Metrics", "Metrics interval", "Seconds"),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
 )
 

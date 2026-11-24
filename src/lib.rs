@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
-use agent_core::config::{AgentConfig, LogLevel, SinkSection, SourceSection};
+use agent_core::config::{AgentConfig, LogLevel, MetricsSection, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
@@ -612,6 +612,10 @@ struct Current {
     /// definitions. None when it could not be written down, which no reload equals.
     fingerprint: Option<serde_json::Value>,
     log: LogLevel,
+    /// What the sampler runs under, which a reload that changes it restarts with the pipeline.
+    metrics: MetricsSection,
+    /// The sink's `type`, which labels the agent's delivery series.
+    transport: &'static str,
 }
 
 impl Current {
@@ -635,6 +639,8 @@ impl Current {
         Self {
             fingerprint,
             log: setup.config.log.level,
+            metrics: setup.config.metrics.clone(),
+            transport: setup.config.sink.kind(),
         }
     }
 
@@ -855,6 +861,12 @@ async fn run(
         if let Some(level) = &level {
             level.spawn(stop.clone());
         }
+        agent_core::metrics::start(
+            &running.metrics,
+            running.transport,
+            Arc::clone(&counts),
+            stop.clone(),
+        );
         let mut current = pin!(pipeline.run(stop.clone()));
         let (next, next_running) = loop {
             tokio::select! {

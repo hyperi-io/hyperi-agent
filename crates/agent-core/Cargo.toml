@@ -28,6 +28,7 @@ glob.workspace = true
 hickory-proto.workspace = true
 hostname.workspace = true
 ipnet.workspace = true
+metrics.workspace = true
 ratelimit.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -39,6 +40,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_ignored.workspace = true
 sha2.workspace = true
+sysinfo.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
@@ -57,6 +59,7 @@ pwd-grp.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+metrics-util.workspace = true
 proptest.workspace = true
 rcgen.workspace = true
 syslog_rfc5424.workspace = true

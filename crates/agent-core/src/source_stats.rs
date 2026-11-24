@@ -225,18 +225,23 @@ impl SourceRegistry {
             .sum()
     }
 
-    /// The running sources' counts: those with errors and gaps first, then the busiest, up to
-    /// [`REPORTED_SOURCES`].
+    /// Every running source's counts, in name order.
     #[must_use]
-    pub fn report(&self) -> SourceReport {
-        let mut sources: Vec<SourceSnapshot> = self
-            .sources
+    pub fn running(&self) -> Vec<SourceSnapshot> {
+        self.sources
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|(_, s)| s.active.load(Ordering::Relaxed))
             .map(|(name, s)| s.snapshot(name))
-            .collect();
+            .collect()
+    }
+
+    /// The running sources' counts: those with errors and gaps first, then the busiest, up to
+    /// [`REPORTED_SOURCES`].
+    #[must_use]
+    pub fn report(&self) -> SourceReport {
+        let mut sources = self.running();
         sources.sort_by(|a, b| {
             let trouble = |s: &SourceSnapshot| s.errors.saturating_add(s.gaps);
             trouble(b)

@@ -66,6 +66,8 @@ pub struct PipelineConfig {
     /// How long the sink may fail before the agent warns of it, again each time that long
     /// passes while it keeps failing. Zero turns the warning off.
     pub sink_failing_after: Duration,
+    /// The sink's `type` in the config, which labels its send times as the `transport`.
+    pub transport: &'static str,
     /// Stamped on every record, the start record included.
     pub labels: Labels,
     /// Stops reading while process memory is over its limit. None means no ceiling.
@@ -89,6 +91,7 @@ impl Default for PipelineConfig {
             probe_after_rejects: 10,
             stop_grace: Duration::from_secs(5),
             sink_failing_after: Duration::from_secs(300),
+            transport: "sink",
             labels: Labels::default(),
             memory: None,
             tap: None,
@@ -772,8 +775,9 @@ impl<'p> Batcher<'p> {
         mut rx: Option<&mut mpsc::Receiver<Envelope>>,
     ) -> Result<(), Stopped> {
         let (sink, limit, start) = (self.sink, self.config.attempt_timeout, self.start_record);
+        let transport = self.config.transport;
         loop {
-            let attempt = deliver_once(sink, limit, std::slice::from_ref(start));
+            let attempt = deliver_once(sink, limit, std::slice::from_ref(start), transport);
             match self.receiving(attempt, rx.as_deref_mut()).await? {
                 Delivery::Delivered => {
                     self.confirmed = true;
@@ -797,8 +801,13 @@ impl<'p> Batcher<'p> {
     }
 
     async fn attempt(&mut self, batch: &[Record]) -> Result<Delivery, Stopped> {
-        let (sink, limit) = (self.sink, self.config.attempt_timeout);
-        self.receiving(deliver_once(sink, limit, batch), None).await
+        let (sink, limit, transport) = (
+            self.sink,
+            self.config.attempt_timeout,
+            self.config.transport,
+        );
+        self.receiving(deliver_once(sink, limit, batch, transport), None)
+            .await
     }
 
     /// Awaits `work`, taking envelopes from `rx` while the batch has room. At shutdown it
@@ -925,15 +934,23 @@ async fn next_envelope(rx: Option<&mut mpsc::Receiver<Envelope>>, room: bool) ->
     }
 }
 
-/// One delivery attempt, cut off at `limit`.
-async fn deliver_once(sink: &dyn Sink, limit: Duration, batch: &[Record]) -> Delivery {
-    let deadline = Instant::now() + limit;
-    tokio::time::timeout_at(deadline, sink.deliver(batch, deadline))
+/// One delivery attempt, cut off at `limit`, its time recorded under `transport`.
+async fn deliver_once(
+    sink: &dyn Sink,
+    limit: Duration,
+    batch: &[Record],
+    transport: &'static str,
+) -> Delivery {
+    let started = Instant::now();
+    let deadline = started + limit;
+    let delivery = tokio::time::timeout_at(deadline, sink.deliver(batch, deadline))
         .await
         .unwrap_or_else(|_| Delivery::Retry {
             after: None,
             reason: "delivery attempt timed out".into(),
-        })
+        });
+    crate::metrics::record_send(transport, started.elapsed());
+    delivery
 }
 
 async fn sleep_until_opt(at: Option<Instant>) {

@@ -45,10 +45,13 @@ file-id = { version = ">=0.2.3, <0.3" }
 glob = { version = ">=0.3.4, <0.4" }
 ipnet = { version = ">=2.12.2, <3" }
 libc = { version = ">=0.2.191, <0.3" }
+metrics = { version = ">=0.24.6, <0.25" }
+metrics-util = { version = ">=0.20.4, <0.21", default-features = false, features = ["debugging"] }
 fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
 pwd-grp = { version = ">=1.0.2, <2" }
 rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 syslog_rfc5424 = { version = ">=0.11.0, <0.12" }
+sysinfo = { version = ">=0.40.4, <0.41", default-features = false, features = ["disk", "network", "system"] }
 regex = { version = ">=1.13.1, <2" }
 roxmltree = { version = ">=0.21.2, <0.22" }
 rustls-platform-verifier = { version = ">=0.7.1, <0.8" }

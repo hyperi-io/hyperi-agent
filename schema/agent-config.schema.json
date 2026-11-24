@@ -46,6 +46,55 @@
         "level": "info"
       }
     },
+    "metrics": {
+      "description": "What the agent measures about the host and about itself.",
+      "$ref": "#/$defs/MetricsSection",
+      "default": {
+        "host": {
+          "enabled": true,
+          "filesystems": {
+            "exclude_mountpoints": [],
+            "exclude_types": [
+              "autofs",
+              "binfmt_misc",
+              "bpf",
+              "cgroup",
+              "cgroup2",
+              "configfs",
+              "debugfs",
+              "devfs",
+              "devpts",
+              "devtmpfs",
+              "efivarfs",
+              "fusectl",
+              "hugetlbfs",
+              "mqueue",
+              "nsfs",
+              "overlay",
+              "proc",
+              "pstore",
+              "ramfs",
+              "securityfs",
+              "squashfs",
+              "sysfs",
+              "tmpfs",
+              "tracefs"
+            ],
+            "include_mountpoints": [],
+            "include_types": []
+          },
+          "interfaces": {
+            "exclude": [
+              "lo",
+              "lo0",
+              "Loopback*"
+            ],
+            "include": []
+          }
+        },
+        "interval_secs": 60
+      }
+    },
     "pipeline": {
       "description": "Batching and retry tuning.",
       "$ref": "#/$defs/PipelineSection",
@@ -472,6 +521,70 @@
         "url"
       ]
     },
+    "FilesystemMetricsSection": {
+      "description": "Which filesystems are reported: those that pass every list that is set.",
+      "type": "object",
+      "properties": {
+        "exclude_mountpoints": {
+          "description": "Mount point patterns to leave out.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude_types": {
+          "description": "Filesystem types to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs. Setting it replaces that list.",
+          "type": "array",
+          "default": [
+            "autofs",
+            "binfmt_misc",
+            "bpf",
+            "cgroup",
+            "cgroup2",
+            "configfs",
+            "debugfs",
+            "devfs",
+            "devpts",
+            "devtmpfs",
+            "efivarfs",
+            "fusectl",
+            "hugetlbfs",
+            "mqueue",
+            "nsfs",
+            "overlay",
+            "proc",
+            "pstore",
+            "ramfs",
+            "securityfs",
+            "squashfs",
+            "sysfs",
+            "tmpfs",
+            "tracefs"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_mountpoints": {
+          "description": "Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_types": {
+          "description": "Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "FilterActionSection": {
       "description": "What a matching filter rule does.",
       "oneOf": [
@@ -590,6 +703,65 @@
         }
       ]
     },
+    "HostMetricsSection": {
+      "description": "The host's CPU, memory, filesystems and network.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.",
+          "type": "boolean",
+          "default": true
+        },
+        "filesystems": {
+          "description": "Which filesystems are reported.",
+          "$ref": "#/$defs/FilesystemMetricsSection",
+          "default": {
+            "exclude_mountpoints": [],
+            "exclude_types": [
+              "autofs",
+              "binfmt_misc",
+              "bpf",
+              "cgroup",
+              "cgroup2",
+              "configfs",
+              "debugfs",
+              "devfs",
+              "devpts",
+              "devtmpfs",
+              "efivarfs",
+              "fusectl",
+              "hugetlbfs",
+              "mqueue",
+              "nsfs",
+              "overlay",
+              "proc",
+              "pstore",
+              "ramfs",
+              "securityfs",
+              "squashfs",
+              "sysfs",
+              "tmpfs",
+              "tracefs"
+            ],
+            "include_mountpoints": [],
+            "include_types": []
+          }
+        },
+        "interfaces": {
+          "description": "Which network interfaces are reported.",
+          "$ref": "#/$defs/InterfaceMetricsSection",
+          "default": {
+            "exclude": [
+              "lo",
+              "lo0",
+              "Loopback*"
+            ],
+            "include": []
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "IdentitySection": {
       "description": "File identity.",
       "oneOf": [
@@ -609,6 +781,33 @@
           "const": "fingerprint"
         }
       ]
+    },
+    "InterfaceMetricsSection": {
+      "description": "Which network interfaces are reported: those that pass both lists.",
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "description": "Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.",
+          "type": "array",
+          "default": [
+            "lo",
+            "lo0",
+            "Loopback*"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include": {
+          "description": "Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "LevelSetting": {
       "description": "`auto`, or a pinned level.",
@@ -691,6 +890,66 @@
           "const": "send"
         }
       ]
+    },
+    "MetricsSection": {
+      "description": "What the agent measures about the host and about itself.",
+      "type": "object",
+      "properties": {
+        "host": {
+          "description": "The host's CPU, memory, filesystems and network.",
+          "$ref": "#/$defs/HostMetricsSection",
+          "default": {
+            "enabled": true,
+            "filesystems": {
+              "exclude_mountpoints": [],
+              "exclude_types": [
+                "autofs",
+                "binfmt_misc",
+                "bpf",
+                "cgroup",
+                "cgroup2",
+                "configfs",
+                "debugfs",
+                "devfs",
+                "devpts",
+                "devtmpfs",
+                "efivarfs",
+                "fusectl",
+                "hugetlbfs",
+                "mqueue",
+                "nsfs",
+                "overlay",
+                "proc",
+                "pstore",
+                "ramfs",
+                "securityfs",
+                "squashfs",
+                "sysfs",
+                "tmpfs",
+                "tracefs"
+              ],
+              "include_mountpoints": [],
+              "include_types": []
+            },
+            "interfaces": {
+              "exclude": [
+                "lo",
+                "lo0",
+                "Loopback*"
+              ],
+              "include": []
+            }
+          }
+        },
+        "interval_secs": {
+          "description": "Seconds between samples, of the host and of the agent's counts. At least 10.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 60,
+          "minimum": 10
+        }
+      },
+      "additionalProperties": false
     },
     "MultilineSection": {
       "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",

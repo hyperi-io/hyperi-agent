@@ -34,6 +34,7 @@ pub mod heartbeat;
 pub mod http_sink;
 pub mod level;
 pub mod memory;
+pub mod metrics;
 pub mod own_events;
 pub mod parse_guard;
 pub mod pipeline;

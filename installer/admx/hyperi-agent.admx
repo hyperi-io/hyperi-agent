@@ -27,6 +27,9 @@
     <category name="Records" displayName="$(string.Category_Records)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Metrics" displayName="$(string.Category_Metrics)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
     <category name="Tap" displayName="$(string.Category_Tap)">
       <parentCategory ref="HyperIAgent" />
     </category>
@@ -157,6 +160,19 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <decimal id="PipelineHeartbeatSecs" valueName="heartbeat_secs" required="true" minValue="0" maxValue="4294967295" />
+      </elements>
+    </policy>
+    <policy name="MetricsHostEnabled" class="Machine" displayName="$(string.MetricsHostEnabled)" explainText="$(string.MetricsHostEnabled_Help)" key="Software\Policies\HyperI\Agent\metrics\host" valueName="enabled">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="MetricsIntervalSecs" class="Machine" displayName="$(string.MetricsIntervalSecs)" explainText="$(string.MetricsIntervalSecs_Help)" key="Software\Policies\HyperI\Agent\metrics" presentation="$(presentation.MetricsIntervalSecs)">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <decimal id="MetricsIntervalSecs" valueName="interval_secs" required="true" minValue="10" maxValue="4294967295" />
       </elements>
     </policy>
     <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">

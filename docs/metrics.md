@@ -1,0 +1,61 @@
+# Metrics
+
+The agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
+
+`metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics, v1.45.0: https://opentelemetry.io/docs/specs/semconv/system/system-metrics/
+
+| Series | Type | Unit | Attributes |
+|---|---|---|---|
+| `system.cpu.utilization` | gauge | | `cpu.mode` |
+| `system.memory.usage` | gauge | bytes | `system.memory.state` |
+| `system.memory.utilization` | gauge | | `system.memory.state` |
+| `system.filesystem.usage` | gauge | bytes | `system.device.name`, `system.filesystem.mode`, `system.filesystem.mountpoint`, `system.filesystem.state`, `system.filesystem.type` |
+| `system.filesystem.utilization` | gauge | | the same five |
+| `system.network.io` | counter | bytes | `network.interface.name`, `network.io.direction` |
+| `system.network.errors` | counter | | the same two |
+
+- CPU is the whole host, with no per-core series. sysinfo, the crate the agent reads the host with, reports total busy time and no split by mode, so `system.cpu.utilization` is published for `cpu.mode=idle`, a fraction from 0 to 1. Busy is 1 minus it.
+- Memory `used` is the total less `available`, so the two add up to the total.
+- Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
+- The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are not reported, as sysinfo has no counter for them.
+- Linux, macOS and Windows report the same series.
+
+The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters. Types and interface names ignore case. Setting `exclude_types` or `interfaces.exclude` replaces the default list.
+
+```yaml
+metrics:
+  interval_secs: 60
+  host:
+    enabled: true
+    filesystems:
+      include_mountpoints: []
+      exclude_mountpoints: ["/var/lib/docker/*"]
+      include_types: []
+      exclude_types: [tmpfs, overlay, squashfs, proc, sysfs, cgroup2]
+    interfaces:
+      include: []
+      exclude: [lo, lo0, "Loopback*"]
+```
+
+The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
+
+## The agent
+
+The agent's series come from the counts the heartbeat reports, so a series and the heartbeat never disagree. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
+
+| Series | Type | Unit | Attributes | What it counts |
+|---|---|---|---|---|
+| `records_received_total` | counter | | `source` | Records a source read, those it dropped included |
+| `records_filtered_total` | counter | | `source` | Records a source read and did not send: its include and exclude patterns, its filter rules, a line it could not use |
+| `records_delivered_total` | counter | | `transport` | Records the sink stored |
+| `records_dlq_total` | counter | | `transport` | Records the receiver refused for good, written to the reject file |
+| `sink_filtered_total` | counter | | `transport` | Records the sink's filter rules dropped |
+| `pipeline_retries_total` | counter | | `stage` | Source restarts (`source`) and delivery attempts answered with a retry or a hold (`sink`) |
+| `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, a failed or timed-out one included |
+| `source_queue_depth` | gauge | | `source` | Records a source has sent into the pipeline's channel that it has not taken out yet |
+| `pipeline_oldest_unread_age_seconds` | gauge | seconds | | Age of the oldest record read and not yet delivered or rejected |
+| `pipeline_last_delivery_timestamp_seconds` | gauge | seconds | | Unix time the sink last stored a batch, 0 before the first |
+| `pipeline_memory_paused` | gauge | | | 1 while reading is paused at `pipeline.memory_limit_mb` |
+| `pipeline_memory_pauses_total` | counter | | | Times reading paused at that limit |
+
+Counters hold the agent's running totals since it started. A config reload keeps them.
