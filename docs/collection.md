@@ -23,3 +23,15 @@ File tail keys Windows files by a hash of their first 1024 bytes, so a file unde
 Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped, and the two hold times damp a catch-up that goes back over budget. Linux and macOS read the same sources at every level, so there the budget only reports.
 
 The heartbeat's `collection` field has the level, whether it's pinned, the budget, the measured rate, the 10 busiest streams and the last step.
+
+## Container hosts
+
+Docker hosts and Kubernetes nodes are read only when `discover.services` names them or is `all`. The agent covers what the host itself holds. Application pod logs, labels, events and the cluster-wide view stay with the cluster's own tooling, such as Rancher.
+
+| Host | Reads |
+|---|---|
+| Docker | The daemon's journal, and each container's json-file log under the `data-root` that `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json` |
+| Kubernetes node | The kubelet, containerd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs, each record with `namespace`, `pod` and `container` from its path |
+| Control plane | The API server audit log: `--audit-log-path` in the kube-apiserver manifest, `audit-log-path` in k3s's `kube-apiserver-arg`, or RKE2's `server/logs/audit.log` |
+
+Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read either: they need the docker socket, and access to it is as good as root.
