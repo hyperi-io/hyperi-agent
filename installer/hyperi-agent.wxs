@@ -8,13 +8,14 @@
   License:   Apache-2.0
   Copyright: (c) 2026 HYPERI PTY LIMITED
 
-  Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext
+  Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext
          -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -d FeedUrl=<feed URL>
          -d UpdateKey=<base64 public keys, or none> -d Channel=<release channel>
          -o hyperi-agent.msi installer\hyperi-agent.wxs
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <?define ServiceName = "HyperIAgent" ?>
   <!-- NT SERVICE\HyperIAgent: S-1-5-80 then the SHA-1 of the upper-cased name as five words. -->
   <?define ServiceSid = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915" ?>
@@ -42,6 +43,15 @@
     <!-- Shown in Add or Remove Programs, from graphics.hyperi.io/hyperi-hound/light. -->
     <Icon Id="HyperIHound.ico" SourceFile="installer\assets\hyperi-hound.ico" />
     <Property Id="ARPPRODUCTICON" Value="HyperIHound.ico" />
+
+    <!-- WixUI_Minimal is the interactive wizard: the licence and an Install button, with no folder
+         page because the program and state folders carry fixed ACLs. /qn shows none of it. The
+         bitmaps are graphics.hyperi.io/render/wix/banner__hyperi-hound__white.bmp and
+         dialog__hyperi-vertical__white.bmp, and licence.rtf is LICENSE with a paragraph a line. -->
+    <WixVariable Id="WixUIBannerBmp" Value="installer\assets\wix-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="installer\assets\wix-dialog.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="installer\assets\licence.rtf" />
+    <ui:WixUI Id="WixUI_Minimal" />
 
     <!-- The config is the site's, placed by its deployment tool, or written once from ENDPOINT
          and TOKENFILE when there is none. The MSI never replaces or removes it, and starts the
