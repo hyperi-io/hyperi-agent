@@ -136,7 +136,9 @@ fn redact(value: &mut Value) {
                     ("headers", Value::Object(headers)) => {
                         headers.values_mut().for_each(|v| *v = SECRET.into());
                     }
-                    ("url" | "proxy", Value::String(url)) => *url = without_userinfo(url),
+                    ("url" | "endpoint" | "proxy", Value::String(url)) => {
+                        *url = without_userinfo(url);
+                    }
                     (_, child) => redact(child),
                 }
             }
@@ -205,6 +207,7 @@ mod tests {
         let mut value: Value = serde_json::json!({
             "sink": { "type": "routes", "routes": [{
                 "url": "https://user:pw@hub.example/in",
+                "endpoint": "https://otlpuser:otlppw@collector.example:4317",
                 "auth": { "type": "bearer", "token": "tok-1" },
                 "headers": { "X-Api-Key": "key-1" },
                 "proxy": "http://pxuser:pxpass@proxy.example:3128",
@@ -213,10 +216,16 @@ mod tests {
         });
         redact(&mut value);
         let text = value.to_string();
-        for secret in ["user:pw", "tok-1", "key-1", "pxpass"] {
+        for secret in ["user:pw", "otlppw", "tok-1", "key-1", "pxpass"] {
             assert!(!text.contains(secret), "{secret} survived: {text}");
         }
-        for kept in ["hub.example/in", "X-Api-Key", "proxy.example", "kept"] {
+        for kept in [
+            "hub.example/in",
+            "collector.example:4317",
+            "X-Api-Key",
+            "proxy.example",
+            "kept",
+        ] {
             assert!(text.contains(kept), "{kept} was lost: {text}");
         }
     }

@@ -24,6 +24,8 @@ mod grpc_sink;
 mod http_sink;
 #[path = "integration/level.rs"]
 mod level;
+#[path = "integration/otlp_sink.rs"]
+mod otlp_sink;
 #[path = "integration/pipeline.rs"]
 mod pipeline;
 #[path = "common/receiver.rs"]
