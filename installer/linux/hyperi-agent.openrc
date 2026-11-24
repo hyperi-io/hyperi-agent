@@ -22,6 +22,7 @@ rc_ulimit="-n 65536"
 output_logger="logger -t hyperi-agent -p daemon.info"
 error_logger="logger -t hyperi-agent -p daemon.err"
 required_files=/etc/hyperi-agent/agent.yaml
+extra_started_commands="reload"
 
 depend() {
 	need net
@@ -31,4 +32,10 @@ depend() {
 start_pre() {
 	checkpath -d -m 0700 -o hyperi-agent:hyperi-agent /var/lib/hyperi-agent
 	checkpath -d -m 0750 -o hyperi-agent:hyperi-agent /var/log/hyperi-agent
+}
+
+reload() {
+	ebegin "Reloading $RC_SVCNAME"
+	supervise-daemon "$RC_SVCNAME" --signal HUP
+	eend $?
 }

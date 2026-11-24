@@ -53,6 +53,7 @@ x509-parser.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 fs-mistrust.workspace = true
+pwd-grp.workspace = true
 
 [dev-dependencies]
 axum.workspace = true

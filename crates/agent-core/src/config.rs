@@ -649,12 +649,16 @@ pub struct FileSection {
     /// until the next is due, and none is dropped. Left out, there is no cap.
     #[serde(default)]
     pub max_events_per_sec: Option<NonZeroU32>,
-    /// Read through symbolic links, and on Unix files with more than one hard link. Off, so a
-    /// user who can write a log directory cannot point the agent at a file only the service
-    /// account can read.
+    /// Read through symbolic links, and on Unix files with more than one hard link. Off, a link
+    /// below the fixed part of a pattern, or as the file, is skipped. On Unix a link on the fixed
+    /// part is followed only when root or the agent's account owns it, and a hard-linked file is
+    /// skipped, so a user who can write a log directory cannot point the agent at a file only the
+    /// service account can read. Windows checks neither.
     #[serde(default)]
     pub follow_symlinks: bool,
-    /// A file with no stored position, unmodified for this many seconds, is not read.
+    /// A file with no stored position, unmodified for this many seconds, is not read until it is
+    /// written again. Under `start: now` one found so at the first listing is then read from
+    /// where it ended, else from its first byte.
     #[serde(default)]
     pub ignore_older_secs: Option<u64>,
     /// The stored position of a file missing for this many seconds is dropped.
@@ -681,6 +685,10 @@ pub struct FileSection {
     /// Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
+    /// Accounts one of which must own each file, set by discovery when a config the service's
+    /// own account owns names the files. Never read from a file.
+    #[serde(skip)]
+    pub owners: Vec<String>,
 }
 
 /// Lines joined into one record. A line matching `start` begins a record, and the lines after
@@ -2205,6 +2213,7 @@ impl FileSection {
             multiline: None,
             format: FormatSection::default(),
             filters: Vec::new(),
+            owners: Vec::new(),
         }
     }
 
@@ -2237,6 +2246,7 @@ impl FileSection {
                 Links::Skip
             },
             max_events_per_sec: self.max_events_per_sec,
+            owners: self.owners.clone(),
             ignore_older: self.ignore_older_secs.map(Duration::from_secs),
             clean_removed: Duration::from_secs(self.clean_removed_secs),
             encoding: match self.encoding {

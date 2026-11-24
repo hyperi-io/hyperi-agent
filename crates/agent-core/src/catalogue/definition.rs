@@ -230,7 +230,7 @@ pub struct Lookup {
     /// With `directive`: the blocks it must sit in, outermost first.
     #[serde(default)]
     pub parents: Vec<String>,
-    /// A `keyvalue`, `ini`, `apache` or `xml` setting.
+    /// A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.
     pub setting: Option<String>,
     /// With `setting`: the `ini` section it must sit in, or the sections it may.
     pub section: Option<OneOrMany>,

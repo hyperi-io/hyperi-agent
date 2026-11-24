@@ -10,7 +10,8 @@
 //!
 //! A log folder is named by a config that passed the file trust check, so any account may own
 //! it, and it is refused only when it or a folder above it is writable by anyone without the
-//! sticky bit. Links in a log path are left to the file tail's own checks.
+//! sticky bit. Links in a log path, and the owner a config read through `config_owners` holds
+//! its logs to, are left to the file tail's own checks.
 
 use std::path::{Path, PathBuf};
 

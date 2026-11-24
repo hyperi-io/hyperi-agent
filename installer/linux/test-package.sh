@@ -95,6 +95,16 @@ if [ -d /run/systemd/system ]; then
 	echo "ok: the watchdog kept the agent through 10 s"
 fi
 
+# A reload re-reads the config in the running agent, which keeps its PID.
+if [ -d /run/systemd/system ]; then
+	systemctl reload hyperi-agent || fail "the reload failed"
+else
+	rc-service hyperi-agent reload || fail "the reload failed"
+fi
+sleep 3
+[ "$(agent_pid)" = "${pid}" ] || fail "the reload replaced the agent"
+echo "ok: a reload keeps the agent running"
+
 kill -9 "${pid}"
 wait_for "p=\$(agent_pid); [ \"\$p\" -gt 0 ] && [ \"\$p\" != ${pid} ]" "the service restarts a killed agent"
 

@@ -472,6 +472,15 @@ fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
             "rke2",
             None,
         ),
+        (
+            "an rke2 server with its own data-dir",
+            Fs::default()
+                .unit("rke2-server.service", "")
+                .file("/etc/rancher/rke2/config.yaml", "data-dir: /data/rke2\n")
+                .file("/data/rke2/server/token", ""),
+            "rke2",
+            Some("/data/rke2/server/logs/audit.log"),
+        ),
     ];
     for (case, fs, id, want) in cases {
         let logs = logs_of(svc(&fs.host(), id).as_ref());
@@ -890,15 +899,21 @@ fn mysql_follows_includedir_and_names_what_it_cannot_resolve() {
 }
 
 #[test]
-fn mysql_with_a_relative_error_log_and_no_datadir_says_so() {
-    let conf = "[mysqld]\nlog_error = error.log\nslow_query_log = 1\n";
-    let host = Fs::default()
-        .unit("mysqld.service", "")
-        .file("/etc/my.cnf", conf)
-        .host();
-    let why = resolve(svc(&host, "mysql").as_ref()).unwrap_err();
-    assert!(why.contains("`error.log` is relative"), "{why}");
-    assert!(why.contains("slow_query_log_file is not set"), "{why}");
+fn mysql_reads_a_relative_log_against_datadir_or_its_default() {
+    // (datadir line, error log found)
+    let cases = [
+        ("", "/var/lib/mysql/error.log"),
+        ("datadir = /data/mysql\n", "/data/mysql/error.log"),
+    ];
+    for (datadir, want) in cases {
+        let conf = format!("[mysqld]\n{datadir}log_error = error.log\nslow_query_log = 1\n");
+        let host = Fs::default()
+            .unit("mysqld.service", "")
+            .file("/etc/my.cnf", &conf)
+            .host();
+        let logs = logs_of(svc(&host, "mysql").as_ref());
+        assert_eq!(shape(&logs), [("error", strings(&[want]))], "{datadir}");
+    }
 }
 
 #[test]
@@ -1108,6 +1123,23 @@ fn samba_reads_the_global_log_file_with_substitutions_as_wildcards() {
     assert_eq!(
         shape(&logs),
         [("journal", strings(&["smbd.service", "nmbd.service"]))]
+    );
+
+    // With no log file the daemons write the compiled-in default, and their stderr reaches the journal.
+    let host = Fs::default()
+        .unit("smbd.service", "")
+        .file(
+            "/etc/samba/smb.conf",
+            "[global]\n   workgroup = WORKGROUP\n",
+        )
+        .host();
+    let logs = logs_of(svc(&host, "samba").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("log", strings(&["/var/log/samba/log.*"])),
+            ("journal", strings(&["smbd.service"]))
+        ]
     );
 }
 

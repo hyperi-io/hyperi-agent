@@ -1184,7 +1184,7 @@ and a `section` name without regard to case.
 | - [relative_to](#logs_items_each_anyOf_i0_relative_to )             | No      | Combination     | No         | -          | Template or templates: a relative path is read against the first one that sets a value.<br />With several, the first whose folder for the path exists on this host.                                                                                |
 | - [require_prefix](#logs_items_each_anyOf_i0_require_prefix )       | No      | array of string | No         | -          | Prefixes the value must start with: the first that does is removed, and a value that<br />starts with none becomes empty, so a list of arguments yields only one flag's value.                                                                     |
 | - [section](#logs_items_each_anyOf_i0_section )                     | No      | Combination     | No         | -          | With \`setting\`: the \`ini\` section it must sit in, or the sections it may.                                                                                                                                                                      |
-| - [setting](#logs_items_each_anyOf_i0_setting )                     | No      | string or null  | No         | -          | A \`keyvalue\`, \`ini\`, \`apache\` or \`xml\` setting.                                                                                                                                                                                            |
+| - [setting](#logs_items_each_anyOf_i0_setting )                     | No      | string or null  | No         | -          | A \`keyvalue\`, \`ini\`, \`apache\`, \`xml\`, \`json\` or \`yaml\` setting.                                                                                                                                                                        |
 | - [strip_prefix](#logs_items_each_anyOf_i0_strip_prefix )           | No      | array of string | No         | -          | Prefixes the value may start with, the first that does is removed.                                                                                                                                                                                 |
 | - [value](#logs_items_each_anyOf_i0_value )                         | No      | string or null  | No         | -          | A named value.                                                                                                                                                                                                                                     |
 | - [variables](#logs_items_each_anyOf_i0_variables )                 | No      | Combination     | No         | -          | Variables the service fills in at run time, which become \`*\` where the value is used.                                                                                                                                                            |
@@ -1704,7 +1704,7 @@ starts with none becomes empty, so a list of arguments yields only one flag's va
 | **Type**     | `string or null` |
 | **Required** | No               |
 
-**Description:** A `keyvalue`, `ini`, `apache` or `xml` setting.
+**Description:** A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.
 
 ###### <a name="logs_items_each_anyOf_i0_strip_prefix"></a>9.1.2.1.22. Property `Definition > logs > logs items > each > anyOf > item 0 > strip_prefix`
 

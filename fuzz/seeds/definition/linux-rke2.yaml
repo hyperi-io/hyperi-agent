@@ -5,8 +5,8 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# RKE2 sets the kubelet's log-file under its data-dir, /var/lib/rancher/rke2, and its
-# containerd writes a file of its own there.
+# RKE2 sets the kubelet's log-file under the data-dir config.yaml sets, /var/lib/rancher/rke2
+# by default, and its containerd writes a file of its own there.
 # A server writes the API server's audit log to server/logs/audit.log by default.
 
 id: rke2
@@ -15,13 +15,18 @@ os: linux
 installed:
   - unit: rke2-server.service
   - unit: rke2-agent.service
+config:
+  - optional_file: /etc/rancher/rke2/config.yaml
+format: yaml
+values:
+  data_dir: { setting: data-dir, default: /var/lib/rancher/rke2 }
 logs:
   - part: journal
     journal: true
   - part: kubelet
-    file: /var/lib/rancher/rke2/agent/logs/kubelet.log
+    file: '{data_dir}/agent/logs/kubelet.log'
   - part: containerd
-    file: /var/lib/rancher/rke2/agent/containerd/containerd.log
+    file: '{data_dir}/agent/containerd/containerd.log'
   - part: audit
-    when: [{ path: /var/lib/rancher/rke2/server, is: existing }]
-    file: /var/lib/rancher/rke2/server/logs/audit.log
+    when: [{ path: '{data_dir}/server', is: existing }]
+    file: '{data_dir}/server/logs/audit.log'

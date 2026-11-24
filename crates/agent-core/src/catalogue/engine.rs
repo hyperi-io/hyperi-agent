@@ -22,7 +22,7 @@ use super::definition::{
     OneOrMany, Os, Selector, Skip, Variables,
 };
 use super::found::{Found, dollar_variable, glob_pattern, percent_variable, whole_segment};
-use super::probe::Probe;
+use super::probe::{OwnedBy, Probe};
 use super::unit::{Unit, unit_file};
 use crate::config::{
     DateOrderSection, FilterSection, FormatSection, SourceSection, StartSection,
@@ -33,20 +33,30 @@ use crate::discover::{Installed, Logs, Service, escape_glob};
 /// A service a [`Definition`] describes.
 pub struct DefinedService {
     definition: Arc<Definition>,
+    /// The host as `probe` has it, without the definition's `config_owners` trusted.
+    host: Arc<dyn Probe>,
     probe: Arc<dyn Probe>,
     handler: Option<Arc<dyn Handler>>,
 }
 
 impl DefinedService {
-    /// `definition` as `probe` has it, its logs read by `handler` when it names one.
+    /// `definition` as `probe` has it, its logs read by `handler` when it names one. A file the
+    /// trust check refuses is read when one of the definition's `config_owners` passes it.
     #[must_use]
     pub fn new(
         definition: Arc<Definition>,
         probe: Arc<dyn Probe>,
         handler: Option<Arc<dyn Handler>>,
     ) -> Self {
+        let host = Arc::clone(&probe);
+        let probe: Arc<dyn Probe> = if definition.config_owners.is_empty() {
+            probe
+        } else {
+            Arc::new(OwnedBy::new(probe, definition.config_owners.clone()))
+        };
         Self {
             definition,
+            host,
             probe,
             handler,
         }
@@ -242,7 +252,7 @@ impl DefinedService {
     }
 
     /// Each unit file or drop-in a step 2 lookup reads that fails the file trust check.
-    fn unit_refusals(&self, copy: Option<&str>) -> Vec<String> {
+    fn unit_refusals(&self, probe: &dyn Probe, copy: Option<&str>) -> Vec<String> {
         let fill = |name: &String| fill_copy(name, copy);
         let mut refused: Vec<String> = Vec::new();
         for lookup in &self.definition.config {
@@ -252,7 +262,7 @@ impl DefinedService {
                 _ => continue,
             };
             for name in names {
-                let read = Unit::read(self.probe.as_ref(), &name);
+                let read = Unit::read(probe, &name);
                 for why in read.into_iter().flat_map(|read| read.refused) {
                     if !refused.contains(&why) {
                         refused.push(why);
@@ -360,12 +370,43 @@ impl Service for DefinedService {
         self.resolve_filters(part, Some(profile))
     }
 
+    /// A file a config names is held to the accounts any of its configs were read by trusting,
+    /// so an account that owns a config cannot point the agent at another account's file.
     fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String> {
+        if self.definition.config_owners.is_empty() {
+            return self.read_logs(self.probe.as_ref(), installed, config);
+        }
+        let probe = OwnedBy::new(
+            Arc::clone(&self.host),
+            self.definition.config_owners.clone(),
+        );
+        let mut logs = self.read_logs(&probe, installed, config)?;
+        let owners = probe.trusted();
+        if !owners.is_empty() {
+            for log in &mut logs.sources {
+                if let SourceSection::File(file) = &mut log.section {
+                    file.owners.clone_from(&owners);
+                }
+            }
+        }
+        Ok(logs)
+    }
+}
+
+impl DefinedService {
+    /// Step 3 with every file read through `probe`.
+    fn read_logs(
+        &self,
+        probe: &dyn Probe,
+        installed: &Installed,
+        config: &Path,
+    ) -> Result<Logs, String> {
         if let Some(handler) = &self.handler {
-            return handler.logs_from(self.probe.as_ref(), installed, config);
+            return handler.logs_from(probe, installed, config);
         }
         let mut scope = Scope {
             service: self,
+            probe,
             config,
             copy: self.copy_of(installed),
             entries: Vec::new(),
@@ -375,7 +416,7 @@ impl Service for DefinedService {
         let mut passed = scope.parse();
         passed
             .refused
-            .extend(self.unit_refusals(scope.copy.as_deref()));
+            .extend(self.unit_refusals(probe, scope.copy.as_deref()));
         let units = self.units();
         let mut found = Found::default();
         let mut work: Vec<(usize, usize, Option<Read>)> = Vec::new();
@@ -399,7 +440,7 @@ impl Service for DefinedService {
         for (_, i, value) in work {
             scope.emit(&mut found, &self.definition.logs[i], value, &units);
         }
-        let mut logs = found.done(self.probe.as_ref(), passed)?;
+        let mut logs = found.done(probe, passed)?;
         for source in &mut logs.sources {
             if let Some(filters) = self.resolve_filters(&source.part, None)
                 && !filters.is_empty()
@@ -498,6 +539,7 @@ struct Read {
 /// What one copy's step 3 has read so far.
 struct Scope<'a> {
     service: &'a DefinedService,
+    probe: &'a dyn Probe,
     config: &'a Path,
     copy: Option<String>,
     entries: Vec<Entry>,
@@ -514,7 +556,7 @@ impl Scope<'_> {
 
     /// Parses the config into entries, and returns what reading it passed over.
     fn parse(&mut self) -> Passed {
-        let probe = self.service.probe.as_ref();
+        let probe = self.probe;
         if self.config.to_string_lossy().starts_with("HKLM\\") {
             return Passed::default();
         }
@@ -599,7 +641,7 @@ impl Scope<'_> {
             }),
             Selector::Registry(name) => {
                 let key = self.key_of(lookup)?;
-                one(self.service.probe.string(&key, name))
+                one(self.probe.string(&key, name))
             }
             Selector::RegistryMatching(pattern) => {
                 let key = self.registry_key()?;
@@ -610,7 +652,6 @@ impl Scope<'_> {
                 };
                 let wanted = glob::Pattern::new(pattern).map_err(|e| e.to_string())?;
                 let mut found: Vec<(String, String)> = self
-                    .service
                     .probe
                     .string_values(&key)
                     .unwrap_or_default()
@@ -626,10 +667,10 @@ impl Scope<'_> {
             }
             Selector::RegistryDword(name) => {
                 let key = self.key_of(lookup)?;
-                one(self.service.probe.dword(&key, name).map(|n| n.to_string()))
+                one(self.probe.dword(&key, name).map(|n| n.to_string()))
             }
             Selector::Path(template) => one(Some(self.render(template, Insert::Raw, None)?)),
-            Selector::Env(name) => one(self.service.probe.var(name)),
+            Selector::Env(name) => one(self.probe.var(name)),
             Selector::Const(text) => one(Some(text.text())),
             Selector::Value(name) => {
                 return Ok(self
@@ -641,7 +682,7 @@ impl Scope<'_> {
         if raw.is_empty()
             && lookup.documented
             && let Selector::Directive(name, _) | Selector::Setting(name, _) = selector
-            && let Ok(text) = self.service.probe.read_text(self.config)
+            && let Ok(text) = self.probe.read_text(self.config)
             && let Some(value) = documented_default(&text, name)
         {
             raw.push((usize::MAX, value));
@@ -688,7 +729,7 @@ impl Scope<'_> {
 
     /// `text` through `lookup`'s environment expansion and relative folder.
     fn finish(&mut self, lookup: &Lookup, text: &str) -> Result<Read, String> {
-        let probe = self.service.probe.as_ref();
+        let probe = self.probe;
         let os = self.os();
         let mut text = text.trim().to_owned();
         if let Some(n) = lookup.word {
@@ -771,7 +812,7 @@ impl Scope<'_> {
             };
             let path = join(&base);
             let folder = path.rsplit_once(['/', '\\']).map(|(dir, _)| dir);
-            if folder.is_some_and(|dir| self.service.probe.exists(Path::new(dir))) {
+            if folder.is_some_and(|dir| self.probe.exists(Path::new(dir))) {
                 return Ok(path);
             }
             tried.push(match os {
@@ -867,9 +908,7 @@ impl Scope<'_> {
             (Some(Is::On), ..) => on,
             (Some(Is::Off), ..) => ["off", "no", "false", "0"].contains(&lower(text).as_str()),
             (Some(Is::Enabled), ..) => value.is_some() && (text.is_empty() || on),
-            (Some(Is::Existing), ..) => {
-                !text.is_empty() && self.service.probe.exists(Path::new(text))
-            }
+            (Some(Is::Existing), ..) => !text.is_empty() && self.probe.exists(Path::new(text)),
             (Some(Is::Set), ..) => !text.is_empty(),
             (Some(Is::Unset), ..) => text.is_empty(),
             (None, Some(want), ..) => value.as_ref().is_some_and(|v| same(v, &want.text())),
