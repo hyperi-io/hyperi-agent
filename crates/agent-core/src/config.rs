@@ -1422,7 +1422,13 @@ impl AgentConfig {
     /// Returns [`ConfigError`] naming the file, and the line or key where it can.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let file = path.display().to_string();
-        let bytes = read_trusted_file(path, Readers::Anyone)?;
+        let bytes = match read_trusted_file(path, Readers::Anyone) {
+            Ok(bytes) => bytes,
+            Err(missing) if !path.exists() => {
+                return Self::from_policy(path)?.ok_or_else(|| missing.into());
+            }
+            Err(e) => return Err(e.into()),
+        };
         let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
             file: file.clone(),
             key: String::new(),
@@ -1459,6 +1465,54 @@ impl AgentConfig {
         Ok(config)
     }
 
+    /// With no config file, the config from policy and the environment alone, or `None` when
+    /// they set no sink. Nothing from the working directory, a home folder or `.env` is read.
+    fn from_policy(path: &Path) -> Result<Option<Self>, ConfigError> {
+        let file = path.display().to_string();
+        let invalid = |e: scalo::config::ConfigError| ConfigError::Invalid {
+            file: file.clone(),
+            key: String::new(),
+            message: e.to_string(),
+        };
+        let cascade = scalo::config::Config::new(scalo::config::ConfigOptions {
+            // figment strips `<prefix>_`, so this leaves `SINK__TYPE` for the nested form.
+            env_prefix: format!("{ENV_PREFIX}_"),
+            search_standard_paths: false,
+            load_dotenv: false,
+            managed: Some(managed_source()),
+            ..scalo::config::ConfigOptions::default()
+        })
+        .map_err(invalid)?;
+        if !cascade.contains("sink") {
+            return Ok(None);
+        }
+        // The cascade also holds scalo's own runtime defaults, so only the agent's sections are read.
+        let schema = serde_json::to_value(schemars::schema_for!(Self)).unwrap_or_default();
+        let mut sections = serde_json::Map::new();
+        for key in schema["properties"]
+            .as_object()
+            .into_iter()
+            .flat_map(|p| p.keys())
+        {
+            if cascade.contains(key) {
+                let value = cascade
+                    .unmarshal_key::<serde_json::Value>(key)
+                    .map_err(invalid)?;
+                sections.insert(key.clone(), value);
+            }
+        }
+        let mut config: Self = serde_json::from_value(serde_json::Value::Object(sections))
+            .map_err(|e| ConfigError::Invalid {
+                file: file.clone(),
+                key: String::new(),
+                message: e.to_string(),
+            })?;
+        config.catalogue = Catalogue::load(path, &config.discover.definitions)?;
+        config.validate(&file)?;
+        config.resolve_secrets(&file)?;
+        Ok(Some(config))
+    }
+
     /// The keys whose value doesn't come from the file at `path`, and where it does come from.
     /// A key set both by policy and in the environment is the environment's. Values are left out.
     ///
@@ -1476,7 +1530,15 @@ impl AgentConfig {
                     message: e.to_string(),
                 })
         };
-        let (with, without) = (load(Some(&managed_source()))?, load(None)?);
+        let (with, without) = if path.exists() {
+            (load(Some(&managed_source()))?, load(None)?)
+        } else {
+            let policy = Self::from_policy(path)?.map(serde_json::to_value);
+            (
+                policy.and_then(Result::ok).unwrap_or_default(),
+                serde_json::Value::Null,
+            )
+        };
         let env_prefix = format!("{ENV_PREFIX}__");
         let mut sources: BTreeMap<String, KeySource> = std::env::vars_os()
             .filter_map(|(name, value)| {
