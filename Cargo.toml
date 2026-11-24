@@ -40,7 +40,10 @@ proptest = { version = ">=1.12.0, <2", default-features = false, features = ["st
 prost = { version = ">=0.14.6, <0.15" }
 ratelimit = { version = ">=2.0.0, <3" }
 reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["http2", "rustls", "system-proxy"] }
-scalo = { version = ">=2.14.36, <3", default-features = false }
+# scalo-rs#570 carries the OTLP metrics transport. Its Cargo.toml says version 0.0.0 until release,
+# so a `[patch.crates-io]` entry never matches the version requirement. Back to a crates.io
+# version once a scalo release has it.
+scalo = { git = "https://github.com/hyperi-io/scalo-rs", rev = "07a18fc4088348534deccc6786171f6fa246fc92", default-features = false }
 hostname = { version = ">=0.4.2, <0.5" }
 clap = { version = ">=4.6.8, <5", features = ["derive"] }
 file-id = { version = ">=0.2.3, <0.3" }
