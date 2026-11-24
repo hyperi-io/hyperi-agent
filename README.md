@@ -110,6 +110,21 @@ A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -H
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 
+## Why it's open source
+
+We built hyperi-agent as the proprietary agent inside DFE and EdgeStream Hub. Releasing it as it was would have meant BSL. Meanwhile the open host agents had been pulled into the ecosystems of the companies behind them: Beats' Elasticsearch output has taken only Elastic's own clusters since 7.13, and NXLog points Community Edition users to its commercial platform.
+
+So we made it Apache-2.0, so there is at least one open agent you can put on a host and point anywhere. The Rust port was done in 2025, so the timing worked.
+
+Open pipelines such as [Fluent Bit](https://fluentbit.io) and the [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) run on a host too, if you write the collection for each kind of host yourself. hyperi-agent picks a collection on its own, finds a service's logs from that service's config, takes its settings from Group Policy or Jamf, and delivers at least once.
+
+## Privacy
+
+The agent sends records only to the destinations its config names, and nothing to HyperI. It makes two other kinds of request:
+
+- When a TLS check of a destination fails, it asks DNS over HTTPS resolvers (Cloudflare, Quad9 and Google by default) for that destination's name, to spot a hijack or a captive portal. `dns.fallback: []` turns this off ([delivery](docs/delivery.md)).
+- On Windows, the update task, off unless the MSI's `UpdateTask` feature is chosen, fetches the release feed from downloads.hyperi.io.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
@@ -120,14 +135,8 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 - `hyperi-agent validate --explain` prints what a given config will run, and why.
 - `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them after each source's filter rules and before the sink's, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.
 
-## Getting help
+## Help, contributing and licence
 
-Open an issue: <https://github.com/hyperi-io/hyperi-agent/issues>
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Licence
-
-Apache-2.0. See [LICENSE](LICENSE).
+- Help: open an issue at <https://github.com/hyperi-io/hyperi-agent/issues>.
+- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Licence: Apache-2.0. See [LICENSE](LICENSE).
