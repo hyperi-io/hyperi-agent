@@ -25,7 +25,7 @@ use scalo::logger::format::ColouredFormatter;
 use scalo::logger::{LogFormat, MaskingWriter, default_sensitive_fields};
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::time::UtcTime;
 use tracing_subscriber::layer::SubscriberExt;
@@ -34,20 +34,20 @@ use tracing_subscriber::{Registry, reload};
 
 /// What a level change acts on.
 struct Level {
-    handle: reload::Handle<LevelFilter, Registry>,
+    handle: reload::Handle<Targets, Registry>,
     /// Set when `LOG_LEVEL` or `RUST_LOG` chose the level, which the config then leaves alone.
     from_env: bool,
 }
 
 static LEVEL: OnceLock<Level> = OnceLock::new();
 
-/// Starts the log: JSON or text by `LOG_FORMAT`, else by where stderr goes, at the level
-/// `LOG_LEVEL` or `RUST_LOG` names, else info.
+/// Starts the log: JSON or text by `LOG_FORMAT`, else by where stderr goes, with the level
+/// `LOG_LEVEL` or `RUST_LOG` names, else with `default`.
 ///
 /// # Errors
 ///
 /// Returns an error when a log is already started.
-pub fn init() -> Result<()> {
+pub fn init(default: Targets) -> Result<()> {
     let env_level = ["LOG_LEVEL", "RUST_LOG"]
         .iter()
         .find_map(|name| std::env::var(name).ok())
@@ -69,8 +69,8 @@ pub fn init() -> Result<()> {
     );
     let json = format == LogFormat::Json;
     let writer = move || MaskingWriter::new(stderr(), Arc::clone(&fields), json);
-    let (subscriber, handle) =
-        compose(env_level.unwrap_or(LevelFilter::INFO), format, ansi, writer);
+    let filter = env_level.map_or(default, |level| Targets::new().with_default(level));
+    let (subscriber, handle) = compose(filter, format, ansi, writer);
     subscriber
         .try_init()
         .context("the log is already started")?;
@@ -95,27 +95,28 @@ impl Level {
         if self.from_env {
             return;
         }
-        let wanted = level.filter();
+        let wanted = Targets::new().with_default(level.filter());
         if let Err(e) = self.handle.modify(|filter| *filter = wanted) {
             tracing::warn!(error = %e, "the log level was not changed");
         }
     }
 }
 
-/// A subscriber writing `format` to `writer`, and the handle that changes its level.
+/// A subscriber writing `format` to `writer`, filtered by `filter`, and the handle that
+/// changes the filter.
 fn compose<W>(
-    level: LevelFilter,
+    filter: Targets,
     format: LogFormat,
     ansi: bool,
     writer: W,
 ) -> (
     Box<dyn Subscriber + Send + Sync>,
-    reload::Handle<LevelFilter, Registry>,
+    reload::Handle<Targets, Registry>,
 )
 where
     W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
 {
-    let (filter, handle) = reload::Layer::new(level);
+    let (filter, handle) = reload::Layer::new(filter);
     let printed: Box<dyn Layer<Registry> + Send + Sync> = if format == LogFormat::Json {
         Box::new(
             tracing_subscriber::fmt::layer()
@@ -185,7 +186,8 @@ mod tests {
     fn written(from_env: bool, format: LogFormat, levels: &[LogLevel]) -> String {
         let captured = Captured::default();
         let sink = captured.clone();
-        let (subscriber, handle) = compose(LevelFilter::INFO, format, false, move || sink.clone());
+        let info = Targets::new().with_default(LevelFilter::INFO);
+        let (subscriber, handle) = compose(info, format, false, move || sink.clone());
         let level = Level { handle, from_env };
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!("info before");
@@ -238,13 +240,39 @@ mod tests {
                 .collect(),
         );
         let writer = move || MaskingWriter::new(sink.clone(), Arc::clone(&fields), true);
-        let (subscriber, _) = compose(LevelFilter::INFO, LogFormat::Json, false, writer);
+        let info = Targets::new().with_default(LevelFilter::INFO);
+        let (subscriber, _) = compose(info, LogFormat::Json, false, writer);
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!(password = "hunter2-the-secret", "signing in");
         });
         let text = captured.text();
         assert!(text.contains("signing in"), "{text}");
         assert!(!text.contains("hunter2-the-secret"), "{text}");
+    }
+
+    #[test]
+    fn validate_prints_its_warnings_and_not_the_default_environment_one() {
+        let captured = Captured::default();
+        let sink = captured.clone();
+        let validate = crate::Command::Validate {
+            config: None,
+            explain: false,
+        };
+        let (subscriber, _) = compose(
+            validate.default_log_filter(),
+            LogFormat::Json,
+            false,
+            move || sink.clone(),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("an info line");
+            tracing::warn!("a warning of the agent");
+            tracing::warn!(target: "scalo::env", "the environment default");
+        });
+        let text = captured.text();
+        assert!(!text.contains("an info line"), "{text}");
+        assert!(text.contains("a warning of the agent"), "{text}");
+        assert!(!text.contains("the environment default"), "{text}");
     }
 
     #[test]
