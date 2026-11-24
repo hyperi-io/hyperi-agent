@@ -7,6 +7,7 @@
 #
 # RKE2 sets the kubelet's log-file under its data-dir, /var/lib/rancher/rke2, and its
 # containerd writes a file of its own there.
+# A server writes the API server's audit log to server/logs/audit.log by default.
 
 id: rke2
 name: RKE2
@@ -21,3 +22,6 @@ logs:
     file: /var/lib/rancher/rke2/agent/logs/kubelet.log
   - part: containerd
     file: /var/lib/rancher/rke2/agent/containerd/containerd.log
+  - part: audit
+    when: [{ path: /var/lib/rancher/rke2/server, is: existing }]
+    file: /var/lib/rancher/rke2/server/logs/audit.log

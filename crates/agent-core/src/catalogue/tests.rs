@@ -415,8 +415,14 @@ fn each_format_is_read_with_its_includes_and_a_selector_picks_from_it() {
             "[client]\nlog = /v/c.log\n[server]\nlog = /v/s.log\n!includedir /c/d\n",
         )
         .file("/c/d/x.cnf", "[server]\nlog=/v/x.log\n")
-        .file("/c/bad.conf", "http {\n");
-    let cases: [(&str, &str, &str, Want<'_>); 5] = [
+        .file("/c/bad.conf", "http {\n")
+        .file(
+            "/c/d.json",
+            "\u{feff}{\"log\": [\"/v/j.log\", {\"x\": 1}, \"/v/l.log\"], \"other\": \"/v/no.log\"}",
+        )
+        .file("/c/list.json", "[\"/v/j.log\"]")
+        .file("/c/bad.json", "{");
+    let cases: [(&str, &str, &str, Want<'_>); 8] = [
         (
             "nginx",
             "/c/nginx.conf",
@@ -446,6 +452,24 @@ fn each_format_is_read_with_its_includes_and_a_selector_picks_from_it() {
             "/c/bad.conf",
             "{ directive: x }",
             Err(&["/c/bad.conf", "no matching `}`"]),
+        ),
+        (
+            "json",
+            "/c/d.json",
+            "{ setting: log }",
+            Ok(&["-/p /v/j.log,/v/l.log"]),
+        ),
+        (
+            "json",
+            "/c/list.json",
+            "{ setting: log }",
+            Err(&["/c/list.json", "is not a JSON object"]),
+        ),
+        (
+            "json",
+            "/c/bad.json",
+            "{ setting: log }",
+            Err(&["/c/bad.json", "is not valid JSON"]),
         ),
     ];
     for (format, path, each, want) in cases {

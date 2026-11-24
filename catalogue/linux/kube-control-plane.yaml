@@ -7,6 +7,7 @@
 #
 # Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
 # Under k3s the control plane runs inside the k3s process, so k3s.yaml's journal holds it.
+# The API server's audit log is wherever its manifest's --audit-log-path puts it, when set.
 
 id: kube-control-plane
 name: Kubernetes control plane
@@ -17,6 +18,9 @@ installed:
   - unit: k3s-agent.service
   - unit: rke2-server.service
   - unit: rke2-agent.service
+config:
+  - optional_file: /etc/kubernetes/manifests/kube-apiserver.yaml
+format: yaml
 logs:
   - part: apiserver
     file: /var/log/pods/kube-system_kube-apiserver-*_*/kube-apiserver/*.log
@@ -30,3 +34,8 @@ logs:
   - part: etcd
     file: /var/log/pods/kube-system_etcd-*_*/etcd/*.log
     fields: cri
+  - part: audit
+    each: { setting: command, require_prefix: ['--audit-log-path='] }
+    rules:
+      - { match: '/*', file: '{value}' }
+      - { quiet_skip: 'is not the audit log path' }

@@ -120,6 +120,10 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/docker.yaml"),
     ),
     (
+        "catalogue/linux/docker-snap.yaml",
+        include_str!("../../../../catalogue/linux/docker-snap.yaml"),
+    ),
+    (
         "catalogue/linux/coredns.yaml",
         include_str!("../../../../catalogue/linux/coredns.yaml"),
     ),
@@ -543,7 +547,10 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
                 "names Linux accounts: a Windows config is checked by its ACL".into(),
             ));
         }
-        if !matches!(def.format, ConfigFormat::None | ConfigFormat::Xml) {
+        if !matches!(
+            def.format,
+            ConfigFormat::None | ConfigFormat::Xml | ConfigFormat::Json
+        ) {
             return Err((
                 "format".into(),
                 "follows includes by paths that start at `/`, which a Windows path does not: use `xml` or `none`".into(),
@@ -637,7 +644,12 @@ fn check_lookup(
         (Selector::Directive(..), ConfigFormat::Nginx, _)
         | (
             Selector::Setting(..),
-            ConfigFormat::Keyvalue | ConfigFormat::Ini | ConfigFormat::Apache | ConfigFormat::Xml,
+            ConfigFormat::Keyvalue
+            | ConfigFormat::Ini
+            | ConfigFormat::Apache
+            | ConfigFormat::Xml
+            | ConfigFormat::Json
+            | ConfigFormat::Yaml,
             _,
         )
         | (

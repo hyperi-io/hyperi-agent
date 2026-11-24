@@ -129,6 +129,16 @@
           "description": "XML: each element is a setting named by its `name` attribute or else its tag, valued by\nits `value` attribute, its own text or its `Value` child's text. An element with no value\nis not a setting. Read by `setting`.",
           "type": "string",
           "const": "xml"
+        },
+        {
+          "description": "A JSON object: each string, number or boolean in it, at any depth, is a setting named\nby the nearest key above it. Read by `setting`.",
+          "type": "string",
+          "const": "json"
+        },
+        {
+          "description": "A YAML mapping, read as `json` is. Read by `setting`.",
+          "type": "string",
+          "const": "yaml"
         }
       ]
     },
@@ -948,6 +958,14 @@
               "type": "null"
             }
           ]
+        },
+        "require_prefix": {
+          "description": "Prefixes the value must start with: the first that does is removed, and a value that\nstarts with none becomes empty, so a list of arguments yields only one flag's value.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
         },
         "section": {
           "description": "With `setting`: the `ini` section it must sit in, or the sections it may.",
