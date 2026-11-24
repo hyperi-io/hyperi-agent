@@ -72,7 +72,7 @@ On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alo
 sudo sh install.sh
 ```
 
-The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball. Removing the package keeps the config, the state and the user. A first deb or rpm install, and any tarball install, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
+The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA256SUMS`. Removing the package keeps the config, the state and the user. A first deb or rpm install, and any tarball install, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
 ## Configuration
 
