@@ -22,6 +22,8 @@ pub mod event;
 pub mod eventlog;
 #[cfg(windows)]
 mod ffi;
+#[cfg(windows)]
+pub mod file_identity;
 #[doc(hidden)]
 pub mod fuzz;
 #[cfg(windows)]

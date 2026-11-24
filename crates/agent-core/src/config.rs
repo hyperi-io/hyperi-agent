@@ -8,9 +8,10 @@
 
 //! The agent's config file: schema, parsing and validation.
 //!
-//! One file, named on the command line. Nothing is read from the working directory. A key
-//! the schema does not know is an error, because a misspelt key in a security agent's config
-//! is a source or a destination silently left out.
+//! The config file, at `--config` or the OS default, with Group Policy, managed preferences and
+//! the environment over it. Nothing is read from the working directory. A key the schema does
+//! not know is an error, because a misspelt key in a security agent's config is a source or a
+//! destination silently left out.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -83,7 +84,7 @@ pub struct AgentConfig {
     /// How the agent names itself in records.
     #[serde(default)]
     pub agent: AgentSection,
-    /// Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory.
+    /// Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
     #[serde(default)]
     pub state_dir: Option<PathBuf>,
     /// Batching and retry tuning.
@@ -129,7 +130,7 @@ pub struct AgentSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TapSection {
-    /// Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
+    /// Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
     pub enabled: bool,
 }
 
@@ -310,7 +311,8 @@ pub struct DiscoverSection {
     pub services: ServiceSelection,
     /// With `all`: the ids to leave out.
     pub exclude: Vec<String>,
-    /// Seconds between looks for services installed since the last.
+    /// Seconds between looks for services installed since the last. At least 10.
+    #[schemars(range(min = 10))]
     pub rescan_secs: u64,
     /// Per service: a config file or log paths that replace what discovery reads.
     pub overrides: BTreeMap<String, ServiceOverride>,
@@ -680,7 +682,7 @@ pub struct FileSection {
     /// line.
     #[serde(default)]
     pub format: FormatSection,
-    /// Records matching any of these are dropped, after `format` has split the fields.
+    /// Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
     /// Accounts one of which must own each file, set by discovery when a config the service's
@@ -808,7 +810,7 @@ pub enum IdentitySection {
     Fingerprint,
 }
 
-/// One filter rule, in CEL, read against the record as the sink sends it, such as
+/// One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
 /// Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -888,7 +890,7 @@ pub struct WindowsEventLogSection {
     /// Where a new channel starts.
     #[serde(default)]
     pub start: StartSection,
-    /// Records matching any of these are dropped. `query` is cheaper where `XPath` can say it.
+    /// Filter rules, each dropping, masking or keeping a matching record. `query` is cheaper where `XPath` can say it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -912,7 +914,7 @@ pub struct JournaldSection {
     /// Where the journal is read from when no position is stored.
     #[serde(default)]
     pub start: StartSection,
-    /// Records matching any of these are dropped.
+    /// Filter rules, each dropping, masking or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -979,7 +981,7 @@ pub struct GrpcSection {
     /// Trust and identity, for an `https://` URL.
     #[serde(default)]
     pub tls: TlsSection,
-    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1021,7 +1023,7 @@ pub struct SyslogSection {
     #[serde(default = "default_max_message_bytes")]
     #[schemars(range(min = MIN_MESSAGE_BYTES))]
     pub max_message_bytes: usize,
-    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1091,7 +1093,7 @@ pub struct HttpSection {
     /// `none`, `system`, or a proxy URL.
     #[serde(default = "default_proxy")]
     pub proxy: String,
-    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1264,7 +1266,7 @@ pub struct FileSinkSection {
     /// Rotated files kept.
     #[serde(default = "default_keep")]
     pub keep: u32,
-    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1470,10 +1472,20 @@ impl AgentConfig {
     ///
     /// Returns [`ConfigError`] naming the file, and the line or key where it can.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let file = path.display().to_string();
-        let bytes = match read_trusted_file(path, Readers::Anyone) {
+        Self::load_as(path, path)
+    }
+
+    /// [`AgentConfig::load`] of the file `read` standing in for the config at `path`, so the
+    /// site's `services.d` is the one beside `path`, as for a kept copy of the config.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] naming `read`, and the line or key where it can.
+    pub fn load_as(read: &Path, path: &Path) -> Result<Self, ConfigError> {
+        let file = read.display().to_string();
+        let bytes = match read_trusted_file(read, Readers::Anyone) {
             Ok(bytes) => bytes,
-            Err(missing) if !path.exists() => {
+            Err(missing) if !read.exists() => {
                 return Self::from_policy(path)?.ok_or_else(|| missing.into());
             }
             Err(e) => return Err(e.into()),
@@ -1487,27 +1499,47 @@ impl AgentConfig {
         let loaded =
             scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
         let mut unknown = loaded.unknown_keys;
-        if let Ok(raw) = scalo::yaml::from_str_reporting::<serde_json::Value>(
+        let raw = scalo::yaml::from_str_reporting::<serde_json::Value>(
             &text,
             &file,
             scalo::yaml::Profile::Config,
-        ) && let Some(sink) = raw.value.get("sink")
-        {
+        )
+        .ok();
+        let file_sink = raw.as_ref().and_then(|raw| raw.value.get("sink"));
+        if let Some(sink) = file_sink {
             unknown.extend(unknown_sink_keys(sink, "sink"));
         }
+        let file_sink_type = file_sink.and_then(|sink| sink.get("type")).cloned();
         if !unknown.is_empty() {
             return Err(ConfigError::UnknownKeys {
                 file,
                 keys: unknown,
             });
         }
+        let invalid = |e: scalo::config::ConfigError| ConfigError::Invalid {
+            file: file.clone(),
+            key: String::new(),
+            message: e.to_string(),
+        };
         let mut config =
             scalo::config::load_typed_managed::<Self>(Some(&file), ENV_PREFIX, &managed_source())
-                .map_err(|e| ConfigError::Invalid {
-                file: file.clone(),
-                key: String::new(),
-                message: e.to_string(),
-            })?;
+                .map_err(invalid)?;
+        // Serde reads a sink leniently, so the keys policy and the environment set are checked
+        // against the sink type they leave, theirs or the file's.
+        let overrides =
+            scalo::config::Config::new(policy_options(Some(managed_source()))).map_err(invalid)?;
+        if overrides.contains("sink") {
+            let mut sink = overrides
+                .unmarshal_key::<serde_json::Value>("sink")
+                .map_err(invalid)?;
+            if let (Some(set), Some(kind)) = (sink.as_object_mut(), file_sink_type) {
+                set.entry("type").or_insert(kind);
+            }
+            let keys = unknown_sink_keys(&sink, "sink");
+            if !keys.is_empty() {
+                return Err(ConfigError::UnknownKeys { file, keys });
+            }
+        }
         config.catalogue = Catalogue::load(path, &config.discover.definitions)?;
         config.validate(&file)?;
         config.resolve_secrets(&file)?;
@@ -1545,6 +1577,13 @@ impl AgentConfig {
                     .map_err(invalid)?;
                 sections.insert(key.clone(), value);
             }
+        }
+        let keys = sections
+            .get("sink")
+            .map(|sink| unknown_sink_keys(sink, "sink"))
+            .unwrap_or_default();
+        if !keys.is_empty() {
+            return Err(ConfigError::UnknownKeys { file, keys });
         }
         let mut config: Self = serde_json::from_value(serde_json::Value::Object(sections))
             .map_err(|e| ConfigError::Invalid {
@@ -2388,7 +2427,6 @@ fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
     unknown
 }
 
-/// Each scalar or list in `value` under its dotted path.
 /// The cascade read with no config file: policy and the environment, with no standard paths
 /// or `.env`.
 fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::config::ConfigOptions {
@@ -2402,6 +2440,7 @@ fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::confi
     }
 }
 
+/// Each scalar or list in `value` into `out`, under its dotted path.
 fn leaves(prefix: &str, value: &serde_json::Value, out: &mut BTreeMap<String, serde_json::Value>) {
     match value {
         serde_json::Value::Object(fields) => {

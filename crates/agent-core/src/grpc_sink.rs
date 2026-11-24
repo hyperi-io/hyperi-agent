@@ -18,7 +18,7 @@ use reqwest::Url;
 use scalo::transport::vector_compat::{VectorCompatClient, VectorCompatTls};
 use tokio::time::Instant;
 
-use crate::http_sink::TlsSettings;
+use crate::http_sink::{TlsSettings, without_userinfo};
 use crate::record::Record;
 use crate::route::Proven;
 use crate::secret::{Readers, read_trusted_file};
@@ -105,7 +105,9 @@ fn client(
             .map_err(|()| failed(&format!("`{url}` has no host to replace")))?;
         url = pinned.to_string();
     }
-    let client = if url.starts_with("https://") {
+    // Url lowercases the scheme, as validation read it.
+    let over_tls = Url::parse(&url).map_err(|e| failed(&e))?.scheme() == "https";
+    let client = if over_tls {
         let tls = &config.tls;
         if let Some(identity) = &tls.client_identity {
             read_trusted_file(identity, Readers::OwnerOnly).map_err(|e| failed(&e))?;
@@ -139,7 +141,7 @@ impl Sink for GrpcSink {
                     };
                 }
             };
-            let url = &self.config.url;
+            let url = &without_userinfo(&self.config.url);
             let client = match self.client() {
                 Ok(client) => client,
                 Err(reason) => {
@@ -182,7 +184,25 @@ fn classify(url: &str, status: &tonic::Status) -> Delivery {
 
 #[cfg(test)]
 mod tests {
-    use super::{Delivery, classify};
+    use std::time::Duration;
+
+    use super::{Delivery, GrpcSink, GrpcSinkConfig, classify};
+    use crate::http_sink::TlsSettings;
+
+    #[tokio::test]
+    async fn an_https_url_in_any_case_gets_tls_and_its_identity_checked() {
+        for url in ["https://collector:443", "HTTPS://collector:443"] {
+            let config = GrpcSinkConfig {
+                url: url.into(),
+                connect_timeout: Duration::from_secs(1),
+                tls: TlsSettings {
+                    client_identity: Some("/no/such/identity.pem".into()),
+                    ..TlsSettings::default()
+                },
+            };
+            assert!(GrpcSink::new(&config).is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn a_refusal_is_a_reject_a_wrong_receiver_a_hold_and_the_rest_a_retry() {
