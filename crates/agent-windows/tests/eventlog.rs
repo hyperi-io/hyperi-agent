@@ -52,6 +52,7 @@ fn section(channel: &str, query: Option<&str>, optional: &[&str]) -> SourceSecti
         query_list_text: None,
         optional_channels: optional.iter().map(|&c| c.to_owned()).collect(),
         start: StartSection::Oldest,
+        filters: Vec::new(),
     })
 }
 
@@ -460,6 +461,7 @@ async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
         query_list_text: None,
         optional_channels: Vec::new(),
         start: StartSection::Oldest,
+        filters: Vec::new(),
     }));
     let seen = match &source {
         Ok(source) => read_until(source, Cursors::new(), &marker).await,

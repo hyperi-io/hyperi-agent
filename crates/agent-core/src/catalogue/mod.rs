@@ -590,6 +590,9 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
     }
     for (i, log) in def.logs.iter().enumerate() {
         check_log(def.format, log, &known).map_err(|(key, m)| (format!("logs[{i}]{key}"), m))?;
+        // Complex rules are allowed here, as the config decides whether they run.
+        crate::filter::RecordFilter::check(&log.filters, true)
+            .map_err(|(j, m)| (format!("logs[{i}].filters[{j}]"), m))?;
     }
     Ok(())
 }

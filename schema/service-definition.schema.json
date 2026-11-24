@@ -426,6 +426,35 @@
         "channel"
       ]
     },
+    "FilterActionSection": {
+      "description": "What a matching filter rule does.",
+      "oneOf": [
+        {
+          "description": "The record is not sent, and its position is stored as if it had been.",
+          "type": "string",
+          "const": "drop"
+        }
+      ]
+    },
+    "FilterSection": {
+      "description": "One filter rule, in CEL, read against the record as the sink sends it, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nRules run in order and the first that matches drops the record. A rule that fails on a\nrecord lets it through.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "What a match does. `drop` is the only action: the agent has no dead-letter queue.",
+          "$ref": "#/$defs/FilterActionSection",
+          "default": "drop"
+        },
+        "expression": {
+          "description": "The CEL expression.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expression"
+      ]
+    },
     "FormatSection": {
       "description": "How a file's records are split into fields.",
       "oneOf": [
@@ -677,6 +706,14 @@
             }
           ],
           "default": null
+        },
+        "filters": {
+          "description": "The source's default filter rules. `discover.overrides.<id>.filters` replaces them.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FilterSection"
+          }
         },
         "include": {
           "description": "With a file: keep only lines matching one of these.",

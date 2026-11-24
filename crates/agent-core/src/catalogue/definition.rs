@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{EncodingSection, FormatSection, MultilineSection};
+use crate::config::{EncodingSection, FilterSection, FormatSection, MultilineSection};
 
 /// One service.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -355,6 +355,9 @@ pub struct Log {
     pub fields: Option<FormatSection>,
     /// With a file: its character encoding, where it is not UTF-8.
     pub encoding: Option<EncodingSection>,
+    /// The source's default filter rules. `discover.overrides.<id>.filters` replaces them.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 /// One string or several.

@@ -67,11 +67,12 @@ impl SourceStats {
 
     /// Counts an error and keeps its text, cut to [`MAX_ERROR_BYTES`], as the last one.
     pub fn note_error(&self, text: &str) {
-        self.errors.fetch_add(1, Ordering::Relaxed);
+        // The text first, so a snapshot that sees the count sees the text too.
         *self
             .last_error
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(bounded(text));
+        self.errors.fetch_add(1, Ordering::Release);
     }
 
     /// Counts a record the pipeline took out of its channel.
@@ -116,7 +117,7 @@ impl SourceStats {
             name: name.to_owned(),
             read: self.read.load(Ordering::Relaxed),
             dropped: self.dropped.load(Ordering::Relaxed),
-            errors: self.errors.load(Ordering::Relaxed),
+            errors: self.errors.load(Ordering::Acquire),
             gaps: self.gaps.load(Ordering::Relaxed),
             depth: u64::try_from(self.queued.load(Ordering::Relaxed)).unwrap_or(0),
             last_error: self

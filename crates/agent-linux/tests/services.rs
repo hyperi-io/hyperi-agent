@@ -1059,6 +1059,7 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
         ServiceOverride {
             config: None,
             paths: vec!["/srv/pg/*.log".into()],
+            ..ServiceOverride::default()
         },
     );
     let report = discover(&built_in(), &all(&host), &section);

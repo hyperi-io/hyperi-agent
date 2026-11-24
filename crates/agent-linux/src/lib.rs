@@ -118,6 +118,7 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
                 matches: AUTH_FACILITIES.iter().map(|m| (*m).to_owned()).collect(),
                 units: Vec::new(),
                 start: StartSection::default(),
+                filters: Vec::new(),
             }),
             reason: format!(
                 "no {} but {} exists",

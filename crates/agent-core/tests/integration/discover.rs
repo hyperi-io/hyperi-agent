@@ -175,6 +175,7 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         ServiceOverride {
             config: Some(elsewhere),
             paths: Vec::new(),
+            ..ServiceOverride::default()
         },
     )]);
     let report = discover(&catalogue(), &services, &config_only);
@@ -187,6 +188,7 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         ServiceOverride {
             config: None,
             paths: vec!["/var/fixed/*.txt".into()],
+            ..ServiceOverride::default()
         },
     )]);
     let report = discover(&catalogue(), &services, &fixed);

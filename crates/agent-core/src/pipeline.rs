@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
 use crate::file_sink::NdjsonFile;
+use crate::filter::RecordFilter;
 use crate::memory::MemoryGate;
 use crate::own_events::Kind;
 use crate::record::{Labels, Record, Sequence};
@@ -71,6 +72,8 @@ pub struct PipelineConfig {
     pub memory: Option<Arc<MemoryGate>>,
     /// Where `hyperi-agent tap` viewers see records. None when the tap is off.
     pub tap: Option<Arc<Tap>>,
+    /// The sink's filter rules, run on every record after its labels are stamped.
+    pub sink_filter: Option<Arc<RecordFilter>>,
 }
 
 impl Default for PipelineConfig {
@@ -89,6 +92,7 @@ impl Default for PipelineConfig {
             labels: Labels::default(),
             memory: None,
             tap: None,
+            sink_filter: None,
         }
     }
 }
@@ -126,6 +130,8 @@ pub struct PipelineStats {
     /// When the oldest record read and not yet delivered or rejected was collected, in Unix
     /// nanoseconds. 0 when none waits.
     oldest_unread_nanos: AtomicI64,
+    /// Records the sink's filter rules dropped.
+    filtered: AtomicU64,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -143,9 +149,16 @@ pub struct StatsSnapshot {
     pub memory_pauses: u64,
     /// Whether reading is paused for memory now.
     pub memory_paused: bool,
+    /// Records the sink's filter rules dropped.
+    pub filtered: u64,
 }
 
 impl PipelineStats {
+    /// Counts a record the sink's filter rules dropped.
+    pub fn note_filtered(&self) {
+        self.filtered.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Counts `records` as stored, and notes when.
     pub fn record_delivery(&self, records: u64) {
         self.delivered.fetch_add(records, Ordering::Relaxed);
@@ -177,6 +190,7 @@ impl PipelineStats {
             restarts: self.restarts.load(Ordering::Relaxed),
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
+            filtered: self.filtered.load(Ordering::Relaxed),
         }
     }
 }
@@ -594,6 +608,11 @@ impl<'p> Batcher<'p> {
         }
         if let (Some(tap), Some(record)) = (&self.config.tap, &envelope.record) {
             tap.offer(Stage::Before, record);
+        }
+        if let (Some(filter), Some(record)) = (&self.config.sink_filter, &envelope.record)
+            && !filter.keeps(record)
+        {
+            envelope.record = None;
         }
         let latest = self
             .latest_start

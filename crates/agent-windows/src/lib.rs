@@ -256,6 +256,7 @@ fn default_event_log(
             query_list_text: Some(xml),
             optional_channels: optional,
             start: StartSection::Now,
+            filters: Vec::new(),
         }),
         reason: format!(
             "level {level} ({why}), overlays {overlays}, {count} queries from {}",
