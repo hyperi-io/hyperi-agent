@@ -64,13 +64,13 @@ msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest
 
 A newer MSI upgrades in place and keeps the config and state. `ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json` carries a valid signature from that key, names the MSI's channel, has not expired, and the MSI matches its SHA-256. The task reads its feed and keys from `update-settings.json` beside it at every run, so an upgrade can replace the package's default key while a site's own `UPDATEFEED` and `UPDATEKEY` are kept. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. Any other older MSI needs `ALLOWDOWNGRADE=1`.
 
-On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, and install the package for the distro, or let `install.sh` pick it from `/etc/os-release`:
+On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then run `install.sh`. It adds HyperI's signed apt, dnf, zypper or apk repo for the distro and installs from it:
 
 ```bash
 sudo sh install.sh
 ```
 
-The service starts once that config exists. Each build is a static binary that needs no system libraries, and `install.sh` falls back to its tarball where no package fits. Removing the package keeps the config, the state and the user. The deb and rpm packages and the tarball install refuse to proceed when the filesystem holding `/var/lib/hyperi-agent` has less than 200 MB free. apk runs its scripts after it unpacks, so an Alpine install is not checked.
+The service starts once that config exists. Each build is a static binary that needs no system libraries. Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball. Removing the package keeps the config, the state and the user. The deb and rpm packages and the tarball install refuse to proceed when the filesystem holding `/var/lib/hyperi-agent` has less than 200 MB free. apk runs its scripts after it unpacks, so an Alpine install is not checked.
 
 ## Configuration
 
@@ -107,6 +107,7 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 ## Documentation
 
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
+- [Delivery](docs/delivery.md), [default collection](docs/collection.md) and [what the agent trusts](docs/security.md): the detail behind the architecture page.
 - [Filters](docs/filters.md): CEL rules that drop records at the host, per source or before the sink.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
 - `hyperi-agent validate --explain` prints what a given config will run, and why.

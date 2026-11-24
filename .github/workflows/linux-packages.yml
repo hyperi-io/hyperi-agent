@@ -13,7 +13,16 @@ name: Linux packages
       release-version:
         type: string
         default: ""
-        description: "A version hyperi-ci just released: build its tag. Empty builds the checkout."
+        description: "A version hyperi-ci just released: build its tag, test it, publish it to R2. Empty builds and tests the checkout."
+    secrets:
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+    outputs:
+      channel:
+        description: "The release channel from .hyperi-ci.yaml: release, beta or alpha."
+        value: ${{ jobs.package.outputs.channel }}
   workflow_dispatch:
 
 permissions:
@@ -92,6 +101,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      channel: ${{ steps.pack.outputs.channel }}
     env:
       NFPM_VERSION: 2.48.0
       NFPM_SHA256: 6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750
@@ -114,11 +125,14 @@ jobs:
 
       # The version comes from Cargo.toml, which the build stamped on a release.
       - name: Pack
+        id: pack
         env:
           RELEASE_VERSION: ${{ inputs.release-version }}
         run: |
           version=${RELEASE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}
-          sh installer/linux/pack.sh "$version" bin dist
+          channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
+          echo "channel=$channel" >>"$GITHUB_OUTPUT"
+          sh installer/linux/pack.sh "$version" bin dist "$channel"
           ls -l dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -180,3 +194,33 @@ jobs:
           # The loop ends after 10 minutes whether or not the host is ready, and a host still booting fails the install on a package manager lock.
           docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker top host; exit 1; }
           docker exec host sh /src/installer/linux/test-package.sh /pkgs
+
+  # Holds the R2 keys and runs nothing but the upload of what the test job installed: install.sh,
+  # the tarballs, the SBOMs and SHA256SUMS, with the packages beside them. ci.yml's linux-repo job
+  # publishes the same packages to the signed apt, dnf and apk repos.
+  publish:
+    needs: [package, test]
+    if: inputs.release-version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages-${{ inputs.release-version }}
+          path: dist
+
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+          VERSION: ${{ inputs.release-version }}
+          CHANNEL: ${{ needs.package.outputs.channel }}
+        run: |
+          prefix=hyperi-agent/linux
+          [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
+          for dir in "v$VERSION" latest; do
+            aws s3 cp dist "s3://bin-repo/$prefix/$dir/" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+          echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"

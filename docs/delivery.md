@@ -1,0 +1,40 @@
+# Delivery
+
+The agent sends every record to one receiver, at least once, and moves a log's cursor only after the receiver has the record or has rejected it.
+
+## Receivers
+
+`sink.type` picks the receiver.
+
+| Type | What the receiver gets |
+|---|---|
+| `http` | JSON batches over HTTPS. 200, 201 and 204 mean stored by default |
+| `syslog` | RFC 5424 messages with octet framing (RFC 6587), over TCP or TLS, the record as the JSON message body |
+| `grpc` | Each batch as one Vector `PushEvents` call, over TLS at an `https://` address, or plain at a loopback `http://` one |
+| `file` | NDJSON at a local path, for tests and air gaps |
+
+A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
+
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+
+The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
+
+Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
+
+`cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
+
+## Routes and DNS
+
+`sink.type: routes` lists ways to reach the one receiver in order, such as an internal collector and an external one. Records go through the first route whose proof holds.
+
+| Proof | Holds when |
+|---|---|
+| `verified` | A TLS handshake trusting only the route's pinned CA files succeeds |
+| `checked` | The default gateway's MAC and the host's subnet match, and a TCP connect is accepted |
+| `static` | Always. It's never probed |
+
+A proven route connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is, then proves the routes again on a network change or a wake from sleep.
+
+A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP: Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off), trusting only its built-in roots for them. A different address that passes the proof is used, and the log and heartbeat name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
+
+On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager, Windows from its connectivity hint, and macOS from the network path.

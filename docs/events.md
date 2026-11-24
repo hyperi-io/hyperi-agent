@@ -27,6 +27,12 @@ A call site in the agent logs at most 5 of these events a minute, and all of the
 
 The source name is also what the update task's script writes under. A host running the agent from a console, with no MSI, has no registered source. Its events are still logged, under a note that Windows can't find the description.
 
+To check an install:
+
+- Event Viewer, Windows Logs, Application: events from `HyperIAgent` show their text and not "The description for Event ID ... cannot be found".
+- `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='HyperIAgent'}` lists them with their ids.
+- Take the sink down for longer than `pipeline.sink_failing_secs`: id 10 is written while it is down, and a record with `kind: sink_failing` reaches the sink once it is back.
+
 ## Records with `source.type: agent`
 
 The agent's own WARN and ERROR log lines also ship as records, on every OS, in the stream `agent:log` with `source.name: log`. The start record and the heartbeat are the other `agent` records.
@@ -49,12 +55,20 @@ The agent's own WARN and ERROR log lines also ship as records, on every OS, in t
 - `fields` are the line's own key-value pairs. A key that names a credential, and a credential in the text, are replaced with `[REDACTED]`.
 - `dropped` marks a note that a call site or the full queue lost that many lines: "repeated, not sent".
 
-These records are rate-capped as the Application log events are, and wait in a queue of 256 that the pipeline sends from. A warning raised while the sink is down is delivered once the sink is back, which is how a receiver learns of an outage after it.
+These records are rate-capped as the Application log events are, and wait in a queue of 256 that the pipeline sends from. A warning raised while the sink is down is delivered once the sink is back.
 
 A failed delivery is not itself shipped. The pipeline's retry and rejection lines stay in the log, so a sink that is down doesn't fill the queue with records about being down.
 
-## Checking an install
+## The heartbeat
 
-- Event Viewer, Windows Logs, Application: events from `HyperIAgent` show their text and not "The description for Event ID ... cannot be found".
-- `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='HyperIAgent'}` lists them with their ids.
-- Take the sink down for longer than `pipeline.sink_failing_secs`: id 10 is written while it is down, and a record with `kind: sink_failing` reaches the sink once it is back.
+The agent sends a heartbeat every `pipeline.heartbeat_secs`, with its own counts.
+
+- `last_delivered` is when a batch last reached the receiver. `oldest_unread_age_secs` is the age of the oldest record not yet sent, 0 when nothing waits.
+- `sources` lists up to 20 sources, those with errors or gaps first and then the busiest, and `sources_omitted` counts the rest. Each has `read`, `dropped` (read and not sent, by its filters and its `include` and `exclude` patterns), `errors` with `last_error` (160 bytes at most), `gaps` and `depth` (its records waiting in the pipeline). A file the source rejects, such as one with a second hard link, counts as an error.
+- `filtered` counts records the sink's filters dropped.
+- `held_deleted_bytes` is the size of deleted files the agent still holds open, which keep their disk space until it lets go.
+- `memory_paused` and `memory_pauses` report `pipeline.memory_limit_mb`. The limit is off by default. Over it the agent stops reading, so no cursor moves and nothing is dropped, and it resumes below 90% of the limit. On Linux it reads the cgroup or `VmRSS`, and on a host with no readable usage it never trips, which the log says at start.
+- `collection` has the default selection's level and load budget ([collection.md](collection.md)).
+- `update`, on Windows with the update task on, has the task's state (`current`, `waiting`, `held` or `rolled_back`), the feed's `latest` and `minimum_safe`, and when it last checked.
+
+The start record and every heartbeat carry `config_hash` and `binary_hash`, both SHA-256. The config is hashed as loaded, keys in order, without its `log` section, so whitespace, comments and the log level change nothing. Credentials, header values and URL user info are masked first, so a rotated credential changes nothing either.
