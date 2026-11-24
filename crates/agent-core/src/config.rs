@@ -37,6 +37,7 @@ use crate::http_sink::{
     Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
 };
 use crate::memory::MemoryGate;
+use crate::otlp_sink::{OtlpProtocol, OtlpSinkConfig};
 use crate::pipeline::PipelineConfig;
 use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Labels};
@@ -944,6 +945,9 @@ pub enum SinkSection {
     /// gRPC, Vector's `PushEvents` protocol, over TLS to an `https://` address or plain to a
     /// loopback receiver.
     Grpc(GrpcSection),
+    /// OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an
+    /// `https://` address or plain to a loopback collector.
+    Otlp(OtlpSection),
     /// NDJSON file.
     File(FileSinkSection),
     /// Ordered routes to one destination, each used while its proof holds: an internal
@@ -960,6 +964,7 @@ impl SinkSection {
             Self::Http(s) => &s.filters,
             Self::Syslog(s) => &s.filters,
             Self::Grpc(s) => &s.filters,
+            Self::Otlp(s) => &s.filters,
             Self::File(s) => &s.filters,
             Self::Routes(s) => &s.filters,
         }
@@ -996,6 +1001,105 @@ impl GrpcSection {
             url: self.url.clone(),
             connect_timeout: Duration::from_millis(self.connect_timeout_ms),
             tls: self.tls.to_settings(),
+        }
+    }
+}
+
+/// How an OTLP collector is reached.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OtlpProtocolSection {
+    /// `LogsService/Export` over gRPC.
+    #[default]
+    Grpc,
+    /// `POST /v1/logs` with a protobuf body.
+    Http,
+}
+
+/// An OpenTelemetry collector, which takes logs as OTLP over gRPC or HTTP/protobuf.
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct OtlpSection {
+    /// The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
+    /// http`, `/v1/logs` is added unless the URL already ends in it.
+    pub endpoint: String,
+    /// `grpc` or `http`.
+    #[serde(default)]
+    pub protocol: OtlpProtocolSection,
+    /// Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed
+    /// preferences reject header values, so set them in the config file.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Compress requests with gzip. Off by default, because a collector that doesn't take gzip
+    /// refuses every request.
+    #[serde(default)]
+    pub gzip: bool,
+    /// How long one export may take, connect and TLS handshake included. At least 100.
+    #[serde(default = "default_otlp_timeout_ms")]
+    #[schemars(range(min = 100))]
+    pub timeout_ms: u64,
+    /// Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
+    #[serde(default)]
+    pub tls: TlsSection,
+    /// `none`, `system`, or a proxy URL.
+    #[serde(default = "default_proxy")]
+    pub proxy: String,
+    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
+}
+
+impl fmt::Debug for OtlpSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: BTreeMap<&str, &str> = self
+            .headers
+            .keys()
+            .map(|name| (name.as_str(), "<redacted>"))
+            .collect();
+        let proxy = match self.proxy.as_str() {
+            "none" | "system" => self.proxy.clone(),
+            url => without_userinfo(url),
+        };
+        f.debug_struct("OtlpSection")
+            .field("endpoint", &without_userinfo(&self.endpoint))
+            .field("protocol", &self.protocol)
+            .field("headers", &headers)
+            .field("gzip", &self.gzip)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("tls", &self.tls)
+            .field("proxy", &proxy)
+            .field("filters", &self.filters)
+            .finish()
+    }
+}
+
+const fn default_otlp_timeout_ms() -> u64 {
+    10_000
+}
+
+impl OtlpSection {
+    /// The sink settings.
+    #[must_use]
+    pub fn to_sink_config(&self) -> OtlpSinkConfig {
+        OtlpSinkConfig {
+            endpoint: self.endpoint.clone(),
+            protocol: match self.protocol {
+                OtlpProtocolSection::Grpc => OtlpProtocol::Grpc,
+                OtlpProtocolSection::Http => OtlpProtocol::Http,
+            },
+            headers: self
+                .headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            gzip: self.gzip,
+            timeout: Duration::from_millis(self.timeout_ms),
+            tls: self.tls.to_settings(),
+            proxy: match self.proxy.as_str() {
+                "none" => ProxySetting::None,
+                "system" => ProxySetting::System,
+                url => ProxySetting::Url(url.to_owned()),
+            },
         }
     }
 }
@@ -1959,6 +2063,7 @@ impl AgentConfig {
             SinkSection::Http(h) => Self::validate_http(check, key, h),
             SinkSection::Syslog(s) => Self::validate_syslog(check, key, s),
             SinkSection::Grpc(g) => Self::validate_grpc(check, key, g),
+            SinkSection::Otlp(o) => Self::validate_otlp(check, key, o),
             SinkSection::File(f) => check.absolute(&format!("{key}.path"), &f.path),
             SinkSection::Routes(r) => route::validate(check, key, r, &|key, sink| {
                 Self::validate_sink(check, key, sink)
@@ -2055,6 +2160,45 @@ impl AgentConfig {
         Ok(())
     }
 
+    fn validate_otlp(check: &Checker<'_>, sink: &str, o: &OtlpSection) -> Result<(), ConfigError> {
+        let shown = without_userinfo(&o.endpoint);
+        match Url::parse(&o.endpoint) {
+            Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
+                check.tls(&format!("{sink}.tls"), &o.tls)?;
+                if o.tls.extra_ca.len() > 1 {
+                    return Err(check.invalid(
+                        format!("{sink}.tls.extra_ca"),
+                        "an otlp sink takes at most one CA file: put the roots in one PEM file",
+                    ));
+                }
+            }
+            Ok(url) if url.scheme() == "http" && is_loopback(&url) => {
+                if !o.tls.is_default() {
+                    return Err(check.invalid(
+                        format!("{sink}.tls"),
+                        "applies only to an https:// endpoint",
+                    ));
+                }
+            }
+            Ok(url) if url.scheme() == "http" => {
+                return Err(check.invalid(
+                    format!("{sink}.endpoint"),
+                    format!("`{shown}`: plain http:// is for a loopback address. Use https://"),
+                ));
+            }
+            _ => {
+                return Err(check.invalid(
+                    format!("{sink}.endpoint"),
+                    format!("`{shown}` is not an http or https URL"),
+                ));
+            }
+        }
+        if o.timeout_ms < 100 {
+            return Err(check.invalid(format!("{sink}.timeout_ms"), "at least 100"));
+        }
+        Ok(())
+    }
+
     fn validate_syslog(
         check: &Checker<'_>,
         sink: &str,
@@ -2139,6 +2283,7 @@ impl AgentConfig {
                 SinkSection::Http(s) => &s.tls,
                 SinkSection::Syslog(s) => &s.tls,
                 SinkSection::Grpc(s) => &s.tls,
+                SinkSection::Otlp(s) => &s.tls,
                 SinkSection::File(_) => return None,
                 SinkSection::Routes(r) => return r.routes.iter().find_map(|r| of(&r.sink)),
             };
@@ -2407,6 +2552,7 @@ fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
             serde_ignored::deserialize::<_, _, SyslogSection>(de, &mut note).map(drop)
         }
         Some("grpc") => serde_ignored::deserialize::<_, _, GrpcSection>(de, &mut note).map(drop),
+        Some("otlp") => serde_ignored::deserialize::<_, _, OtlpSection>(de, &mut note).map(drop),
         Some("file") => {
             serde_ignored::deserialize::<_, _, FileSinkSection>(de, &mut note).map(drop)
         }
@@ -2606,6 +2752,91 @@ sink:
             ),
         ] {
             let error = load(&grpc(rest)).unwrap_err().to_string();
+            assert!(error.contains(key), "{rest}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_otlp_sink_takes_https_or_a_loopback_http_endpoint_and_its_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let issued = rcgen::generate_simple_self_signed(vec!["c.example".to_owned()]).unwrap();
+        let (one, two) = (dir.path().join("one.pem"), dir.path().join("two.pem"));
+        std::fs::write(&one, issued.cert.pem()).unwrap();
+        std::fs::write(&two, issued.cert.pem()).unwrap();
+        let sources = GOOD.split("sink:").next().unwrap_or_default();
+        let otlp = |rest: &str| format!("{sources}sink:\n  type: otlp\n{rest}");
+
+        let config = load(&otlp("  endpoint: http://127.0.0.1:4318\n")).unwrap();
+        let SinkSection::Otlp(section) = &config.sink else {
+            panic!("not otlp")
+        };
+        let sink = section.to_sink_config();
+        assert_eq!(sink.protocol, OtlpProtocol::Grpc);
+        assert!(!sink.gzip, "gzip is off until asked for");
+        assert_eq!(sink.timeout, Duration::from_secs(10));
+        assert_eq!(sink.proxy, ProxySetting::None);
+
+        let both = load(&otlp(
+            "  endpoint: https://c.example:4318\n  protocol: http\n  gzip: true\n  \
+             timeout_ms: 2500\n  headers: { x-api-key: key-456 }\n  proxy: system\n",
+        ))
+        .unwrap();
+        let SinkSection::Otlp(section) = &both.sink else {
+            panic!("not otlp")
+        };
+        let sink = section.to_sink_config();
+        assert_eq!(sink.protocol, OtlpProtocol::Http);
+        assert!(sink.gzip);
+        assert_eq!(sink.timeout, Duration::from_millis(2500));
+        assert_eq!(
+            sink.headers,
+            vec![("x-api-key".to_owned(), "key-456".to_owned())]
+        );
+        assert_eq!(sink.proxy, ProxySetting::System);
+        let shown = format!("{both:?}");
+        assert!(
+            shown.contains("x-api-key") && !shown.contains("key-456"),
+            "{shown}"
+        );
+
+        let ca = |files: &[&Path]| {
+            let list: Vec<String> = files.iter().map(|f| format!("'{}'", f.display())).collect();
+            format!(
+                "  endpoint: https://c.example\n  tls: {{ extra_ca: [{}], exclusive: true }}\n",
+                list.join(", ")
+            )
+        };
+        load(&otlp(&ca(&[&one]))).unwrap();
+        for (rest, key) in [
+            (ca(&[&one, &two]), "sink.tls.extra_ca"),
+            (
+                "  endpoint: https://c.example\n  tls: { exclusive: true }\n".to_owned(),
+                "sink.tls.exclusive",
+            ),
+            (
+                "  endpoint: http://127.0.0.1:4317\n  tls: { exclusive: true }\n".to_owned(),
+                "sink.tls",
+            ),
+            (
+                "  endpoint: http://collector.example:4317\n".to_owned(),
+                "sink.endpoint",
+            ),
+            ("  endpoint: not a url\n".to_owned(), "sink.endpoint"),
+            ("  endpoint: ftp://c.example\n".to_owned(), "sink.endpoint"),
+            (
+                "  endpoint: https://c.example\n  timeout_ms: 10\n".to_owned(),
+                "sink.timeout_ms",
+            ),
+            (
+                "  endpoint: https://c.example\n  protocol: carrier-pigeon\n".to_owned(),
+                "carrier-pigeon",
+            ),
+            (
+                "  endpoint: https://c.example\n  url: https://c.example\n".to_owned(),
+                "sink.url",
+            ),
+        ] {
+            let error = load(&otlp(&rest)).unwrap_err().to_string();
             assert!(error.contains(key), "{rest}: {error}");
         }
     }
