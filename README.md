@@ -109,6 +109,7 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
 - [Delivery](docs/delivery.md), [default collection](docs/collection.md) and [what the agent trusts](docs/security.md): the detail behind the architecture page.
 - [Filters](docs/filters.md): CEL rules that drop records at the host, per source or before the sink.
+- [Managed config](docs/managed-config.md): Group Policy, Jamf and macOS managed preferences, and how they layer over agent.yaml.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
 - `hyperi-agent validate --explain` prints what a given config will run, and why.
 - `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them as the sources hand them over, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.

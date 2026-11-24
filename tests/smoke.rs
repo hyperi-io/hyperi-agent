@@ -190,12 +190,26 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success() && stdout.contains("config: sink.type from the environment"),
-        "{stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
+        "{stdout}{stderr}"
+    );
+    // Only keys the environment set are named, and scalo's readers have the cascade.
+    let named: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("config:"))
+        .collect();
+    assert_eq!(named.len(), 4, "{named:?}");
+    assert!(
+        !stderr.contains("config cascade not initialised"),
+        "{stderr}"
     );
     let output = agent(&["validate", "--config", &absent]);
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains(": : "),
+        "an error with no key names none"
+    );
     assert!(
         !output.status.success(),
         "no file and no sink from policy is still an error"
