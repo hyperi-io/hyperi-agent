@@ -48,7 +48,7 @@ libc = { version = ">=0.2.191, <0.3" }
 fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
 rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 syslog_rfc5424 = { version = ">=0.11.0, <0.12" }
-regex = { version = ">=1.12, <2" }
+regex = { version = ">=1.13.1, <2" }
 roxmltree = { version = ">=0.21.2, <0.22" }
 rustls-platform-verifier = { version = ">=0.7.1, <0.8" }
 schemars = { version = ">=1.2.3, <2", default-features = false, features = ["derive", "std"] }
@@ -67,7 +67,7 @@ tonic = { version = ">=0.14.9, <0.15" }
 tracing = { version = ">=0.1.44, <0.2" }
 tracing-subscriber = { version = ">=0.3.23, <0.4", features = ["json", "time"] }
 webpki-root-certs = { version = ">=1.0.12, <2" }
-windows-registry = { version = ">=0.6.1, <0.7" }
+windows-registry = { version = ">=0.100.0, <0.101" }
 windows-service = { version = ">=0.8.1, <0.9" }
 windows-sys = { version = ">=0.61.2, <0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_EventLog", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 x509-parser = { version = ">=0.18.1, <0.19", default-features = false }
