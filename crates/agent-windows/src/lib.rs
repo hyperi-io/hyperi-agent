@@ -49,6 +49,7 @@ use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, Role, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
+use agent_core::secret::{Readers, read_trusted_file};
 use agent_core::source::Source;
 
 /// The Windows platform.
@@ -58,7 +59,7 @@ pub struct WindowsPlatform;
 impl Platform for WindowsPlatform {
     fn host(&self) -> HostFacts {
         HostFacts {
-            id: None,
+            id: machine_guid(),
             name: host_name(),
             fqdn: None,
             os: "windows".into(),
@@ -213,6 +214,29 @@ const fn roles() -> BTreeSet<Role> {
     BTreeSet::new()
 }
 
+/// The id Windows gives the install, which a rename keeps.
+#[cfg(windows)]
+fn machine_guid() -> Option<String> {
+    windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\Microsoft\Cryptography")
+        .and_then(|key| key.get_string("MachineGuid"))
+        .ok()
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+}
+
+#[cfg(not(windows))]
+const fn machine_guid() -> Option<String> {
+    None
+}
+
+/// A query list's text, read only when nobody but the agent and the administrators can change
+/// it, as it decides which events are collected and which are suppressed.
+pub(crate) fn read_query_list(path: &Path) -> Result<String, String> {
+    let bytes = read_trusted_file(path, Readers::Anyone).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", path.display()))
+}
+
 /// Channels every Windows host has. The default's other channels are optional, as a host may
 /// lack the `AppLocker` log, Sysmon or a role's log.
 const CORE_CHANNELS: [&str; 3] = ["Security", "System", "Application"];
@@ -226,16 +250,30 @@ fn default_event_log(
     overlays: &[(Overlay, &str)],
     filters: Vec<FilterSection>,
 ) -> Option<Detected> {
-    let mut lists =
-        vec![std::fs::read_to_string(dir.join(format!("hyperi-wef-{level}.xml"))).ok()?];
+    let level_file = dir.join(format!("hyperi-wef-{level}.xml"));
+    if !level_file.exists() {
+        return None;
+    }
+    let mut lists = match read_query_list(&level_file) {
+        Ok(text) => vec![text],
+        Err(e) => {
+            tracing::warn!("the default Event Log selection is unusable: {e}");
+            return None;
+        }
+    };
     let mut on = Vec::new();
     for &(overlay, reason) in overlays {
         let path = dir.join(format!("hyperi-wef-overlay-{overlay}.xml"));
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            lists.push(text);
-            on.push(format!("{overlay} ({reason})"));
-        } else {
+        if !path.exists() {
             tracing::debug!(%overlay, path = %path.display(), "overlay skipped: no file");
+            continue;
+        }
+        match read_query_list(&path) {
+            Ok(text) => {
+                lists.push(text);
+                on.push(format!("{overlay} ({reason})"));
+            }
+            Err(e) => tracing::warn!(%overlay, "overlay skipped: {e}"),
         }
     }
     let lists: Vec<&str> = lists.iter().map(String::as_str).collect();
@@ -284,6 +322,14 @@ fn default_event_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_host_id_is_the_machine_guid() {
+        let id = WindowsPlatform.host().id.unwrap();
+        assert_eq!(id.len(), 36, "{id}");
+        assert_eq!(id.matches('-').count(), 4, "{id}");
+    }
 
     #[test]
     fn roles_come_from_the_registry_keys_a_role_leaves() {

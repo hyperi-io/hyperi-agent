@@ -91,7 +91,7 @@ fn state_dir(platform: &dyn Platform, config: Option<PathBuf>) -> PathBuf {
 }
 
 /// Opens the agent's pipe, waiting out the moment between one viewer taking the waiting
-/// instance and the agent making the next.
+/// instance and the agent making the next. A pipe an untrusted account serves is refused.
 #[cfg(windows)]
 async fn open_pipe() -> Result<tokio::net::windows::named_pipe::NamedPipeClient> {
     use agent_windows::tap_pipe::PIPE;
@@ -103,7 +103,12 @@ async fn open_pipe() -> Result<tokio::net::windows::named_pipe::NamedPipeClient>
             Err(e) if e.raw_os_error() == Some(PIPE_BUSY) => {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-            opened => return opened.map_err(|e| tap_error(&e, PIPE)),
+            Err(e) => return Err(tap_error(&e, PIPE)),
+            Ok(client) => {
+                agent_windows::acl::check_owner(&client)
+                    .map_err(|e| anyhow!("{PIPE} is not the agent's: {e}"))?;
+                return Ok(client);
+            }
         }
     }
     bail!("{PIPE} stayed busy: the agent may be stuck")

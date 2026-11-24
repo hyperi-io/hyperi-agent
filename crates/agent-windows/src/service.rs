@@ -42,8 +42,8 @@ const STOP_WAIT: Duration = Duration::from_secs(20);
 /// The agent, run until the token is cancelled.
 ///
 /// It re-reads its config each time the reload request is made, as `sc control <name>
-/// paramchange` makes it. An error is reported to the service control manager as a failure, so
-/// its recovery actions restart the service.
+/// paramchange` makes it. An error stops the service with exit code 1, which the MSI sets the
+/// service control manager to treat as a failure, so its recovery actions restart the service.
 pub type Run = Box<dyn FnOnce(CancellationToken, ReloadRequest) -> Result<(), String> + Send>;
 
 /// The service log: 30 MB at most, the oldest rotated file dropped first.
@@ -203,6 +203,41 @@ fn service_main(_arguments: Vec<OsString>) {
 /// stderr goes nowhere.
 fn report(kind: Kind, severity: Severity, message: &str) {
     write_event(SERVICE_NAME, kind, severity, message);
+    if let Some(state) = LOG.get().and_then(|log| log.parent()) {
+        note_health(state, kind, std::time::SystemTime::now());
+    }
+}
+
+/// The kinds the update task judges a new release by.
+const HEALTH_KINDS: [Kind; 4] = [
+    Kind::ServiceFailed,
+    Kind::SinkFailing,
+    Kind::SinkRecovered,
+    Kind::ConfigRefused,
+];
+
+/// Writes when `kind` last happened to `<state>\events\<id>.last`, for the update task.
+///
+/// The time is in seconds since 1970. The task reads it here, as any local user can write the
+/// Application log under the agent's source, and only the service and administrators can write
+/// its state folder.
+pub fn note_health(state: &Path, kind: Kind, at: std::time::SystemTime) {
+    if !HEALTH_KINDS.contains(&kind) {
+        return;
+    }
+    let Ok(since) = at.duration_since(std::time::UNIX_EPOCH) else {
+        return;
+    };
+    let folder = state.join("events");
+    let written = std::fs::create_dir_all(&folder).and_then(|()| {
+        std::fs::write(
+            folder.join(format!("{}.last", kind.id())),
+            since.as_secs().to_string(),
+        )
+    });
+    if let Err(e) = written {
+        tracing::debug!(error = %e, "the event time for the update task was not written");
+    }
 }
 
 /// Writes `message` to the Application log under `source` and `kind`'s id.
@@ -356,6 +391,23 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_update_task_finds_when_each_health_event_last_happened() {
+        let state = tempfile::tempdir().unwrap();
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for kind in Kind::ALL {
+            note_health(state.path(), kind, at);
+        }
+        let mut written: Vec<String> = std::fs::read_dir(state.path().join("events"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        written.sort();
+        assert_eq!(written, ["10.last", "11.last", "3.last", "30.last"]);
+        let text = std::fs::read_to_string(state.path().join("events").join("3.last")).unwrap();
+        assert_eq!(text, "1700000000");
+    }
 
     #[tokio::test]
     async fn a_parameter_change_asks_for_a_reload_and_a_stop_cancels() {

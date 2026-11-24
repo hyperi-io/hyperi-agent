@@ -10,16 +10,21 @@
 //! and the agent's own account can change it, or a folder above it.
 //!
 //! The Windows half of `agent_core::secret`'s trust check. A file nobody else can change, in
-//! folders nobody else can empty, cannot be swapped between the check and the read.
+//! folders nobody else can empty, cannot be swapped between the check and the read. A link on
+//! the way is held to the same rule as the folders, and so are the folders above its target.
 
+use std::fs::OpenOptions;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use agent_core::secret::Readers;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+    ConvertSidToStringSidW, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
+    SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
@@ -35,7 +40,9 @@ const FILE_READ_DATA: u32 = 0x1;
 const FILE_WRITE_DATA: u32 = 0x2;
 const FILE_APPEND_DATA: u32 = 0x4;
 const FILE_DELETE_CHILD: u32 = 0x40;
+const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
 const DELETE: u32 = 0x1_0000;
+const READ_CONTROL: u32 = 0x2_0000;
 const WRITE_DAC: u32 = 0x4_0000;
 const WRITE_OWNER: u32 = 0x8_0000;
 const GENERIC_ALL: u32 = 0x1000_0000;
@@ -53,6 +60,13 @@ const CHANGES_FILE: u32 = FILE_WRITE_DATA
 /// Rights on a folder that let what is in it be deleted or renamed away.
 const EMPTIES_FOLDER: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
 const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
+/// Rights on a link that let it be pointed elsewhere, or removed and made again.
+const CHANGES_LINK: u32 = EMPTIES_FOLDER | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | GENERIC_WRITE;
+
+/// Opens a link itself rather than its target.
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+/// Lets a folder be opened as a handle.
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 9;
@@ -69,7 +83,8 @@ const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-185329
 ///
 /// A key or credential (`OwnerOnly`) must also be unreadable by others. A symbolic link or
 /// junction as the file is refused, as the call that reads the ACL would follow it to another
-/// file's.
+/// file's. A link as a folder must be one nobody else can repoint, and the folders above where
+/// the path leads are checked as well.
 ///
 /// # Errors
 ///
@@ -88,16 +103,83 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
     if readers == Readers::OwnerOnly {
         file.refuse(READS, &trusted, "read")?;
     }
-    for folder in path
-        .ancestors()
-        .skip(1)
-        .filter(|f| !f.as_os_str().is_empty())
-    {
+    let mut folders = folders_above(path);
+    let mut linked = false;
+    for folder in &folders {
+        let is_link = std::fs::symlink_metadata(folder)
+            .map_err(|e| format!("{}: cannot be examined: {e}", folder.display()))?
+            .file_type()
+            .is_symlink();
+        if is_link {
+            linked = true;
+            Descriptor::of_link(folder)?
+                .refuse(CHANGES_LINK, &trusted, "repoint")
+                .map_err(|e| format!("{}: a link, and {e}", folder.display()))?;
+        }
+    }
+    if linked {
+        let resolved = std::fs::canonicalize(path)
+            .map_err(|e| format!("{}: cannot be resolved: {e}", path.display()))?;
+        folders.extend(folders_above(&resolved));
+    }
+    for folder in &folders {
         Descriptor::of(folder)?
             .refuse(EMPTIES_FOLDER, &trusted, "delete or rename what is in")
             .map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     Ok(())
+}
+
+fn folders_above(path: &Path) -> Vec<PathBuf> {
+    path.ancestors()
+        .skip(1)
+        .filter(|f| !f.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// Refuses a kernel object, such as the tap's pipe, that an untrusted account owns.
+///
+/// SYSTEM, Administrators, `TrustedInstaller`, this process's account and the service's are
+/// trusted, so a pipe another user made first while the agent was stopped is not read from.
+///
+/// # Errors
+///
+/// Names the owner, or the call that could not be made.
+pub fn check_owner(object: &impl AsRawHandle) -> Result<(), String> {
+    let mut owner: PSID = ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: the handle is live for the borrow, and every out pointer is a local the call fills.
+    let status = unsafe {
+        GetSecurityInfo(
+            object.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(format!("reading its owner failed with error {status}"));
+    }
+    let owner = sid_string(owner);
+    #[allow(unsafe_code)]
+    // SAFETY: the descriptor came from GetSecurityInfo, which says to free it so.
+    unsafe {
+        LocalFree(descriptor);
+    }
+    let owner = owner?;
+    if is_trusted(&owner, &process_user()?, service_account().as_deref()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "its owner {owner} is neither the agent's account nor an administrator"
+        ))
+    }
 }
 
 /// SYSTEM, Administrators, `TrustedInstaller`, the account this process runs as and the
@@ -114,6 +196,7 @@ struct Descriptor {
 }
 
 impl Descriptor {
+    /// What `path` leads to, a link on the way followed.
     fn of(path: &Path) -> Result<Self, String> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut owner: PSID = ptr::null_mut();
@@ -133,6 +216,45 @@ impl Descriptor {
                 &raw mut descriptor,
             )
         };
+        Self::read(path, status, owner, dacl, descriptor)
+    }
+
+    /// The link at `path` itself, not what it points to.
+    fn of_link(path: &Path) -> Result<Self, String> {
+        let link = OpenOptions::new()
+            .access_mode(READ_CONTROL)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .map_err(|e| format!("{}: the link cannot be opened: {e}", path.display()))?;
+        let mut owner: PSID = ptr::null_mut();
+        let mut dacl: *mut ACL = ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        #[allow(unsafe_code)]
+        // SAFETY: the handle is open for READ_CONTROL, and every out pointer is a local the
+        // call fills.
+        let status = unsafe {
+            GetSecurityInfo(
+                link.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &raw mut owner,
+                ptr::null_mut(),
+                &raw mut dacl,
+                ptr::null_mut(),
+                &raw mut descriptor,
+            )
+        };
+        Self::read(path, status, owner, dacl, descriptor)
+    }
+
+    /// The owner and DACL a security call returned, its descriptor freed.
+    fn read(
+        path: &Path,
+        status: u32,
+        owner: PSID,
+        dacl: *mut ACL,
+        descriptor: PSECURITY_DESCRIPTOR,
+    ) -> Result<Self, String> {
         if status != 0 {
             return Err(format!(
                 "{}: reading its ACL failed with error {status}",
@@ -149,7 +271,8 @@ impl Descriptor {
             Ok(Self { owner, allowed })
         });
         #[allow(unsafe_code)]
-        // SAFETY: the descriptor came from GetNamedSecurityInfoW, which says to free it so.
+        // SAFETY: the descriptor came from GetNamedSecurityInfoW or GetSecurityInfo, which say
+        // to free it so.
         unsafe {
             LocalFree(descriptor);
         }

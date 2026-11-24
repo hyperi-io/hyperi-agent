@@ -23,6 +23,8 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 | 43 | Warning | The installed agent is below the feed's `minimum_safe` version. Written at each run until it isn't. |
 | 44 | Warning | A release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another. |
 
+The update task judges a release by ids 3, 10, 11 and 30 as the service records them in `state\events\<id>.last`, the time each last happened, and not by the Application log, which any local user can write under the agent's source.
+
 A call site in the agent logs at most 5 of these events a minute, and all of them together at most 60. The ones over the cap are counted and reported once the minute ends, as a record.
 
 The source name is also what the update task's script writes under. A host running the agent from a console, with no MSI, has no registered source. Its events are still logged, under a note that Windows can't find the description.

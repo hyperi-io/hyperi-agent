@@ -101,6 +101,7 @@ $product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
     Where-Object { $_.PSObject.Properties['ProductName'] -and $_.ProductName -eq 'HyperI Agent' }
 Check ([bool]($product -and $product.PSObject.Properties['ProductIcon'])) 'Add or Remove Programs shows its icon'
 Check ([bool](& sc.exe qfailure $Service | Select-String 'RESTART')) 'a crash restarts it'
+Check ([bool](& sc.exe qfailureflag $Service | Select-String 'NONCRASH_FAILURES:\s+TRUE')) 'an error stop restarts it'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
 Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
 

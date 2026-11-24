@@ -98,4 +98,11 @@ if ($Revoke) {
         }
     }
     Remove-Item -Path $Saved -Recurse -Force
+    # The keys above it, which only this script makes, go too once nothing else is in them.
+    foreach ($key in 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
+        $item = Get-Item -Path $key -ErrorAction SilentlyContinue
+        if ($item -and $item.SubKeyCount -eq 0 -and $item.ValueCount -eq 0) {
+            Remove-Item -Path $key -Force
+        }
+    }
 }

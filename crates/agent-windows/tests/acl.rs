@@ -133,6 +133,47 @@ fn a_link_as_the_file_is_refused() {
     assert!(why.contains("is a link"), "{why}");
 }
 
+fn junction(link: &Path, target: &Path) {
+    let status = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .status()
+        .unwrap();
+    assert!(status.success(), "mklink /J: {status}");
+}
+
+#[test]
+fn a_junction_on_the_way_is_refused_when_others_can_repoint_it_or_empty_its_target_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = dir.path().join("open");
+    let target = open.join("config");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("agent.yaml"), "sink: {}\n").unwrap();
+    let link = dir.path().join("link");
+    junction(&link, &target);
+    let file = link.join("agent.yaml");
+    check(&file, Readers::Anyone).unwrap();
+
+    // (where, grant, flags, what the refusal names).
+    let cases: [(&Path, &str, &[&str], &str); 2] = [
+        (&link, "(WD)", &["/L"], "may repoint it"),
+        (&open, "(DC)", &[], "delete or rename what is in"),
+    ];
+    for (at, grant, flags, named) in cases {
+        let grant = format!("{USERS}:{grant}");
+        let mut args = vec!["/grant", grant.as_str()];
+        args.extend_from_slice(flags);
+        icacls(at, &args);
+        let why = check(&file, Readers::Anyone).unwrap_err();
+        assert!(why.contains("S-1-5-32-545") && why.contains(named), "{why}");
+        let mut args = vec!["/remove:g", USERS];
+        args.extend_from_slice(flags);
+        icacls(at, &args);
+    }
+    check(&file, Readers::Anyone).unwrap();
+}
+
 #[test]
 fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
     use agent_core::catalogue::Unread;

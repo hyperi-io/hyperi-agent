@@ -1,0 +1,36 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/admx-pr.yml
+# Purpose:   Checks the Group Policy templates and the Jamf schema match a pull request's config schema
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Policy templates (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "schema/**"
+      - "installer/admx/**"
+      - "installer/jamf/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admx-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  admx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      - name: Check the templates match the schema
+        run: uv run installer/admx/generate.py --check
