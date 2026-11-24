@@ -58,7 +58,7 @@ pub struct RoutesSection {
     /// heartbeats and the gap records in the held batch still go, and `send` sends everything.
     #[serde(default)]
     pub metered: MeteredPolicy,
-    /// Rules every record passes before a route is chosen: a match drops it.
+    /// Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<crate::config::FilterSection>,
 }

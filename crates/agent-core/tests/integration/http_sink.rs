@@ -413,29 +413,40 @@ async fn a_busy_receiver_loses_nothing_once_it_recovers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_hung_receiver_does_not_hold_up_shutdown() {
-    let fixture = Fixture::new();
-    let receiver = Receiver::start().await;
-    receiver.answer(|_| Answer::Hang);
-    append(&fixture.log("app.log"), &lines("z", 0..10));
+async fn a_hung_or_failing_receiver_does_not_hold_up_shutdown() {
+    // (answer, the backoff, stop_grace, the most the stop may take): a backoff pause has
+    // nothing to deliver, so it does not wait out the grace.
+    let cases = [
+        (Answer::Hang, Duration::from_millis(10), 1, 3),
+        (Answer::Status(503), Duration::from_secs(10), 5, 2),
+    ];
+    for (answer, backoff, grace, most) in cases {
+        let fixture = Fixture::new();
+        let receiver = Receiver::start().await;
+        let answered = answer.clone();
+        receiver.answer(move |_| answered.clone());
+        append(&fixture.log("app.log"), &lines("z", 0..10));
 
-    let running = fixture.start_with(
-        fixture.tail_config("*.log"),
-        Arc::new(sink(vec![endpoint(&receiver.url)])),
-        PipelineConfig {
-            attempt_timeout: Duration::from_secs(30),
-            stop_grace: Duration::from_secs(1),
-            ..http_pipeline_config()
-        },
-    );
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let started = Instant::now();
-    running.stop().await;
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "shutdown took {:?}",
-        started.elapsed()
-    );
+        let running = fixture.start_with(
+            fixture.tail_config("*.log"),
+            Arc::new(sink(vec![endpoint(&receiver.url)])),
+            PipelineConfig {
+                attempt_timeout: Duration::from_secs(30),
+                backoff_min: backoff,
+                backoff_max: backoff,
+                stop_grace: Duration::from_secs(grace),
+                ..http_pipeline_config()
+            },
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let started = Instant::now();
+        running.stop().await;
+        assert!(
+            started.elapsed() < Duration::from_secs(most),
+            "{answer:?}: shutdown took {:?}",
+            started.elapsed()
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

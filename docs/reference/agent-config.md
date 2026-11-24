@@ -263,17 +263,17 @@
 
 **Description:** The whole config file.
 
-| Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                    |
-| ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                               |
-| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                    |
-| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                           |
-| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                 |
-| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                           |
-| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                    |
-| - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                     |
-| - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory. |
-| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                           |
+| Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                                                                                                                                                                  |
+| ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                                                                                                                                                                             |
+| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                  |
+| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                         |
+| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                               |
+| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                                                                                                                                                                         |
+| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                                                                                                                                                                  |
+| - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                   |
+| - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
+| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                         |
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
@@ -609,7 +609,7 @@ Specific value: `"sql"`
 | - [definitions](#discover_definitions ) | No      | array of string | No         | -                           | Service definition files, absolute paths or globs, read beside \`services.d/*.yaml\` in<br />the config's folder. Each is held to the config's trust check. |
 | - [exclude](#discover_exclude )         | No      | array of string | No         | -                           | With \`all\`: the ids to leave out.                                                                                                                         |
 | - [overrides](#discover_overrides )     | No      | object          | No         | -                           | Per service: a config file or log paths that replace what discovery reads.                                                                                  |
-| - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed since the last.                                                                                                |
+| - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed since the last. At least 10.                                                                                   |
 | - [services](#discover_services )       | No      | object          | No         | In #/$defs/ServiceSelection | \`none\`, \`all\`, or a list of catalogue ids.                                                                                                              |
 
 ### <a name="discover_definitions"></a>3.1. Property `AgentConfig > discover > definitions`
@@ -733,9 +733,9 @@ turns the definition's rules off.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                                         | Description                                                                        |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#discover_overrides_additionalProperties_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be                                         | Description                                                                                    |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#discover_overrides_additionalProperties_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="discover_overrides_additionalProperties_filters_items"></a>3.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection
 
@@ -746,7 +746,7 @@ turns the definition's rules off.
 | **Additional properties** | Not allowed           |
 | **Defined in**            | #/$defs/FilterSection |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -928,11 +928,11 @@ one. `filters` replaces it too, and wins.
 | **Format**   | `uint64`  |
 | **Default**  | `300`     |
 
-**Description:** Seconds between looks for services installed since the last.
+**Description:** Seconds between looks for services installed since the last. At least 10.
 
-| Restrictions |        |
-| ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| Restrictions |         |
+| ------------ | ------- |
+| **Minimum**  | &ge; 10 |
 
 ### <a name="discover_services"></a>3.5. Property `AgentConfig > discover > services`
 
@@ -1310,17 +1310,17 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 **Description:** HTTPS intake.
 
-| Property                                               | Pattern | Type             | Deprecated | Definition             | Title/Description                                                                           |
-| ------------------------------------------------------ | ------- | ---------------- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------- |
-| - [body](#sink_oneOf_i0_body )                         | No      | object           | No         | In #/$defs/BodySection | Body layout.                                                                                |
-| - [delivered_status](#sink_oneOf_i0_delivered_status ) | No      | array of integer | No         | -                      | Statuses that mean stored, each 200 to 599.                                                 |
-| + [endpoints](#sink_oneOf_i0_endpoints )               | No      | array            | No         | -                      | Tried in order.                                                                             |
-| - [filters](#sink_oneOf_i0_filters )                   | No      | array            | No         | -                      | Records matching any of these are dropped before they are sent, whichever source read them. |
-| - [gzip](#sink_oneOf_i0_gzip )                         | No      | boolean          | No         | -                      | Compress request bodies.                                                                    |
-| - [headers](#sink_oneOf_i0_headers )                   | No      | object           | No         | -                      | Sent on every request.                                                                      |
-| - [proxy](#sink_oneOf_i0_proxy )                       | No      | string           | No         | -                      | \`none\`, \`system\`, or a proxy URL.                                                       |
-| - [tls](#sink_oneOf_i0_tls )                           | No      | object           | No         | In #/$defs/TlsSection  | Trust and identity.                                                                         |
-| + [type](#sink_oneOf_i0_type )                         | No      | const            | No         | -                      | -                                                                                           |
+| Property                                               | Pattern | Type             | Deprecated | Definition             | Title/Description                                                                                                   |
+| ------------------------------------------------------ | ------- | ---------------- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| - [body](#sink_oneOf_i0_body )                         | No      | object           | No         | In #/$defs/BodySection | Body layout.                                                                                                        |
+| - [delivered_status](#sink_oneOf_i0_delivered_status ) | No      | array of integer | No         | -                      | Statuses that mean stored, each 200 to 599.                                                                         |
+| + [endpoints](#sink_oneOf_i0_endpoints )               | No      | array            | No         | -                      | Tried in order.                                                                                                     |
+| - [filters](#sink_oneOf_i0_filters )                   | No      | array            | No         | -                      | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [gzip](#sink_oneOf_i0_gzip )                         | No      | boolean          | No         | -                      | Compress request bodies.                                                                                            |
+| - [headers](#sink_oneOf_i0_headers )                   | No      | object           | No         | -                      | Sent on every request.                                                                                              |
+| - [proxy](#sink_oneOf_i0_proxy )                       | No      | string           | No         | -                      | \`none\`, \`system\`, or a proxy URL.                                                                               |
+| - [tls](#sink_oneOf_i0_tls )                           | No      | object           | No         | In #/$defs/TlsSection  | Trust and identity.                                                                                                 |
+| + [type](#sink_oneOf_i0_type )                         | No      | const            | No         | -                      | -                                                                                                                   |
 
 #### <a name="sink_oneOf_i0_body"></a>6.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`
 
@@ -1603,7 +1603,7 @@ Specific value: `"bearer"`
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped before they are sent, whichever source read them.
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -1613,9 +1613,9 @@ Specific value: `"bearer"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i0_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be               | Description                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i0_filters_items"></a>6.1.4.1. AgentConfig > sink > oneOf > item 0 > filters > FilterSection
 
@@ -1626,7 +1626,7 @@ Specific value: `"bearer"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -1760,15 +1760,15 @@ Specific value: `"http"`
 
 **Description:** Syslog over TLS or TCP.
 
-| Property                                                 | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                           |
-| -------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------- |
-| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                          | \`host:port\`.                                                                              |
-| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.                                           |
-| - [filters](#sink_oneOf_i1_filters )                     | No      | array   | No         | -                          | Records matching any of these are dropped before they are sent, whichever source read them. |
-| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480.                                 |
-| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                                                            |
-| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                         |
-| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                          | -                                                                                           |
+| Property                                                 | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                   |
+| -------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                          | \`host:port\`.                                                                                                      |
+| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.                                                                   |
+| - [filters](#sink_oneOf_i1_filters )                     | No      | array   | No         | -                          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480.                                                         |
+| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                                                                                    |
+| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                                                 |
+| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                          | -                                                                                                                   |
 
 #### <a name="sink_oneOf_i1_address"></a>6.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
 
@@ -1803,7 +1803,7 @@ Specific value: `"http"`
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped before they are sent, whichever source read them.
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -1813,9 +1813,9 @@ Specific value: `"http"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be               | Description                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i1_filters_items"></a>6.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
 
@@ -1826,7 +1826,7 @@ Specific value: `"http"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -1973,13 +1973,13 @@ Specific value: `"syslog"`
 **Description:** gRPC, Vector's `PushEvents` protocol, over TLS to an `https://` address or plain to a
 loopback receiver.
 
-| Property                                                   | Pattern | Type    | Deprecated | Definition            | Title/Description                                                                           |
-| ---------------------------------------------------------- | ------- | ------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------- |
-| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -                     | How long a dial may take. At least 100.                                                     |
-| - [filters](#sink_oneOf_i2_filters )                       | No      | array   | No         | -                     | Records matching any of these are dropped before they are sent, whichever source read them. |
-| - [tls](#sink_oneOf_i2_tls )                               | No      | object  | No         | In #/$defs/TlsSection | Trust and identity, for an \`https://\` URL.                                                |
-| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -                     | -                                                                                           |
-| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -                     | An \`https://\` URL, or \`http://\` to a loopback host and port.                            |
+| Property                                                   | Pattern | Type    | Deprecated | Definition            | Title/Description                                                                                                   |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| - [connect_timeout_ms](#sink_oneOf_i2_connect_timeout_ms ) | No      | integer | No         | -                     | How long a dial may take. At least 100.                                                                             |
+| - [filters](#sink_oneOf_i2_filters )                       | No      | array   | No         | -                     | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [tls](#sink_oneOf_i2_tls )                               | No      | object  | No         | In #/$defs/TlsSection | Trust and identity, for an \`https://\` URL.                                                                        |
+| + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -                     | -                                                                                                                   |
+| + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -                     | An \`https://\` URL, or \`http://\` to a loopback host and port.                                                    |
 
 #### <a name="sink_oneOf_i2_connect_timeout_ms"></a>6.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`
 
@@ -2004,7 +2004,7 @@ loopback receiver.
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped before they are sent, whichever source read them.
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2014,9 +2014,9 @@ loopback receiver.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i2_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be               | Description                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i2_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i2_filters_items"></a>6.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection
 
@@ -2027,7 +2027,7 @@ loopback receiver.
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2128,13 +2128,13 @@ Specific value: `"grpc"`
 
 **Description:** NDJSON file.
 
-| Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description                                                                           |
-| ---------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
-| - [filters](#sink_oneOf_i3_filters )     | No      | array   | No         | -          | Records matching any of these are dropped before they are sent, whichever source read them. |
-| - [keep](#sink_oneOf_i3_keep )           | No      | integer | No         | -          | Rotated files kept.                                                                         |
-| - [max_bytes](#sink_oneOf_i3_max_bytes ) | No      | integer | No         | -          | Rotate past this size.                                                                      |
-| + [path](#sink_oneOf_i3_path )           | No      | string  | No         | -          | Live file, an absolute path.                                                                |
-| + [type](#sink_oneOf_i3_type )           | No      | const   | No         | -          | -                                                                                           |
+| Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                   |
+| ---------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| - [filters](#sink_oneOf_i3_filters )     | No      | array   | No         | -          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [keep](#sink_oneOf_i3_keep )           | No      | integer | No         | -          | Rotated files kept.                                                                                                 |
+| - [max_bytes](#sink_oneOf_i3_max_bytes ) | No      | integer | No         | -          | Rotate past this size.                                                                                              |
+| + [path](#sink_oneOf_i3_path )           | No      | string  | No         | -          | Live file, an absolute path.                                                                                        |
+| + [type](#sink_oneOf_i3_type )           | No      | const   | No         | -          | -                                                                                                                   |
 
 #### <a name="sink_oneOf_i3_filters"></a>6.4.1. Property `AgentConfig > sink > oneOf > item 3 > filters`
 
@@ -2144,7 +2144,7 @@ Specific value: `"grpc"`
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped before they are sent, whichever source read them.
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2154,9 +2154,9 @@ Specific value: `"grpc"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i3_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be               | Description                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i3_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i3_filters_items"></a>6.4.1.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection
 
@@ -2167,7 +2167,7 @@ Specific value: `"grpc"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2236,7 +2236,7 @@ is proven.
 
 | Property                             | Pattern | Type   | Deprecated | Definition               | Title/Description                                                                                                                                                                         |
 | ------------------------------------ | ------- | ------ | ---------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [filters](#sink_oneOf_i4_filters ) | No      | array  | No         | -                        | Rules every record passes before a route is chosen: a match drops it.                                                                                                                     |
+| - [filters](#sink_oneOf_i4_filters ) | No      | array  | No         | -                        | Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.                                                                           |
 | - [metered](#sink_oneOf_i4_metered ) | No      | object | No         | In #/$defs/MeteredPolicy | On a network the OS reports as metered: \`hold\` keeps bulk records until it is not, while<br />heartbeats and the gap records in the held batch still go, and \`send\` sends everything. |
 | + [routes](#sink_oneOf_i4_routes )   | No      | array  | No         | -                        | Tried in order: records go through the first route whose proof holds, and with none the<br />agent holds.                                                                                 |
 | + [type](#sink_oneOf_i4_type )       | No      | const  | No         | -                        | -                                                                                                                                                                                         |
@@ -2249,7 +2249,7 @@ is proven.
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Rules every record passes before a route is chosen: a match drops it.
+**Description:** Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2259,9 +2259,9 @@ is proven.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i4_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be               | Description                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i4_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i4_filters_items"></a>6.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection
 
@@ -2272,7 +2272,7 @@ is proven.
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2707,26 +2707,26 @@ Specific value: `"routes"`
 
 **Description:** Tail files.
 
-| Property                                                            | Pattern | Type            | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------- | ------- | --------------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [clean_removed_secs](#sources_items_oneOf_i0_clean_removed_secs ) | No      | integer         | No         | -                          | The stored position of a file missing for this many seconds is dropped.                                                                                                                                                                                                                                                                                                                                                                                                      |
-| - [encoding](#sources_items_oneOf_i0_encoding )                     | No      | object          | No         | In #/$defs/EncodingSection | How file contents are decoded.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| - [exclude](#sources_items_oneOf_i0_exclude )                       | No      | array of string | No         | -                          | Drop lines matching any of these.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| - [filters](#sources_items_oneOf_i0_filters )                       | No      | array           | No         | -                          | Records matching any of these are dropped, after \`format\` has split the fields.                                                                                                                                                                                                                                                                                                                                                                                            |
-| - [follow_symlinks](#sources_items_oneOf_i0_follow_symlinks )       | No      | boolean         | No         | -                          | Read through symbolic links, and on Unix files with more than one hard link. Off, a link<br />below the fixed part of a pattern, or as the file, is skipped. On Unix a link on the fixed<br />part is followed only when root or the agent's account owns it, and a hard-linked file is<br />skipped, so a user who can write a log directory cannot point the agent at a file only the<br />service account can read. Windows checks neither.                               |
-| - [format](#sources_items_oneOf_i0_format )                         | No      | object          | No         | In #/$defs/FormatSection   | How a record is split into fields. \`plain\` (the default) leaves the line as the<br />message. \`w3c\` reads the \`#Fields:\` lines of IIS style logs. \`csv\` splits RFC 4180<br />lines. Those three add \`event.fields\` and keep the line as \`event.message\`. \`cri\` and<br />\`docker-json\` unwrap container logs, and join the pieces of a long line first.<br />\`windows-dns-debug\` reads a Windows DNS Server debug log, one record per \`PACKET\`<br />line. |
-| - [identity](#sources_items_oneOf_i0_identity )                     | No      | object          | No         | In #/$defs/IdentitySection | How a file is told apart from others across renames.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| - [ignore_older_secs](#sources_items_oneOf_i0_ignore_older_secs )   | No      | integer or null | No         | -                          | A file with no stored position, unmodified for this many seconds, is not read until it is<br />written again. Under \`start: now\` one found so at the first listing is then read from<br />where it ended, else from its first byte.                                                                                                                                                                                                                                        |
-| - [include](#sources_items_oneOf_i0_include )                       | No      | array of string | No         | -                          | Keep only lines matching one of these, when any are given.                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| - [max_events_per_sec](#sources_items_oneOf_i0_max_events_per_sec ) | No      | integer or null | No         | -                          | The most events this source sends in a second, from 1. Past it the source stops reading<br />until the next is due, and none is dropped. Left out, there is no cap.                                                                                                                                                                                                                                                                                                          |
-| - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes. At least 2.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| - [multiline](#sources_items_oneOf_i0_multiline )                   | No      | Combination     | No         | -                          | Joins lines into records, for stack traces and other entries that span lines. Left<br />out, every line is a record.                                                                                                                                                                                                                                                                                                                                                         |
-| + [name](#sources_items_oneOf_i0_name )                             | No      | string          | No         | -                          | Unique among sources.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| + [paths](#sources_items_oneOf_i0_paths )                           | No      | array of string | No         | -                          | Glob patterns.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| - [poll_ms](#sources_items_oneOf_i0_poll_ms )                       | No      | integer         | No         | -                          | Milliseconds between reads of the files already found. At least 10.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| - [scan_ms](#sources_items_oneOf_i0_scan_ms )                       | No      | integer         | No         | -                          | Milliseconds between listings of \`paths\` for new files. At least 10 and \`poll_ms\`.                                                                                                                                                                                                                                                                                                                                                                                       |
-| - [start](#sources_items_oneOf_i0_start )                           | No      | object          | No         | In #/$defs/StartSection    | Where a file found at the first listing, with no stored position, starts. A file<br />that appears later is read from its first byte.                                                                                                                                                                                                                                                                                                                                        |
-| + [type](#sources_items_oneOf_i0_type )                             | No      | const           | No         | -                          | -                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Property                                                            | Pattern | Type            | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------- | ------- | --------------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| - [clean_removed_secs](#sources_items_oneOf_i0_clean_removed_secs ) | No      | integer         | No         | -                          | The stored position of a file missing for this many seconds is dropped.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| - [encoding](#sources_items_oneOf_i0_encoding )                     | No      | object          | No         | In #/$defs/EncodingSection | How file contents are decoded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| - [exclude](#sources_items_oneOf_i0_exclude )                       | No      | array of string | No         | -                          | Drop lines matching any of these.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| - [filters](#sources_items_oneOf_i0_filters )                       | No      | array           | No         | -                          | Filter rules, each dropping, masking or keeping a matching record, run after \`format\` has split the fields.                                                                                                                                                                                                                                                                                                                                                                                                |
+| - [follow_symlinks](#sources_items_oneOf_i0_follow_symlinks )       | No      | boolean         | No         | -                          | Read through symbolic links and junctions, and files with more than one hard link. Off, a<br />link below the fixed part of a pattern, or as the file, is skipped. A link on the fixed<br />part is followed only when root or the agent's account owns it, or on Windows SYSTEM,<br />Administrators, \`TrustedInstaller\` or the agent's account, and a hard-linked file is<br />skipped, so a user who can write a log directory cannot point the agent at a file only the<br />service account can read. |
+| - [format](#sources_items_oneOf_i0_format )                         | No      | object          | No         | In #/$defs/FormatSection   | How a record is split into fields. \`plain\` (the default) leaves the line as the<br />message. \`w3c\` reads the \`#Fields:\` lines of IIS style logs. \`csv\` splits RFC 4180<br />lines. Those three add \`event.fields\` and keep the line as \`event.message\`. \`cri\` and<br />\`docker-json\` unwrap container logs, and join the pieces of a long line first.<br />\`windows-dns-debug\` reads a Windows DNS Server debug log, one record per \`PACKET\`<br />line.                                 |
+| - [identity](#sources_items_oneOf_i0_identity )                     | No      | object          | No         | In #/$defs/IdentitySection | How a file is told apart from others across renames.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| - [ignore_older_secs](#sources_items_oneOf_i0_ignore_older_secs )   | No      | integer or null | No         | -                          | A file with no stored position, unmodified for this many seconds, is not read until it is<br />written again. Under \`start: now\` one found so at the first listing is then read from<br />where it ended, else from its first byte.                                                                                                                                                                                                                                                                        |
+| - [include](#sources_items_oneOf_i0_include )                       | No      | array of string | No         | -                          | Keep only lines matching one of these, when any are given.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| - [max_events_per_sec](#sources_items_oneOf_i0_max_events_per_sec ) | No      | integer or null | No         | -                          | The most events this source sends in a second, from 1. Past it the source stops reading<br />until the next is due, and none is dropped. Left out, there is no cap.                                                                                                                                                                                                                                                                                                                                          |
+| - [max_line_bytes](#sources_items_oneOf_i0_max_line_bytes )         | No      | integer         | No         | -                          | Longer lines are cut to this many bytes. At least 2.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| - [multiline](#sources_items_oneOf_i0_multiline )                   | No      | Combination     | No         | -                          | Joins lines into records, for stack traces and other entries that span lines. Left<br />out, every line is a record.                                                                                                                                                                                                                                                                                                                                                                                         |
+| + [name](#sources_items_oneOf_i0_name )                             | No      | string          | No         | -                          | Unique among sources.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| + [paths](#sources_items_oneOf_i0_paths )                           | No      | array of string | No         | -                          | Glob patterns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| - [poll_ms](#sources_items_oneOf_i0_poll_ms )                       | No      | integer         | No         | -                          | Milliseconds between reads of the files already found. At least 10.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| - [scan_ms](#sources_items_oneOf_i0_scan_ms )                       | No      | integer         | No         | -                          | Milliseconds between listings of \`paths\` for new files. At least 10 and \`poll_ms\`.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| - [start](#sources_items_oneOf_i0_start )                           | No      | object          | No         | In #/$defs/StartSection    | Where a file found at the first listing, with no stored position, starts. A file<br />that appears later is read from its first byte.                                                                                                                                                                                                                                                                                                                                                                        |
+| + [type](#sources_items_oneOf_i0_type )                             | No      | const           | No         | -                          | -                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ##### <a name="sources_items_oneOf_i0_clean_removed_secs"></a>7.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > clean_removed_secs`
 
@@ -2843,7 +2843,7 @@ Specific value: `"utf-16be"`
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped, after `format` has split the fields.
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2853,9 +2853,9 @@ Specific value: `"utf-16be"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                        | Description                                                                        |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sources_items_oneOf_i0_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be                        | Description                                                                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="sources_items_oneOf_i0_filters_items"></a>7.1.1.4.1. AgentConfig > sources > sources items > oneOf > item 0 > filters > FilterSection
 
@@ -2866,7 +2866,7 @@ Specific value: `"utf-16be"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2881,11 +2881,12 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | **Required** | No        |
 | **Default**  | `false`   |
 
-**Description:** Read through symbolic links, and on Unix files with more than one hard link. Off, a link
-below the fixed part of a pattern, or as the file, is skipped. On Unix a link on the fixed
-part is followed only when root or the agent's account owns it, and a hard-linked file is
+**Description:** Read through symbolic links and junctions, and files with more than one hard link. Off, a
+link below the fixed part of a pattern, or as the file, is skipped. A link on the fixed
+part is followed only when root or the agent's account owns it, or on Windows SYSTEM,
+Administrators, `TrustedInstaller` or the agent's account, and a hard-linked file is
 skipped, so a user who can write a log directory cannot point the agent at a file only the
-service account can read. Windows checks neither.
+service account can read.
 
 ##### <a name="sources_items_oneOf_i0_format"></a>7.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format`
 
@@ -3458,16 +3459,16 @@ Specific value: `"file"`
 
 **Description:** Windows Event Log channels.
 
-| Property                                                          | Pattern | Type            | Deprecated | Definition              | Title/Description                                                                           |
-| ----------------------------------------------------------------- | ------- | --------------- | ---------- | ----------------------- | ------------------------------------------------------------------------------------------- |
-| - [channel](#sources_items_oneOf_i1_channel )                     | No      | string or null  | No         | -                       | One channel, with \`query\` as its \`XPath\` filter.                                        |
-| - [filters](#sources_items_oneOf_i1_filters )                     | No      | array           | No         | -                       | Records matching any of these are dropped. \`query\` is cheaper where \`XPath\` can say it. |
-| + [name](#sources_items_oneOf_i1_name )                           | No      | string          | No         | -                       | Unique among sources.                                                                       |
-| - [optional_channels](#sources_items_oneOf_i1_optional_channels ) | No      | array of string | No         | -                       | Channels a host may lack without it being an error.                                         |
-| - [query](#sources_items_oneOf_i1_query )                         | No      | string or null  | No         | -                       | \`XPath\` filter for \`channel\`.                                                           |
-| - [query_list](#sources_items_oneOf_i1_query_list )               | No      | string or null  | No         | -                       | A WEF-format \`QueryList\` file, in place of \`channel\`. An absolute path.                 |
-| - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | In #/$defs/StartSection | Where a new channel starts.                                                                 |
-| + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                       | -                                                                                           |
+| Property                                                          | Pattern | Type            | Deprecated | Definition              | Title/Description                                                                                                   |
+| ----------------------------------------------------------------- | ------- | --------------- | ---------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| - [channel](#sources_items_oneOf_i1_channel )                     | No      | string or null  | No         | -                       | One channel, with \`query\` as its \`XPath\` filter.                                                                |
+| - [filters](#sources_items_oneOf_i1_filters )                     | No      | array           | No         | -                       | Filter rules, each dropping, masking or keeping a matching record. \`query\` is cheaper where \`XPath\` can say it. |
+| + [name](#sources_items_oneOf_i1_name )                           | No      | string          | No         | -                       | Unique among sources.                                                                                               |
+| - [optional_channels](#sources_items_oneOf_i1_optional_channels ) | No      | array of string | No         | -                       | Channels a host may lack without it being an error.                                                                 |
+| - [query](#sources_items_oneOf_i1_query )                         | No      | string or null  | No         | -                       | \`XPath\` filter for \`channel\`.                                                                                   |
+| - [query_list](#sources_items_oneOf_i1_query_list )               | No      | string or null  | No         | -                       | A WEF-format \`QueryList\` file, in place of \`channel\`. An absolute path.                                         |
+| - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | In #/$defs/StartSection | Where a new channel starts.                                                                                         |
+| + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                       | -                                                                                                                   |
 
 ##### <a name="sources_items_oneOf_i1_channel"></a>7.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`
 
@@ -3486,7 +3487,7 @@ Specific value: `"file"`
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped. `query` is cheaper where `XPath` can say it.
+**Description:** Filter rules, each dropping, masking or keeping a matching record. `query` is cheaper where `XPath` can say it.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -3496,9 +3497,9 @@ Specific value: `"file"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                        | Description                                                                        |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sources_items_oneOf_i1_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be                        | Description                                                                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i1_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="sources_items_oneOf_i1_filters_items"></a>7.1.2.2.1. AgentConfig > sources > sources items > oneOf > item 1 > filters > FilterSection
 
@@ -3509,7 +3510,7 @@ Specific value: `"file"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -3632,7 +3633,7 @@ Specific value: `"windows_event_log"`
 
 | Property                                      | Pattern | Type            | Deprecated | Definition              | Title/Description                                                                                                                                                                                         |
 | --------------------------------------------- | ------- | --------------- | ---------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [filters](#sources_items_oneOf_i2_filters ) | No      | array           | No         | -                       | Records matching any of these are dropped.                                                                                                                                                                |
+| - [filters](#sources_items_oneOf_i2_filters ) | No      | array           | No         | -                       | Filter rules, each dropping, masking or keeping a matching record.                                                                                                                                        |
 | - [matches](#sources_items_oneOf_i2_matches ) | No      | array of string | No         | -                       | Journal field matches, each \`FIELD=value\` such as \`_SYSTEMD_UNIT=sshd.service\`. An<br />entry is read when it fits any of them. With no \`matches\` and no \`units\`, the whole<br />journal is read. |
 | + [name](#sources_items_oneOf_i2_name )       | No      | string          | No         | -                       | Unique among sources.                                                                                                                                                                                     |
 | - [start](#sources_items_oneOf_i2_start )     | No      | object          | No         | In #/$defs/StartSection | Where the journal is read from when no position is stored.                                                                                                                                                |
@@ -3647,7 +3648,7 @@ Specific value: `"windows_event_log"`
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Records matching any of these are dropped.
+**Description:** Filter rules, each dropping, masking or keeping a matching record.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -3657,9 +3658,9 @@ Specific value: `"windows_event_log"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                        | Description                                                                        |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [FilterSection](#sources_items_oneOf_i2_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be                        | Description                                                                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i2_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="sources_items_oneOf_i2_filters_items"></a>7.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > filters > FilterSection
 
@@ -3670,7 +3671,7 @@ Specific value: `"windows_event_log"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -3803,7 +3804,7 @@ service: `sshd` is `sshd.service`.
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** Cursors and the reject file live here, an absolute path. Defaults to the platform's state directory.
+**Description:** Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
 
 ## <a name="tap"></a>9. Property `AgentConfig > tap`
 
@@ -3817,9 +3818,9 @@ service: `sshd` is `sshd.service`.
 
 **Description:** The live local view, `hyperi-agent tap`.
 
-| Property                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                                                                                                                               |
-| -------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [enabled](#tap_enabled ) | No      | boolean | No         | -          | Lets an administrator watch records live with \`hyperi-agent tap\`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. |
+| Property                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [enabled](#tap_enabled ) | No      | boolean | No         | -          | Lets an administrator watch records live with \`hyperi-agent tap\`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. |
 
 ### <a name="tap_enabled"></a>9.1. Property `AgentConfig > tap > enabled`
 
@@ -3829,7 +3830,7 @@ service: `sshd` is `sshd.service`.
 | **Required** | No        |
 | **Default**  | `true`    |
 
-**Description:** Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
+**Description:** Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
 
 ----------------------------------------------------------------------------------------------------------------------------
 Generated using [json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans)

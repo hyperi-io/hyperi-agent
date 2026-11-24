@@ -309,8 +309,9 @@ impl RecordFilter {
 /// A source whose records pass `filter` on their way to the pipeline.
 ///
 /// Each start gives the inner source its own channel, and a task moves each envelope on,
-/// emptying the record of one the rules drop. Its channel holds as many envelopes as the
-/// pipeline's, so a stalled sink still holds the source back.
+/// emptying the record of one the rules drop and taking it off the source's channel depth.
+/// Its channel holds as many envelopes as the pipeline's, so a stalled sink still holds the
+/// source back.
 pub struct FilteredSource {
     inner: Arc<dyn Source>,
     filter: Arc<RecordFilter>,
@@ -337,10 +338,20 @@ impl Source for FilteredSource {
         let out = ctx.out.clone();
         let (tx, mut rx) = mpsc::channel::<Envelope>(out.max_capacity().max(1));
         let filter = Arc::clone(&self.filter);
+        let registry = Arc::clone(&ctx.registry);
+        let name = self.inner.name().to_owned();
         tokio::spawn(async move {
+            let mut stats = None;
             while let Some(mut envelope) = rx.recv().await {
                 if envelope.record.as_mut().is_some_and(|r| !filter.apply(r)) {
                     envelope.record = None;
+                    // The pipeline counts only envelopes with a record out of the source's depth.
+                    if stats.is_none() {
+                        stats = registry.find(&name);
+                    }
+                    if let Some(stats) = &stats {
+                        stats.note_left_channel();
+                    }
                 }
                 if out.send(envelope).await.is_err() {
                     return;

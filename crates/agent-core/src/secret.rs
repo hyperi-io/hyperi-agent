@@ -34,7 +34,8 @@ pub enum Readers {
 /// like the agent's user, with the agent a member, counts as the agent. A link as the
 /// file is refused, and the file opened must be the one the path named when the check began.
 /// Elsewhere the check [`set_file_check`] installed is applied, with nobody else able to read
-/// the file, and a build with no check refuses.
+/// the file, and with [`set_file_identity`] the file read must be the one checked. A build with
+/// no check refuses.
 ///
 /// # Errors
 ///
@@ -172,13 +173,55 @@ pub fn set_file_check(check: FileCheck) {
     let _ = FILE_CHECK.set(check);
 }
 
+/// Names the file an open handle reads: its volume and its id on that volume.
+pub type FileIdentity = fn(&std::fs::File) -> std::io::Result<(u64, u128)>;
+
+static FILE_IDENTITY: std::sync::OnceLock<FileIdentity> = std::sync::OnceLock::new();
+
+/// Sets, once, at start, how a system without Unix inodes tells two handles to one file, so a
+/// checked read refuses a file replaced while it was checked.
+pub fn set_file_identity(identity: FileIdentity) {
+    let _ = FILE_IDENTITY.set(identity);
+}
+
+/// The file the path named before the check must be the one opened after it, as on Unix.
 #[cfg(not(unix))]
 fn read_checked(path: &Path, readers: Readers) -> Result<Vec<u8>, SecretFileError> {
+    use std::io::Read;
+
     let failed = |e: &dyn std::fmt::Display| SecretFileError(format!("{}: {e}", path.display()));
-    if let Some(check) = FILE_CHECK.get() {
-        check(path, readers).map_err(|e| failed(&e))?;
+    let Some(check) = FILE_CHECK.get() else {
+        return std::fs::read(path).map_err(|e| failed(&e));
+    };
+    let identity = FILE_IDENTITY.get();
+    let named = identity
+        .map(|id| open_named(path).and_then(|file| id(&file)))
+        .transpose()
+        .map_err(|e| failed(&e))?;
+    check(path, readers).map_err(|e| failed(&e))?;
+    let mut file = open_named(path).map_err(|e| failed(&e))?;
+    let opened = identity
+        .map(|id| id(&file))
+        .transpose()
+        .map_err(|e| failed(&e))?;
+    if opened != named {
+        return Err(failed(&"the file was replaced while it was checked"));
     }
-    std::fs::read(path).map_err(|e| failed(&e))
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| failed(&e))?;
+    Ok(bytes)
+}
+
+/// `path` opened to read, a link as the file opened as itself rather than followed.
+#[cfg(not(unix))]
+fn open_named(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
 }
 
 #[cfg(all(test, unix))]
