@@ -153,13 +153,17 @@ impl Platform for WindowsPlatform {
     not(windows),
     allow(dead_code, reason = "only Windows reads the registry")
 )]
-const ROLE_KEYS: [(Role, &str); 3] = [
+const ROLE_KEYS: [(Role, &str); 4] = [
     (
         Role::Sysmon,
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Sysmon/Operational",
     ),
     (Role::DnsServer, r"SYSTEM\CurrentControlSet\Services\DNS"),
     (Role::Iis, r"SOFTWARE\Microsoft\InetStp"),
+    (
+        Role::SqlServer,
+        r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL",
+    ),
 ];
 
 /// Where a Windows Event Collector keeps its subscriptions, one subkey each.
@@ -285,8 +289,10 @@ mod tests {
     fn roles_come_from_the_registry_keys_a_role_leaves() {
         let dns = r"SYSTEM\CurrentControlSet\Services\DNS";
         let sysmon = ROLE_KEYS[0].1;
+        let iis = ROLE_KEYS[2].1;
+        let sql = ROLE_KEYS[3].1;
         // (keys present, has subscriptions, product type, roles)
-        let cases: [(&[&str], bool, &str, &[Role]); 5] = [
+        let cases: [(&[&str], bool, &str, &[Role]); 6] = [
             (&[], false, "ServerNT", &[]),
             (&[], false, "LanmanNT", &[Role::DomainController]),
             (
@@ -302,6 +308,12 @@ mod tests {
                 &[Role::Sysmon, Role::EventCollector],
             ),
             (&[], false, "", &[]),
+            (
+                &[iis, sql],
+                false,
+                "ServerNT",
+                &[Role::Iis, Role::SqlServer],
+            ),
         ];
         for (keys, subscriptions, product, want) in cases {
             let got = roles_from(|path| keys.contains(&path), subscriptions, product);
@@ -310,7 +322,7 @@ mod tests {
         }
     }
 
-    const FILES: [(&str, &str); 4] = [
+    const FILES: [(&str, &str); 6] = [
         (
             "hyperi-wef-low.xml",
             include_str!("../assets/hyperi-wef-low.xml"),
@@ -326,6 +338,14 @@ mod tests {
         (
             "hyperi-wef-overlay-dc.xml",
             include_str!("../assets/hyperi-wef-overlay-dc.xml"),
+        ),
+        (
+            "hyperi-wef-overlay-webserver.xml",
+            include_str!("../assets/hyperi-wef-overlay-webserver.xml"),
+        ),
+        (
+            "hyperi-wef-overlay-sql.xml",
+            include_str!("../assets/hyperi-wef-overlay-sql.xml"),
         ),
     ];
 
@@ -405,10 +425,26 @@ mod tests {
             row(
                 "an overlay with no file",
                 Level::High,
-                r#"{"overlays":{"add":["webserver"]}}"#,
+                r#"{"overlays":{"add":["edge"]}}"#,
                 false,
                 None,
                 Some((62, "overlays none")),
+            ),
+            row(
+                "high plus an added webserver",
+                Level::High,
+                r#"{"overlays":{"add":["webserver"]}}"#,
+                false,
+                None,
+                Some((66, "webserver (added by collection.overlays.add)")),
+            ),
+            row(
+                "medium plus an added sql",
+                Level::Medium,
+                r#"{"overlays":{"add":["sql"]}}"#,
+                false,
+                None,
+                Some((51, "sql (added by collection.overlays.add)")),
             ),
             row(
                 "a remove cancels the role",
