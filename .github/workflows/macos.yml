@@ -1,0 +1,198 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/macos.yml
+# Purpose:   Builds the macOS tarballs, tests the LaunchDaemon install, and publishes a release
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: macOS
+
+"on":
+  workflow_call:
+    inputs:
+      release-version:
+        type: string
+        default: ""
+        description: "A version hyperi-ci just released: build its tag, test it, publish it to R2. Empty builds and tests the checkout."
+    secrets:
+      UPDATE_SIGNING_KEY:
+        required: false
+        description: "The PEM private key that signs SHA256SUMS. Held by the sign job alone."
+      R2_ACCESS_KEY_ID:
+        required: false
+        description: "Held by the publish job alone."
+      R2_SECRET_ACCESS_KEY:
+        required: false
+        description: "Held by the publish job alone."
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # One binary per arch, each built and installed natively, with no secrets.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            lipo: arm64
+            runner: macos-26
+          - arch: x86_64
+            lipo: x86_64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      # scalo's gRPC build needs protoc.
+      - name: Install protoc
+        run: brew install protobuf
+
+      - name: Install uv
+        if: inputs.release-version != ''
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      # As msi.yml does: the tag is on the commit before hyperi-ci's version bump.
+      - name: Stamp the released version
+        if: inputs.release-version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          uvx --python 3.14 hyperi-ci stamp-version "$RELEASE_VERSION" --no-stamp-cmd
+          cargo update --workspace
+
+      # COPYFILE_DISABLE keeps macOS metadata files out of the tarball.
+      - name: Build and pack the agent
+        run: |
+          cargo build --release --locked --features jemalloc
+          [ "$(lipo -archs target/release/hyperi-agent)" = "${{ matrix.lipo }}" ] || { echo "the runner built $(lipo -archs target/release/hyperi-agent)"; exit 1; }
+          mkdir -p pack dist
+          cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist pack/
+          env COPYFILE_DISABLE=1 tar -czf dist/hyperi-agent-macos-${{ matrix.arch }}.tar.gz -C pack .
+
+      - name: Install, reload, kill and remove
+        run: sudo sh installer/macos/test-install.sh dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-tarball-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  # The tarballs beside a stamped install.sh, and SHA256SUMS over all three.
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      channel: ${{ steps.pack.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-tarball-*
+          path: dist
+          merge-multiple: true
+
+      # The same stamp installer/linux/pack.sh gives install.sh.
+      - name: Pack
+        id: pack
+        run: |
+          channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
+          echo "channel=$channel" >>"$GITHUB_OUTPUT"
+          downloads=https://downloads.hyperi.io/hyperi-agent
+          [ "$channel" = release ] || downloads="$downloads/$channel"
+          sed -e "s|@DOWNLOADS@|$downloads|" -e "s|@CHANNEL@|$channel|" installer/linux/install.sh >dist/install.sh
+          (cd dist && sha256sum -- * >SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-packages${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+          path: dist/
+          if-no-files-found: error
+
+  # Holds the update key and runs nothing but the signing, as RSA PKCS#1 v1.5 over SHA-256 the
+  # way msi.yml signs feed.json. The signature is checked against the key install.sh carries.
+  sign:
+    needs: package
+    if: inputs.release-version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ inputs.release-version }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-packages-${{ inputs.release-version }}
+          path: dist
+
+      - name: Sign SHA256SUMS
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::UPDATE_SIGNING_KEY is not set, and install.sh refuses an unsigned SHA256SUMS."
+            exit 1
+          fi
+          umask 077
+          sign=$(mktemp -d)
+          printf '%s\n' "$UPDATE_SIGNING_KEY" >"$sign/key"
+          openssl dgst -sha256 -sign "$sign/key" dist/SHA256SUMS | openssl base64 -A >SHA256SUMS.sig
+          rm -rf "$sign"
+          sed -n 's/^update_key=//p' installer/linux/install.sh | openssl base64 -d -A >update-key.der
+          openssl base64 -d -A -in SHA256SUMS.sig -out SHA256SUMS.bin
+          openssl dgst -sha256 -verify update-key.der -keyform DER -signature SHA256SUMS.bin dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-packages-${{ inputs.release-version }}-sums-sig
+          path: SHA256SUMS.sig
+          if-no-files-found: error
+
+  # Holds the R2 keys and runs nothing but the upload, of the tarballs that were tested and the
+  # SHA256SUMS that was signed.
+  publish:
+    needs: [package, sign]
+    if: inputs.release-version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-packages-${{ inputs.release-version }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-packages-${{ inputs.release-version }}-sums-sig
+          path: dist
+
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+          VERSION: ${{ inputs.release-version }}
+          CHANNEL: ${{ needs.package.outputs.channel }}
+        run: |
+          test -s dist/SHA256SUMS.sig
+          prefix=hyperi-agent/macos
+          [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/macos"
+          for dir in "v$VERSION" latest; do
+            aws s3 cp dist "s3://bin-repo/$prefix/$dir/" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+          echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"

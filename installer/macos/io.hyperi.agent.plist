@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Project:   hyperi-agent
+  File:      installer/macos/io.hyperi.agent.plist
+  Purpose:   LaunchDaemon: runs the agent as root while agent.yaml or a managed profile is there
+
+  License:   Apache-2.0 - HYPERI PTY LIMITED
+  Copyright: (c) 2026 HYPERI PTY LIMITED
+
+  Root, as macOS has no capability that reads every log without it. launchd starts the agent
+  when either path appears and restarts it whenever it stops while one is there.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.hyperi.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/hyperi-agent</string>
+    <string>run</string>
+  </array>
+  <!-- scalo's production safety checks, as the MSI and the systemd unit set. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>APP_ENV</key>
+    <string>production</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>PathState</key>
+    <dict>
+      <key>/Library/Application Support/HyperI/Agent/agent.yaml</key>
+      <true/>
+      <key>/Library/Managed Preferences/io.hyperi.agent.plist</key>
+      <true/>
+    </dict>
+  </dict>
+  <!-- 027: other users can't read the log, the state or the reject file. -->
+  <key>Umask</key>
+  <integer>23</integer>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <!-- Yields CPU and disk to other work, as the systemd unit does. -->
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/HyperI/agent.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/HyperI/agent.log</string>
+</dict>
+</plist>

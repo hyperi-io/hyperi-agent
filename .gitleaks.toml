@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      .gitleaks.toml
-# Purpose:   gitleaks rules: the defaults, less HyperI's public packaging key in install.sh
+# Purpose:   gitleaks rules: the defaults, less HyperI's public packaging and update keys in install.sh
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -9,5 +9,5 @@
 useDefault = true
 
 [allowlist]
-description = "HyperI's public packaging key, which install.sh carries to check the tarball"
-regexes = ['''^mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPUGs''']
+description = "HyperI's public packaging and update keys, which install.sh carries to check the tarball"
+regexes = ['''^mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPUGs''', '''^MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgB''']
