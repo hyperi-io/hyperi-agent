@@ -1272,7 +1272,7 @@ pub enum ConfigError {
         keys: Vec<String>,
     },
     /// A value that parses but cannot work.
-    #[error("{file}: {key}: {message}")]
+    #[error("{file}: {}{message}", if key.is_empty() { String::new() } else { format!("{key}: ") })]
     Invalid {
         /// The file.
         file: String,
@@ -1508,15 +1508,11 @@ impl AgentConfig {
             key: String::new(),
             message: e.to_string(),
         };
-        let cascade = scalo::config::Config::new(scalo::config::ConfigOptions {
-            // figment strips `<prefix>_`, so this leaves `SINK__TYPE` for the nested form.
-            env_prefix: format!("{ENV_PREFIX}_"),
-            search_standard_paths: false,
-            load_dotenv: false,
-            managed: Some(managed_source()),
-            ..scalo::config::ConfigOptions::default()
-        })
-        .map_err(invalid)?;
+        let cascade =
+            scalo::config::Config::new(policy_options(Some(managed_source()))).map_err(invalid)?;
+        // scalo's own readers take the global cascade, which a load from a file sets up. A
+        // reload keeps the first one.
+        let _ = scalo::config::setup(policy_options(Some(managed_source())));
         if !cascade.contains("sink") {
             return Ok(None);
         }
@@ -1555,24 +1551,23 @@ impl AgentConfig {
     /// Returns [`ConfigError`] when the config doesn't load.
     pub fn key_sources(path: &Path) -> Result<Vec<(String, KeySource)>, ConfigError> {
         let file = path.display().to_string();
-        let load = |managed: Option<&scalo::config::ManagedSource>| {
-            scalo::config::load_typed_cascade::<Self>(Some(&file), ENV_PREFIX, managed)
-                .map(|loaded| serde_json::to_value(loaded.config).unwrap_or_default())
-                .map_err(|e| ConfigError::Invalid {
-                    file: file.clone(),
-                    key: String::new(),
-                    message: e.to_string(),
-                })
+        // The raw cascades, with and without policy, so a default is in both and never differs.
+        let invalid = |e: scalo::config::ConfigError| ConfigError::Invalid {
+            file: file.clone(),
+            key: String::new(),
+            message: e.to_string(),
         };
-        let (with, without) = if path.exists() {
-            (load(Some(&managed_source()))?, load(None)?)
-        } else {
-            let policy = Self::from_policy(path)?.map(serde_json::to_value);
-            (
-                policy.and_then(Result::ok).unwrap_or_default(),
-                serde_json::Value::Null,
-            )
+        let cascade = |managed: Option<scalo::config::ManagedSource>| {
+            let built = if path.exists() {
+                scalo::config::load_typed_cascade::<Self>(Some(&file), ENV_PREFIX, managed.as_ref())
+                    .map_err(invalid)?
+                    .cascade
+            } else {
+                scalo::config::Config::new(policy_options(managed)).map_err(invalid)?
+            };
+            built.unmarshal::<serde_json::Value>().map_err(invalid)
         };
+        let (with, without) = (cascade(Some(managed_source()))?, cascade(None)?);
         let env_prefix = format!("{ENV_PREFIX}__");
         let mut sources: BTreeMap<String, KeySource> = std::env::vars_os()
             .filter_map(|(name, value)| {
@@ -2377,6 +2372,19 @@ fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
 }
 
 /// Each scalar or list in `value` under its dotted path.
+/// The cascade read with no config file: policy and the environment, with no standard paths
+/// or `.env`.
+fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::config::ConfigOptions {
+    scalo::config::ConfigOptions {
+        // figment strips `<prefix>_`, so this leaves `SINK__TYPE` for the nested form.
+        env_prefix: format!("{ENV_PREFIX}_"),
+        search_standard_paths: false,
+        load_dotenv: false,
+        managed,
+        ..scalo::config::ConfigOptions::default()
+    }
+}
+
 fn leaves(prefix: &str, value: &serde_json::Value, out: &mut BTreeMap<String, serde_json::Value>) {
     match value {
         serde_json::Value::Object(fields) => {
