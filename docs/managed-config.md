@@ -14,7 +14,7 @@ The policy templates are `hyperi-agent.admx` and `en-US\hyperi-agent.adml`, publ
 
 Each config section is a key and each setting a value: `sink.type` is the value `type` under `HKLM\SOFTWARE\Policies\HyperI\Agent\sink`, and `sources` is the value `sources` under the root key. A number is a DWORD. A list or a section is text read as an environment variable's value is, such as `[{url=https://intake.example.com/v1/events}]` for `sink.endpoints`.
 
-Every domain user can read Group Policy, so the agent rejects a password, token or other secret set there. Policy names the file instead, through `token_file` or `password_file`, and the file sits where only the agent's service account can read it.
+Every domain user can read Group Policy, so the agent rejects any key there whose name ends in `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `private_key`, `credential` or `credentials`. The check goes by key name, so a credential in a URL's user info (`https://user:pass@host` in `sink.endpoints` or `sink.proxy`) or in a header value such as `sink.headers.authorization` gets through. Keep those out of policy. Policy names the file instead, through `token_file` or `password_file`, and the file sits where the agent's service account alone can read it.
 
 Check a host after `gpupdate /target:computer`:
 

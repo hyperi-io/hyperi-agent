@@ -7,7 +7,7 @@ The agent reads a site's definitions from:
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, as root or SYSTEM. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too: name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
+A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too: name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
 
 Discovery is off until `discover.services` selects something. `all` takes in a site's definitions too.
 
@@ -32,7 +32,7 @@ logs:
 - `installed`: any one check that holds. `file`, `dir`, `unit` and, on Windows, `service`, `registry_key` and `registry_value`.
 - Each log becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position.
 - `journal: true` reads the service's systemd units from the journal.
-- `include`, `exclude`, `multiline` and `fields` work as they do on a `file` source.
+- `include`, `exclude` and `multiline` work as they do on a `file` source, and `fields` takes what a file source's `format` takes.
 
 When the service's own config says where it logs, read it from there, so a moved log is still found:
 
@@ -56,8 +56,8 @@ logs:
       - { skip: "is not an absolute path" }
 ```
 
-- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, `unit_env` a variable its `Environment` sets, `file` takes a fixed path and `optional_file` one the service may lack. On Windows `registry` reads a path from a registry value, and `registry_key` takes the key itself for `registry` selectors.
-- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, `json` and `yaml` for settings at any depth, and `none` where nothing is parsed.
+- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `unit_env` a variable its `Environment` sets. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
+- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, `json` and `yaml` for a JSON object or YAML mapping, and `none` where nothing is parsed.
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest.
 
 On Windows the same shape reads the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:

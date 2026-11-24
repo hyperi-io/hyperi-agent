@@ -5,9 +5,9 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# The CA writes no log file. Its Security log audit events 4880, 4881, 4886 to 4888, 4896 and 4898
-# are selected in the shared QueryList. The Configuration key is absent when the role is installed and no CA is
-# set up.
+# The CA writes no log file. Its Security log audit events are selected per level in
+# crates/agent-windows/assets/hyperi-wef-*.xml. The Configuration key is absent when the role is
+# installed and no CA is set up.
 
 id: adcs
 name: AD Certificate Services
