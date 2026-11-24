@@ -260,7 +260,8 @@ pub type BuildSource = Arc<dyn Fn(&SourceSection) -> Result<Arc<dyn Source>, Str
 /// Runs discovery at start and on every rescan, and reads each service it finds.
 ///
 /// Each found log is a child source with its own name, so a service installed after start
-/// is picked up at the next rescan and its cursors survive a restart.
+/// is picked up at the next rescan and its cursors survive a restart. A child that stops
+/// fails this source, which the pipeline restarts from the positions it acknowledged.
 pub struct ServicesSource {
     services: Arc<Vec<Arc<dyn Service>>>,
     section: Arc<DiscoverSection>,
@@ -318,23 +319,33 @@ impl Source for ServicesSource {
         let rescan = self.rescan;
         tokio::spawn(async move {
             let mut children: HashMap<String, JoinHandle<Result<(), SourceError>>> = HashMap::new();
+            // The children's own stop, so one that fails takes the others down with it.
+            let stop = ctx.shutdown.child_token();
             loop {
-                let stopped: Vec<String> = children
+                // A stopped child fails the whole source: the supervisor restarts it from the
+                // positions acknowledged since, which this source's own start cannot know.
+                let stopped = children
                     .iter()
-                    .filter(|(_, child)| child.is_finished())
-                    .map(|(name, _)| name.clone())
-                    .collect();
-                for name in stopped {
-                    let Some(child) = children.remove(&name) else {
-                        continue;
-                    };
-                    tracing::warn!(source = %name, "discovered source stopped; it restarts at the next rescan");
-                    let why = match child.await {
-                        Ok(Ok(())) => "stopped without being asked to".to_owned(),
-                        Ok(Err(e)) => e.message,
-                        Err(e) => format!("ended abnormally: {e}"),
+                    .find(|(_, child)| child.is_finished())
+                    .map(|(name, _)| name.clone());
+                if let Some(name) = stopped {
+                    let why = match children.remove(&name) {
+                        Some(child) => match child.await {
+                            Ok(Ok(())) => "stopped without being asked to".to_owned(),
+                            Ok(Err(e)) => e.message,
+                            Err(e) => format!("ended abnormally: {e}"),
+                        },
+                        None => String::new(),
                     };
                     ctx.registry.source(&name).note_error(&why);
+                    stop.cancel();
+                    for (_, child) in children {
+                        let _ = child.await;
+                    }
+                    return Err(SourceError {
+                        source_name: name,
+                        message: why,
+                    });
                 }
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
                 let report = tokio::task::spawn_blocking(move || find_all(&services, &section))
@@ -356,7 +367,7 @@ impl Source for ServicesSource {
                                     .map(|(s, c)| (s.clone(), c.clone()))
                                     .collect(),
                                 out: ctx.out.clone(),
-                                shutdown: ctx.shutdown.clone(),
+                                shutdown: stop.clone(),
                                 start_no: ctx.start_no,
                                 registry: Arc::clone(&ctx.registry),
                             };
