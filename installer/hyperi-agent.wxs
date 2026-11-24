@@ -145,6 +145,12 @@
       <Component Id="OverlayDcFile" Directory="DATAFOLDER">
         <File Id="OverlayDc" Source="crates\agent-windows\assets\hyperi-wef-overlay-dc.xml" KeyPath="yes" />
       </Component>
+      <Component Id="OverlayWebserverFile" Directory="DATAFOLDER">
+        <File Id="OverlayWebserver" Source="crates\agent-windows\assets\hyperi-wef-overlay-webserver.xml" KeyPath="yes" />
+      </Component>
+      <Component Id="OverlaySqlFile" Directory="DATAFOLDER">
+        <File Id="OverlaySql" Source="crates\agent-windows\assets\hyperi-wef-overlay-sql.xml" KeyPath="yes" />
+      </Component>
 
       <Component Id="StateFolder" Directory="STATEFOLDER" Guid="EF49F168-C1BF-42AA-A3E4-BDF1F8D3E345">
         <CreateFolder>

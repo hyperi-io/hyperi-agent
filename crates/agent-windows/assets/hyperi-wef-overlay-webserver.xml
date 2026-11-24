@@ -1,0 +1,22 @@
+<!-- Regenerate from edge-integration-windows wef/hyperi-wef-overlay-webserver.xml at dd78880, never edit here. -->
+
+<QueryList>
+  <Query Id="68" Path="Application">
+    <!-- urgent -->
+    <!-- IIS: ASP.NET ViewState verification failed (1316). Reason "Viewstate was invalid" is the signed-payload shape of machine-key code injection -->
+    <Select Path="Application">*[System[Provider[@Name='ASP.NET 4.0.30319.0' or @Name='ASP.NET 2.0.50727.0'] and (EventID=1316)]]</Select>
+  </Query>
+  <Query Id="69" Path="Application">
+    <!-- IIS: ASP.NET unhandled exception (1309), which deserialization and injection attempts raise -->
+    <Select Path="Application">*[System[Provider[@Name='ASP.NET 4.0.30319.0' or @Name='ASP.NET 2.0.50727.0'] and (EventID=1309)]]</Select>
+  </Query>
+  <Query Id="70" Path="System">
+    <!-- IIS: worker process crashed (5009, 5011) or hung (5010), and the pool disabled after repeated crashes (5002) -->
+    <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-WAS'] and (EventID=5002 or EventID=5009 or EventID=5010 or EventID=5011)]]</Select>
+  </Query>
+  <Query Id="71" Path="Microsoft-IIS-Configuration/Operational">
+    <!-- urgent -->
+    <!-- IIS: configuration changed through IIS Manager, appcmd or PowerShell (29), such as a module or handler added. Windows ships the log off -->
+    <Select Path="Microsoft-IIS-Configuration/Operational">*[System[(EventID=29)]]</Select>
+  </Query>
+</QueryList>

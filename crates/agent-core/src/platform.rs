@@ -47,6 +47,8 @@ pub enum Role {
     DnsServer,
     /// IIS is installed.
     Iis,
+    /// A SQL Server instance is installed.
+    SqlServer,
     /// An Active Directory domain controller.
     DomainController,
 }
@@ -60,6 +62,7 @@ impl Role {
             Self::EventCollector => "this host collects forwarded events",
             Self::DnsServer => "this host is a DNS server",
             Self::Iis => "IIS is installed",
+            Self::SqlServer => "SQL Server is installed",
             Self::DomainController => "this host is a domain controller",
         }
     }

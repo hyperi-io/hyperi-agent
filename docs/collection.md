@@ -12,9 +12,9 @@ A journal read turns journald's `Suppressed N messages` and `Missed N kernel mes
 
 ## Windows levels, overlays and the load budget
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has, such as `dc` on a domain controller. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
+The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
 
-CAPI2/Operational and SMBClient/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall.
+CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
 File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that.
 

@@ -529,6 +529,7 @@ impl Overlay {
         match role {
             Role::DomainController => Some(Self::Dc),
             Role::Iis => Some(Self::Webserver),
+            Role::SqlServer => Some(Self::Sql),
             Role::Sysmon | Role::EventCollector | Role::DnsServer => None,
         }
     }
