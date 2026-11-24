@@ -38,12 +38,12 @@ Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates i
 
 ## Design considerations
 
-- No listening port. The one way in is `hyperi-agent tap`, from the same host, as root or the agent's account.
+- No listening port. The one way in is `hyperi-agent tap`, from the same host: as root or the agent's account on Unix, and as SYSTEM, an administrator or the agent's account on Windows.
 - Every file that steers the agent, its config, keys and the service configs discovery reads, must be controlled by root or the agent's account. Symbolic and hard links that would let a user point the agent elsewhere are skipped ([security.md](security.md)).
 - No TLS verification bypass, and plain `http://` only to a loopback address.
 - Disk use is bounded: one cursor file, rewritten at most once per flush, and a reject file of 30 MB at most.
 - Memory is bounded when `pipeline.memory_limit_mb` is set: over it the agent pauses its reads, and drops nothing.
-- SIGHUP, or the Windows service's parameter-change control, reloads the config. A refused config leaves the agent on the one it has. A `log.level` change applies at once. Any other change restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new.
+- SIGHUP, or the Windows service's parameter-change control, reloads the config. A refused config leaves the agent on the one it has. A config refused at start runs the last one that started, kept as `last-good-config.yaml` in the platform's state folder, and the log says so, as Application log id 30 on Windows ([events.md](events.md)). A `log.level` change applies at once. Any other change restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new.
 
 ## Why it's built this way
 

@@ -4,29 +4,17 @@ Two audiences, two paths.
 
 ## External contributors - the short path
 
-**You do NOT need to install `hyperi-ci` or activate any
-repo-local git hooks.** Standard tooling is enough.
+**You do NOT need to install `hyperi-ci` or activate any repo-local git hooks.** Standard tooling is enough.
 
 1. Fork the repository, clone your fork, create a topic branch.
-2. Make your change. Run the tests with `cargo nextest run --workspace` and lint with
-   `cargo clippy --workspace --lib --bins -- -D warnings`. Cargo.toml carries the lint
-   config, and your IDE
-   picks it up without further setup.
-3. Commit with whatever message format your workflow uses.
-   Open a PR against `main`.
+2. Make your change. Run the tests with `cargo nextest run --workspace` and lint with `cargo clippy --workspace --lib --bins -- -D warnings`. Cargo.toml carries the lint config, and your IDE picks it up without further setup.
+3. Commit with whatever message format your workflow uses. Open a PR against `main`.
 
 **What happens to your PR's CI checks:**
 
-PRs from forks intentionally do not auto-trigger this repo's
-full CI pipeline. You will see green checks because all jobs
-are skipped, not because they ran and passed. A maintainer
-will pull your PR locally to validate it against the full
-pipeline. This avoids exposing internal CI credentials and
-self-hosted runners to fork-originated workflows, which is the
-standard GitHub-side security recommendation.
+PRs from forks intentionally do not auto-trigger this repo's full CI pipeline. You will see green checks because all jobs are skipped, not because they ran and passed. A maintainer will pull your PR locally to validate it against the full pipeline. This avoids exposing internal CI credentials and self-hosted runners to fork-originated workflows, which is the standard GitHub-side security recommendation.
 
-If a maintainer requests changes, push to the same branch on
-your fork. They will re-validate.
+If a maintainer requests changes, push to the same branch on your fork. They will re-validate.
 
 ## Maintainers - the strict path
 
@@ -48,39 +36,26 @@ hyperi-ci check                    # quality + test, pre-push gate
 Maintainer workflow:
 
 1. Land changes on `main` via PR or direct push (your call).
-2. `hyperi-ci push` instead of `git push`. The pre-push hook
-   enforces this. Bypass it with `HYPERCI_PUSH=1 git push` if you
-   know what you are doing.
-3. `hyperi-ci push --release` when you want to ship a release.
-   Amends a `Release: true` trailer to HEAD. The CI pipeline
-   picks that up, predicts the next version, stamps it, and
-   publishes.
+2. `hyperi-ci push` instead of `git push`. The pre-push hook enforces this. `HYPERCI_PUSH=1 git push` skips the hook.
+3. `hyperi-ci push --release` when you want to ship a release. Amends a `Release: true` trailer to HEAD. The CI pipeline picks that up, predicts the next version, stamps it, and publishes.
 
 ## What happens when you push commits to your fork
 
-Nothing on this repo's side. Your fork has its own GitHub
-Actions context, and this repo's workflows are not triggered until
-you open a PR. Your fork's own CI (if you enabled it) runs in
-your namespace.
+Nothing on this repo's side. Your fork has its own GitHub Actions context, and this repo's workflows are not triggered until you open a PR. Your fork's own CI (if you enabled it) runs in your namespace.
 
 ## Commit message conventions
 
-Maintainers follow Conventional Commits and the hooks enforce
-it. External contributors do not need to follow this format --
-the maintainer who merges your PR rewrites the merge commit
-as needed.
+Maintainers follow Conventional Commits and the hooks enforce it. External contributors do not need to follow this format -- the maintainer who merges your PR rewrites the merge commit as needed.
 
 ## Security disclosures
 
-Do NOT open a public issue or PR for security vulnerabilities.
-See the repository's `SECURITY.md` (if present) or the
-organisation's security contact for the disclosure process.
+Do NOT open a public issue or PR for a security vulnerability. Email it to security@hyperi.io.
 
 ## Context
 
 ### What this is
 
-hyperi-agent collects a host's log files and delivers them at least once over HTTPS or syslog. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
+hyperi-agent collects a host's log files, Event Log and journal, and delivers them at least once over HTTPS, syslog or gRPC, or to a local file. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
 
 ### Where things live
 
@@ -89,7 +64,8 @@ hyperi-agent collects a host's log files and delivers them at least once over HT
 | `src/` | The binary: the command line, the log and its level, and wiring the config into sources, the pipeline and a sink, and reloading it |
 | `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core, the sinks, the secret file reader |
 | `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
-| `crates/agent-core/tests/integration.rs` | One integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
+| `crates/agent-core/tests/integration.rs` | The integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
+| `crates/agent-core/tests/own_events.rs` | A separate test binary, because the log layer it installs is the process's global subscriber |
 | `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink, and a config reload |
 | `fuzz/` | One cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point |
 
@@ -112,7 +88,7 @@ hyperi-agent collects a host's log files and delivers them at least once over HT
 
 ### Where this sits
 
-- Depends on scalo-rs: the logger, shutdown handling and the YAML reader come from the `scalo` crate, in the version range `Cargo.toml` pins.
+- Depends on scalo-rs: the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, the CEL filter engine, the memory guard and the gRPC Vector client come from the `scalo` crate, in the version range `Cargo.toml` pins.
 - Depends on hyperi-ci: `.github/workflows/ci.yml` calls hyperi-ci's reusable `rust-ci.yml`, configured by `.hyperi-ci.yaml`.
-- Shares the "Agents are a last resort" README banner with edge-integration-windows and edge-integration-linux. `tests/smoke.rs` fails if this copy drifts.
+- Shares the "Agents are a last resort" README banner with edge-integration-windows, edge-integration-linux and edge-integration-macos. `tests/smoke.rs` fails if this copy drifts.
 - Sends JSON batches to an HTTPS intake, such as EdgeStream Hub's. Nothing depends on this repo: dfe-infra's `suite.yaml` has no edge to it.
