@@ -113,17 +113,13 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/linux-packages.yml
 
-  # A run that released builds the packages from its tag, tests them, and publishes install.sh
-  # and the tarballs to R2.
+  # A run that released builds the packages from its tag and tests them.
   linux-packages-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
     uses: ./.github/workflows/linux-packages.yml
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
-    secrets:
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   # Signs the released packages and publishes them to the apt, dnf and apk repos under
   # downloads.hyperi.io/hyperi-agent. OpenBao gives the signing keys only to this workflow on main.
@@ -140,6 +136,42 @@ jobs:
     secrets:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs and SHA256SUMS,
+  # with the packages beside them, and the SHA256SUMS.asc linux-repo signed. install.sh checks the
+  # tarball against that signature.
+  linux-publish:
+    needs: [ci, linux-packages-release, linux-repo]
+    if: needs.ci.outputs.will-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages-${{ needs.ci.outputs.next-version }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages-${{ needs.ci.outputs.next-version }}-sums-sig
+          path: dist
+
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+          VERSION: ${{ needs.ci.outputs.next-version }}
+          CHANNEL: ${{ needs.linux-packages-release.outputs.channel }}
+        run: |
+          test -s dist/SHA256SUMS.asc
+          prefix=hyperi-agent/linux
+          [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
+          for dir in "v$VERSION" latest; do
+            aws s3 cp dist "s3://bin-repo/$prefix/$dir/" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+          echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"
 
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:

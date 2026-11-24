@@ -8,7 +8,7 @@
 
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSL <base>/install.sh | sudo sh
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
-# unsigned, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
+# without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
 
 base="${HYPERI_AGENT_URL:-@BASE_URL@}"
@@ -40,8 +40,39 @@ fetch() {
 	esac
 }
 
+# HyperI's packaging key (C08F3236AF2116E9AE2B9485A4930B5339C05336), dearmored and base64 encoded.
+# It's carried here, not fetched, so a changed download host can't swap it with the tarball.
+packaging_key="
+mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPUGs+H4lu0JEh5cGVySSBQYWNrYWdlcyA8c2Vj
+dXJpdHlAaHlwZXJpLmlvPoiQBBMWCgA4FiEEwI8yNq8hFumuK5SFpJMLUznAUzYFAmnZjTcCGwMFCwkIBwIGFQoJCAsCBBYCAwEC
+HgECF4AACgkQpJMLUznAUzalZwD/WWKUrzDdqdtDt3Z91W5YwJGPmbEdaDHtYb3pjtYMZngBANErSaD6ADrE9K9KEopf60qy1NIz
+DypaVMDP9D8HqNUMuDgEadmNNxIKKwYBBAGXVQEFAQEHQK/XvIxN08GWfYKr5CgK+0kn9ci7mJHa6B+A5wpF6P5QAwEIB4h4BBgW
+CgAgFiEEwI8yNq8hFumuK5SFpJMLUznAUzYFAmnZjTcCGwwACgkQpJMLUznAUzZnlQD/TBQCV0OVjT3ySbkkaJYHXFHQKO/priUF
+0s63QT7+QvkA/jvJxsaaNbEE6vO/dQ/BUa2tuwme+K5vVj2cNt+lOKoJuDMEawTOkRYJKwYBBAHaRw8BAQdAbpvBikIcnTTElTyC
+nG3WfThWQJYHaOTkFbfP/A+us3CI7wQYFgoAIBYhBMCPMjavIRbpriuUhaSTC1M5wFM2BQJrBM6RAhsCAIEJEKSTC1M5wFM2diAE
+GRYKAB0WIQTiobJTjdAmavp59nn8KqH3Q+qXtAUCawTOkQAKCRD8KqH3Q+qXtPh8AQDU8HeWl4Cx6wXW2WqTXLeZbg2SVITwaqbX
+n9yipBArJAEA6np4Zyea6WQTRjy00LzHehK8JJRDfW/s//tSyjCyYQsjBQD+MgJP9gKKp3A4Z4gILdibq33sN+8kokkngRsm8exp
+BdcBAIDc3MyGGkyf885pZ6oWDyzzA8ReanF8Bn1Q8Orh/sEO
+"
+
+# Checks the tarball against the signed SHA256SUMS beside it, and stops the install on any failure.
+verify_tarball() {
+	command -v gpgv >/dev/null || die "needs gpgv to check the tarball's signature"
+	command -v sha256sum >/dev/null || die "needs sha256sum to check the tarball"
+	fetch SHA256SUMS "${work}/SHA256SUMS"
+	fetch SHA256SUMS.asc "${work}/SHA256SUMS.asc"
+	printf '%s' "${packaging_key}" | base64 -d >"${work}/packaging.gpg"
+	env GNUPGHOME="${work}" gpgv --keyring "${work}/packaging.gpg" "${work}/SHA256SUMS.asc" "${work}/SHA256SUMS" 2>/dev/null ||
+		die "SHA256SUMS has no good signature from HyperI's packaging key"
+	sum=$(grep " hyperi-agent-linux-${arch}.tar.gz\$" "${work}/SHA256SUMS" | cut -d' ' -f1)
+	[ -n "${sum}" ] || die "SHA256SUMS doesn't list hyperi-agent-linux-${arch}.tar.gz"
+	echo "${sum}  ${work}/hyperi-agent.tar.gz" | sha256sum -c - >/dev/null 2>&1 ||
+		die "the tarball doesn't match its signed checksum"
+}
+
 tarball() {
 	fetch "hyperi-agent-linux-${arch}.tar.gz" "${work}/hyperi-agent.tar.gz"
+	${local_pkgs} || verify_tarball
 	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"
 	sh "${work}/preinstall.sh"
 	install -m 0755 "${work}/hyperi-agent" /usr/bin/hyperi-agent
