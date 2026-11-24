@@ -644,7 +644,13 @@ fn nginx_takes_the_config_its_unit_names_and_says_when_it_is_missing() {
         .file("/srv/n/nginx.conf", "error_log /srv/n/e.log;\n")
         .host();
     let logs = logs_of(nginx(&host).as_ref());
-    assert_eq!(shape(&logs), [("error", strings(&["/srv/n/e.log"]))]);
+    assert_eq!(
+        shape(&logs),
+        [
+            ("error", strings(&["/srv/n/e.log"])),
+            ("access", strings(&["/var/log/nginx/access.log"])),
+        ]
+    );
 
     let host = Fs::default()
         .unit("nginx.service", unit)
@@ -673,8 +679,11 @@ fn nginx_with_nothing_readable_names_why_for_each_target() {
         .file("/etc/nginx/nginx.conf", "worker_processes 1;\n")
         .host();
     assert_eq!(
-        resolve(nginx(&host).as_ref()).unwrap_err(),
-        "it names no log"
+        shape(&logs_of(nginx(&host).as_ref())),
+        [
+            ("error", strings(&["/var/log/nginx/error.log"])),
+            ("access", strings(&["/var/log/nginx/access.log"])),
+        ]
     );
     let host = Fs::default()
         .file("/etc/nginx/nginx.conf", "http {\n")
@@ -729,6 +738,23 @@ fn apache_reads_relative_logs_against_server_root_on_rhel() {
             ("access", strings(&["/etc/httpd/logs/access_log"])),
             ("error", strings(&["/etc/httpd/logs/error_log"])),
             ("journal", strings(&["httpd.service"])),
+        ]
+    );
+}
+
+#[test]
+fn apache_reads_suses_httpd_conf() {
+    let conf = "ServerRoot /etc/apache2\nErrorLog /var/log/apache2/error_log\nCustomLog /var/log/apache2/access_log combined\n";
+    let host = Fs::default()
+        .unit("apache2.service", "")
+        .file("/etc/apache2/httpd.conf", conf)
+        .host();
+    let logs = logs_of(svc(&host, "httpd").as_ref());
+    assert_eq!(
+        shape(&logs),
+        [
+            ("error", strings(&["/var/log/apache2/error_log"])),
+            ("access", strings(&["/var/log/apache2/access_log"])),
         ]
     );
 }

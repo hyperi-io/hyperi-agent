@@ -6,7 +6,7 @@ With no `sources` in the config, the agent picks what to read from the host. Ser
 |---|---|
 | Linux | `auth.log` or `secure`, else the journal's auth and authpriv entries through `journalctl` |
 | Windows | The Event Log selection for the `collection` level, plus an overlay per detected role |
-| macOS | Nothing. The config lists its sources |
+| macOS | Nothing. The config lists the files to read, as there is no unified log source |
 
 A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
