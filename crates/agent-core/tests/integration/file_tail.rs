@@ -1300,6 +1300,13 @@ async fn a_restart_keeps_the_first_piece_of_a_line_that_finished_behind_a_held_r
         append(&log, &lines);
 
         let running = fixture.start(tail.clone());
+        assert!(
+            eventually(Duration::from_secs(5), || fixture.delivered().len()
+                >= sent_before)
+            .await,
+            "{label}: nothing delivered"
+        );
+        // Long enough for a record that should be held to show up wrongly.
         tokio::time::sleep(Duration::from_millis(400)).await;
         running.stop().await;
         assert_eq!(fixture.delivered().len(), sent_before, "{label}");
