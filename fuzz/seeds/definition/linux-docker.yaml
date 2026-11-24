@@ -6,16 +6,22 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # A single-node Rancher runs as a Docker container, so its log is among these. The container
-# logs are under the default data-root, /var/lib/docker.
+# logs are under data-root, /var/lib/docker unless daemon.json moves it.
 
 id: docker
 name: Docker
 os: linux
 installed:
   - unit: docker.service
+config:
+  - unit_arg: { unit: docker.service, flag: --config-file }
+  - optional_file: /etc/docker/daemon.json
+format: json
+values:
+  root: { setting: data-root, default: /var/lib/docker }
 logs:
   - part: journal
     journal: true
   - part: containers
-    file: /var/lib/docker/containers/*/*-json.log
+    file: '{root}/containers/*/*-json.log'
     fields: docker-json

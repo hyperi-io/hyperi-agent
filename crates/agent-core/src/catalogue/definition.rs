@@ -210,6 +210,11 @@ pub enum ConfigFormat {
     /// its `value` attribute, its own text or its `Value` child's text. An element with no value
     /// is not a setting. Read by `setting`.
     Xml,
+    /// A JSON object: each string, number or boolean in it, at any depth, is a setting named
+    /// by the nearest key above it. Read by `setting`.
+    Json,
+    /// A YAML mapping, read as `json` is. Read by `setting`.
+    Yaml,
 }
 
 /// A selector, what is done with what it reads, and in a `when`, the test.
@@ -261,6 +266,10 @@ pub struct Lookup {
     /// Prefixes the value may start with, the first that does is removed.
     #[serde(default)]
     pub strip_prefix: Vec<String>,
+    /// Prefixes the value must start with: the first that does is removed, and a value that
+    /// starts with none becomes empty, so a list of arguments yields only one flag's value.
+    #[serde(default)]
+    pub require_prefix: Vec<String>,
     /// Template or templates: a relative path is read against the first one that sets a value.
     /// With several, the first whose folder for the path exists on this host.
     pub relative_to: Option<OneOrMany>,

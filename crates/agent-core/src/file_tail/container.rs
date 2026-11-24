@@ -180,6 +180,63 @@ pub(super) fn pod_fields(path: &Path) -> Option<Map<String, Value>> {
     Some(fields)
 }
 
+/// Docker's `config.v2.json` is a few KB. Past this it is not read.
+const MAX_DOCKER_CONFIG: u64 = 1 << 20;
+
+/// The container a Docker json-file log path names, `.../containers/<id>/<id>-json.log` with a
+/// rotation suffix allowed, and its name and image from the `config.v2.json` beside the log.
+/// That file goes through the file trust check, and one that fails it or doesn't parse leaves
+/// the id alone.
+pub(super) fn docker_fields(path: &Path) -> Option<Map<String, Value>> {
+    let dir = path.parent()?;
+    let id = dir.file_name()?.to_str()?;
+    let rest = path.file_name()?.to_str()?.strip_prefix(id)?;
+    if id.is_empty() || !rest.starts_with("-json.log") || dir.parent()?.file_name()? != "containers"
+    {
+        return None;
+    }
+    let mut fields = Map::new();
+    fields.insert("container_id".to_owned(), id.into());
+    match docker_config(&dir.join("config.v2.json")) {
+        Ok(config) => {
+            if let Some(name) = config.name {
+                fields.insert("container".to_owned(), name.trim_start_matches('/').into());
+            }
+            if let Some(image) = config.config.and_then(|c| c.image) {
+                fields.insert("image".to_owned(), image.into());
+            }
+        }
+        Err(why) => {
+            tracing::warn!(path = %dir.display(), %why, "container name and image not read");
+        }
+    }
+    Some(fields)
+}
+
+#[derive(Deserialize)]
+struct DockerConfig {
+    #[serde(rename = "Name")]
+    name: Option<String>,
+    #[serde(rename = "Config")]
+    config: Option<DockerImage>,
+}
+
+#[derive(Deserialize)]
+struct DockerImage {
+    #[serde(rename = "Image")]
+    image: Option<String>,
+}
+
+fn docker_config(path: &Path) -> Result<DockerConfig, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > MAX_DOCKER_CONFIG {
+        return Err(format!("{size} bytes, over {MAX_DOCKER_CONFIG}"));
+    }
+    let bytes = crate::secret::read_trusted_file(path, crate::secret::Readers::Anyone)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +431,81 @@ mod tests {
             let got = pod_fields(Path::new(&path)).map(Value::Object);
             assert_eq!(got, want, "{path}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_docker_log_path_names_the_container_and_its_config_adds_name_and_image() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // (case, config text and mode or none, log file name, fields wanted)
+        type Case<'a> = (&'a str, Option<(&'a str, u32)>, &'a str, Option<Value>);
+
+        let good = r#"{"Name":"/web","Config":{"Image":"nginx:1.27"},"State":{}}"#;
+        let cases: [Case<'_>; 7] = [
+            (
+                "name and image",
+                Some((good, 0o600)),
+                "ID-json.log",
+                Some(
+                    serde_json::json!({"container_id": "ID", "container": "web", "image": "nginx:1.27"}),
+                ),
+            ),
+            (
+                "a rotated file",
+                Some((good, 0o644)),
+                "ID-json.log.3",
+                Some(
+                    serde_json::json!({"container_id": "ID", "container": "web", "image": "nginx:1.27"}),
+                ),
+            ),
+            (
+                "a name alone",
+                Some((r#"{"Name":"/db"}"#, 0o600)),
+                "ID-json.log",
+                Some(serde_json::json!({"container_id": "ID", "container": "db"})),
+            ),
+            (
+                "a config others can change",
+                Some((good, 0o666)),
+                "ID-json.log",
+                Some(serde_json::json!({"container_id": "ID"})),
+            ),
+            (
+                "a config that isn't JSON",
+                Some(("{", 0o600)),
+                "ID-json.log",
+                Some(serde_json::json!({"container_id": "ID"})),
+            ),
+            (
+                "no config",
+                None,
+                "ID-json.log",
+                Some(serde_json::json!({"container_id": "ID"})),
+            ),
+            (
+                "another container's log",
+                Some((good, 0o600)),
+                "OTHER-json.log",
+                None,
+            ),
+        ];
+        for (case, config, log, want) in cases {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let dir = root.path().join("containers").join("ID");
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some((text, mode)) = config {
+                let file = dir.join("config.v2.json");
+                std::fs::write(&file, text).unwrap();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            let got = docker_fields(&dir.join(log)).map(Value::Object);
+            assert_eq!(got, want, "{case}");
+        }
+        assert_eq!(
+            docker_fields(Path::new("/var/lib/docker/other/ID/ID-json.log")),
+            None
+        );
     }
 }

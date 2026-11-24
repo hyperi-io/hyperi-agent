@@ -1,0 +1,25 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/docker-snap.yaml
+# Purpose:   Docker from the snap: the daemon's journal, and each container's json-file log
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# `snap set docker data-root` writes the folder into this daemon.json.
+
+id: docker-snap
+name: Docker (snap)
+os: linux
+installed:
+  - unit: snap.docker.dockerd.service
+config:
+  - optional_file: /var/snap/docker/current/config/daemon.json
+format: json
+values:
+  root: { setting: data-root, default: /var/snap/docker/common/var-lib-docker }
+logs:
+  - part: journal
+    journal: true
+  - part: containers
+    file: '{root}/containers/*/*-json.log'
+    fields: docker-json

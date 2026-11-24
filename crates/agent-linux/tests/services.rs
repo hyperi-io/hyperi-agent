@@ -175,7 +175,7 @@ fn logs_of(service: &dyn Service) -> Vec<LogSource> {
 }
 
 /// Every Linux built-in, in catalogue order.
-const LINUX_IDS: [&str; 28] = [
+const LINUX_IDS: [&str; 29] = [
     "nginx",
     "httpd",
     "postgresql",
@@ -195,6 +195,7 @@ const LINUX_IDS: [&str; 28] = [
     "k3s",
     "rke2",
     "docker",
+    "docker-snap",
     "coredns",
     "rancher",
     "kube-control-plane",
@@ -394,9 +395,154 @@ fn node_services_read_their_journal_files_and_pod_logs() {
 }
 
 #[test]
+fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
+    const MANIFEST: &str = "/etc/kubernetes/manifests/kube-apiserver.yaml";
+    let manifest = |command: &[&str]| {
+        let items: Vec<String> = command.iter().map(|c| format!("    - {c}")).collect();
+        format!(
+            "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n  - name: kube-apiserver\n    command:\n{}\n",
+            items.join("\n")
+        )
+    };
+    let audit = "/var/log/kubernetes/audit/audit.log";
+    let cases: Vec<(&str, Fs, &str, Option<&str>)> = vec![
+        (
+            "kubeadm with the flag",
+            Fs::default().unit("kubelet.service", "").file(
+                MANIFEST,
+                &manifest(&[
+                    "kube-apiserver",
+                    "--etcd-cafile=/etc/kubernetes/pki/etcd/ca.crt",
+                    &format!("--audit-log-path={audit}"),
+                ]),
+            ),
+            "kube-control-plane",
+            Some(audit),
+        ),
+        (
+            "kubeadm without it",
+            Fs::default()
+                .unit("kubelet.service", "")
+                .file(MANIFEST, &manifest(&["kube-apiserver", "--audit-log-path=-"])),
+            "kube-control-plane",
+            None,
+        ),
+        (
+            "a binary path is not a log",
+            Fs::default()
+                .unit("kubelet.service", "")
+                .file(MANIFEST, &manifest(&["/usr/local/bin/kube-apiserver"])),
+            "kube-control-plane",
+            None,
+        ),
+        (
+            "a manifest that isn't YAML",
+            Fs::default()
+                .unit("kubelet.service", "")
+                .file(MANIFEST, "command: [kube-apiserver"),
+            "kube-control-plane",
+            None,
+        ),
+        (
+            "a worker node",
+            Fs::default().unit("kubelet.service", ""),
+            "kube-control-plane",
+            None,
+        ),
+        (
+            "k3s with the arg",
+            Fs::default().unit("k3s.service", "").file(
+                "/etc/rancher/k3s/config.yaml",
+                "kube-apiserver-arg:\n  - audit-policy-file=/etc/rancher/k3s/audit.yaml\n  - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log\n",
+            ),
+            "k3s",
+            Some("/var/lib/rancher/k3s/server/logs/audit.log"),
+        ),
+        (
+            "an rke2 server",
+            Fs::default()
+                .unit("rke2-server.service", "")
+                .file("/var/lib/rancher/rke2/server/token", ""),
+            "rke2",
+            Some("/var/lib/rancher/rke2/server/logs/audit.log"),
+        ),
+        (
+            "an rke2 agent",
+            Fs::default().unit("rke2-agent.service", ""),
+            "rke2",
+            None,
+        ),
+    ];
+    for (case, fs, id, want) in cases {
+        let logs = logs_of(svc(&fs.host(), id).as_ref());
+        if id == "kube-control-plane" {
+            assert!(
+                logs.iter().any(|log| log.part == "apiserver"),
+                "{case}: the pod logs are kept"
+            );
+        }
+        let got: Vec<String> = shape(&logs)
+            .into_iter()
+            .filter(|(part, _)| *part == "audit")
+            .flat_map(|(_, paths)| paths)
+            .collect();
+        assert_eq!(
+            got,
+            want.map(|w| vec![w.to_owned()]).unwrap_or_default(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn docker_reads_its_containers_under_the_data_root_daemon_json_names() {
+    let cases = [
+        ("docker", None, "/var/lib/docker"),
+        (
+            "docker",
+            Some(r#"{"data-root": "/srv/docker", "log-driver": "json-file"}"#),
+            "/srv/docker",
+        ),
+        (
+            "docker-snap",
+            None,
+            "/var/snap/docker/common/var-lib-docker",
+        ),
+        (
+            "docker-snap",
+            Some(r#"{"data-root": "/var/snap/docker/common/big"}"#),
+            "/var/snap/docker/common/big",
+        ),
+    ];
+    for (id, daemon, root) in cases {
+        let (unit, config) = if id == "docker" {
+            ("docker.service", "/etc/docker/daemon.json")
+        } else {
+            (
+                "snap.docker.dockerd.service",
+                "/var/snap/docker/current/config/daemon.json",
+            )
+        };
+        let mut fs = Fs::default().unit(unit, "");
+        if let Some(text) = daemon {
+            fs = fs.file(config, text);
+        }
+        let logs = logs_of(svc(&fs.host(), id).as_ref());
+        let want = vec![
+            ("journal", strings(&[unit])),
+            (
+                "containers",
+                vec![format!("{root}/containers/*/*-json.log")],
+            ),
+        ];
+        assert_eq!(shape(&logs), want, "{id} {daemon:?}");
+    }
+}
+
+#[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
-    let rows: [(&str, &[&str]); 28] = [
+    let rows: [(&str, &[&str]); 29] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
         ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
@@ -416,6 +562,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("k3s", &["k3s.service", "k3s-agent.service"]),
         ("rke2", &["rke2-server.service", "rke2-agent.service"]),
         ("docker", &["docker.service"]),
+        ("docker-snap", &["snap.docker.dockerd.service"]),
         ("coredns", kubernetes),
         ("rancher", kubernetes),
         ("kube-control-plane", kubernetes),

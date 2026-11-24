@@ -48,6 +48,8 @@
   - [5.4. Property `Definition > format > oneOf > item 3`](#format_oneOf_i3)
   - [5.5. Property `Definition > format > oneOf > item 4`](#format_oneOf_i4)
   - [5.6. Property `Definition > format > oneOf > item 5`](#format_oneOf_i5)
+  - [5.7. Property `Definition > format > oneOf > item 6`](#format_oneOf_i6)
+  - [5.8. Property `Definition > format > oneOf > item 7`](#format_oneOf_i7)
 - [6. Property `Definition > handler`](#handler)
 - [7. Property `Definition > id`](#id)
 - [8. Property `Definition > installed`](#installed)
@@ -111,19 +113,21 @@
         - [9.1.2.1.18. Property `Definition > logs > logs items > each > anyOf > item 0 > relative_to`](#logs_items_each_anyOf_i0_relative_to)
           - [9.1.2.1.18.1. Property `Definition > logs > logs items > each > anyOf > item 0 > relative_to > anyOf > OneOrMany`](#logs_items_each_anyOf_i0_relative_to_anyOf_i0)
           - [9.1.2.1.18.2. Property `Definition > logs > logs items > each > anyOf > item 0 > relative_to > anyOf > item 1`](#logs_items_each_anyOf_i0_relative_to_anyOf_i1)
-        - [9.1.2.1.19. Property `Definition > logs > logs items > each > anyOf > item 0 > section`](#logs_items_each_anyOf_i0_section)
-          - [9.1.2.1.19.1. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > OneOrMany`](#logs_items_each_anyOf_i0_section_anyOf_i0)
-          - [9.1.2.1.19.2. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > item 1`](#logs_items_each_anyOf_i0_section_anyOf_i1)
-        - [9.1.2.1.20. Property `Definition > logs > logs items > each > anyOf > item 0 > setting`](#logs_items_each_anyOf_i0_setting)
-        - [9.1.2.1.21. Property `Definition > logs > logs items > each > anyOf > item 0 > strip_prefix`](#logs_items_each_anyOf_i0_strip_prefix)
-          - [9.1.2.1.21.1. Definition > logs > logs items > each > anyOf > item 0 > strip_prefix > strip_prefix items](#logs_items_each_anyOf_i0_strip_prefix_items)
-        - [9.1.2.1.22. Property `Definition > logs > logs items > each > anyOf > item 0 > value`](#logs_items_each_anyOf_i0_value)
-        - [9.1.2.1.23. Property `Definition > logs > logs items > each > anyOf > item 0 > variables`](#logs_items_each_anyOf_i0_variables)
-          - [9.1.2.1.23.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > Variables`](#logs_items_each_anyOf_i0_variables_anyOf_i0)
-            - [9.1.2.1.23.1.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 0`](#logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i0)
-            - [9.1.2.1.23.1.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 1`](#logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i1)
-          - [9.1.2.1.23.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 1`](#logs_items_each_anyOf_i0_variables_anyOf_i1)
-        - [9.1.2.1.24. Property `Definition > logs > logs items > each > anyOf > item 0 > word`](#logs_items_each_anyOf_i0_word)
+        - [9.1.2.1.19. Property `Definition > logs > logs items > each > anyOf > item 0 > require_prefix`](#logs_items_each_anyOf_i0_require_prefix)
+          - [9.1.2.1.19.1. Definition > logs > logs items > each > anyOf > item 0 > require_prefix > require_prefix items](#logs_items_each_anyOf_i0_require_prefix_items)
+        - [9.1.2.1.20. Property `Definition > logs > logs items > each > anyOf > item 0 > section`](#logs_items_each_anyOf_i0_section)
+          - [9.1.2.1.20.1. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > OneOrMany`](#logs_items_each_anyOf_i0_section_anyOf_i0)
+          - [9.1.2.1.20.2. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > item 1`](#logs_items_each_anyOf_i0_section_anyOf_i1)
+        - [9.1.2.1.21. Property `Definition > logs > logs items > each > anyOf > item 0 > setting`](#logs_items_each_anyOf_i0_setting)
+        - [9.1.2.1.22. Property `Definition > logs > logs items > each > anyOf > item 0 > strip_prefix`](#logs_items_each_anyOf_i0_strip_prefix)
+          - [9.1.2.1.22.1. Definition > logs > logs items > each > anyOf > item 0 > strip_prefix > strip_prefix items](#logs_items_each_anyOf_i0_strip_prefix_items)
+        - [9.1.2.1.23. Property `Definition > logs > logs items > each > anyOf > item 0 > value`](#logs_items_each_anyOf_i0_value)
+        - [9.1.2.1.24. Property `Definition > logs > logs items > each > anyOf > item 0 > variables`](#logs_items_each_anyOf_i0_variables)
+          - [9.1.2.1.24.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > Variables`](#logs_items_each_anyOf_i0_variables_anyOf_i0)
+            - [9.1.2.1.24.1.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 0`](#logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i0)
+            - [9.1.2.1.24.1.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 1`](#logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i1)
+          - [9.1.2.1.24.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 1`](#logs_items_each_anyOf_i0_variables_anyOf_i1)
+        - [9.1.2.1.25. Property `Definition > logs > logs items > each > anyOf > item 0 > word`](#logs_items_each_anyOf_i0_word)
       - [9.1.2.2. Property `Definition > logs > logs items > each > anyOf > item 1`](#logs_items_each_anyOf_i1)
     - [9.1.3. Property `Definition > logs > logs items > encoding`](#logs_items_encoding)
       - [9.1.3.1. Property `Definition > logs > logs items > encoding > anyOf > EncodingSection`](#logs_items_encoding_anyOf_i0)
@@ -741,6 +745,8 @@ its data.
 | [item 3](#format_oneOf_i3) |
 | [item 4](#format_oneOf_i4) |
 | [item 5](#format_oneOf_i5) |
+| [item 6](#format_oneOf_i6) |
+| [item 7](#format_oneOf_i7) |
 
 ### <a name="format_oneOf_i0"></a>5.1. Property `Definition > format > oneOf > item 0`
 
@@ -815,6 +821,29 @@ its `value` attribute, its own text or its `Value` child's text. An element with
 is not a setting. Read by `setting`.
 
 Specific value: `"xml"`
+
+### <a name="format_oneOf_i6"></a>5.7. Property `Definition > format > oneOf > item 6`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** A JSON object: each string, number or boolean in it, at any depth, is a setting named
+by the nearest key above it. Read by `setting`.
+
+Specific value: `"json"`
+
+### <a name="format_oneOf_i7"></a>5.8. Property `Definition > format > oneOf > item 7`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** A YAML mapping, read as `json` is. Read by `setting`.
+
+Specific value: `"yaml"`
 
 ## <a name="handler"></a>6. Property `Definition > handler`
 
@@ -1145,6 +1174,7 @@ and a `section` name without regard to case.
 | - [registry_key](#logs_items_each_anyOf_i0_registry_key )           | No      | string or null  | No         | -          | With \`registry\` or \`registry_dword\`: this key in place of the one step 2 found. It is<br />under \`HKLM\`, or under \`HKU\` when it starts with \`HKU\\`.                                                                                      |
 | - [registry_matching](#logs_items_each_anyOf_i0_registry_matching ) | No      | string or null  | No         | -          | Every string value of the registry key step 2 found whose name fits this glob, without<br />regard to case, in name order with a trailing number counted as a number.                                                                              |
 | - [relative_to](#logs_items_each_anyOf_i0_relative_to )             | No      | Combination     | No         | -          | Template or templates: a relative path is read against the first one that sets a value.<br />With several, the first whose folder for the path exists on this host.                                                                                |
+| - [require_prefix](#logs_items_each_anyOf_i0_require_prefix )       | No      | array of string | No         | -          | Prefixes the value must start with: the first that does is removed, and a value that<br />starts with none becomes empty, so a list of arguments yields only one flag's value.                                                                     |
 | - [section](#logs_items_each_anyOf_i0_section )                     | No      | Combination     | No         | -          | With \`setting\`: the \`ini\` section it must sit in, or the sections it may.                                                                                                                                                                      |
 | - [setting](#logs_items_each_anyOf_i0_setting )                     | No      | string or null  | No         | -          | A \`keyvalue\`, \`ini\`, \`apache\` or \`xml\` setting.                                                                                                                                                                                            |
 | - [strip_prefix](#logs_items_each_anyOf_i0_strip_prefix )           | No      | array of string | No         | -          | Prefixes the value may start with, the first that does is removed.                                                                                                                                                                                 |
@@ -1596,7 +1626,37 @@ With several, the first whose folder for the path exists on this host.
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_each_anyOf_i0_section"></a>9.1.2.1.19. Property `Definition > logs > logs items > each > anyOf > item 0 > section`
+###### <a name="logs_items_each_anyOf_i0_require_prefix"></a>9.1.2.1.19. Property `Definition > logs > logs items > each > anyOf > item 0 > require_prefix`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Prefixes the value must start with: the first that does is removed, and a value that
+starts with none becomes empty, so a list of arguments yields only one flag's value.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                        | Description |
+| ---------------------------------------------------------------------- | ----------- |
+| [require_prefix items](#logs_items_each_anyOf_i0_require_prefix_items) | -           |
+
+###### <a name="logs_items_each_anyOf_i0_require_prefix_items"></a>9.1.2.1.19.1. Definition > logs > logs items > each > anyOf > item 0 > require_prefix > require_prefix items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="logs_items_each_anyOf_i0_section"></a>9.1.2.1.20. Property `Definition > logs > logs items > each > anyOf > item 0 > section`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1611,7 +1671,7 @@ With several, the first whose folder for the path exists on this host.
 | [OneOrMany](#logs_items_each_anyOf_i0_section_anyOf_i0) |
 | [item 1](#logs_items_each_anyOf_i0_section_anyOf_i1)    |
 
-###### <a name="logs_items_each_anyOf_i0_section_anyOf_i0"></a>9.1.2.1.19.1. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > OneOrMany`
+###### <a name="logs_items_each_anyOf_i0_section_anyOf_i0"></a>9.1.2.1.20.1. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > OneOrMany`
 
 |                           |                                              |
 | ------------------------- | -------------------------------------------- |
@@ -1622,14 +1682,14 @@ With several, the first whose folder for the path exists on this host.
 
 **Description:** One string or several.
 
-###### <a name="logs_items_each_anyOf_i0_section_anyOf_i1"></a>9.1.2.1.19.2. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > item 1`
+###### <a name="logs_items_each_anyOf_i0_section_anyOf_i1"></a>9.1.2.1.20.2. Property `Definition > logs > logs items > each > anyOf > item 0 > section > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_each_anyOf_i0_setting"></a>9.1.2.1.20. Property `Definition > logs > logs items > each > anyOf > item 0 > setting`
+###### <a name="logs_items_each_anyOf_i0_setting"></a>9.1.2.1.21. Property `Definition > logs > logs items > each > anyOf > item 0 > setting`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1638,7 +1698,7 @@ With several, the first whose folder for the path exists on this host.
 
 **Description:** A `keyvalue`, `ini`, `apache` or `xml` setting.
 
-###### <a name="logs_items_each_anyOf_i0_strip_prefix"></a>9.1.2.1.21. Property `Definition > logs > logs items > each > anyOf > item 0 > strip_prefix`
+###### <a name="logs_items_each_anyOf_i0_strip_prefix"></a>9.1.2.1.22. Property `Definition > logs > logs items > each > anyOf > item 0 > strip_prefix`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1660,14 +1720,14 @@ With several, the first whose folder for the path exists on this host.
 | ------------------------------------------------------------------ | ----------- |
 | [strip_prefix items](#logs_items_each_anyOf_i0_strip_prefix_items) | -           |
 
-###### <a name="logs_items_each_anyOf_i0_strip_prefix_items"></a>9.1.2.1.21.1. Definition > logs > logs items > each > anyOf > item 0 > strip_prefix > strip_prefix items
+###### <a name="logs_items_each_anyOf_i0_strip_prefix_items"></a>9.1.2.1.22.1. Definition > logs > logs items > each > anyOf > item 0 > strip_prefix > strip_prefix items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="logs_items_each_anyOf_i0_value"></a>9.1.2.1.22. Property `Definition > logs > logs items > each > anyOf > item 0 > value`
+###### <a name="logs_items_each_anyOf_i0_value"></a>9.1.2.1.23. Property `Definition > logs > logs items > each > anyOf > item 0 > value`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1676,7 +1736,7 @@ With several, the first whose folder for the path exists on this host.
 
 **Description:** A named value.
 
-###### <a name="logs_items_each_anyOf_i0_variables"></a>9.1.2.1.23. Property `Definition > logs > logs items > each > anyOf > item 0 > variables`
+###### <a name="logs_items_each_anyOf_i0_variables"></a>9.1.2.1.24. Property `Definition > logs > logs items > each > anyOf > item 0 > variables`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1691,7 +1751,7 @@ With several, the first whose folder for the path exists on this host.
 | [Variables](#logs_items_each_anyOf_i0_variables_anyOf_i0) |
 | [item 1](#logs_items_each_anyOf_i0_variables_anyOf_i1)    |
 
-###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i0"></a>9.1.2.1.23.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > Variables`
+###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i0"></a>9.1.2.1.24.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > Variables`
 
 |                           |                   |
 | ------------------------- | ----------------- |
@@ -1708,7 +1768,7 @@ With several, the first whose folder for the path exists on this host.
 | [item 0](#logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i0) |
 | [item 1](#logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i1) |
 
-###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i0"></a>9.1.2.1.23.1.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 0`
+###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i0"></a>9.1.2.1.24.1.1. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1719,7 +1779,7 @@ With several, the first whose folder for the path exists on this host.
 
 Specific value: `"dollar"`
 
-###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i1"></a>9.1.2.1.23.1.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 1`
+###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i0_oneOf_i1"></a>9.1.2.1.24.1.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 0 > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1730,14 +1790,14 @@ Specific value: `"dollar"`
 
 Specific value: `"percent"`
 
-###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i1"></a>9.1.2.1.23.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 1`
+###### <a name="logs_items_each_anyOf_i0_variables_anyOf_i1"></a>9.1.2.1.24.2. Property `Definition > logs > logs items > each > anyOf > item 0 > variables > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_each_anyOf_i0_word"></a>9.1.2.1.24. Property `Definition > logs > logs items > each > anyOf > item 0 > word`
+###### <a name="logs_items_each_anyOf_i0_word"></a>9.1.2.1.25. Property `Definition > logs > logs items > each > anyOf > item 0 > word`
 
 |              |                   |
 | ------------ | ----------------- |

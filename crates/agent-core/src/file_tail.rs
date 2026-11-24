@@ -408,7 +408,7 @@ struct Tracked {
     path: PathBuf,
     /// `path` as text, for the records.
     path_text: String,
-    /// The pod a CRI log path names, when it names one.
+    /// The pod a CRI log path names, or the container a Docker log path names.
     pod: Option<Map<String, Value>>,
     file: File,
     text: Text,
@@ -462,9 +462,11 @@ impl Tracked {
             return;
         }
         self.path_text = path.display().to_string();
-        self.pod = (*format == Format::Cri)
-            .then(|| container::pod_fields(&path))
-            .flatten();
+        self.pod = match format {
+            Format::Cri => container::pod_fields(&path),
+            Format::DockerJson => container::docker_fields(&path),
+            _ => None,
+        };
         self.path = path;
     }
 

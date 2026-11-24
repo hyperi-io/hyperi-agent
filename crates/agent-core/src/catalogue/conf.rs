@@ -469,6 +469,70 @@ pub fn xml_settings(text: &str) -> Result<Vec<Setting>, String> {
         .collect())
 }
 
+/// The settings of a JSON object: each string, number or boolean in it, at any depth, named
+/// by the nearest key above it.
+///
+/// # Errors
+///
+/// The text is not a JSON object.
+pub fn json_settings(text: &str) -> Result<Vec<Setting>, String> {
+    let value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("is not valid JSON: {e}"))?;
+    tree_settings(&value).ok_or_else(|| "is not a JSON object".to_owned())
+}
+
+/// The settings of a YAML mapping, read as [`json_settings`] reads a JSON object.
+///
+/// # Errors
+///
+/// The text is not a YAML mapping.
+pub fn yaml_settings(text: &str, origin: &str) -> Result<Vec<Setting>, String> {
+    let value = scalo::yaml::from_str_reporting::<serde_json::Value>(
+        text,
+        origin,
+        scalo::yaml::Profile::Config,
+    )
+    .map_err(|e| format!("is not valid YAML: {e}"))?
+    .value;
+    tree_settings(&value).ok_or_else(|| "is not a YAML mapping".to_owned())
+}
+
+/// Each scalar under `value`, named by the nearest key above it, or `None` when `value` isn't
+/// an object.
+fn tree_settings(value: &serde_json::Value) -> Option<Vec<Setting>> {
+    use serde_json::Value;
+    fn walk(name: &str, value: &Value, out: &mut Vec<Setting>) {
+        let text = match value {
+            Value::String(text) => text.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            Value::Array(items) => {
+                for item in items {
+                    walk(name, item, out);
+                }
+                return;
+            }
+            Value::Object(members) => {
+                for (key, item) in members {
+                    walk(key, item, out);
+                }
+                return;
+            }
+            Value::Null => return,
+        };
+        out.push(Setting {
+            section: String::new(),
+            name: name.to_owned(),
+            value: text,
+        });
+    }
+    let mut out = Vec::new();
+    value.is_object().then(|| {
+        walk("", value, &mut out);
+        out
+    })
+}
+
 /// `name` split into the text before its trailing number and the number, so `SQLArg2` sorts
 /// before `SQLArg10`.
 #[must_use]

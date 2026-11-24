@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use super::Handler;
 use super::conf::{
-    Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, name_value,
-    natural_key, resolve, substitute, walk_blocks, words, xml_settings,
+    Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, json_settings,
+    name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings, yaml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, Definition, EventLog, InstallCheck, Is, Log, Lookup,
@@ -538,7 +538,7 @@ impl Scope<'_> {
                 reader.passed.refused.extend(apache.refused);
                 settings
             }
-            ConfigFormat::Xml => {
+            format @ (ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Yaml) => {
                 if !probe.exists(self.config) {
                     return Passed::default();
                 }
@@ -552,7 +552,12 @@ impl Scope<'_> {
                         .cloned();
                     return reader.passed;
                 };
-                match xml_settings(&text) {
+                let parsed = match format {
+                    ConfigFormat::Xml => xml_settings(&text),
+                    ConfigFormat::Json => json_settings(&text),
+                    _ => yaml_settings(&text, &self.config.display().to_string()),
+                };
+                match parsed {
                     Ok(found) => found,
                     Err(why) => {
                         self.broken = Some(format!("{} {why}", self.config.display()));
@@ -695,9 +700,12 @@ impl Scope<'_> {
         if let Some(prefix) = lookup
             .strip_prefix
             .iter()
+            .chain(&lookup.require_prefix)
             .find(|p| text.starts_with(p.as_str()))
         {
             text = text[prefix.len()..].to_owned();
+        } else if !lookup.require_prefix.is_empty() {
+            text.clear();
         }
         if lookup.expand_env {
             text = match os {
