@@ -24,6 +24,9 @@ name: MSI
       R2_SECRET_ACCESS_KEY:
         required: false
         description: "Held by the publish job alone."
+      SIGNPATH_API_TOKEN:
+        required: false
+        description: "SignPath's CI user token. Held by the signpath job alone, which runs only when vars.SIGNPATH_ORGANIZATION_ID is set."
   workflow_dispatch:
 
 permissions:
@@ -151,6 +154,55 @@ jobs:
           if-no-files-found: ignore
 
 
+  # Signs the tested MSI and the agent inside it through SignPath, once the repo has a SignPath
+  # project (vars.SIGNPATH_ORGANIZATION_ID set). The signed MSI replaces the unsigned one in the
+  # artifact, so the feed hashes and the publish job uploads the signed bytes.
+  signpath:
+    needs: msi
+    if: inputs.release-version != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-${{ inputs.release-version }}
+          path: msi
+
+      - id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi-unsigned-${{ inputs.release-version }}
+          path: msi/${{ needs.msi.outputs.first }}
+          if-no-files-found: error
+
+      # Waits for a maintainer to approve the request in SignPath.
+      - uses: signpath/github-action-submit-signing-request@4a84eb4ad763290f059275786f2deed97c2c672b # v3.1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: msi
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 6600
+          output-artifact-directory: signed
+
+      - name: Check the signature and swap in the signed MSI
+        env:
+          FIRST: ${{ needs.msi.outputs.first }}
+        run: |
+          sudo apt-get install -y -qq osslsigncode
+          osslsigncode verify -in "signed/$FIRST"
+          cp "signed/$FIRST" "msi/$FIRST"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi-${{ inputs.release-version }}
+          path: msi/
+          overwrite: true
+          if-no-files-found: error
+
   # The Group Policy templates and the Jamf schema, checked against the config schema and
   # published beside the MSI.
   admx:
@@ -180,8 +232,10 @@ jobs:
   # Holds the signing key and runs nothing but the signing, on the MSI the msi job tested. A
   # GitHub-hosted runner, as the Windows runner also builds pull request code.
   sign:
-    needs: msi
-    if: inputs.release-version != ''
+    needs: [msi, signpath]
+    if: >-
+      !cancelled() && inputs.release-version != '' && needs.msi.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.signpath.result)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -231,7 +285,7 @@ jobs:
   # that was signed.
   publish:
     needs: [msi, sign, admx]
-    if: inputs.release-version != ''
+    if: "!cancelled() && inputs.release-version != '' && needs.sign.result == 'success' && needs.admx.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
