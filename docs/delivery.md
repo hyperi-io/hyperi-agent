@@ -8,14 +8,14 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 
 | Type | What the receiver gets |
 |---|---|
-| `http` | JSON batches over HTTPS. 200, 201 and 204 mean stored by default |
+| `http` | JSON batches over HTTPS, gzipped, as `{"events":[...]}` unless `gzip` or `body` says otherwise. 200, 201 and 204 mean stored by default |
 | `syslog` | RFC 5424 messages with octet framing (RFC 6587), over TCP or TLS, the record as the JSON message body |
 | `grpc` | Each batch as one Vector `PushEvents` call, over TLS at an `https://` address, or plain at a loopback `http://` one |
 | `file` | NDJSON at a local path, for tests and air gaps |
 
 A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
@@ -35,6 +35,6 @@ Trust comes from the OS certificate store, so an enterprise's roots and intermed
 
 A proven route connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is, then proves the routes again on a network change or a wake from sleep.
 
-A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP: Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off), trusting only its built-in roots for them. A different address that passes the proof is used, and the log and heartbeat name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
+A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP: Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off), trusting only its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
 
 On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager, Windows from its connectivity hint, and macOS from the network path.
