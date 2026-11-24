@@ -383,7 +383,7 @@
                 "default": false
               },
               "format": {
-                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those three add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line.",
+                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those three add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line. Its local times need the host's UTC offset, which the agent reads only on Windows, so elsewhere their times don't parse.",
                 "default": "plain",
                 "anyOf": [
                   {

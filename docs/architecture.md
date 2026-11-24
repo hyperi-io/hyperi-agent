@@ -11,7 +11,7 @@ hyperi-agent tails a host's logs and delivers every line at least once to a rece
 
 Each step is a box or arrow in Figure 1.
 
-1. Service discovery, when `discover.services` names any, finds each installed catalogue service, reads its log locations from its config, and starts a source per log. It looks again every `discover.rescan_secs`.
+1. Service discovery, when `discover.services` names any, finds each installed catalogue service, reads its log locations from its config, and starts a source per log. Every `discover.rescan_secs` it starts sources for services it hadn't found. A service whose log locations change, or that is removed, is picked up at the next reload.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor. Each line's record id comes from the host, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a line whose bytes changed gets a new one. Past `max_events_per_sec` a source stops reading until the next second, so nothing is dropped.
 3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields`, and numbers each record in its stream (`stream` and `seq`, from 1). A receiver that finds a `seq` missing has lost a record on the way.
 4. Sink delivers the batch, retries it, holds it, or narrows a rejected batch to the one bad record ([delivery.md](delivery.md)).

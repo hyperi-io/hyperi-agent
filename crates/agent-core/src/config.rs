@@ -674,7 +674,8 @@ pub struct FileSection {
     /// lines. Those three add `event.fields` and keep the line as `event.message`. `cri` and
     /// `docker-json` unwrap container logs, and join the pieces of a long line first.
     /// `windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`
-    /// line.
+    /// line. Its local times need the host's UTC offset, which the agent reads only on
+    /// Windows, so elsewhere their times don't parse.
     #[serde(default)]
     pub format: FormatSection,
     /// Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields.
