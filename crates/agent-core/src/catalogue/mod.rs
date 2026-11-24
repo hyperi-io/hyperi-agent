@@ -31,7 +31,6 @@ use serde::Deserialize;
 
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
-use probe::OwnedBy;
 pub use probe::{Probe, Unread};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
@@ -456,17 +455,9 @@ impl Catalogue {
                     }
                 })?),
             };
-            let probe: Arc<dyn Probe> = if definition.config_owners.is_empty() {
-                Arc::clone(probe)
-            } else {
-                Arc::new(OwnedBy {
-                    inner: Arc::clone(probe),
-                    owners: definition.config_owners.clone(),
-                })
-            };
             out.push(Arc::new(DefinedService::new(
                 Arc::clone(definition),
-                probe,
+                Arc::clone(probe),
                 handler,
             )));
         }
@@ -667,7 +658,10 @@ fn check_lookup(
         }
         (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
         (Selector::Setting(..), ..) => {
-            return Err("`setting` reads `format: keyvalue`, `ini`, `apache` or `xml`".into());
+            return Err(
+                "`setting` reads `format: keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml`"
+                    .into(),
+            );
         }
     }
     if let Selector::Value(name) = selector

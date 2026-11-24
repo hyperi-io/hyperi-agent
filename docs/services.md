@@ -56,8 +56,8 @@ logs:
       - { skip: "is not an absolute path" }
 ```
 
-- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `file` takes a fixed path.
-- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, and `none` where nothing is parsed.
+- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, `unit_env` a variable its `Environment` sets, `file` takes a fixed path and `optional_file` one the service may lack. On Windows `registry` reads a path from a registry value, and `registry_key` takes the key itself for `registry` selectors.
+- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, `json` and `yaml` for settings at any depth, and `none` where nothing is parsed.
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest.
 
 On Windows the same shape reads the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:

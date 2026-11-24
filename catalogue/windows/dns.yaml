@@ -49,6 +49,7 @@ logs:
             - event.network.transport
             - event.source.ip
             - event.destination.ip
+            - event.parse_error
       standard:
         - expression: '!(event.network.direction == "outbound" && event.dns.type == "answer")'
       full: []

@@ -6,8 +6,9 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # Setup records the install folder, sometimes with a trailing \bin, and the V15 transport logs
-# sit at fixed places beneath it. A folder the host lacks is not read. Each file opens with #
-# directive lines, which are dropped.
+# sit at their default places beneath it. Set-TransportService can move them, and the moved
+# paths live in Active Directory, which is not read. A folder the host lacks is not read. Each
+# file opens with # directive lines, which are dropped.
 
 id: exchange
 name: Exchange Server
@@ -31,6 +32,7 @@ values:
   connectivity: { path: '{config}\TransportRoles\Logs\Hub\Connectivity' }
   receive: { path: '{config}\TransportRoles\Logs\Hub\ProtocolLog\SmtpReceive' }
   send: { path: '{config}\TransportRoles\Logs\Hub\ProtocolLog\SmtpSend' }
+  frontend: { path: '{config}\TransportRoles\Logs\FrontEnd\ProtocolLog\SmtpReceive' }
 logs:
   - part: messagetracking
     when: [{ value: tracking, is: existing }]
@@ -47,4 +49,8 @@ logs:
   - part: smtp-send
     when: [{ value: send, is: existing }]
     file: '{send}\SEND*.LOG'
+    exclude: ['^#']
+  - part: frontend-receive
+    when: [{ value: frontend, is: existing }]
+    file: '{frontend}\RECV*.LOG'
     exclude: ['^#']

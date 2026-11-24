@@ -46,6 +46,7 @@ glob = { version = ">=0.3.4, <0.4" }
 ipnet = { version = ">=2.12.2, <3" }
 libc = { version = ">=0.2.191, <0.3" }
 fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
+pwd-grp = { version = ">=1.0.2, <2" }
 rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 syslog_rfc5424 = { version = ">=0.11.0, <0.12" }
 regex = { version = ">=1.12, <2" }

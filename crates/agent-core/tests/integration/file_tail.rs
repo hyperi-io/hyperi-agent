@@ -237,27 +237,44 @@ async fn utf16_and_byte_order_marks_are_decoded_line_by_line() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_file_untouched_for_longer_than_ignore_older_is_not_read() {
-    let fixture = Fixture::new();
-    let old = fixture.log("old.log");
-    append(&old, &lines("old", 0..3));
-    let two_hours_ago = SystemTime::now() - Duration::from_secs(7200);
-    File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(two_hours_ago)
-        .unwrap();
-    append(&fixture.log("fresh.log"), &lines("fresh", 0..2));
+async fn a_file_untouched_for_longer_than_ignore_older_is_not_read_until_it_is_written() {
+    // (start, what the old file sends once written): `now` reads only what follows its end.
+    let cases = [
+        (Start::Now, vec!["late-00000"]),
+        (
+            Start::Oldest,
+            vec!["old-00000", "old-00001", "old-00002", "late-00000"],
+        ),
+    ];
+    for (start, late) in cases {
+        let fixture = Fixture::new();
+        let old = fixture.log("old.log");
+        append(&old, &lines("old", 0..3));
+        let two_hours_ago = SystemTime::now() - Duration::from_secs(7200);
+        File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap();
 
-    let mut tail = fixture.tail_config("*.log");
-    tail.ignore_older = Some(Duration::from_secs(3600));
-    let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    running.stop().await;
+        let mut tail = fixture.tail_config("*.log");
+        tail.start = start;
+        tail.ignore_older = Some(Duration::from_secs(3600));
+        let running = fixture.start(tail);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(fixture.delivered().is_empty(), "{start:?}");
 
-    assert_eq!(fixture.delivered(), vec!["fresh-00000", "fresh-00001"]);
+        append(&old, &lines("late", 0..1));
+        assert!(
+            eventually(Duration::from_secs(10), || fixture.delivered().len()
+                >= late.len())
+            .await
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        running.stop().await;
+        assert_eq!(fixture.delivered(), late, "{start:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

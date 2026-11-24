@@ -1017,7 +1017,7 @@
           ]
         },
         "setting": {
-          "description": "A `keyvalue`, `ini`, `apache` or `xml` setting.",
+          "description": "A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.",
           "type": [
             "string",
             "null"
