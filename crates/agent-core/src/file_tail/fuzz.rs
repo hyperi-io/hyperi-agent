@@ -10,6 +10,7 @@
 //! The cargo-fuzz targets in `fuzz/` and the seed replay test call these, so both check the
 //! same things. A byte or two at the front of the input picks the parser's settings.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -93,7 +94,12 @@ pub fn position(data: &[u8]) {
     if let Some(position) = decode_position(&cursor) {
         match position.head {
             Some(head) => {
-                let again = encode_position(position.offset, head, position.names.as_ref());
+                let again = encode_position(
+                    position.offset,
+                    head,
+                    position.tail,
+                    position.names.as_ref(),
+                );
                 assert_eq!(
                     again, cursor,
                     "a position encodes to the bytes it came from"
@@ -159,6 +165,7 @@ pub fn lines(data: &[u8]) {
         dropping: [false, false],
         holding: None,
         names: None,
+        tail_window: RefCell::default(),
     };
     let max_line_bytes = usize::from(*limit);
     let bound = line_limit(max_line_bytes, unit);
