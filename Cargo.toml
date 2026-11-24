@@ -38,7 +38,7 @@ objc2-io-kit = { version = ">=0.3.2, <0.4", default-features = false, features =
 proptest = { version = ">=1.12.0, <2", default-features = false, features = ["std"] }
 ratelimit = { version = ">=2.0.0, <3" }
 reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["http2", "rustls", "system-proxy"] }
-scalo = { version = ">=2.14.34, <3", default-features = false }
+scalo = { version = ">=2.14.35, <3", default-features = false }
 hostname = { version = ">=0.4.2, <0.5" }
 clap = { version = ">=4.6.8, <5", features = ["derive"] }
 file-id = { version = ">=0.2.3, <0.3" }
