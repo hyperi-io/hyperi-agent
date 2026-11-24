@@ -55,7 +55,7 @@ Do NOT open a public issue or PR for a security vulnerability. Email it to secur
 
 ### What this is
 
-hyperi-agent collects a host's log files, Event Log and journal, and delivers them at least once over HTTPS, syslog or gRPC, or to a local file. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
+hyperi-agent collects a host's log files, Event Log and journal, and delivers them at least once over HTTPS, syslog, gRPC or OTLP, or to a local file. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
 
 ### Where things live
 
@@ -88,7 +88,7 @@ hyperi-agent collects a host's log files, Event Log and journal, and delivers th
 
 ### Where this sits
 
-- Depends on scalo-rs: the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, the CEL filter engine, the memory guard and the gRPC Vector client come from the `scalo` crate, in the version range `Cargo.toml` pins.
+- Depends on scalo-rs: the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, the CEL filter engine, the memory guard, the gRPC Vector client and the OTLP transport come from the `scalo` crate, in the version range `Cargo.toml` pins.
 - Depends on hyperi-ci: `.github/workflows/ci.yml` calls hyperi-ci's reusable `rust-ci.yml`, configured by `.hyperi-ci.yaml`.
 - Shares the "Agents are a last resort" README banner with edge-integration-windows, edge-integration-linux and edge-integration-macos. `tests/smoke.rs` fails if this copy drifts.
 - Sends JSON batches to an HTTPS intake, such as EdgeStream Hub's. Nothing depends on this repo: dfe-infra's `suite.yaml` has no edge to it.

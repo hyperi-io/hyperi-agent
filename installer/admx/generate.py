@@ -109,7 +109,7 @@ CHOICES = (
     Choice(
         "sink.proxy",
         "Sink",
-        "HTTPS proxy",
+        "HTTPS and OTLP proxy",
         "Proxy",
         example="http://proxy.example.com:3128",
     ),
@@ -124,6 +124,14 @@ CHOICES = (
     Choice(
         "sink.url", "Sink", "gRPC URL", "URL", example="https://vector.example.com:6000"
     ),
+    Choice(
+        "sink.endpoint",
+        "Sink",
+        "OTLP endpoint",
+        "URL",
+        example="https://collector.example.com:4317",
+    ),
+    Choice("sink.protocol", "Sink", "OTLP protocol", "Protocol"),
     Choice(
         "sink.tls.extra_ca",
         "SinkTls",

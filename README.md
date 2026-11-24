@@ -14,7 +14,7 @@ Collects a host's logs and ships them over HTTPS
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
 - Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
-- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
+- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). It also sends OTLP logs to an OpenTelemetry collector over gRPC or HTTP/protobuf. TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
 - Opens no network port. It never changes what the host logs.
 - Shows records live as they pass with `hyperi-agent tap`, to root or the agent's account on Linux and macOS, and to SYSTEM, an elevated administrator or the agent's account on Windows.
@@ -28,6 +28,10 @@ On Linux it reads the systemd journal through `journalctl`, all of it or by fiel
 The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC sets the user and capability and confines no writes. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
 On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
+
+On macOS it reads the files the config lists, and nothing by default. It has no unified log source. A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
+
+To install on macOS, put the config at `/Library/Application Support/HyperI/Agent/agent.yaml`, writable by root alone, then run `sudo sh install.sh` from the release's macOS folder. It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `install.sh --uninstall` keeps the config and state.
 
 Every service it finds is a YAML definition, and a site adds its own the same way with no code: [docs/services.md](docs/services.md). `hyperi-agent services list` prints the catalogue, and `services show <id>` prints a definition to start from.
 
@@ -58,7 +62,7 @@ On Windows, put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and insta
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-Opening the MSI shows the licence and an Install button, and `/qn` shows no window. The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. An install never replaces an existing config, so a later `ENDPOINT` is ignored. It fails with a message in the log when the drive holding `C:\ProgramData\HyperI\Agent\state` has less than 200 MB free beyond the program files.
+Opening the MSI shows the licence and an Install button, and `/qn` shows no window. The service starts once that config exists. With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. The token goes in by file alone, as MSI properties land in the install log. The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change. The account doesn't exist until the service is installed, so grant it by SID before the install: `icacls <file> /grant *S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915:R`. An install never replaces an existing config, so a later `ENDPOINT` is ignored. It fails with a message in the log when the drive holding `C:\ProgramData\HyperI\Agent\state` has less than 200 MB free beyond the program files.
 
 ```powershell
 msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
@@ -106,6 +110,21 @@ A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -H
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 
+## Why it's open source
+
+We built hyperi-agent as the proprietary agent inside DFE and EdgeStream Hub. Releasing it as it was would have meant BSL. Meanwhile the open host agents had been pulled into the ecosystems of the companies behind them: Beats' Elasticsearch output has taken only Elastic's own clusters since 7.13, and NXLog points Community Edition users to its commercial platform.
+
+So we made it Apache-2.0, so there is at least one open agent you can put on a host and point anywhere. The Rust port was done in 2025, so the timing worked.
+
+Open pipelines such as [Fluent Bit](https://fluentbit.io) and the [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) run on a host too, if you write the collection for each kind of host yourself. hyperi-agent picks a collection on its own, finds a service's logs from that service's config, takes its settings from Group Policy or Jamf, and delivers at least once.
+
+## Privacy
+
+The agent sends records only to the destinations its config names, and nothing to HyperI. It makes two other kinds of request:
+
+- When a TLS check of a destination fails, it asks DNS over HTTPS resolvers (Cloudflare, Quad9 and Google by default) for that destination's name, to spot a hijack or a captive portal. `dns.fallback: []` turns this off ([delivery](docs/delivery.md)).
+- On Windows, the update task, off unless the MSI's `UpdateTask` feature is chosen, fetches the release feed from downloads.hyperi.io.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
@@ -116,14 +135,8 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 - `hyperi-agent validate --explain` prints what a given config will run, and why.
 - `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them after each source's filter rules and before the sink's, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.
 
-## Getting help
+## Help, contributing and licence
 
-Open an issue: <https://github.com/hyperi-io/hyperi-agent/issues>
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Licence
-
-Apache-2.0. See [LICENSE](LICENSE).
+- Help: open an issue at <https://github.com/hyperi-io/hyperi-agent/issues>.
+- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Licence: Apache-2.0. See [LICENSE](LICENSE).

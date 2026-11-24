@@ -1,17 +1,20 @@
 #!/bin/sh
 # Project:   hyperi-agent
 # File:      installer/linux/install.sh
-# Purpose:   Installs the agent from HyperI's signed package repo for this distro, or its tarball where none fits
+# Purpose:   Installs the agent from HyperI's signed package repo for this distro or its tarball, and on macOS as a LaunchDaemon
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSL <base>/install.sh | sudo sh
+# On macOS, `sudo sh -s -- --uninstall` removes the agent and keeps its config and state.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
 # without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
 
-base="${HYPERI_AGENT_URL:-@BASE_URL@}"
+os=linux
+[ "$(uname -s)" = Darwin ] && os=macos
+base="${HYPERI_AGENT_URL:-@DOWNLOADS@/${os}/latest}"
 repo="${HYPERI_AGENT_REPO:-https://downloads.hyperi.io/hyperi-agent}"
 channel="@CHANNEL@"
 keys=https://downloads.hyperi.io/keys
@@ -86,6 +89,107 @@ tarball() {
 	sh "${work}/postinstall.sh"
 }
 
+# HyperI's update key (installer/update-key.txt) as a DER public key, base64 encoded.
+# It's carried here, not fetched, so a changed download host can't swap it with the tarball.
+update_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgBmCZ303Sjgy4QCLrn8Yv0iWmnshhTJ+ijRWZigyD1cTwzbCTPi+zeAQeL4XynbmsK4ZVCjxN8tmkOYL9QBGAceUpi2tq5c/AdfPb2xezdYO7t5aXH9EQ9ZOg0+On/oPib2dIXIi/06IIz/zn9Wk35wAkrE2/WgLmRjKn4qDq0K7AdqZXDKhGGynNcV8KLTm0NysUw6xZfTpkr4rsJvY6tI6yYVES2/gUaVnDCpmlqsEBP3WBD2REhO92RgTaGzFQrmHDc0ch2BRjLUMtDkY87+HORCe06Yy9jATpNsqBs3nD+4Z/H3qzLqy+j/T+l1hmghlfVm2I73D4PsLNhyW/FEY6/zKosdSudd/FmxNZJiNJWD7EjnFoJaEFkiZd1WB1XA7xa0fIoXYyV3SeKzuXtojAxFpQs5YbBxevpXqQn3cOMl8EdOBPFVLDWn/gWt4VeuuFhYrALgb2jAd1F1CmhrfGUieJnYzPjqg2W6GDMOt2Ju10bXjaVeNpfds1lPixBI0ZKfPYqk3oD30SLx7i/iVf/B6deB1fvuTM4oT/ijHHQfhagJp2ab3LYA89afdwkp21Z4JIAzGmJah8kTDiFTIRRA86Xc3JHUB7BmG6Wm815wu2b/0KklVl2Hyql5Wn/dCmtyhd+ZYJ0fIkqomECAwEAAQ==
+
+# Checks SHA256SUMS against its RSA signature, then the tarball against its line in it, and stops
+# the install on any failure. /usr/bin/openssl is the system's LibreSSL, which SIP keeps unchanged.
+verify_macos() {
+	fetch SHA256SUMS "${work}/SHA256SUMS"
+	fetch SHA256SUMS.sig "${work}/SHA256SUMS.sig"
+	printf '%s' "${update_key}" | /usr/bin/openssl base64 -d -A -out "${work}/update-key.der"
+	/usr/bin/openssl base64 -d -A -in "${work}/SHA256SUMS.sig" -out "${work}/SHA256SUMS.bin"
+	/usr/bin/openssl dgst -sha256 -verify "${work}/update-key.der" -keyform DER -signature "${work}/SHA256SUMS.bin" "${work}/SHA256SUMS" >/dev/null 2>&1 ||
+		die "SHA256SUMS has no good signature from HyperI's update key"
+	sum=$(grep " ${name}\$" "${work}/SHA256SUMS" | cut -d' ' -f1)
+	[ -n "${sum}" ] || die "SHA256SUMS doesn't list ${name}"
+	[ "$(shasum -a 256 "${work}/hyperi-agent.tar.gz" | cut -d' ' -f1)" = "${sum}" ] ||
+		die "the tarball doesn't match its signed checksum"
+}
+
+label=io.hyperi.agent
+plist="/Library/LaunchDaemons/${label}.plist"
+support="/Library/Application Support/HyperI/Agent"
+logs=/Library/Logs/HyperI
+
+# True while the service is running.
+service_running() {
+	if [ "${os}" = macos ]; then
+		launchctl print "system/${label}" 2>/dev/null | awk '$1 == "pid" { found = 1 } END { exit !found }'
+	elif [ -d /run/systemd/system ]; then
+		systemctl is-active --quiet hyperi-agent
+	elif command -v rc-service >/dev/null; then
+		rc-service hyperi-agent status >/dev/null 2>&1
+	else
+		pidof hyperi-agent >/dev/null 2>&1
+	fi
+}
+
+# Ends the install with what's left to do: the config, when there is none. With one, the package
+# or launchd has started the service, so it says whether that worked. $1 is the version line, $2
+# the config path and $3 where to look when the service isn't running.
+finish() {
+	if [ ! -f "$2" ]; then
+		if [ "${os}" = macos ]; then
+			echo "$1 is installed. Put the config at $2, and launchd starts the agent once it's there."
+		else
+			echo "$1 is installed. Put the config at $2, then start the hyperi-agent service."
+		fi
+		return
+	fi
+	n=0
+	until service_running || [ "${n}" -ge 10 ]; do
+		n=$((n + 1))
+		sleep 1
+	done
+	if service_running; then
+		echo "$1 is installed and running."
+	else
+		echo "$1 is installed, but the service isn't running. Look in $3."
+	fi
+}
+
+# Unloads the daemon and waits until launchd lets it go, as a bootstrap before then fails.
+macos_stop() {
+	launchctl bootout "system/${label}" 2>/dev/null || return 0
+	n=0
+	while launchctl print "system/${label}" >/dev/null 2>&1; do
+		n=$((n + 1))
+		[ "${n}" -le 30 ] || die "launchd still holds ${label} after 30 s"
+		sleep 1
+	done
+}
+
+# /usr/local/bin, as it's on the default PATH for validate and tap, and outside what SIP protects.
+macos() {
+	if [ "${action}" = uninstall ]; then
+		macos_stop
+		rm -f "${plist}" /usr/local/bin/hyperi-agent "${logs}"/agent.log* "${logs}/agent-launchd.log"
+		rmdir "${logs}" 2>/dev/null || true
+		echo "hyperi-agent is removed. ${support} keeps its config and state."
+		return
+	fi
+	umask 022
+	# Rosetta reports an Intel shell on Apple silicon.
+	arch=x86_64
+	[ "$(sysctl -in hw.optional.arm64)" = 1 ] && arch=aarch64
+	name="hyperi-agent-macos-${arch}.tar.gz"
+	fetch "${name}" "${work}/hyperi-agent.tar.gz"
+	${local_pkgs} || verify_macos
+	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"
+	kind=install
+	[ -e /usr/local/bin/hyperi-agent ] && kind=upgrade
+	sh "${work}/preinstall.sh" "${kind}"
+	macos_stop
+	mkdir -p /usr/local/bin "${support}" "${logs}"
+	chmod 0755 "${support}"
+	install -o root -g wheel -m 0755 "${work}/hyperi-agent" /usr/local/bin/hyperi-agent
+	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
+	launchctl bootstrap system "${plist}"
+	finish "$(/usr/local/bin/hyperi-agent --version)" "${support}/agent.yaml" "${logs}/agent.log"
+}
+
 # The rpm signatures are Ed25519, which rpm before 4.16 can't verify (EL8, SLES 15).
 rpm_verifies() {
 	v=$(rpm --version | sed -n 's/^RPM version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
@@ -95,7 +199,25 @@ rpm_verifies() {
 	[ "$1" -gt 4 ] || { [ "$1" -eq 4 ] && [ "$2" -ge 16 ]; }
 }
 
+action=install
+case "${1:-}" in
+'') ;;
+--uninstall) action=uninstall ;;
+*) die "usage: install.sh [--uninstall]" ;;
+esac
+
 [ "$(id -u)" -eq 0 ] || die "run it as root"
+local_pkgs=false
+case "${base}" in /*) local_pkgs=true ;; esac
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+if [ "${os}" = macos ]; then
+	macos
+	exit 0
+fi
+[ "${action}" = install ] || die "remove the hyperi-agent package with the package manager"
+
 case "$(uname -m)" in
 x86_64 | amd64) deb_arch=amd64 arch=x86_64 ;;
 aarch64 | arm64) deb_arch=arm64 arch=aarch64 ;;
@@ -108,11 +230,6 @@ if [ -r /etc/os-release ]; then
 	distro=$(. /etc/os-release && echo "${ID:-} ${ID_LIKE:-}")
 fi
 
-local_pkgs=false
-case "${base}" in /*) local_pkgs=true ;; esac
-
-work=$(mktemp -d)
-trap 'rm -rf "${work}"' EXIT
 case " ${distro} " in
 *" debian "* | *" ubuntu "*)
 	if ${local_pkgs}; then
@@ -160,4 +277,9 @@ case " ${distro} " in
 	;;
 *) tarball ;;
 esac
-echo "$(/usr/bin/hyperi-agent --version) is installed. Put the config at /etc/hyperi-agent/agent.yaml, then start the hyperi-agent service."
+if [ -d /run/systemd/system ]; then
+	where="journalctl -u hyperi-agent"
+else
+	where="the syslog"
+fi
+finish "$(/usr/bin/hyperi-agent --version)" /etc/hyperi-agent/agent.yaml "${where}"

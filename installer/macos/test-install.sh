@@ -1,0 +1,150 @@
+#!/bin/sh
+# Project:   hyperi-agent
+# File:      installer/macos/test-install.sh
+# Purpose:   Tests install.sh on macOS: the signature check, the LaunchDaemon, a reload, a restart and the removal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# Run as root on a Mac without the agent: test-install.sh <folder holding hyperi-agent-macos-<arch>.tar.gz>.
+# The signature cases sign with throwaway RSA keys in place of HyperI's update key.
+set -eu
+
+pkgs=$(cd "${1:?the tarball folder}" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+installer="${here}/../linux/install.sh"
+label=io.hyperi.agent
+config="/Library/Application Support/HyperI/Agent/agent.yaml"
+ssl=/usr/bin/openssl
+arch=x86_64
+[ "$(sysctl -in hw.optional.arm64)" = 1 ] && arch=aarch64
+name="hyperi-agent-macos-${arch}.tar.gz"
+work=$(mktemp -d)
+log=/var/log/hyperi-agent-test.log
+out=/var/log/hyperi-agent-test/out.ndjson
+
+fail() {
+	echo "FAIL: $1" >&2
+	launchctl print "system/${label}" >&2 || true
+	tail -n 30 /Library/Logs/HyperI/agent.log >&2 || true
+	tail -n 30 /Library/Logs/HyperI/agent-launchd.log >&2 || true
+	exit 1
+}
+
+# Waits up to 30 s for a command to succeed.
+wait_for() {
+	n=0
+	until eval "$1" >/dev/null 2>&1; do
+		n=$((n + 1))
+		[ "${n}" -le 30 ] || fail "$2"
+		sleep 1
+	done
+	echo "ok: $2"
+}
+
+agent_pid() {
+	launchctl print "system/${label}" 2>/dev/null | awk '$1 == "pid" { print $3 }'
+}
+
+# Runs install.sh with the arguments given, and passes when it stops with the message given.
+refuses() {
+	why="$1"
+	shift
+	if "$@" >"${work}/refusal" 2>&1; then
+		fail "install.sh went ahead: ${why}"
+	fi
+	grep -q "${why}" "${work}/refusal" || fail "the refusal does not say '${why}': $(cat "${work}/refusal")"
+	[ ! -e /usr/local/bin/hyperi-agent ] || fail "the refused install left the binary"
+	echo "ok: install.sh stops: ${why}"
+}
+
+[ "$(id -u)" -eq 0 ] || fail "run it as root"
+[ ! -e /usr/local/bin/hyperi-agent ] || fail "the agent is already installed"
+[ -f "${pkgs}/${name}" ] || fail "${pkgs} has no ${name}"
+
+key=$(sed -n 's/^update_key=//p' "${installer}")
+embedded=$(printf '%s' "${key}" | "${ssl}" base64 -d -A | "${ssl}" rsa -pubin -inform DER -modulus -noout)
+committed=$("${ssl}" base64 -d -A -in "${here}/../update-key.txt" | xxd -p | tr -d '\n' | tr 'a-f' 'A-F')
+[ "${embedded}" = "Modulus=${committed}" ] || fail "install.sh carries a key other than installer/update-key.txt"
+echo "ok: install.sh carries installer/update-key.txt"
+
+# A download folder signed by a throwaway key, and install.sh carrying that key. A file:// URL
+# is fetched as a download is, so the checks run.
+signed="${work}/signed"
+mkdir -p "${signed}"
+cp "${pkgs}/${name}" "${signed}/"
+(cd "${signed}" && shasum -a 256 "${name}" >SHA256SUMS)
+"${ssl}" genrsa -out "${work}/good.key" 2048 2>/dev/null
+"${ssl}" genrsa -out "${work}/bad.key" 2048 2>/dev/null
+throwaway=$("${ssl}" rsa -in "${work}/good.key" -pubout -outform DER 2>/dev/null | "${ssl}" base64 -A)
+sed "s|^update_key=.*|update_key=${throwaway}|" "${installer}" >"${work}/install.sh"
+sign() {
+	"${ssl}" dgst -sha256 -sign "$1" "${signed}/SHA256SUMS" | "${ssl}" base64 -A >"${signed}/SHA256SUMS.sig"
+}
+
+sign "${work}/bad.key"
+refuses "no good signature" env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh"
+sign "${work}/good.key"
+cp "${signed}/${name}" "${work}/${name}"
+printf 'x' >>"${signed}/${name}"
+refuses "doesn't match its signed checksum" env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh"
+cp "${work}/${name}" "${signed}/${name}"
+
+# A df reporting 64 MB free, as a small volume would, refuses a first install and leaves nothing behind.
+stubs="${work}/stubs"
+mkdir -p "${stubs}"
+printf '%s\n' '#!/bin/sh' \
+	'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"' \
+	'echo "stub 65536 0 65536 0% /"' >"${stubs}/df"
+chmod +x "${stubs}/df"
+refuses "agent needs 200 MB for its state" env PATH="${stubs}:${PATH}" HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
+
+# The site's config, placed before the install as a deployment tool would, and a log only root reads.
+echo "only root reads this" >"${log}"
+chmod 0600 "${log}"
+mkdir -p "$(dirname "${out}")"
+mkdir -p "$(dirname "${config}")"
+printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >"${config}"
+
+if ! env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+	cat "${work}/install.out" >&2
+	fail "the signed install failed"
+fi
+cat "${work}/install.out"
+grep -q 'is installed and running\.$' "${work}/install.out" || fail "install.sh does not say the agent is running"
+echo "ok: install.sh says the agent is running when the config was already there"
+# shellcheck disable=SC2016 # wait_for evaluates it.
+wait_for '[ -n "$(agent_pid)" ]' "the daemon runs after a signed install"
+first=$(agent_pid)
+wait_for "grep -q 'agent starting' /Library/Logs/HyperI/agent.log" "the agent writes agent.log itself"
+
+# A reinstall from a local folder skips the check, and replaces the running agent.
+env HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
+wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${first} ]" "a reinstall restarts the daemon"
+pid=$(agent_pid)
+[ "$(ps -o user= -p "${pid}" | tr -d ' ')" = root ] || fail "the agent does not run as root"
+/usr/local/bin/hyperi-agent --version | grep -q '^hyperi-agent ' || fail "the binary does not answer --version"
+echo "ok: $(/usr/local/bin/hyperi-agent --version) runs as root"
+wait_for "grep -q 'only root reads this' ${out}" "the agent ships a root-only log to the file sink"
+
+kill -HUP "${pid}"
+sleep 3
+[ "$(agent_pid)" = "${pid}" ] || fail "the reload replaced the agent"
+echo "after the reload" >>"${log}"
+wait_for "grep -q 'after the reload' ${out}" "a reload keeps the agent running and reading"
+
+kill -9 "${pid}"
+echo "while the agent was down" >>"${log}"
+wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${pid} ]" "launchd restarts a killed agent"
+wait_for "grep -q 'while the agent was down' ${out}" "the restarted agent ships what was written while it was down"
+
+sh "${installer}" --uninstall
+launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
+[ ! -e /usr/local/bin/hyperi-agent ] || fail "the removal left the binary"
+[ ! -e "/Library/LaunchDaemons/${label}.plist" ] || fail "the removal left the plist"
+[ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
+pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
+[ -f "${config}" ] || fail "the removal took the site config"
+echo "ok: the removal stopped the agent and kept the config"
+
+rm -rf "${work}" "${log}" "$(dirname "${out}")"

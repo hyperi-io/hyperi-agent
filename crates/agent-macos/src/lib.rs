@@ -10,6 +10,8 @@
 
 #[cfg(target_os = "macos")]
 mod net;
+#[cfg(target_os = "macos")]
+pub mod service_log;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

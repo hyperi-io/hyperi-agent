@@ -1304,6 +1304,9 @@ fn endpoint(sink: &SinkSection) -> Result<Endpoint, String> {
                 tls: (s.transport == SyslogTransport::Tls).then(|| s.tls.to_settings()),
             })
         }
+        SinkSection::Otlp(_) => Err("an otlp sink can't be held to a proven address: use a \
+             `grpc` or `http` sink, or put the otlp sink outside `routes`"
+            .into()),
         SinkSection::File(_) | SinkSection::Routes(_) => {
             Err("a route sends to an http, syslog or grpc sink".into())
         }

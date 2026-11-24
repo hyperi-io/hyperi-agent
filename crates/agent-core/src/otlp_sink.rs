@@ -1,0 +1,715 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/otlp_sink.rs
+// Purpose:   Delivers batches to an OpenTelemetry collector as OTLP logs
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Delivers batches to an OpenTelemetry collector as OTLP logs, over gRPC or HTTP/protobuf, on
+//! scalo's OTLP transport.
+//!
+//! A batch is one export request. `Ok` from the transport means the collector took every record,
+//! and a partial success that refuses some is a reject, so the pipeline narrows the batch until
+//! the refused records are alone. [`transport_config`] holds the connection, trust and resource
+//! settings apart from the log mapping, so a metrics stream can share them.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use bytes::Bytes;
+use reqwest::Url;
+use scalo::compression::{Codec, Compression};
+use scalo::sensitive::SensitiveString;
+use scalo::tls::{ClientTlsConfig, TrustChoice};
+pub use scalo::transport::OtlpProtocol;
+use scalo::transport::{
+    OtlpConfig, OtlpTransport, PayloadFormat, ProxyConfig, Record as LogEntry, RecordMeta,
+    SendResult, TransportSender,
+};
+use serde_json::Value;
+use tokio::time::Instant;
+
+use crate::http_sink::{ProxySetting, TlsSettings, without_userinfo};
+use crate::record::{AgentInfo, Host, Record};
+use crate::secret::{Readers, read_trusted_file};
+use crate::sink::{Delivery, DeliveryFuture, Sink};
+
+/// The `service.name` on every request's resource.
+const SERVICE_NAME: &str = "hyperi-agent";
+
+/// Levels of nesting under `event` that become dotted attribute names. Deeper values are JSON text.
+const MAX_ATTRIBUTE_DEPTH: usize = 6;
+
+/// Where and how to reach the collector.
+#[derive(Clone)]
+pub struct OtlpSinkConfig {
+    /// The collector's base URL: `https://`, or `http://` and a loopback host.
+    pub endpoint: String,
+    /// gRPC or HTTP/protobuf.
+    pub protocol: OtlpProtocol,
+    /// Sent on every request.
+    pub headers: Vec<(String, String)>,
+    /// Compress requests with gzip.
+    pub gzip: bool,
+    /// How long one export may take, connect included.
+    pub timeout: Duration,
+    /// Trust and identity for an `https://` endpoint.
+    pub tls: TlsSettings,
+    /// Proxy.
+    pub proxy: ProxySetting,
+}
+
+impl fmt::Debug for OtlpSinkConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<String> = self
+            .headers
+            .iter()
+            .map(|(name, _)| format!("{name}: <redacted>"))
+            .collect();
+        f.debug_struct("OtlpSinkConfig")
+            .field("endpoint", &without_userinfo(&self.endpoint))
+            .field("protocol", &self.protocol)
+            .field("headers", &headers)
+            .field("gzip", &self.gzip)
+            .field("timeout", &self.timeout)
+            .field("tls", &self.tls)
+            .field("proxy", &self.proxy)
+            .finish()
+    }
+}
+
+/// An OTLP sink that cannot be built.
+#[derive(Debug, thiserror::Error)]
+#[error("otlp sink: {0}")]
+pub struct OtlpSinkError(String);
+
+/// Sends each batch as one OTLP logs export.
+pub struct OtlpSink {
+    transport: OtlpTransport,
+    endpoint: String,
+    host: Host,
+}
+
+impl OtlpSink {
+    /// A sink for `config`, naming `host` and `agent` on the resource. The connection is made on
+    /// the first batch. A gRPC sink is built inside a Tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OtlpSinkError`] for an endpoint, header, proxy or timeout the transport rejects,
+    /// a client identity others can read or change, or a trust or identity file that does not
+    /// load.
+    pub fn new(
+        config: &OtlpSinkConfig,
+        host: &Host,
+        agent: &AgentInfo,
+    ) -> Result<Self, OtlpSinkError> {
+        let transport = OtlpTransport::new(&transport_config(config, host, agent)?)
+            .map_err(|e| OtlpSinkError(e.to_string()))?;
+        Ok(Self {
+            transport,
+            endpoint: without_userinfo(&config.endpoint),
+            host: host.clone(),
+        })
+    }
+}
+
+/// The transport settings for `config`: the connection, trust and resource, with no log mapping.
+///
+/// # Errors
+///
+/// As [`OtlpSink::new`], for the files and the TLS settings.
+pub fn transport_config(
+    config: &OtlpSinkConfig,
+    host: &Host,
+    agent: &AgentInfo,
+) -> Result<OtlpConfig, OtlpSinkError> {
+    let mut resource_attributes = BTreeMap::from([
+        ("service.version".to_owned(), agent.version.clone()),
+        ("service.instance.id".to_owned(), agent.id.clone()),
+        ("host.name".to_owned(), host.name.clone()),
+        ("os.type".to_owned(), os_type(&host.os).to_owned()),
+    ]);
+    if let Some(id) = &host.id {
+        resource_attributes.insert("host.id".to_owned(), id.clone());
+    }
+    Ok(OtlpConfig {
+        endpoint: config.endpoint.clone(),
+        protocol: config.protocol,
+        headers: config
+            .headers
+            .iter()
+            .map(|(name, value)| (name.clone(), SensitiveString::new(value.as_str())))
+            .collect(),
+        timeout_ms: u64::try_from(config.timeout.as_millis()).unwrap_or(u64::MAX),
+        compression: if config.gzip {
+            Compression::new(Codec::Gzip)
+        } else {
+            Compression::NONE
+        },
+        service_name: Some(SERVICE_NAME.to_owned()),
+        resource_attributes,
+        tls: tls_config(config)?,
+        proxy: match &config.proxy {
+            ProxySetting::None => ProxyConfig::None,
+            ProxySetting::System => ProxyConfig::System,
+            ProxySetting::Url(url) => ProxyConfig::Url(SensitiveString::new(url.as_str())),
+        },
+        ..OtlpConfig::default()
+    })
+}
+
+/// The client TLS for an `https://` endpoint, and none for any other.
+///
+/// With no CA file, an HTTP exporter trusts through the OS verifier, as the HTTPS sink does, and
+/// a gRPC exporter through the OS root store, as the gRPC sink does, because tonic has no OS
+/// verifier. The transport takes one CA file and one file for the client certificate and key.
+fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSinkError> {
+    let endpoint = Url::parse(&config.endpoint)
+        .map_err(|e| OtlpSinkError(format!("`{}`: {e}", without_userinfo(&config.endpoint))))?;
+    if endpoint.scheme() != "https" {
+        return Ok(None);
+    }
+    let tls = &config.tls;
+    if tls.extra_ca.len() > 1 {
+        return Err(OtlpSinkError(
+            "takes at most one `extra_ca` file: put the roots in one PEM file".into(),
+        ));
+    }
+    let ca = tls.extra_ca.first();
+    if tls.exclusive && ca.is_none() {
+        return Err(OtlpSinkError(
+            "`exclusive` trusts nothing without an `extra_ca` file".into(),
+        ));
+    }
+    let read = |path: &PathBuf, readers| {
+        read_trusted_file(path, readers).map_err(|e| OtlpSinkError(e.to_string()))
+    };
+    if let Some(ca) = ca {
+        read(ca, Readers::Anyone)?;
+    }
+    if let Some(identity) = &tls.client_identity {
+        read(identity, Readers::OwnerOnly)?;
+    }
+    let trust = match (tls.exclusive, config.protocol) {
+        (true, _) => TrustChoice::Bundle,
+        (false, OtlpProtocol::Http) => TrustChoice::Platform,
+        (false, OtlpProtocol::Grpc) => TrustChoice::Native,
+    };
+    Ok(Some(ClientTlsConfig {
+        trust,
+        ca_path: ca.cloned(),
+        client_cert_path: tls.client_identity.clone(),
+        client_key_path: tls.client_identity.clone(),
+        ..ClientTlsConfig::default()
+    }))
+}
+
+/// OpenTelemetry's `os.type` for the agent's `os`.
+fn os_type(os: &str) -> &str {
+    match os {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+impl Sink for OtlpSink {
+    fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+        Box::pin(async move {
+            let entries: Vec<LogEntry> = batch
+                .iter()
+                .map(|record| log_entry(record, &self.host))
+                .collect();
+            let sent = self
+                .transport
+                .send_batch_by(&entries, deadline.into_std())
+                .await;
+            classify(&self.endpoint, sent)
+        })
+    }
+}
+
+/// What the transport's answer means for the batch.
+///
+/// A collector that took every record is delivered. One that is busy or unreachable is a retry,
+/// and one that refused records for good is a reject, which the pipeline narrows to the refused
+/// records. A wrong address, credential or certificate is a hold, which says nothing about the
+/// records.
+fn classify(endpoint: &str, sent: SendResult) -> Delivery {
+    match sent {
+        SendResult::Ok => Delivery::Delivered,
+        SendResult::Backpressured => Delivery::Retry {
+            after: None,
+            reason: format!("{endpoint}: not taken, or no answer by the deadline"),
+        },
+        SendResult::RetryAfter(wait) => Delivery::Retry {
+            after: Some(wait),
+            reason: format!("{endpoint}: the collector asked for a wait"),
+        },
+        SendResult::Reject(error) => Delivery::Reject {
+            reason: format!("{endpoint}: {error}"),
+        },
+        SendResult::FilteredDlq => Delivery::Reject {
+            reason: format!("{endpoint}: the transport set the batch aside"),
+        },
+        SendResult::Fatal(error) => Delivery::Hold {
+            reason: format!("{endpoint}: {error}"),
+        },
+    }
+}
+
+/// `record` as the transport's log entry: the message as the body, the time, the level as the
+/// severity, and the record's other fields as attributes.
+///
+/// `own` is the host the resource names. A record from another host, such as a forwarded event,
+/// carries its own `host.*` attributes.
+fn log_entry(record: &Record, own: &Host) -> LogEntry {
+    let (body, message_key) = body(&record.event);
+    let mut attributes: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut put = |name: &str, value: &str| {
+        attributes.push((name.to_owned(), value.as_bytes().to_vec()));
+    };
+    if let Some(level) = severity(&record.event) {
+        put(scalo::transport::otlp::SEVERITY_HEADER, &level);
+    }
+    put("log.record.uid", &record.id);
+    put("hyperi.source.type", &record.source.kind);
+    put("hyperi.source.name", &record.source.name);
+    if let Some(sequence) = &record.sequence {
+        put("hyperi.stream", &sequence.stream);
+        put("hyperi.seq", &sequence.seq.to_string());
+    }
+    if !record.labels.tags.is_empty() {
+        put("hyperi.tags", &record.labels.tags.join(","));
+    }
+    if record.host != *own {
+        put("host.name", &record.host.name);
+        if let Some(id) = &record.host.id {
+            put("host.id", id);
+        }
+        put("os.type", os_type(&record.host.os));
+        if let Some(via) = &record.host.via {
+            put("hyperi.host.via", via);
+        }
+    }
+    for (name, value) in &record.labels.fields {
+        flatten(&format!("fields.{name}"), value, 0, &mut attributes);
+    }
+    if let Value::Object(fields) = &record.event {
+        for (name, value) in fields {
+            if Some(name.as_str()) != message_key {
+                flatten(&format!("event.{name}"), value, 0, &mut attributes);
+            }
+        }
+    }
+    let when = record.time.unwrap_or(record.collected);
+    LogEntry {
+        payload: Bytes::from(body),
+        key: None,
+        headers: attributes,
+        metadata: RecordMeta {
+            timestamp_ms: i64::try_from(when.unix_timestamp_nanos() / 1_000_000).ok(),
+            format: PayloadFormat::Auto,
+        },
+    }
+}
+
+/// The body, and the key of `event` it came from: the message, or the whole event as JSON.
+fn body(event: &Value) -> (String, Option<&'static str>) {
+    for key in ["message", "MESSAGE"] {
+        if let Some(text) = event.get(key).and_then(Value::as_str) {
+            return (text.to_owned(), Some(key));
+        }
+    }
+    (event.to_string(), None)
+}
+
+/// The level of an event as a name OTLP's severity mapping reads: the agent's own `level`,
+/// journald's syslog `PRIORITY`, or a Windows event's numeric level. `None` where an event has
+/// none, which leaves the severity unspecified.
+fn severity(event: &Value) -> Option<String> {
+    if let Some(level) = event.get("level").and_then(Value::as_str)
+        && !level.is_empty()
+    {
+        return Some(level.to_ascii_lowercase());
+    }
+    let number = |value: Option<&Value>| match value? {
+        Value::String(text) => text.trim().parse::<u64>().ok(),
+        other => other.as_u64(),
+    };
+    let name = match number(event.get("PRIORITY")) {
+        Some(0) => Some("emerg"),
+        Some(1) => Some("alert"),
+        Some(2) => Some("crit"),
+        Some(3) => Some("err"),
+        Some(4) => Some("warning"),
+        Some(5) => Some("notice"),
+        Some(6) => Some("info"),
+        Some(7) => Some("debug"),
+        _ => None,
+    };
+    name.or_else(|| match number(event.pointer("/system/level")) {
+        Some(1) => Some("crit"),
+        Some(2) => Some("error"),
+        Some(3) => Some("warning"),
+        Some(4) => Some("info"),
+        Some(5) => Some("debug"),
+        _ => None,
+    })
+    .map(str::to_owned)
+}
+
+/// `value` under `name` as attributes: an object becomes one attribute per leaf under a dotted
+/// name, a string is itself, and anything else is its JSON text. Null is left out.
+fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<(String, Vec<u8>)>) {
+    match value {
+        Value::Null => {}
+        Value::String(text) => out.push((name.to_owned(), text.as_bytes().to_vec())),
+        Value::Object(fields) if depth < MAX_ATTRIBUTE_DEPTH => {
+            for (key, inner) in fields {
+                flatten(&format!("{name}.{key}"), inner, depth + 1, out);
+            }
+        }
+        other => out.push((name.to_owned(), other.to_string().into_bytes())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use scalo::transport::TransportError;
+    use serde_json::json;
+    use time::OffsetDateTime;
+
+    use super::*;
+    use crate::record::{Labels, Sequence, SourceInfo, tests_support};
+
+    fn config(endpoint: &str, protocol: OtlpProtocol) -> OtlpSinkConfig {
+        OtlpSinkConfig {
+            endpoint: endpoint.into(),
+            protocol,
+            headers: vec![("x-api-key".into(), "key-456".into())],
+            gzip: true,
+            timeout: Duration::from_secs(5),
+            tls: TlsSettings::default(),
+            proxy: ProxySetting::Url("http://pu:pp-proxy@proxy.example:3128".into()),
+        }
+    }
+
+    fn own() -> Host {
+        Host {
+            id: Some("machine-1".into()),
+            name: "web1".into(),
+            os: "macos".into(),
+            via: None,
+        }
+    }
+
+    fn attribute<'a>(entry: &'a LogEntry, name: &str) -> Option<&'a str> {
+        entry
+            .headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| std::str::from_utf8(value).ok())
+    }
+
+    #[test]
+    fn a_record_maps_onto_a_log_entry() {
+        let mut record = tests_support::record("session closed");
+        record.id = "abc".into();
+        record.host = own();
+        record.time = Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
+        record.source = SourceInfo {
+            kind: "file".into(),
+            name: "logs".into(),
+        };
+        record.sequence = Some(Sequence {
+            stream: "file:logs:1-3".into(),
+            seq: 7,
+        });
+        record.labels = Labels {
+            tags: vec!["site-a".into(), "soc".into()],
+            fields: BTreeMap::from([("team".to_owned(), json!("data"))]),
+        };
+        record.event = json!({
+            "message": "session closed",
+            "level": "WARN",
+            "path": "/var/log/app.log",
+            "fields": { "status": 500, "ok": false, "gone": null },
+        });
+
+        let entry = log_entry(&record, &own());
+        assert_eq!(entry.payload, "session closed");
+        assert_eq!(entry.metadata.timestamp_ms, Some(1_700_000_000_000));
+        let seen: Vec<(&str, &str)> = entry
+            .headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), std::str::from_utf8(v).unwrap()))
+            .collect();
+        let mut want = [
+            ("severity", "warn"),
+            ("log.record.uid", "abc"),
+            ("hyperi.source.type", "file"),
+            ("hyperi.source.name", "logs"),
+            ("hyperi.stream", "file:logs:1-3"),
+            ("hyperi.seq", "7"),
+            ("hyperi.tags", "site-a,soc"),
+            ("fields.team", "data"),
+            ("event.fields.ok", "false"),
+            ("event.fields.status", "500"),
+            ("event.level", "WARN"),
+            ("event.path", "/var/log/app.log"),
+        ];
+        let mut seen = seen;
+        seen.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(seen, want);
+    }
+
+    #[test]
+    fn a_body_is_the_message_else_the_whole_event() {
+        let cases = [
+            (json!({ "message": "m", "x": 1 }), "m", vec!["event.x"]),
+            (
+                json!({ "MESSAGE": "j", "PRIORITY": "3" }),
+                "j",
+                vec!["event.PRIORITY"],
+            ),
+            (json!({ "x": 1 }), r#"{"x":1}"#, vec!["event.x"]),
+            (
+                json!({ "message": 5 }),
+                r#"{"message":5}"#,
+                vec!["event.message"],
+            ),
+        ];
+        for (event, body, want) in cases {
+            let mut record = tests_support::record("m");
+            record.event = event.clone();
+            let entry = log_entry(&record, &record.host.clone());
+            assert_eq!(entry.payload, body, "{event}");
+            let mut names: Vec<&str> = entry
+                .headers
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| k.starts_with("event."))
+                .collect();
+            names.sort_unstable();
+            assert_eq!(names, want, "{event}");
+        }
+    }
+
+    #[test]
+    fn a_level_comes_from_the_agent_journald_or_a_windows_event() {
+        let cases = [
+            (json!({ "level": "Error" }), Some("error")),
+            (json!({ "level": "" }), None),
+            (json!({ "PRIORITY": "0" }), Some("emerg")),
+            (json!({ "PRIORITY": "3" }), Some("err")),
+            (json!({ "PRIORITY": 6 }), Some("info")),
+            (json!({ "PRIORITY": "7" }), Some("debug")),
+            (json!({ "PRIORITY": "8" }), None),
+            (json!({ "PRIORITY": "loud" }), None),
+            (json!({ "system": { "level": 1 } }), Some("crit")),
+            (json!({ "system": { "level": 2 } }), Some("error")),
+            (json!({ "system": { "level": 3 } }), Some("warning")),
+            (json!({ "system": { "level": 4 } }), Some("info")),
+            (json!({ "system": { "level": 5 } }), Some("debug")),
+            (json!({ "system": { "level": 0 } }), None),
+            (json!({ "message": "no level" }), None),
+            (json!("not an object"), None),
+            (json!({ "level": "warn", "PRIORITY": "3" }), Some("warn")),
+        ];
+        for (event, want) in cases {
+            assert_eq!(severity(&event).as_deref(), want, "{event}");
+        }
+    }
+
+    #[test]
+    fn another_hosts_record_names_its_host_and_the_agents_own_does_not() {
+        let mut record = tests_support::record("m");
+        record.host = own();
+        assert_eq!(attribute(&log_entry(&record, &own()), "host.name"), None);
+
+        record.host = Host {
+            id: Some("dc1-id".into()),
+            name: "dc1".into(),
+            os: "windows".into(),
+            via: Some("wec1".into()),
+        };
+        let entry = log_entry(&record, &own());
+        assert_eq!(attribute(&entry, "host.name"), Some("dc1"));
+        assert_eq!(attribute(&entry, "host.id"), Some("dc1-id"));
+        assert_eq!(attribute(&entry, "os.type"), Some("windows"));
+        assert_eq!(attribute(&entry, "hyperi.host.via"), Some("wec1"));
+    }
+
+    #[test]
+    fn a_time_before_the_epoch_is_not_lost_and_a_missing_one_is_the_collection_time() {
+        let mut record = tests_support::record("m");
+        record.collected = OffsetDateTime::from_unix_timestamp(10).unwrap();
+        assert_eq!(
+            log_entry(&record, &record.host.clone())
+                .metadata
+                .timestamp_ms,
+            Some(10_000)
+        );
+        record.time = Some(OffsetDateTime::from_unix_timestamp(-5).unwrap());
+        assert_eq!(
+            log_entry(&record, &record.host.clone())
+                .metadata
+                .timestamp_ms,
+            Some(-5_000)
+        );
+    }
+
+    #[test]
+    fn nesting_past_the_depth_limit_is_json_text() {
+        let mut event = json!({ "leaf": "v" });
+        for _ in 0..8 {
+            event = json!({ "n": event });
+        }
+        let mut out = Vec::new();
+        flatten("event", &event, 0, &mut out);
+        let [(name, value)] = out.as_slice() else {
+            panic!("one attribute expected: {out:?}");
+        };
+        assert_eq!(name, "event.n.n.n.n.n.n");
+        assert_eq!(
+            std::str::from_utf8(value).unwrap(),
+            r#"{"n":{"n":{"leaf":"v"}}}"#
+        );
+    }
+
+    #[test]
+    fn the_transports_answers_map_to_deliveries() {
+        let wait = Duration::from_secs(7);
+        let cases = [
+            (SendResult::Ok, "delivered"),
+            (SendResult::Backpressured, "retry"),
+            (SendResult::RetryAfter(wait), "retry"),
+            (
+                SendResult::Reject(TransportError::Send("2 of 5 rejected".into())),
+                "reject",
+            ),
+            (SendResult::FilteredDlq, "reject"),
+            (
+                SendResult::Fatal(TransportError::Config("401".into())),
+                "hold",
+            ),
+        ];
+        for (sent, want) in cases {
+            let label = format!("{sent:?}");
+            let got = match classify("https://c.example", sent) {
+                Delivery::Delivered => "delivered",
+                Delivery::Retry { after, .. } => {
+                    assert_eq!(after.is_some(), label.starts_with("RetryAfter"), "{label}");
+                    "retry"
+                }
+                Delivery::Reject { reason } => {
+                    assert!(reason.starts_with("https://c.example: "), "{reason}");
+                    "reject"
+                }
+                Delivery::Hold { .. } => "hold",
+            };
+            assert_eq!(got, want, "{label}");
+        }
+    }
+
+    #[test]
+    fn the_resource_names_the_agent_and_its_host() {
+        let agent = AgentInfo {
+            version: "1.2.3".into(),
+            id: "agent-9".into(),
+        };
+        let built = transport_config(
+            &config("http://127.0.0.1:4318", OtlpProtocol::Http),
+            &own(),
+            &agent,
+        )
+        .unwrap();
+        assert_eq!(built.service_name.as_deref(), Some("hyperi-agent"));
+        let attributes: Vec<(&str, &str)> = built
+            .resource_attributes
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            attributes,
+            [
+                ("host.id", "machine-1"),
+                ("host.name", "web1"),
+                ("os.type", "darwin"),
+                ("service.instance.id", "agent-9"),
+                ("service.version", "1.2.3"),
+            ]
+        );
+        assert!(built.tls.is_none(), "plain http takes no TLS settings");
+        assert_eq!(built.compression, Compression::new(Codec::Gzip));
+    }
+
+    #[test]
+    fn secrets_never_reach_debug_output() {
+        let shown = format!(
+            "{:?}",
+            config("https://u:hunter2@c.example:4317", OtlpProtocol::Grpc)
+        );
+        for secret in ["hunter2", "key-456"] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+        assert!(shown.contains("x-api-key"), "{shown}");
+    }
+
+    #[test]
+    fn tls_settings_map_onto_the_transports_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let pem = |name: &str| -> PathBuf {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "x").unwrap();
+            path
+        };
+        let (ca, other) = (pem("ca.pem"), pem("other.pem"));
+        let tls = |extra_ca: Vec<&Path>, exclusive: bool| TlsSettings {
+            extra_ca: extra_ca.into_iter().map(Path::to_path_buf).collect(),
+            exclusive,
+            client_identity: None,
+        };
+        let trust = |protocol, tls: TlsSettings| {
+            let mut c = config("https://c.example:4317", protocol);
+            c.tls = tls;
+            tls_config(&c).map(|t| t.map(|t| (t.trust, t.ca_path.is_some())))
+        };
+        let got =
+            |r: Result<Option<(TrustChoice, bool)>, OtlpSinkError>| r.map_err(|e| e.to_string());
+        assert_eq!(
+            got(trust(OtlpProtocol::Grpc, tls(vec![], false))),
+            Ok(Some((TrustChoice::Native, false)))
+        );
+        assert_eq!(
+            got(trust(OtlpProtocol::Http, tls(vec![], false))),
+            Ok(Some((TrustChoice::Platform, false)))
+        );
+        assert_eq!(
+            got(trust(OtlpProtocol::Grpc, tls(vec![&ca], false))),
+            Ok(Some((TrustChoice::Native, true)))
+        );
+        assert_eq!(
+            got(trust(OtlpProtocol::Http, tls(vec![&ca], true))),
+            Ok(Some((TrustChoice::Bundle, true)))
+        );
+        for (settings, text) in [
+            (tls(vec![&ca, &other], false), "at most one"),
+            (tls(vec![], true), "trusts nothing"),
+            (tls(vec![Path::new("/no/such/ca.pem")], false), "ca.pem"),
+        ] {
+            let error = trust(OtlpProtocol::Grpc, settings).unwrap_err().to_string();
+            assert!(error.contains(text), "{error}");
+        }
+        let mut c = config("http://127.0.0.1:4317", OtlpProtocol::Grpc);
+        c.tls = tls(vec![&ca], false);
+        assert!(tls_config(&c).unwrap().is_none(), "no TLS over plain http");
+    }
+}
