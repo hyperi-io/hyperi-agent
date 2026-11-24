@@ -39,9 +39,11 @@ jobs:
           - arch: aarch64
             lipo: arm64
             runner: macos-26
+            cdx-sha256: 4c39e13494d51c9d7f63e2923e7afdb5648a7a806a9ed7684dbe3786d2e2d1da
           - arch: x86_64
             lipo: x86_64
             runner: macos-26-intel
+            cdx-sha256: 5f14c5123796e278a7a655686162ef7158421836658540270bddfc481e51641c
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -77,6 +79,18 @@ jobs:
           cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist installer/linux/preinstall.sh pack/
           env COPYFILE_DISABLE=1 tar -czf dist/hyperi-agent-macos-${{ matrix.arch }}.tar.gz -C pack .
 
+      # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.
+      - name: Write the SBOM
+        env:
+          CDX_VERSION: 0.5.10
+          CDX_SHA256: ${{ matrix.cdx-sha256 }}
+        run: |
+          curl -fsSL -o cdx.tar.xz "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CDX_VERSION}/cargo-cyclonedx-${{ matrix.arch }}-apple-darwin.tar.xz"
+          echo "${CDX_SHA256}  cdx.tar.xz" | shasum -a 256 -c -
+          mkdir cdx && tar -xJf cdx.tar.xz -C cdx --strip-components=1
+          env PATH="$PWD/cdx:$PATH" cargo cyclonedx --format json --spec-version 1.6 --features jemalloc --target ${{ matrix.arch }}-apple-darwin
+          cp hyperi-agent.cdx.json dist/hyperi-agent-macos-${{ matrix.arch }}.cdx.json
+
       - name: Install, reload, kill and remove
         run: sudo sh installer/macos/test-install.sh dist
 
@@ -86,7 +100,7 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # The tarballs beside a stamped install.sh, and SHA256SUMS over all three.
+  # The tarballs and SBOMs beside a stamped install.sh, and SHA256SUMS over every file.
   package:
     needs: build
     runs-on: ubuntu-latest

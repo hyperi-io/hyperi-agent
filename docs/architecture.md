@@ -34,7 +34,7 @@ One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC 
 
 One binary per OS, from a shared core and one crate per OS, all running the same pipeline and sinks. With no `sources` in the config, Linux reads its auth log, Windows reads an Event Log selection sized by `collection.level` plus an overlay per detected role, and macOS reads nothing ([collection.md](collection.md)).
 
-Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
+Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, `hyperi-agent-macos-<arch>.cdx.json` beside the tarball, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
 
 ## Design considerations
 
