@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use agent_core::catalogue::{Catalogue, Unread};
 use agent_core::config::{
-    DateOrderSection, DiscoverSection, EncodingSection, FilterActionSection, FilterSection,
-    FormatSection, SelectionKeyword, ServiceOverride, ServiceSelection, SourceSection,
+    DateOrderSection, DiscoverSection, EncodingSection, FilterSection, FormatSection,
+    SelectionKeyword, ServiceOverride, ServiceSelection, SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::filter::RecordFilter;
@@ -1026,7 +1026,7 @@ fn each_dns_profile_keeps_the_legs_it_names() {
         for ((direction, kind), want) in legs.into_iter().zip(kept) {
             let got = filter
                 .as_ref()
-                .is_none_or(|f| f.keeps(&dns_record(direction, kind)));
+                .is_none_or(|f| f.apply(&mut dns_record(direction, kind)));
             assert_eq!(got, want, "{profile:?} {direction} {kind}");
         }
     }
@@ -1067,10 +1067,7 @@ fn a_profile_override_picks_the_rules_and_filters_override_it() {
     assert_eq!(run(full).len(), 0);
     let both = ServiceOverride {
         profile: Some("full".into()),
-        filters: Some(vec![FilterSection {
-            expression: r#"event.dns.type == "query""#.into(),
-            action: FilterActionSection::Drop,
-        }]),
+        filters: Some(vec![FilterSection::drop(r#"event.dns.type == "query""#)]),
         ..ServiceOverride::default()
     };
     assert_eq!(

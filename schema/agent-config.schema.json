@@ -20,6 +20,7 @@
         "budget": {
           "eps": null
         },
+        "keep_credentials": false,
         "level": "auto",
         "overlays": {
           "add": [],
@@ -282,6 +283,11 @@
             "eps": null
           }
         },
+        "keep_credentials": {
+          "description": "Send passwords and tokens in process command lines (Windows 4688) and PowerShell script\nblocks (4104) as written. Off, so the default selection masks them.",
+          "type": "boolean",
+          "default": false
+        },
         "level": {
           "description": "`auto` starts at `medium`. `low`, `medium` or `high` pins that level.",
           "$ref": "#/$defs/LevelSetting",
@@ -473,21 +479,47 @@
           "description": "The record is not sent, and its position is stored as if it had been.",
           "type": "string",
           "const": "drop"
+        },
+        {
+          "description": "Each match of `pattern` in `field` is replaced, and the record goes on.",
+          "type": "string",
+          "const": "mask"
         }
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in CEL, read against the record as the sink sends it, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nRules run in order and the first that matches drops the record. A rule that fails on a\nrecord lets it through.",
+      "description": "One filter rule, in CEL, read against the record as the sink sends it, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. A rule that fails on a record lets\nit through unchanged.",
       "type": "object",
       "properties": {
         "action": {
-          "description": "What a match does. `drop` is the only action: the agent has no dead-letter queue.",
+          "description": "What a match does.",
           "$ref": "#/$defs/FilterActionSection",
           "default": "drop"
         },
         "expression": {
           "description": "The CEL expression.",
           "type": "string"
+        },
+        "field": {
+          "description": "With `mask`: the field to rewrite, a dotted path under `event`, such as\n`event.event_data.CommandLine`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pattern": {
+          "description": "With `mask`: a regular expression, each match of which in the field is replaced.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replace": {
+          "description": "With `mask`: what replaces each match, with `$1` for a group. `***` when left out.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

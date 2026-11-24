@@ -16,10 +16,27 @@ sink:
     - expression: 'source.name == "app" && event.level == "debug"'
 ```
 
-A filter on a source (`file`, `windows_event_log`, `journald`) runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default.
+A filter on a source (`file`, `windows_event_log`, `journald`) runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, or `mask`.
 
 A rule reads `source.type`, `source.name` and everything under `event`. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`.
 
 Plain comparisons and the operators `&&`, `||` and `!` work as they are. Regular expressions, iteration and time functions need `pipeline.allow_complex_filters: true`. `hyperi-agent validate` refuses a rule that doesn't compile, or one that needs those functions without the setting, and names the rule by its index.
 
 A dropped record's position still moves on, so a restart doesn't read it again. A rule that can't judge a record, such as one comparing a number to text, keeps it. The heartbeat counts a source's drops in that source's `dropped`, and the sink's in `filtered`.
+
+## Masking
+
+A `mask` rule rewrites one field and sends the record on. Where its expression matches, each match of `pattern` in `field` is replaced with `replace`, `***` when left out, and `$1` names a group. `pattern` is a Rust regular expression, which runs in time linear in the text.
+
+```yaml
+filters:
+  - expression: 'source.name == "app"'
+    action: mask
+    field: event.message
+    pattern: '(api_key=)\S+'
+    replace: '${1}***'
+```
+
+Mask rules run first, in order, so a drop rule sees the masked text. `field` must sit under `event`.
+
+The Windows default selection masks passwords and tokens in process command lines (Security 4688) and PowerShell script blocks (4104): the value after a flag such as `-Password` or `/token:`, after `net user <name>`, after `ConvertTo-SecureString`, and in a script a `$...password = ` assignment. `collection.keep_credentials: true` sends them as written. `hyperi-agent tap --before-filter` still shows the unmasked text, to root and the agent's account on the same host.

@@ -41,7 +41,7 @@ use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
-    CollectionSection, ConfigError, Level, Overlay, SourceSection, StartSection,
+    CollectionSection, ConfigError, FilterSection, Level, Overlay, SourceSection, StartSection,
     WindowsEventLogSection,
 };
 use agent_core::discover::Service;
@@ -80,9 +80,20 @@ impl Platform for WindowsPlatform {
         let config = self.paths().config;
         let dir = config.parent().unwrap_or(&config);
         let overlays = collection.overlays(&host.roles);
-        default_event_log(dir, collection.current(), collection.why(), &overlays)
-            .into_iter()
-            .collect()
+        let filters = if collection.keep_credentials {
+            Vec::new()
+        } else {
+            agent_core::filter::credential_masks()
+        };
+        default_event_log(
+            dir,
+            collection.current(),
+            collection.why(),
+            &overlays,
+            filters,
+        )
+        .into_iter()
+        .collect()
     }
 
     fn levels_change_selection(&self) -> bool {
@@ -209,6 +220,7 @@ fn default_event_log(
     level: Level,
     why: &str,
     overlays: &[(Overlay, &str)],
+    filters: Vec<FilterSection>,
 ) -> Option<Detected> {
     let mut lists =
         vec![std::fs::read_to_string(dir.join(format!("hyperi-wef-{level}.xml"))).ok()?];
@@ -256,7 +268,7 @@ fn default_event_log(
             query_list_text: Some(xml),
             optional_channels: optional,
             start: StartSection::Now,
-            filters: Vec::new(),
+            filters,
         }),
         reason: format!(
             "level {level} ({why}), overlays {overlays}, {count} queries from {}",
@@ -443,7 +455,7 @@ mod tests {
                 BTreeSet::new()
             };
             let overlays = collection.overlays(&roles);
-            let found = default_event_log(&dir, r.level, "test", &overlays);
+            let found = default_event_log(&dir, r.level, "test", &overlays, Vec::new());
             std::fs::remove_dir_all(&dir).unwrap();
             match (found, r.wanted) {
                 (None, None) => {}
@@ -470,7 +482,7 @@ mod tests {
         let empty =
             std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
         assert!(
-            default_event_log(&empty, Level::Medium, "test", &[]).is_none(),
+            default_event_log(&empty, Level::Medium, "test", &[], Vec::new()).is_none(),
             "no file, no source"
         );
     }
