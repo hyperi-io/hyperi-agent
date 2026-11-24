@@ -373,8 +373,10 @@ pub struct CollectionSection {
     pub budget: BudgetSection,
     /// Overlays to add to, or remove from, the ones this host's roles pick.
     pub overlays: OverlaysSection,
-    /// Send passwords and tokens in process command lines (Windows 4688) and PowerShell script
-    /// blocks (4104) as written. Off, so the default selection masks them.
+    /// Send passwords and tokens as written. Off, so the default Windows selection masks them in
+    /// process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline
+    /// output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields
+    /// and its message text alike.
     pub keep_credentials: bool,
     /// The level the budget stepped to, which detection uses in place of `level`'s start.
     #[serde(skip)]

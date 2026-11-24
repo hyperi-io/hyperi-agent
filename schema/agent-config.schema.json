@@ -284,7 +284,7 @@
           }
         },
         "keep_credentials": {
-          "description": "Send passwords and tokens in process command lines (Windows 4688) and PowerShell script\nblocks (4104) as written. Off, so the default selection masks them.",
+          "description": "Send passwords and tokens as written. Off, so the default Windows selection masks them in\nprocess command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline\noutput (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields\nand its message text alike.",
           "type": "boolean",
           "default": false
         },

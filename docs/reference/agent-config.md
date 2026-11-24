@@ -376,12 +376,12 @@
 
 **Description:** How much the platform's default selection collects, when `sources` is left out.
 
-| Property                                            | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                                                                |
-| --------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [budget](#collection_budget )                     | No      | object  | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.                                                                                     |
-| - [keep_credentials](#collection_keep_credentials ) | No      | boolean | No         | -                          | Send passwords and tokens in process command lines (Windows 4688) and PowerShell script<br />blocks (4104) as written. Off, so the default selection masks them. |
-| - [level](#collection_level )                       | No      | object  | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level.                                                                                  |
-| - [overlays](#collection_overlays )                 | No      | object  | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.                                                                                             |
+| Property                                            | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [budget](#collection_budget )                     | No      | object  | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.                                                                                                                                                                                                                                           |
+| - [keep_credentials](#collection_keep_credentials ) | No      | boolean | No         | -                          | Send passwords and tokens as written. Off, so the default Windows selection masks them in<br />process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline<br />output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields<br />and its message text alike. |
+| - [level](#collection_level )                       | No      | object  | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level.                                                                                                                                                                                                                                        |
+| - [overlays](#collection_overlays )                 | No      | object  | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.                                                                                                                                                                                                                                                   |
 
 ### <a name="collection_budget"></a>2.1. Property `AgentConfig > collection > budget`
 
@@ -422,8 +422,10 @@
 | **Required** | No        |
 | **Default**  | `false`   |
 
-**Description:** Send passwords and tokens in process command lines (Windows 4688) and PowerShell script
-blocks (4104) as written. Off, so the default selection masks them.
+**Description:** Send passwords and tokens as written. Off, so the default Windows selection masks them in
+process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline
+output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields
+and its message text alike.
 
 ### <a name="collection_level"></a>2.3. Property `AgentConfig > collection > level`
 
