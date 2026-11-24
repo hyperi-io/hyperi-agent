@@ -19,6 +19,7 @@
   <array>
     <string>/usr/local/bin/hyperi-agent</string>
     <string>run</string>
+    <string>--service</string>
   </array>
   <!-- scalo's production safety checks, as the MSI and the systemd unit set. -->
   <key>EnvironmentVariables</key>
@@ -53,9 +54,11 @@
     <key>NumberOfFiles</key>
     <integer>65536</integer>
   </dict>
+  <!-- The agent writes and rotates agent.log itself. launchd keeps only what the agent can't log:
+       its own startup errors and the reason a log file can't be written. -->
   <key>StandardOutPath</key>
-  <string>/Library/Logs/HyperI/agent.log</string>
+  <string>/dev/null</string>
   <key>StandardErrorPath</key>
-  <string>/Library/Logs/HyperI/agent.log</string>
+  <string>/Library/Logs/HyperI/agent-launchd.log</string>
 </dict>
 </plist>

@@ -81,15 +81,29 @@ struct Mask {
 }
 
 impl Mask {
-    /// Rewrites the field in `event`, returning whether it changed.
+    /// Rewrites the field in `event`, or each string in it when it is a list, returning whether
+    /// any changed.
     fn rewrite(&self, event: &mut Value) -> bool {
-        let Some(Value::String(text)) = self
+        match self
             .path
             .iter()
             .try_fold(event, |at, key| at.get_mut(key.as_str()))
-        else {
-            return false;
-        };
+        {
+            Some(Value::String(text)) => self.rewrite_text(text),
+            Some(Value::Array(items)) => {
+                let mut changed = false;
+                for item in items {
+                    if let Value::String(text) = item {
+                        changed |= self.rewrite_text(text);
+                    }
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    fn rewrite_text(&self, text: &mut String) -> bool {
         match self.pattern.replace_all(text, self.replace.as_str()) {
             Cow::Owned(masked) => {
                 *text = masked;
@@ -178,7 +192,11 @@ const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 /// Rules masking credentials for the default Windows selection.
 ///
 /// They cover process command lines (Security 4688, and Sysmon 1, which has the parent's as
-/// well), PowerShell script blocks (4104) and pipeline output (4103).
+/// well), PowerShell script blocks (4104), pipeline output (4103) with its host's command line,
+/// and the Windows PowerShell log's engine (400, 403), provider (600) and pipeline (800) events,
+/// whose unnamed data holds the host's command line and the pipeline's. The rendered `message` repeats those fields, so
+/// each event's message is masked with the same pattern, as is the raw XML of an event that did
+/// not parse.
 #[must_use]
 pub fn credential_masks() -> Vec<FilterSection> {
     let rule = |expression: &str, field: &str, prefix: &str| FilterSection {
@@ -190,28 +208,50 @@ pub fn credential_masks() -> Vec<FilterSection> {
     };
     let script = format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}");
     let pipeline = format!("{script}|{PARAMETER_BINDING}");
-    let security = r#"event.system.event_id == 4688 && event.system.provider == "Microsoft-Windows-Security-Auditing""#;
-    let sysmon =
-        r#"event.system.event_id == 1 && event.system.provider == "Microsoft-Windows-Sysmon""#;
-    vec![
-        rule(security, "event.event_data.CommandLine", CREDENTIAL_PREFIX),
-        rule(sysmon, "event.event_data.CommandLine", CREDENTIAL_PREFIX),
-        rule(
-            sysmon,
-            "event.event_data.ParentCommandLine",
+    // (expression, prefix, the fields besides `event.message`)
+    let events: [(&str, &str, &[&str]); 5] = [
+        (
+            r#"event.system.event_id == 4688 && event.system.provider == "Microsoft-Windows-Security-Auditing""#,
             CREDENTIAL_PREFIX,
+            &["event.event_data.CommandLine"],
         ),
-        rule(
+        (
+            r#"event.system.event_id == 1 && event.system.provider == "Microsoft-Windows-Sysmon""#,
+            CREDENTIAL_PREFIX,
+            &[
+                "event.event_data.CommandLine",
+                "event.event_data.ParentCommandLine",
+            ],
+        ),
+        (
             r#"event.system.event_id == 4104 && event.system.provider == "Microsoft-Windows-PowerShell""#,
-            "event.event_data.ScriptBlockText",
-            &script,
+            script.as_str(),
+            &["event.event_data.ScriptBlockText"],
         ),
-        rule(
+        (
             r#"event.system.event_id == 4103 && event.system.provider == "Microsoft-Windows-PowerShell""#,
-            "event.event_data.Payload",
-            &pipeline,
+            pipeline.as_str(),
+            &["event.event_data.Payload", "event.event_data.ContextInfo"],
         ),
-    ]
+        (
+            r#"(event.system.event_id == 400 || event.system.event_id == 403 || event.system.event_id == 600 || event.system.event_id == 800) && event.system.provider == "PowerShell""#,
+            pipeline.as_str(),
+            &["event.data"],
+        ),
+    ];
+    let mut rules: Vec<FilterSection> = events
+        .iter()
+        .flat_map(|&(expression, prefix, fields)| {
+            fields
+                .iter()
+                .chain(&["event.message"])
+                .copied()
+                .map(move |field| rule(expression, field, prefix))
+        })
+        .collect();
+    // An unparsed event has no event id to match, so its XML is masked for every prefix.
+    rules.push(rule("true", "event.xml", &pipeline));
+    rules
 }
 
 impl RecordFilter {
@@ -551,6 +591,12 @@ mod tests {
                 json!({"id": 4688, "data": {"cmd": 7}}),
             ),
             (
+                vec![mask_rule("event.id == 800", "event.data", password, None)],
+                json!({"id": 800, "data": ["tool -Password hunter2", 7, "x"]}),
+                true,
+                json!({"id": 800, "data": ["tool ***", 7, "x"]}),
+            ),
+            (
                 vec![mask_rule(
                     "event.id == 4688",
                     "event.missing",
@@ -591,15 +637,20 @@ mod tests {
     }
 
     #[test]
-    fn the_credential_masks_hide_passwords_on_command_lines_and_in_script_blocks() {
+    fn the_credential_masks_hide_passwords_on_command_lines() {
         let security = "Microsoft-Windows-Security-Auditing";
-        let powershell = "Microsoft-Windows-PowerShell";
         let sysmon = "Microsoft-Windows-Sysmon";
         let command = "CommandLine";
         let parent = "ParentCommandLine";
-        let script = "ScriptBlockText";
-        // (event id, provider, field, text, masked text)
+        // (event id, provider, field, text, masked text), the text in the field and the message
         let cases = [
+            (
+                4688,
+                security,
+                command,
+                r#"cmd /c "echo e2e -Password Hunter2e2e /token:Tok3ne2e""#,
+                r#"cmd /c "echo e2e -Password *** /token:***"#,
+            ),
             (
                 4688,
                 security,
@@ -740,6 +791,16 @@ mod tests {
                 r"net user bob S3cret!",
                 r"net user bob S3cret!",
             ),
+        ];
+        assert_masked_in_field_and_message(&cases);
+    }
+
+    #[test]
+    fn the_credential_masks_hide_passwords_in_script_blocks_and_pipeline_output() {
+        let security = "Microsoft-Windows-Security-Auditing";
+        let powershell = "Microsoft-Windows-PowerShell";
+        let script = "ScriptBlockText";
+        let cases = [
             (
                 4104,
                 powershell,
@@ -769,18 +830,164 @@ mod tests {
                 "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=\"hunter2\"",
                 "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=***",
             ),
+            (
+                4103,
+                powershell,
+                "ContextInfo",
+                "Host Application = powershell.exe -File a.ps1 -Password hunter2\n        Engine Version = 5.1",
+                "Host Application = powershell.exe -File a.ps1 -Password ***\n        Engine Version = 5.1",
+            ),
         ];
+        assert_masked_in_field_and_message(&cases);
+    }
+
+    /// Each `(event id, provider, field, text, masked text)` with the text in `event_data` and
+    /// in the message, both masked as given by the default masks.
+    fn assert_masked_in_field_and_message(cases: &[(u64, &str, &str, &str, &str)]) {
         let filter = RecordFilter::new(&credential_masks(), false, Arc::new(|| {}))
             .unwrap()
             .unwrap();
-        for (id, provider, field, text, masked) in cases {
+        let message =
+            |text: &str| format!("Process Information:\r\n\tLine:\t{text}\r\n\r\nNext: x");
+        for &(id, provider, field, text, masked) in cases {
             let event = json!({
                 "system": {"event_id": id, "provider": provider},
                 "event_data": {field: text},
+                "message": message(text),
             });
             let mut record = record("windows", &event);
             assert!(filter.apply(&mut record), "{text}");
             assert_eq!(record.event["event_data"][field], masked, "{id} {text}");
+            assert_eq!(record.event["message"], message(masked), "{id} {text}");
+        }
+    }
+
+    #[test]
+    fn the_credential_masks_hide_a_password_only_in_the_message_or_the_unparsed_xml() {
+        let security = "Microsoft-Windows-Security-Auditing";
+        let powershell = "Microsoft-Windows-PowerShell";
+        // (event, the path below `event`, masked text)
+        let cases = [
+            (
+                json!({
+                    "system": {"event_id": 4688, "provider": security},
+                    "event_data": {"CommandLine": "cmd.exe"},
+                    "message": "Process Command Line:\tnet user bob S3cret!\r\n\r\nToken Elevation Type",
+                }),
+                "message",
+                "Process Command Line:\tnet user bob ***\r\n\r\nToken Elevation Type",
+            ),
+            (
+                json!({
+                    "system": {"event_id": 4104, "provider": powershell},
+                    "message": "Creating Scriptblock text (1 of 1):\r\n$AdminPassword = 'hunter2'\r\n\r\nScriptBlock ID: 1",
+                }),
+                "message",
+                "Creating Scriptblock text (1 of 1):\r\n$AdminPassword = ***\r\n\r\nScriptBlock ID: 1",
+            ),
+            (
+                json!({
+                    "system": {"event_id": 4624, "provider": security},
+                    "message": "Process Command Line:\tnet user bob S3cret!",
+                }),
+                "message",
+                "Process Command Line:\tnet user bob S3cret!",
+            ),
+            (
+                json!({
+                    "xml": "<Event><EventData><Data Name='CommandLine'>tool -Password hunter2 -x</Data>",
+                    "parse_error": "unexpected end of stream",
+                    "channel": "Security",
+                }),
+                "xml",
+                "<Event><EventData><Data Name='CommandLine'>tool -Password *** -x</Data>",
+            ),
+        ];
+        let filter = RecordFilter::new(&credential_masks(), false, Arc::new(|| {}))
+            .unwrap()
+            .unwrap();
+        for (event, path, masked) in cases {
+            let mut record = record("windows", &event);
+            assert!(filter.apply(&mut record), "{event}");
+            assert_eq!(record.event[path], masked, "{event}");
+        }
+    }
+
+    #[test]
+    fn the_credential_masks_hide_passwords_in_the_windows_powershell_logs_unnamed_data() {
+        let engine = |command: &str| {
+            format!(
+                "\tHostName=ConsoleHost\r\n\tHostApplication=powershell.exe -File a.ps1 {command}\r\n\tEngineVersion=5.1\r\n\tCommandLine="
+            )
+        };
+        let pipeline = |command: &str, value: &str| {
+            [
+                format!("Connect-Thing {command}\r\n"),
+                format!(
+                    "\tUserId=CORP\\bob\r\n\tHostApplication=powershell.exe -Command $AdminPassword = {value}\r\n\tCommandLine=Connect-Thing {command}\r\n"
+                ),
+                format!(
+                    "CommandInvocation(Connect-Thing): \"Connect-Thing\"\r\nParameterBinding(Connect-Thing): name=\"Token\"; value={value}\r\n"
+                ),
+            ]
+        };
+        // (event id, provider, data, masked data)
+        let cases = [
+            (
+                400,
+                "PowerShell",
+                vec![
+                    "Available".into(),
+                    "None".into(),
+                    engine("-Password hunter2"),
+                ],
+                vec!["Available".into(), "None".into(), engine("-Password ***")],
+            ),
+            (
+                403,
+                "PowerShell",
+                vec!["Stopped".into(), "Available".into(), engine("-pw hunter2")],
+                vec!["Stopped".into(), "Available".into(), engine("-pw ***")],
+            ),
+            (
+                600,
+                "PowerShell",
+                vec!["Registry".into(), "Started".into(), engine("/token:abc123")],
+                vec!["Registry".into(), "Started".into(), engine("/token:***")],
+            ),
+            (
+                800,
+                "PowerShell",
+                pipeline("-Token abc123", "\"hunter2\"").to_vec(),
+                pipeline("-Token ***", "***").to_vec(),
+            ),
+            (
+                800,
+                "Microsoft-Windows-PowerShell",
+                pipeline("-Token abc123", "\"hunter2\"").to_vec(),
+                pipeline("-Token abc123", "\"hunter2\"").to_vec(),
+            ),
+            (
+                401,
+                "PowerShell",
+                vec![engine("-Password hunter2")],
+                vec![engine("-Password hunter2")],
+            ),
+        ];
+        let filter = RecordFilter::new(&credential_masks(), false, Arc::new(|| {}))
+            .unwrap()
+            .unwrap();
+        let message = |data: &[String]| format!("Details:\r\n{}", data.join("\r\n"));
+        for (id, provider, data, masked) in cases {
+            let event = json!({
+                "system": {"event_id": id, "provider": provider},
+                "data": data,
+                "message": message(&data),
+            });
+            let mut record = record("windows", &event);
+            assert!(filter.apply(&mut record), "{id} {data:?}");
+            assert_eq!(record.event["data"], json!(masked), "{id} {data:?}");
+            assert_eq!(record.event["message"], message(&masked), "{id} {data:?}");
         }
     }
 
