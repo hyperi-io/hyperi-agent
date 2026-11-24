@@ -4,7 +4,7 @@
 # ///
 # Project:   hyperi-agent
 # File:      installer/admx/generate.py
-# Purpose:   Writes the Group Policy ADMX and en-US ADML from the agent's config schema
+# Purpose:   Writes the Group Policy ADMX and en-US ADML, and the Jamf schema, from the config schema
 # Language:  Python
 #
 # License:   Apache-2.0
@@ -26,6 +26,10 @@ ROOT = HERE.parent.parent
 SCHEMA = ROOT / "schema" / "agent-config.schema.json"
 ADMX = HERE / "hyperi-agent.admx"
 ADML = HERE / "en-US" / "hyperi-agent.adml"
+# macOS managed preferences: Jamf Pro's custom schema for the domain, and an example profile.
+DOMAIN = "io.hyperi.agent"
+JAMF = ROOT / "installer" / "jamf" / f"{DOMAIN}.json"
+MOBILECONFIG = ROOT / "installer" / "jamf" / f"{DOMAIN}.example.mobileconfig"
 
 # scalo's managed layer reads HKLM\SOFTWARE\Policies\<windows_key>, a subkey per section.
 POLICY_KEY = r"Software\Policies\HyperI\Agent"
@@ -476,9 +480,169 @@ def adml(settings: list[Setting]) -> str:
     return "\n".join(out)
 
 
+def plain(schema: Schema, node: dict) -> dict:
+    """`node` as Jamf's form editor reads it: references resolved, secret keys left out."""
+    node = schema.resolve(node)
+    out: dict = {}
+    if "description" in node:
+        out["description"] = prose(node["description"])
+    types = node.get("type")
+    types = [
+        t for t in ([types] if isinstance(types, str) else types or []) if t != "null"
+    ]
+    if types:
+        out["type"] = types[0] if len(types) == 1 else types
+    if "const" in node:
+        out["enum"] = [node["const"]]
+    for key in ("enum", "default", "minimum", "maximum"):
+        if key in node:
+            out[key] = node[key]
+    if "properties" in node:
+        out["properties"] = {
+            k: plain(schema, v)
+            for k, v in node["properties"].items()
+            if not is_secret(k)
+        }
+    if "items" in node:
+        out["items"] = plain(schema, node["items"])
+    for key in ("oneOf", "anyOf"):
+        if key in node:
+            out["anyOf"] = [plain(schema, v) for v in node[key]]
+    return out
+
+
+def jamf_explain(s: Setting) -> str:
+    parts = [s.description] if s.description else []
+    if s.variants:
+        parts.append(f"Applies when the sink type is {' or '.join(s.variants)}.")
+    if s.choice.note and s.choice.note is not SECRETS_BY_FILE:
+        parts.append(s.choice.note)
+    if s.kind == "enum":
+        parts.append(" ".join(f"{v}: {d}" for v, d in s.items))
+    if s.default not in (None, [], {}):
+        shown = s.default if isinstance(s.default, str) else json.dumps(s.default)
+        parts.append(f"Default: {shown}")
+    return " ".join(parts)
+
+
+def jamf(schema: Schema, settings: list[Setting]) -> str:
+    root: dict = {
+        "title": f"HyperI Agent ({DOMAIN})",
+        "description": "Settings hyperi-agent reads at each config load. They override the config file, and the environment overrides them.",
+        "properties": {},
+    }
+    for order, s in enumerate(settings, start=1):
+        match s.kind:
+            case "enum":
+                values = [v for v, _ in s.items]
+                prop: dict = {"type": "string", "enum": values}
+            case "boolean":
+                prop = {"type": "boolean"}
+            case "decimal":
+                prop = {"type": "integer", "minimum": s.minimum, "maximum": s.maximum}
+            case "multitext":
+                prop = {"type": "array", "items": {"type": "string"}}
+            case _ if s.choice.path in INLINE_PATHS:
+                prop = plain(schema, schema.lookup(s.choice.path)[0][0])
+            case _:
+                prop = {"type": "string"}
+        prop = {
+            "title": s.choice.title,
+            "description": jamf_explain(s),
+            "property_order": order,
+            **{k: v for k, v in prop.items() if k != "description"},
+            "options": {"infoText": f"Config key: {s.choice.path}"},
+        }
+        if s.kind == "enum":
+            prop["options"]["enum_titles"] = [v for v, _ in s.items]
+        *sections, leaf = s.choice.path.split(".")
+        node = root
+        for section in sections:
+            node = node["properties"].setdefault(
+                section,
+                {
+                    "title": section.replace("_", " ").capitalize(),
+                    "type": "object",
+                    "properties": {},
+                },
+            )
+        node["properties"][leaf] = prop
+    return json.dumps(root, indent=2) + "\n"
+
+
+def plist_value(value: object, indent: str) -> list[str]:
+    if isinstance(value, bool):
+        return [f"{indent}<{'true' if value else 'false'}/>"]
+    if isinstance(value, int):
+        return [f"{indent}<integer>{value}</integer>"]
+    if isinstance(value, str):
+        return [f"{indent}<string>{escape(value)}</string>"]
+    if isinstance(value, list):
+        return [
+            f"{indent}<array>",
+            *(l for v in value for l in plist_value(v, indent + "  ")),
+            f"{indent}</array>",
+        ]
+    out = [f"{indent}<dict>"]
+    for k, v in value.items():
+        out.append(f"{indent}  <key>{escape(k)}</key>")
+        out += plist_value(v, indent + "  ")
+    return out + [f"{indent}</dict>"]
+
+
+# What the example profile sets: an HTTPS intake and a heartbeat every 5 minutes.
+EXAMPLE = {
+    "sink": {
+        "type": "http",
+        "endpoints": [
+            {
+                "url": "https://intake.example.com/v1/events",
+                "auth": {
+                    "type": "bearer",
+                    "token_file": "/Library/Application Support/HyperI/Agent/intake.token",
+                },
+            }
+        ],
+    },
+    "pipeline": {"heartbeat_secs": 300},
+    "tap": {"enabled": False},
+}
+
+
+def mobileconfig() -> str:
+    payload = {
+        "PayloadType": DOMAIN,
+        "PayloadIdentifier": f"{DOMAIN}.example.settings",
+        "PayloadUUID": "6A0C1E4B-4C2D-4F7B-9A43-2D7F8E1B5C60",
+        "PayloadVersion": 1,
+        "PayloadDisplayName": "HyperI Agent settings",
+        **EXAMPLE,
+    }
+    profile = {
+        "PayloadContent": [payload],
+        "PayloadDisplayName": "HyperI Agent (example)",
+        "PayloadIdentifier": f"{DOMAIN}.example",
+        "PayloadScope": "System",
+        "PayloadType": "Configuration",
+        "PayloadUUID": "2F5B9D7E-8C14-4A63-B0E2-51D9A7C3F684",
+        "PayloadVersion": 1,
+    }
+    return "\n".join(
+        [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+            "<!-- Generated by installer/admx/generate.py: an example. Replace the intake and the token file. -->",
+            '<plist version="1.0">',
+            *plist_value(profile, ""),
+            "</plist>",
+            "",
+        ]
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Write the ADMX and ADML from the config schema."
+        description="Write the ADMX, the ADML and the Jamf schema from the config schema."
     )
     parser.add_argument(
         "--check",
@@ -489,7 +653,13 @@ def main() -> int:
     schema = Schema(json.loads(SCHEMA.read_text(encoding="utf-8")))
     settings = [schema.setting(c) for c in CHOICES]
     stale = []
-    for path, text in ((ADMX, admx(settings)), (ADML, adml(settings))):
+    outputs = (
+        (ADMX, admx(settings)),
+        (ADML, adml(settings)),
+        (JAMF, jamf(schema, settings)),
+        (MOBILECONFIG, mobileconfig()),
+    )
+    for path, text in outputs:
         current = (
             path.read_text(encoding="utf-8").replace("\r\n", "\n")
             if path.exists()
