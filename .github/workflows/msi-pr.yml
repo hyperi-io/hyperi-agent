@@ -1,0 +1,30 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/msi-pr.yml
+# Purpose:   Builds and tests the MSI on a pull request that changes the installer or Windows code
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: MSI (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - "crates/agent-windows/**"
+      - ".github/workflows/msi.yml"
+
+permissions:
+  contents: read
+
+# A newer commit on the pull request replaces the run in progress.
+concurrency:
+  group: msi-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Only on the self-hosted Windows runner, so a pull request never spends GitHub-hosted minutes.
+  msi:
+    if: ${{ !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '') }}
+    uses: ./.github/workflows/msi.yml
