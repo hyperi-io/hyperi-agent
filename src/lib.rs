@@ -45,6 +45,7 @@ use agent_core::tap::{Request, Stage};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::time::Instant;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 
 pub mod logging;
 
@@ -100,6 +101,21 @@ pub enum Command {
         #[command(subcommand)]
         action: ServicesAction,
     },
+}
+
+impl Command {
+    /// The filter the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
+    /// logs at info. The other commands log warnings, but scalo's warning about an unset
+    /// `APP_ENV` describes the running agent, so they silence it.
+    #[must_use]
+    pub fn default_log_filter(&self) -> Targets {
+        match self {
+            Self::Run { .. } => Targets::new().with_default(LevelFilter::INFO),
+            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Targets::new()
+                .with_default(LevelFilter::WARN)
+                .with_target("scalo::env", LevelFilter::ERROR),
+        }
+    }
 }
 
 /// `services` subcommands.
@@ -492,6 +508,10 @@ fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
 
 /// Prints the catalogue, or one definition's YAML.
 fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
+    // Nothing loads a config here, and the catalogue checks read scalo's cascade.
+    if let Err(e) = agent_core::config::setup_policy_cascade() {
+        tracing::error!(error = %e, "the config from policy and the environment did not build");
+    }
     let (config, id) = match action {
         ServicesAction::List { config } => (config, None),
         ServicesAction::Show { id, config } => (config, Some(id)),
