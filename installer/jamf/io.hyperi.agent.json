@@ -1,0 +1,904 @@
+{
+  "title": "HyperI Agent (io.hyperi.agent)",
+  "description": "Settings hyperi-agent reads at each config load. They override the config file, and the environment overrides them.",
+  "properties": {
+    "sink": {
+      "title": "Sink",
+      "type": "object",
+      "properties": {
+        "type": {
+          "title": "Sink type",
+          "description": "Where records go, and so which of the other Sink policies apply. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
+          "property_order": 1,
+          "type": "string",
+          "enum": [
+            "http",
+            "syslog",
+            "grpc",
+            "file",
+            "routes"
+          ],
+          "options": {
+            "infoText": "Config key: sink.type",
+            "enum_titles": [
+              "http",
+              "syslog",
+              "grpc",
+              "file",
+              "routes"
+            ]
+          }
+        },
+        "endpoints": {
+          "title": "HTTPS intake endpoints",
+          "description": "Tried in order. Applies when the sink type is http.",
+          "property_order": 2,
+          "type": "array",
+          "items": {
+            "description": "One intake address.",
+            "type": "object",
+            "properties": {
+              "auth": {
+                "description": "Credentials.",
+                "default": {
+                  "type": "none"
+                },
+                "anyOf": [
+                  {
+                    "description": "None.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "none"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "description": "HTTP basic.",
+                    "type": "object",
+                    "properties": {
+                      "password_file": {
+                        "description": "An absolute path to a file holding the password, read at load under the trust check.",
+                        "type": "string",
+                        "default": null
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "basic"
+                        ]
+                      },
+                      "user": {
+                        "description": "User name.",
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "description": "Bearer token.",
+                    "type": "object",
+                    "properties": {
+                      "token_file": {
+                        "description": "An absolute path to a file holding the token, read at load under the trust check.",
+                        "type": "string",
+                        "default": null
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "bearer"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "url": {
+                "description": "Full URL. Plain http:// is accepted for a loopback address only.",
+                "type": "string"
+              }
+            }
+          },
+          "options": {
+            "infoText": "Config key: sink.endpoints"
+          }
+        },
+        "proxy": {
+          "title": "HTTPS proxy",
+          "description": "none, system, or a proxy URL. Applies when the sink type is http. Default: none",
+          "property_order": 3,
+          "type": "string",
+          "options": {
+            "infoText": "Config key: sink.proxy"
+          }
+        },
+        "address": {
+          "title": "Syslog address",
+          "description": "host:port. Applies when the sink type is syslog.",
+          "property_order": 4,
+          "type": "string",
+          "options": {
+            "infoText": "Config key: sink.address"
+          }
+        },
+        "transport": {
+          "title": "Syslog transport",
+          "description": "tls or tcp. Applies when the sink type is syslog. tls: TLS, the same trust rules as the HTTPS sink. tcp: Plain TCP. Default: tls",
+          "property_order": 5,
+          "type": "string",
+          "enum": [
+            "tls",
+            "tcp"
+          ],
+          "options": {
+            "infoText": "Config key: sink.transport",
+            "enum_titles": [
+              "tls",
+              "tcp"
+            ]
+          }
+        },
+        "url": {
+          "title": "gRPC URL",
+          "description": "An https:// URL, or http:// to a loopback host and port. Applies when the sink type is grpc.",
+          "property_order": 6,
+          "type": "string",
+          "options": {
+            "infoText": "Config key: sink.url"
+          }
+        },
+        "tls": {
+          "title": "Tls",
+          "type": "object",
+          "properties": {
+            "extra_ca": {
+              "title": "Extra trusted CA files",
+              "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.",
+              "property_order": 7,
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "options": {
+                "infoText": "Config key: sink.tls.extra_ca"
+              }
+            },
+            "exclusive": {
+              "title": "Trust only the extra CA files",
+              "description": "Trust only extra_ca, which then needs at least one file. Default: false",
+              "property_order": 8,
+              "type": "boolean",
+              "options": {
+                "infoText": "Config key: sink.tls.exclusive"
+              }
+            },
+            "client_identity": {
+              "title": "Client certificate file",
+              "description": "Absolute path of a PEM file with a client certificate chain and key. The file holds a private key, so only the agent's service account may read it.",
+              "property_order": 9,
+              "type": "string",
+              "options": {
+                "infoText": "Config key: sink.tls.client_identity"
+              }
+            }
+          }
+        }
+      }
+    },
+    "discover": {
+      "title": "Discover",
+      "type": "object",
+      "properties": {
+        "services": {
+          "title": "Services to discover",
+          "description": "none, all, or a list of catalogue ids. Default: none",
+          "property_order": 10,
+          "default": "none",
+          "anyOf": [
+            {
+              "description": "none or all.",
+              "anyOf": [
+                {
+                  "description": "No services.",
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                },
+                {
+                  "description": "Every catalogue service on this host.",
+                  "type": "string",
+                  "enum": [
+                    "all"
+                  ]
+                }
+              ]
+            },
+            {
+              "description": "These ids, where found.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "options": {
+            "infoText": "Config key: discover.services"
+          }
+        },
+        "exclude": {
+          "title": "Services to leave out",
+          "description": "With all: the ids to leave out.",
+          "property_order": 11,
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "options": {
+            "infoText": "Config key: discover.exclude"
+          }
+        },
+        "definitions": {
+          "title": "Extra service definitions",
+          "description": "Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.",
+          "property_order": 12,
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "options": {
+            "infoText": "Config key: discover.definitions"
+          }
+        }
+      }
+    },
+    "sources": {
+      "title": "Sources",
+      "description": "What to read. Left out, the platform detects what this host has. Set here, the list replaces the config file's sources rather than adding to them.",
+      "property_order": 13,
+      "type": "array",
+      "default": null,
+      "items": {
+        "description": "One source.",
+        "anyOf": [
+          {
+            "description": "Tail files.",
+            "type": "object",
+            "properties": {
+              "clean_removed_secs": {
+                "description": "The stored position of a file missing for this many seconds is dropped.",
+                "type": "integer",
+                "default": 259200,
+                "minimum": 0
+              },
+              "encoding": {
+                "description": "How file contents are decoded.",
+                "default": "auto",
+                "anyOf": [
+                  {
+                    "description": "From the byte order mark, else UTF-8.",
+                    "type": "string",
+                    "enum": [
+                      "auto"
+                    ]
+                  },
+                  {
+                    "description": "UTF-8.",
+                    "type": "string",
+                    "enum": [
+                      "utf-8"
+                    ]
+                  },
+                  {
+                    "description": "UTF-16, little-endian.",
+                    "type": "string",
+                    "enum": [
+                      "utf-16le"
+                    ]
+                  },
+                  {
+                    "description": "UTF-16, big-endian.",
+                    "type": "string",
+                    "enum": [
+                      "utf-16be"
+                    ]
+                  }
+                ]
+              },
+              "exclude": {
+                "description": "Drop lines matching any of these.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "filters": {
+                "description": "Records matching any of these are dropped, after format has split the fields.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "What a match does.",
+                      "default": "drop",
+                      "anyOf": [
+                        {
+                          "description": "The record is not sent, and its position is stored as if it had been.",
+                          "type": "string",
+                          "enum": [
+                            "drop"
+                          ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": {
+                      "description": "The CEL expression.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "follow_symlinks": {
+                "description": "Read through symbolic links, and on Unix files with more than one hard link. Off, so a user who can write a log directory cannot point the agent at a file only the service account can read.",
+                "type": "boolean",
+                "default": false
+              },
+              "format": {
+                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those three add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line.",
+                "default": "plain",
+                "anyOf": [
+                  {
+                    "description": "No fields: the line is the message.",
+                    "type": "string",
+                    "enum": [
+                      "plain"
+                    ]
+                  },
+                  {
+                    "description": "W3C extended log format: #Fields: names the fields, wherever one appears, and the other # lines are skipped. A - value is empty.",
+                    "type": "string",
+                    "enum": [
+                      "w3c"
+                    ]
+                  },
+                  {
+                    "description": "RFC 4180 lines.",
+                    "type": "object",
+                    "properties": {
+                      "csv": {
+                        "description": "CSV settings.",
+                        "type": "object",
+                        "properties": {
+                          "columns": {
+                            "description": "The field names, in place of a header line. Needed when header is false, and not allowed when it is true.",
+                            "type": "array",
+                            "default": [],
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "header": {
+                            "description": "The first line of each file holds the field names. With false, columns names them.",
+                            "type": "boolean",
+                            "default": true
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "description": "Kubernetes CRI log lines, from containerd and CRI-O: the text is event.message, time and stream are fields, and a file under pods/<namespace>_<pod>_<uid>/<container>/ adds namespace, pod, pod_uid, container and restart.",
+                    "type": "string",
+                    "enum": [
+                      "cri"
+                    ]
+                  },
+                  {
+                    "description": "Docker json-file lines: log is event.message, and time and stream are fields.",
+                    "type": "string",
+                    "enum": [
+                      "docker-json"
+                    ]
+                  },
+                  {
+                    "description": "Windows DNS Server debug log (dns.log): each PACKET line is a record, with ECS fields under event (dns.question.name, dns.question.type, dns.response_code, dns.type, dns.id, dns.op_code, dns.header_flags, dns.thread_id, dns.packet_id, network.transport, network.direction) and the remote peer as source.ip on a received packet or destination.ip on a sent one. The record's time is the line's, host-local. A line that is not a PACKET line is dropped, and one that is but does not parse keeps its message with event.parse_error.",
+                    "type": "object",
+                    "properties": {
+                      "windows-dns-debug": {
+                        "description": "Windows DNS Server debug log settings.",
+                        "type": "object",
+                        "properties": {
+                          "date_order": {
+                            "description": "The order of day, month and year in the date the server writes, which is the short date format of the host (sShortDate). Read it wrong and a day of 12 or less is read as the other of month and day, with no error. A day over 12 in the month place is an error.",
+                            "default": "mdy",
+                            "anyOf": [
+                              {
+                                "description": "Month, day, year: 4/11/2026 is 11 April.",
+                                "type": "string",
+                                "enum": [
+                                  "mdy"
+                                ]
+                              },
+                              {
+                                "description": "Day, month, year: 11/04/2026 and 11.04.2026 are 11 April.",
+                                "type": "string",
+                                "enum": [
+                                  "dmy"
+                                ]
+                              },
+                              {
+                                "description": "Year, month, day: 2026-04-11 is 11 April.",
+                                "type": "string",
+                                "enum": [
+                                  "ymd"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "identity": {
+                "description": "How a file is told apart from others across renames.",
+                "default": "auto",
+                "anyOf": [
+                  {
+                    "description": "fingerprint on Windows and network file systems, native elsewhere.",
+                    "type": "string",
+                    "enum": [
+                      "auto"
+                    ]
+                  },
+                  {
+                    "description": "Device and inode, or volume and file index.",
+                    "type": "string",
+                    "enum": [
+                      "native"
+                    ]
+                  },
+                  {
+                    "description": "A hash of the first 1024 bytes.",
+                    "type": "string",
+                    "enum": [
+                      "fingerprint"
+                    ]
+                  }
+                ]
+              },
+              "ignore_older_secs": {
+                "description": "A file with no stored position, unmodified for this many seconds, is not read.",
+                "type": "integer",
+                "default": null,
+                "minimum": 0
+              },
+              "include": {
+                "description": "Keep only lines matching one of these, when any are given.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "max_events_per_sec": {
+                "description": "The most events this source sends in a second, from 1. Past it the source stops reading until the next is due, and none is dropped. Left out, there is no cap.",
+                "type": "integer",
+                "default": null,
+                "minimum": 1
+              },
+              "max_line_bytes": {
+                "description": "Longer lines are cut to this many bytes. At least 2.",
+                "type": "integer",
+                "default": 1048576,
+                "minimum": 2
+              },
+              "multiline": {
+                "description": "Joins lines into records, for stack traces and other entries that span lines. Left out, every line is a record.",
+                "default": null,
+                "anyOf": [
+                  {
+                    "description": "Lines joined into one record. A line matching start begins a record, and the lines after it that do not match join it.\n\nA record is cut to the source's max_line_bytes, with truncated set. One held in memory keeps the stored position at its first line, so a restart sends it whole.",
+                    "type": "object",
+                    "properties": {
+                      "max_lines": {
+                        "description": "Most lines in one record, from 1 to 100000. The record is sent at that many and the next line begins another.",
+                        "type": "integer",
+                        "default": 500,
+                        "minimum": 1,
+                        "maximum": 100000
+                      },
+                      "max_wait_ms": {
+                        "description": "Milliseconds with no further line after which the record is sent. At least 10.",
+                        "type": "integer",
+                        "default": 1000,
+                        "minimum": 10
+                      },
+                      "start": {
+                        "description": "A regular expression. A line that matches begins a record.",
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {}
+                ]
+              },
+              "name": {
+                "description": "Unique among sources.",
+                "type": "string"
+              },
+              "paths": {
+                "description": "Glob patterns.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "poll_ms": {
+                "description": "Milliseconds between reads of the files already found. At least 10.",
+                "type": "integer",
+                "default": 1000,
+                "minimum": 10
+              },
+              "scan_ms": {
+                "description": "Milliseconds between listings of paths for new files. At least 10 and poll_ms.",
+                "type": "integer",
+                "default": 10000,
+                "minimum": 10
+              },
+              "start": {
+                "description": "Where a file found at the first listing, with no stored position, starts. A file that appears later is read from its first byte.",
+                "default": "now",
+                "anyOf": [
+                  {
+                    "description": "At its current end.",
+                    "type": "string",
+                    "enum": [
+                      "now"
+                    ]
+                  },
+                  {
+                    "description": "At its first event.",
+                    "type": "string",
+                    "enum": [
+                      "oldest"
+                    ]
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "file"
+                ]
+              }
+            }
+          },
+          {
+            "description": "Windows Event Log channels.",
+            "type": "object",
+            "properties": {
+              "channel": {
+                "description": "One channel, with query as its XPath filter.",
+                "type": "string"
+              },
+              "filters": {
+                "description": "Records matching any of these are dropped. query is cheaper where XPath can say it.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "What a match does.",
+                      "default": "drop",
+                      "anyOf": [
+                        {
+                          "description": "The record is not sent, and its position is stored as if it had been.",
+                          "type": "string",
+                          "enum": [
+                            "drop"
+                          ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": {
+                      "description": "The CEL expression.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "name": {
+                "description": "Unique among sources.",
+                "type": "string"
+              },
+              "optional_channels": {
+                "description": "Channels a host may lack without it being an error.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "query": {
+                "description": "XPath filter for channel.",
+                "type": "string"
+              },
+              "query_list": {
+                "description": "A WEF-format QueryList file, in place of channel. An absolute path.",
+                "type": "string"
+              },
+              "start": {
+                "description": "Where a new channel starts.",
+                "default": "now",
+                "anyOf": [
+                  {
+                    "description": "At its current end.",
+                    "type": "string",
+                    "enum": [
+                      "now"
+                    ]
+                  },
+                  {
+                    "description": "At its first event.",
+                    "type": "string",
+                    "enum": [
+                      "oldest"
+                    ]
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "windows_event_log"
+                ]
+              }
+            }
+          },
+          {
+            "description": "The systemd journal.",
+            "type": "object",
+            "properties": {
+              "filters": {
+                "description": "Records matching any of these are dropped.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "What a match does.",
+                      "default": "drop",
+                      "anyOf": [
+                        {
+                          "description": "The record is not sent, and its position is stored as if it had been.",
+                          "type": "string",
+                          "enum": [
+                            "drop"
+                          ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": {
+                      "description": "The CEL expression.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "matches": {
+                "description": "Journal field matches, each FIELD=value such as _SYSTEMD_UNIT=sshd.service. An entry is read when it fits any of them. With no matches and no units, the whole journal is read.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "name": {
+                "description": "Unique among sources.",
+                "type": "string"
+              },
+              "start": {
+                "description": "Where the journal is read from when no position is stored.",
+                "default": "now",
+                "anyOf": [
+                  {
+                    "description": "At its current end.",
+                    "type": "string",
+                    "enum": [
+                      "now"
+                    ]
+                  },
+                  {
+                    "description": "At its first event.",
+                    "type": "string",
+                    "enum": [
+                      "oldest"
+                    ]
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "journald"
+                ]
+              },
+              "units": {
+                "description": "Unit names, a shorthand for _SYSTEMD_UNIT=<unit> matches. A name with no . is a service: sshd is sshd.service.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "options": {
+        "infoText": "Config key: sources"
+      }
+    },
+    "agent": {
+      "title": "Agent",
+      "type": "object",
+      "properties": {
+        "tags": {
+          "title": "Record tags",
+          "description": "Stamped on every record as tags, such as a site or a role.",
+          "property_order": 14,
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "options": {
+            "infoText": "Config key: agent.tags"
+          }
+        }
+      }
+    },
+    "pipeline": {
+      "title": "Pipeline",
+      "type": "object",
+      "properties": {
+        "heartbeat_secs": {
+          "title": "Heartbeat interval",
+          "description": "Seconds between heartbeat records. 0 turns them off. Default: 300",
+          "property_order": 15,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "options": {
+            "infoText": "Config key: pipeline.heartbeat_secs"
+          }
+        }
+      }
+    },
+    "tap": {
+      "title": "Tap",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "title": "Let administrators watch records live",
+          "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
+          "property_order": 16,
+          "type": "boolean",
+          "options": {
+            "infoText": "Config key: tap.enabled"
+          }
+        }
+      }
+    }
+  }
+}

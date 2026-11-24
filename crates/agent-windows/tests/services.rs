@@ -1049,8 +1049,8 @@ fn a_profile_override_picks_the_rules_and_filters_override_it() {
     };
     assert_eq!(
         run(ServiceOverride::default()).len(),
-        2,
-        "targeted is the default"
+        3,
+        "targeted is the default: two drops and the keep"
     );
     let standard = ServiceOverride {
         profile: Some("standard".into()),

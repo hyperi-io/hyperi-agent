@@ -218,7 +218,7 @@ impl RecordFilter {
             }
             match rule.action {
                 FilterActionSection::Mask => masks.push(mask(rule, allow_complex)?),
-                FilterActionSection::Keep
+                FilterActionSection::Drop | FilterActionSection::Keep
                     if rule.field.is_some() || rule.pattern.is_some() || rule.replace.is_some() =>
                 {
                     return Err(
@@ -226,13 +226,6 @@ impl RecordFilter {
                     );
                 }
                 FilterActionSection::Keep => keeps.push(keep(rule, allow_complex)?),
-                FilterActionSection::Drop
-                    if rule.field.is_some() || rule.pattern.is_some() || rule.replace.is_some() =>
-                {
-                    return Err(
-                        "`field`, `pattern` and `replace` go with `action: mask`".to_owned()
-                    );
-                }
                 FilterActionSection::Drop => drops.push(rule),
             }
         }
