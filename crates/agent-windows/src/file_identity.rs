@@ -43,6 +43,17 @@ pub fn identity(file: &File) -> io::Result<(u64, u128)> {
             u128::from_le_bytes(info.FileId.Identifier),
         ));
     }
+    let info = handle_info(file)?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((u64::from(info.dwVolumeSerialNumber), u128::from(index)))
+}
+
+/// `GetFileInformationByHandle` for `file`.
+///
+/// # Errors
+///
+/// The call's error.
+pub(crate) fn handle_info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     #[allow(unsafe_code)]
     // SAFETY: the handle is open for the borrow, and info is the struct the call fills.
@@ -50,8 +61,7 @@ pub fn identity(file: &File) -> io::Result<(u64, u128)> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Ok((u64::from(info.dwVolumeSerialNumber), u128::from(index)))
+    Ok(info)
 }
 
 #[cfg(test)]

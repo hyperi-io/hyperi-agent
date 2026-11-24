@@ -649,11 +649,12 @@ pub struct FileSection {
     /// until the next is due, and none is dropped. Left out, there is no cap.
     #[serde(default)]
     pub max_events_per_sec: Option<NonZeroU32>,
-    /// Read through symbolic links, and on Unix files with more than one hard link. Off, a link
-    /// below the fixed part of a pattern, or as the file, is skipped. On Unix a link on the fixed
-    /// part is followed only when root or the agent's account owns it, and a hard-linked file is
+    /// Read through symbolic links and junctions, and files with more than one hard link. Off, a
+    /// link below the fixed part of a pattern, or as the file, is skipped. A link on the fixed
+    /// part is followed only when root or the agent's account owns it, or on Windows SYSTEM,
+    /// Administrators, `TrustedInstaller` or the agent's account, and a hard-linked file is
     /// skipped, so a user who can write a log directory cannot point the agent at a file only the
-    /// service account can read. Windows checks neither.
+    /// service account can read.
     #[serde(default)]
     pub follow_symlinks: bool,
     /// A file with no stored position, unmodified for this many seconds, is not read until it is

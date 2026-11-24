@@ -140,6 +140,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
     {
         agent_core::secret::set_file_check(agent_windows::acl::check);
         agent_core::secret::set_file_identity(agent_windows::file_identity::identity);
+        agent_core::file_tail::set_link_check(agent_windows::links::CHECK);
     }
     let platform = platform();
     match args.command {
