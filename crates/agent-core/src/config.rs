@@ -593,6 +593,9 @@ pub struct ServiceOverride {
     /// Filter rules for every source the service has, in place of its definition's. `[]`
     /// turns the definition's rules off.
     pub filters: Option<Vec<FilterSection>>,
+    /// The named set of filter rules the service's definition offers, in place of its default
+    /// one. `filters` replaces it too, and wins.
+    pub profile: Option<String>,
 }
 
 /// Where a stream with no stored cursor starts.
@@ -1838,6 +1841,22 @@ impl AgentConfig {
                     self.pipeline.allow_complex_filters,
                 )?;
             }
+            if let Some(profile) = &fixed.profile
+                && let Some(entry) = self.catalogue.entry(id)
+            {
+                let names = entry.definition.profile_names();
+                if !names.contains(&profile.as_str()) {
+                    let known = if names.is_empty() {
+                        "it has none".to_owned()
+                    } else {
+                        format!("it has {}", names.join(", "))
+                    };
+                    return Err(check.invalid(
+                        format!("discover.overrides.{id}.profile"),
+                        format!("`{profile}` is not a profile of `{id}`: {known}"),
+                    ));
+                }
+            }
             if let Some(config) = &fixed.config {
                 check.absolute(&format!("discover.overrides.{id}.config"), config)?;
             }
@@ -2535,6 +2554,15 @@ sink:
         ))
         .unwrap();
         assert!(listed.discover.selects("mssql") && listed.discover.lists("iis"));
+        let profiled = load(&GOOD.replace(
+            "state_dir:",
+            "discover: { services: [dns], overrides: { dns: { profile: standard } } }\nstate_dir:",
+        ))
+        .unwrap();
+        assert_eq!(
+            profiled.discover.overrides["dns"].profile.as_deref(),
+            Some("standard")
+        );
         assert!(!listed.discover.selects("exchange"));
         let all = load(&GOOD.replace(
             "state_dir:",
@@ -2768,6 +2796,20 @@ sink:
                     "discover: { services: all, overrides: { webserver: { paths: ['/x'] } } }\nstate_dir:",
                 ),
                 "discover.overrides.webserver",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "discover: { services: all, overrides: { dns: { profile: loud } } }\nstate_dir:",
+                ),
+                "discover.overrides.dns.profile: `loud` is not a profile of `dns`: it has full, standard, targeted",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "discover: { services: all, overrides: { iis: { profile: standard } } }\nstate_dir:",
+                ),
+                "`standard` is not a profile of `iis`: it has none",
             ),
             (
                 &GOOD.replace("state_dir:", "discover: { services: all, rescan_secs: 1 }\nstate_dir:"),

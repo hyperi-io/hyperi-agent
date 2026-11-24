@@ -32,6 +32,14 @@
       ],
       "default": null
     },
+    "default_profile": {
+      "description": "The profile a part's `profiles` apply when `discover.overrides.<id>.profile` names none.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "format": {
       "description": "Which shared parser reads the config.",
       "$ref": "#/$defs/ConfigFormat",
@@ -643,6 +651,14 @@
       "description": "A log: one source template.\n\nIt reads either each value `each` selects, through `rules` or `file`, or the fixed `file`,\n`journal` or `eventlog` it names.",
       "type": "object",
       "properties": {
+        "date_order": {
+          "description": "With a `windows-dns-debug` format: a template that renders to the order of the date, or\nto a date pattern such as `d/MM/yyyy` whose d, M and y letters give it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "each": {
           "description": "Selects the values the log is built from, in the config's order.",
           "anyOf": [
@@ -742,6 +758,17 @@
         "part": {
           "description": "The label in the source name, `<id>-<part>`.",
           "type": "string"
+        },
+        "profiles": {
+          "description": "Named sets of filter rules, chosen by `discover.overrides.<id>.profile` or else the\ndefinition's `default_profile`. A chosen profile this log has replaces `filters`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/FilterSection"
+            }
+          },
+          "default": {}
         },
         "rules": {
           "description": "With `each`: the first rule whose `match` fits the value decides.",
@@ -892,6 +919,13 @@
         },
         "registry_dword": {
           "description": "A `DWORD` value of the registry key step 2 found, in decimal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry_key": {
+          "description": "With `registry` or `registry_dword`: this key in place of the one step 2 found. It is\nunder `HKLM`, or under `HKU` when it starts with `HKU\\`.",
           "type": [
             "string",
             "null"

@@ -13,14 +13,26 @@ use std::path::Path;
 
 use agent_core::catalogue::Unread;
 use agent_core::secret::check_trusted_path;
-use windows_registry::LOCAL_MACHINE;
+use windows_registry::{Key, LOCAL_MACHINE, USERS};
 
 use super::{Machine, decode_text};
 
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 4 << 20;
 
-/// Reads `HKEY_LOCAL_MACHINE`, the process environment and the file system.
+/// Opens `key` under `HKEY_USERS` when it starts with `HKU\`, else under `HKEY_LOCAL_MACHINE`.
+fn open(key: &str) -> Option<Key> {
+    let user = key
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("HKU\\"))
+        .map(|prefix| &key[prefix.len()..]);
+    user.map_or_else(
+        || LOCAL_MACHINE.open(key).ok(),
+        |rest| USERS.open(rest).ok(),
+    )
+}
+
+/// Reads `HKEY_LOCAL_MACHINE`, `HKEY_USERS`, the process environment and the file system.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RegistryMachine;
 
@@ -73,19 +85,19 @@ impl Machine for RegistryMachine {
     }
 
     fn key_exists(&self, key: &str) -> bool {
-        LOCAL_MACHINE.open(key).is_ok()
+        open(key).is_some()
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {
-        LOCAL_MACHINE.open(key).ok()?.get_string(name).ok()
+        open(key)?.get_string(name).ok()
     }
 
     fn dword(&self, key: &str, name: &str) -> Option<u32> {
-        LOCAL_MACHINE.open(key).ok()?.get_u32(name).ok()
+        open(key)?.get_u32(name).ok()
     }
 
     fn string_values(&self, key: &str) -> Option<Vec<(String, String)>> {
-        let key = LOCAL_MACHINE.open(key).ok()?;
+        let key = open(key)?;
         let values = key.values().ok()?;
         Some(
             values

@@ -39,6 +39,7 @@
           - [3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`](#discover_overrides_additionalProperties_filters_items_expression)
       - [3.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
         - [3.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
+      - [3.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`](#discover_overrides_additionalProperties_profile)
   - [3.4. Property `AgentConfig > discover > rescan_secs`](#discover_rescan_secs)
   - [3.5. Property `AgentConfig > discover > services`](#discover_services)
     - [3.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`](#discover_services_anyOf_i0)
@@ -701,11 +702,12 @@ the config's folder. Each is held to the config's trust check.
 
 **Description:** Fixed places for one service, used instead of what discovery reads.
 
-| Property                                                       | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                                          |
-| -------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
-| - [config](#discover_overrides_additionalProperties_config )   | No      | string or null  | No         | -          | The service's config file, in place of the one its registration names. An absolute path.                                   |
-| - [filters](#discover_overrides_additionalProperties_filters ) | No      | array or null   | No         | -          | Filter rules for every source the service has, in place of its definition's. \`[]\`<br />turns the definition's rules off. |
-| - [paths](#discover_overrides_additionalProperties_paths )     | No      | array of string | No         | -          | Log globs, in place of the ones its config names.                                                                          |
+| Property                                                       | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                                                       |
+| -------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| - [config](#discover_overrides_additionalProperties_config )   | No      | string or null  | No         | -          | The service's config file, in place of the one its registration names. An absolute path.                                                |
+| - [filters](#discover_overrides_additionalProperties_filters ) | No      | array or null   | No         | -          | Filter rules for every source the service has, in place of its definition's. \`[]\`<br />turns the definition's rules off.              |
+| - [paths](#discover_overrides_additionalProperties_paths )     | No      | array of string | No         | -          | Log globs, in place of the ones its config names.                                                                                       |
+| - [profile](#discover_overrides_additionalProperties_profile ) | No      | string or null  | No         | -          | The named set of filter rules the service's definition offers, in place of its default<br />one. \`filters\` replaces it too, and wins. |
 
 ##### <a name="discover_overrides_additionalProperties_config"></a>3.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`
 
@@ -810,6 +812,17 @@ Specific value: `"drop"`
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
+
+##### <a name="discover_overrides_additionalProperties_profile"></a>3.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+| **Default**  | `null`           |
+
+**Description:** The named set of filter rules the service's definition offers, in place of its default
+one. `filters` replaces it too, and wins.
 
 ### <a name="discover_rescan_secs"></a>3.4. Property `AgentConfig > discover > rescan_secs`
 

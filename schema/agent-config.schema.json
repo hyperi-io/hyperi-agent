@@ -936,6 +936,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "profile": {
+          "description": "The named set of filter rules the service's definition offers, in place of its default\none. `filters` replaces it too, and wins.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false

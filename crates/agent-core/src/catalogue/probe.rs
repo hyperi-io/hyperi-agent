@@ -40,8 +40,9 @@ impl From<Unread> for String {
     }
 }
 
-/// What discovery reads from a host. Registry keys are under `HKEY_LOCAL_MACHINE`, written
-/// with backslashes, and match without regard to case.
+/// What discovery reads from a host. Registry keys are under `HKEY_LOCAL_MACHINE`, or under
+/// `HKEY_USERS` when they start with `HKU\`, written with backslashes, and match without regard
+/// to case.
 ///
 /// The systemd and registry methods default to a host that has neither.
 pub trait Probe: Send + Sync {
