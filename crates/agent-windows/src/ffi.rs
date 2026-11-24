@@ -367,17 +367,22 @@ pub fn render_event(event: &EvtHandle, buffer: &mut Vec<u16>) -> Result<String, 
     render(event, EvtRenderEventXml, buffer)
 }
 
-/// A provider's message tables, which give its events their text.
+/// The locale id of en-US, the language message text is read in where the provider has it.
+pub const EN_US: u32 = 0x0409;
+/// Locale 0, the host's own language.
+pub const HOST_LOCALE: u32 = 0;
+
+/// A provider's message tables in `locale`, which give its events their text.
 ///
 /// # Errors
 ///
 /// Returns the Win32 error, such as for a provider with no tables installed here.
-pub fn open_publisher(name: &str) -> Result<EvtHandle, Code> {
+pub fn open_publisher(name: &str, locale: u32) -> Result<EvtHandle, Code> {
     let name = wide(name);
     #[allow(unsafe_code)]
-    // SAFETY: name is NUL-terminated and outlives the call. A null log file path and locale 0
-    // read the installed provider in the caller's locale.
-    let handle = unsafe { EvtOpenPublisherMetadata(0, name.as_ptr(), ptr::null(), 0, 0) };
+    // SAFETY: name is NUL-terminated and outlives the call, and a null log file path reads the
+    // installed provider.
+    let handle = unsafe { EvtOpenPublisherMetadata(0, name.as_ptr(), ptr::null(), locale, 0) };
     owned(handle)
 }
 

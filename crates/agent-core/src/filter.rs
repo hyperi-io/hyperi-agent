@@ -162,34 +162,54 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
     })
 }
 
-/// What a credential mask keeps: a flag such as `-Password` or `/token:`, `net user <name>`,
+/// What a credential mask keeps: a flag such as `-Password`, `-pw` or `/token:`, `password=`
+/// as `sc.exe` takes it, `net user <name>`, the share or `/user:<name>` of `net use`,
 /// `ConvertTo-SecureString`, or in a script a `$...password = ` assignment. The value after it
 /// is masked, unless it starts with `/` or `-`, which is the next argument.
-const CREDENTIAL_PREFIX: &str = r#"(?:^|\s)(?:-{1,2}|/)(?:password|passwd|pwd|pass|secret|token|apikey|api-key)(?:\s+|[:=])|\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]*"|[^\s"]+)\s+|convertto-securestring\s+(?:-string\s+)?"#;
+const CREDENTIAL_PREFIX: &str = r#"(?:^|\s)(?:-{1,2}|/)(?:password|passwd|pwd|pass|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]*"|[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?(?:"\\\\[^"]*"|\\\\[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s[^\r\n]*?/user:(?:"[^"]*"|[^\s"]+)\s+|convertto-securestring\s+(?:-string\s+)?"#;
 const SCRIPT_ASSIGNMENT: &str = r"\$\w*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
+/// A parameter binding in a pipeline output event (4103) whose name is a credential's.
+const PARAMETER_BINDING: &str =
+    r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#;
 const CREDENTIAL_VALUE: &str = r#""[^"]*"|'[^']*'|[^\s/"'-][^\s]*"#;
+/// The password in a URL's user info, `scheme://user:password@host`, as groups 3 to 5.
+const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 
-/// Rules masking credentials in process command lines (Security 4688) and PowerShell script
-/// blocks (4104), for the default Windows selection.
+/// Rules masking credentials for the default Windows selection.
+///
+/// They cover process command lines (Security 4688, and Sysmon 1, which has the parent's as
+/// well), PowerShell script blocks (4104) and pipeline output (4103).
 #[must_use]
 pub fn credential_masks() -> Vec<FilterSection> {
     let rule = |expression: &str, field: &str, prefix: &str| FilterSection {
         action: FilterActionSection::Mask,
         field: Some(field.to_owned()),
-        pattern: Some(format!("(?i)({prefix})({CREDENTIAL_VALUE})")),
-        replace: Some("${1}***".to_owned()),
+        pattern: Some(format!("(?i)({prefix})({CREDENTIAL_VALUE})|{URL_PASSWORD}")),
+        replace: Some("${1}${3}***${5}".to_owned()),
         ..FilterSection::drop(expression)
     };
+    let script = format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}");
+    let pipeline = format!("{script}|{PARAMETER_BINDING}");
+    let security = r#"event.system.event_id == 4688 && event.system.provider == "Microsoft-Windows-Security-Auditing""#;
+    let sysmon =
+        r#"event.system.event_id == 1 && event.system.provider == "Microsoft-Windows-Sysmon""#;
     vec![
+        rule(security, "event.event_data.CommandLine", CREDENTIAL_PREFIX),
+        rule(sysmon, "event.event_data.CommandLine", CREDENTIAL_PREFIX),
         rule(
-            r#"event.system.event_id == 4688 && event.system.provider == "Microsoft-Windows-Security-Auditing""#,
-            "event.event_data.CommandLine",
+            sysmon,
+            "event.event_data.ParentCommandLine",
             CREDENTIAL_PREFIX,
         ),
         rule(
             r#"event.system.event_id == 4104 && event.system.provider == "Microsoft-Windows-PowerShell""#,
             "event.event_data.ScriptBlockText",
-            &format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}"),
+            &script,
+        ),
+        rule(
+            r#"event.system.event_id == 4103 && event.system.provider == "Microsoft-Windows-PowerShell""#,
+            "event.event_data.Payload",
+            &pipeline,
         ),
     ]
 }
@@ -574,82 +594,186 @@ mod tests {
     fn the_credential_masks_hide_passwords_on_command_lines_and_in_script_blocks() {
         let security = "Microsoft-Windows-Security-Auditing";
         let powershell = "Microsoft-Windows-PowerShell";
-        // (event id, provider, text, masked text)
+        let sysmon = "Microsoft-Windows-Sysmon";
+        let command = "CommandLine";
+        let parent = "ParentCommandLine";
+        let script = "ScriptBlockText";
+        // (event id, provider, field, text, masked text)
         let cases = [
             (
                 4688,
                 security,
+                command,
                 r"net user bob S3cret! /add",
                 r"net user bob *** /add",
             ),
             (
                 4688,
                 security,
+                command,
                 r#"net1.exe user "Bob Smith" "pa ss""#,
                 r#"net1.exe user "Bob Smith" ***"#,
             ),
             (
                 4688,
                 security,
+                command,
                 r"net user bob /delete",
                 r"net user bob /delete",
             ),
             (
                 4688,
                 security,
+                command,
                 r"tool.exe -Password hunter2 -Verbose",
                 r"tool.exe -Password *** -Verbose",
             ),
             (
                 4688,
                 security,
+                command,
                 r"mysql --password=hunter2 db",
                 r"mysql --password=*** db",
             ),
             (
                 4688,
                 security,
+                command,
                 r"runner.exe /token:abc123",
                 r"runner.exe /token:***",
             ),
             (
                 4688,
                 security,
+                command,
                 r"Get-Thing -PassThru -Verbose",
                 r"Get-Thing -PassThru -Verbose",
             ),
-            (4688, security, r"ssh -p 22 host", r"ssh -p 22 host"),
-            (4688, security, r"tool -password -x", r"tool -password -x"),
+            (
+                4688,
+                security,
+                command,
+                r"ssh -p 22 host",
+                r"ssh -p 22 host",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"tool -password -x",
+                r"tool -password -x",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use \\srv\share S3cret /user:corp\bob",
+                r"net use \\srv\share *** /user:corp\bob",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net.exe use Z: \\srv\share /user:corp\bob S3cret /persistent:no",
+                r"net.exe use Z: \\srv\share /user:corp\bob *** /persistent:no",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use Z: /delete",
+                r"net use Z: /delete",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"sc.exe config svc obj= .\bob password= S3cret",
+                r"sc.exe config svc obj= .\bob password= ***",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"plink.exe -pw S3cret bob@host",
+                r"plink.exe -pw *** bob@host",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"git clone https://bob:S3cret@git.example/x.git",
+                r"git clone https://bob:***@git.example/x.git",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"curl https://host:8443/a@b",
+                r"curl https://host:8443/a@b",
+            ),
             (
                 4624,
                 security,
+                command,
+                r"net user bob S3cret!",
+                r"net user bob S3cret!",
+            ),
+            (
+                1,
+                sysmon,
+                command,
+                r"net user bob S3cret! /add",
+                r"net user bob *** /add",
+            ),
+            (
+                1,
+                sysmon,
+                parent,
+                r"cmd.exe /c net user bob S3cret!",
+                r"cmd.exe /c net user bob ***",
+            ),
+            (
+                1,
+                security,
+                command,
                 r"net user bob S3cret!",
                 r"net user bob S3cret!",
             ),
             (
                 4104,
                 powershell,
+                script,
                 r#"$pw = ConvertTo-SecureString "hunter2" -AsPlainText -Force"#,
                 r"$pw = ConvertTo-SecureString *** -AsPlainText -Force",
             ),
             (
                 4104,
                 powershell,
+                script,
                 r"$AdminPassword = 'hunter2'",
                 r"$AdminPassword = ***",
             ),
-            (4104, powershell, r"$count = 3", r"$count = 3"),
-            (4104, security, r#"$password = "x""#, r#"$password = "x""#),
+            (4104, powershell, script, r"$count = 3", r"$count = 3"),
+            (
+                4104,
+                security,
+                script,
+                r#"$password = "x""#,
+                r#"$password = "x""#,
+            ),
+            (
+                4103,
+                powershell,
+                "Payload",
+                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=\"hunter2\"",
+                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=***",
+            ),
         ];
         let filter = RecordFilter::new(&credential_masks(), false, Arc::new(|| {}))
             .unwrap()
             .unwrap();
-        for (id, provider, text, masked) in cases {
-            let field = if id == 4104 {
-                "ScriptBlockText"
-            } else {
-                "CommandLine"
-            };
+        for (id, provider, field, text, masked) in cases {
             let event = json!({
                 "system": {"event_id": id, "provider": provider},
                 "event_data": {field: text},

@@ -369,26 +369,46 @@ function Get-AgentEvents([string] $Log, [string] $Provider, [int[]] $Ids, [datet
     return @(Get-WinEvent -FilterHashtable @{ LogName = $Log; ProviderName = $Provider; Id = $Ids; StartTime = $Since } -ErrorAction SilentlyContinue)
 }
 
+# When the agent last wrote event `$Id`, as UTC, from the time it keeps in its state folder, or
+# $null. The Application log is not read, as any local user can write it under the agent's source.
+function Get-AgentEventTime([string] $StateFolder, [int] $Id) {
+    if (-not $StateFolder) { return $null }
+    $file = Join-Path $StateFolder "events\$Id.last"
+    try {
+        $seconds = [long]([IO.File]::ReadAllText($file).Trim())
+        return [DateTimeOffset]::FromUnixTimeSeconds($seconds).UtcDateTime
+    } catch {
+        return $null
+    }
+}
+
+# Whether the agent wrote event `$Id` at or after `$Since`.
+function Test-AgentEventSince([string] $StateFolder, [int] $Id, [datetime] $Since) {
+    $at = Get-AgentEventTime $StateFolder $Id
+    return [bool]($at -and $at -ge $Since.ToUniversalTime().AddSeconds(-1))
+}
+
 # Why the release installed at `$Since` is unhealthy, or $null once it has run for `$Seconds`
 # without a crash, an error stop or a refused config, has the service running, and has not
 # started failing its sink when it wasn't failing before.
-function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [bool] $SinkFailedBefore) {
+function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [bool] $SinkFailedBefore, [string] $StateFolder) {
     $until = (Get-Date).AddSeconds($Seconds)
     do {
         $crash = Get-AgentEvents 'System' 'Service Control Manager' @(7031, 7034) $Since |
             Where-Object { $_.Properties.Count -gt 0 -and $_.Properties[0].Value -eq $ProductName }
         if ($crash) { return "the service terminated unexpectedly (event $(@($crash)[0].Id))" }
-        $failed = Get-AgentEvents 'Application' $ServiceName @(3, 30) $Since
-        if ($failed) { return "the agent wrote event $(@($failed)[0].Id): $(@($failed)[0].Message)" }
+        foreach ($id in 3, 30) {
+            if (Test-AgentEventSince $StateFolder $id $Since) { return "the agent wrote event $id" }
+        }
         Start-Sleep -Seconds 10
     } while ((Get-Date) -lt $until)
     if ((Get-Service $ServiceName -ErrorAction SilentlyContinue).Status -ne 'Running') {
         return "the service is not running $Seconds s after the install"
     }
-    if (-not $SinkFailedBefore) {
-        $failing = Get-AgentEvents 'Application' $ServiceName @(10) $Since | Sort-Object TimeCreated | Select-Object -Last 1
-        $recovered = Get-AgentEvents 'Application' $ServiceName @(11) $Since | Sort-Object TimeCreated | Select-Object -Last 1
-        if ($failing -and (-not $recovered -or $recovered.TimeCreated -lt $failing.TimeCreated)) {
+    if (-not $SinkFailedBefore -and (Test-AgentEventSince $StateFolder 10 $Since)) {
+        $failing = Get-AgentEventTime $StateFolder 10
+        $recovered = Get-AgentEventTime $StateFolder 11
+        if (-not $recovered -or $recovered -lt $failing) {
             return 'the sink started failing after the install (event 10)'
         }
     }
@@ -418,6 +438,23 @@ function Get-StateFiles($Settings) {
         (Join-Path $Settings.StateFolder 'cursors\cursors.json'),
         (Join-Path $Settings.StateFolder 'last-good-config.yaml')
     ) | Where-Object { Test-Path -LiteralPath $_ }
+}
+
+# Throws when `$File`, or a folder between the state folder and it, is a link or junction. The
+# agent's account can change the state folder, and this task copies and writes those files as
+# SYSTEM, so a link there would point a SYSTEM write anywhere.
+function Assert-NoLink([string] $StateFolder, [string] $File) {
+    $top = [IO.Path]::GetFullPath($StateFolder).TrimEnd('\')
+    $path = [IO.Path]::GetFullPath($File)
+    while ($path) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$path is a link or junction, so the task does not read or write through it."
+        }
+        if ($path.TrimEnd('\') -eq $top) { return }
+        $path = Split-Path -Parent $path
+    }
+    throw "$File is not inside the state folder $StateFolder."
 }
 
 if ($Unregister) {
@@ -507,14 +544,16 @@ try {
     $saved = @{}
     foreach ($file in Get-StateFiles $settings) {
         $copy = Join-Path $snapshot (Split-Path $file -Leaf)
+        Assert-NoLink $settings.StateFolder $file
         Copy-Item -LiteralPath $file -Destination $copy
+        Assert-NoLink $settings.StateFolder $file
         $saved[$file] = $copy
     }
-    $sinkFailedBefore = @(Get-AgentEvents 'Application' $ServiceName @(10) (Get-Date).AddHours(-24)).Count -gt 0
+    $sinkFailedBefore = Test-AgentEventSince $settings.StateFolder 10 (Get-Date).AddHours(-24)
 
     $since = Get-Date
     Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
-    $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $sinkFailedBefore
+    $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $sinkFailedBefore $settings.StateFolder
     if (-not $unhealthy) {
         Write-UpdateStatus 'current' $wanted $minimumSafe ([bool]($minimumSafe -and $wanted -lt $minimumSafe)) $null
         Write-AgentEvent 41 'Information' "Installed $wanted over $installed.$previousNote"
@@ -526,8 +565,13 @@ try {
         throw "$wanted is unhealthy: $unhealthy.$previousNote"
     }
     Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
-    # Written into the file in place, so it keeps the access the agent's account has to it.
-    foreach ($file in $saved.Keys) { [IO.File]::WriteAllBytes($file, [IO.File]::ReadAllBytes($saved[$file])) }
+    # Written into the file in place, so it keeps the access the agent's account has to it. The
+    # service is stopped, so nothing running as its account can swap a folder for a link after
+    # the check.
+    foreach ($file in $saved.Keys) {
+        Assert-NoLink $settings.StateFolder $file
+        [IO.File]::WriteAllBytes($file, [IO.File]::ReadAllBytes($saved[$file]))
+    }
     Assert-MsiHash $previous.Msi $previous.Release
     try {
         Invoke-Msiexec $previous.Msi (Join-Path $staging 'rollback.log') @('ALLOWDOWNGRADE=1')

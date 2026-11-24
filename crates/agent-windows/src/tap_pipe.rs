@@ -218,6 +218,7 @@ mod tests {
         let mut lines = Vec::new();
         for _ in 0..2 {
             let mut client = ClientOptions::new().open(&name).unwrap();
+            acl::check_owner(&client).unwrap();
             client.write_all(b"{\"stage\":\"before\"}\n").await.unwrap();
             let mut read = BufReader::new(client).lines();
             let first = read.next_line().await.unwrap().unwrap();

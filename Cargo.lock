@@ -74,6 +74,7 @@ dependencies = [
  "agent-core",
  "block2",
  "dispatch2",
+ "libc",
  "objc2-io-kit",
  "tokio",
  "tracing",
@@ -93,7 +94,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "windows-registry 0.6.1",
+ "windows-registry 0.100.0",
  "windows-service",
  "windows-sys 0.61.2",
 ]
