@@ -178,7 +178,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
       <string id="TapEnabled">Let administrators watch records live</string>
-      <string id="TapEnabled_Help">Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
+      <string id="TapEnabled_Help">Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
 
 Default: true
 

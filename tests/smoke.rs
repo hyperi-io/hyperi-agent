@@ -180,9 +180,14 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         .env("HYPERI_AGENT__STATE_DIR", dir.path().join("state"))
         .env(
             "HYPERI_AGENT__SOURCES",
+            // The value is read as TOML, where a Windows path's `\` starts an escape.
             format!(
                 r#"[{{type="file",name="logs",paths=["{}"]}}]"#,
-                dir.path().join("*.log").display()
+                dir.path()
+                    .join("*.log")
+                    .display()
+                    .to_string()
+                    .replace('\\', r"\\")
             ),
         )
         .env("HYPERI_AGENT__SINK__TYPE", "file")
@@ -227,6 +232,23 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         !output.status.success() && stderr.contains("sink.max_byte"),
         "{stderr}"
     );
+
+    // So is a sink key from policy or the environment, over a file or with none.
+    for config in [&good, &absent] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--config", config.as_str()])
+            .env("HYPERI_AGENT__STATE_DIR", dir.path().join("state"))
+            .env("HYPERI_AGENT__SINK__TYPE", "file")
+            .env("HYPERI_AGENT__SINK__PATH", dir.path().join("out.ndjson"))
+            .env("HYPERI_AGENT__SINK__GZIPP", "true")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains("sink.gzipp"),
+            "{config}: {stderr}"
+        );
+    }
 }
 
 #[cfg(not(windows))]

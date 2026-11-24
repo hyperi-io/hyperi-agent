@@ -155,14 +155,14 @@ impl HeartbeatSource {
         }
     }
 
-    /// Logs a wall-clock step since the last beat and counts it, and checks the certificate.
+    /// Logs a system clock step since the last beat and counts it, and checks the certificate.
     fn check_health(&self, clock: &mut ClockWatch) {
         let now = OffsetDateTime::now_utc();
         if let Some(step) = clock.look(Instant::now(), now) {
             self.clock_steps.fetch_add(1, Ordering::Relaxed);
             tracing::warn!(
                 step_secs = step.whole_seconds(),
-                "the wall clock stepped by more than 5 minutes since the last heartbeat"
+                "the system clock stepped by more than 5 minutes since the last heartbeat"
             );
         }
         if let Some(cert) = &self.cert {

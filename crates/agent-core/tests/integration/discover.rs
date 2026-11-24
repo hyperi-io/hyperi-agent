@@ -391,6 +391,14 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         nginx.replaces,
         Some(Origin::BuiltIn("catalogue/linux/nginx.yaml"))
     );
+    // A kept copy elsewhere, read in the config's place, still takes the config's services.d.
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::copy(root.join("agent.yaml"), root.join("state/kept.yaml")).unwrap();
+    let kept = AgentConfig::load_as(&root.join("state/kept.yaml"), &root.join("agent.yaml"));
+    assert_eq!(
+        kept.unwrap().catalogue.entry("nginx").unwrap().origin,
+        Origin::Site(file.clone())
+    );
 
     let probe: Arc<dyn Probe> = Arc::new(Disk);
     let handlers: Handlers = ["bind", "postgresql"]

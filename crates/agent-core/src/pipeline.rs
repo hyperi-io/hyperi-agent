@@ -858,13 +858,16 @@ impl<'p> Batcher<'p> {
         rx: Option<&mut mpsc::Receiver<Envelope>>,
     ) -> Result<(), Stopped> {
         let (pause, sink) = (self.backoff.next(after), self.sink);
+        let shutdown = self.shutdown.clone();
+        // A pause delivers nothing, so it takes none of the stop grace.
         let wait = async move {
             tokio::select! {
-                () = tokio::time::sleep(pause) => {}
-                () = sink.ready() => {}
+                () = shutdown.cancelled() => Err(Stopped),
+                () = tokio::time::sleep(pause) => Ok(()),
+                () = sink.ready() => Ok(()),
             }
         };
-        self.receiving(wait, rx).await
+        self.receiving(wait, rx).await?
     }
 
     /// Stores `cursors` with the record numbers they stand at and records them as acknowledged.
