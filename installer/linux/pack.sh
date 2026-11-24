@@ -18,8 +18,8 @@ channel="${4:?the release channel}"
 here=installer/linux
 
 # The download base follows the release channel, as msi.yml's feed does.
-prefix=hyperi-agent/linux
-[ "${channel}" = release ] || prefix="hyperi-agent/${channel}/linux"
+downloads=https://downloads.hyperi.io/hyperi-agent
+[ "${channel}" = release ] || downloads="${downloads}/${channel}"
 
 mkdir -p "${out}"
 for arch in x86_64 aarch64; do
@@ -44,5 +44,5 @@ for arch in x86_64 aarch64; do
 	cp "${bin}/hyperi-agent-${arch}.cdx.json" "${out}/hyperi-agent-linux-${arch}.cdx.json"
 	rm -rf "${tmp}"
 done
-sed -e "s|@BASE_URL@|https://downloads.hyperi.io/${prefix}/latest|" -e "s|@CHANNEL@|${channel}|" "${here}/install.sh" >"${out}/install.sh"
+sed -e "s|@DOWNLOADS@|${downloads}|" -e "s|@CHANNEL@|${channel}|" "${here}/install.sh" >"${out}/install.sh"
 (cd "${out}" && sha256sum -- * >SHA256SUMS)
