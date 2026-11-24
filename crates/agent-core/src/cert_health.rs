@@ -25,7 +25,7 @@ use x509_parser::parse_x509_certificate;
 
 use crate::record::Record;
 use crate::secret::{Readers, read_trusted_file};
-use crate::sink::{Delivery, DeliveryFuture, Sink};
+use crate::sink::{Delivery, DeliveryFuture, ReadyFuture, Sink};
 
 /// Days left at or below which the agent logs a warning.
 const WARN_DAYS: i64 = 30;
@@ -240,6 +240,22 @@ impl Sink for ExplainTls {
             }
         })
     }
+
+    fn ready(&self) -> ReadyFuture<'_> {
+        self.inner.ready()
+    }
+
+    fn deliver_past_hold<'a>(
+        &'a self,
+        batch: &'a [Record],
+        deadline: Instant,
+    ) -> Option<DeliveryFuture<'a>> {
+        self.inner.deliver_past_hold(batch, deadline)
+    }
+
+    fn state(&self) -> Option<serde_json::Value> {
+        self.inner.state()
+    }
 }
 
 /// How far the wall clock moved past the monotonic clock between two looks, when it is more
@@ -434,6 +450,45 @@ mod tests {
                 }
             })
         }
+    }
+
+    /// A sink with a routed sink's extras: state, a hold bypass, and a wake that has fired.
+    struct Routed;
+
+    impl Sink for Routed {
+        fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
+            Box::pin(async { Delivery::Delivered })
+        }
+
+        fn ready(&self) -> ReadyFuture<'_> {
+            Box::pin(async {})
+        }
+
+        fn deliver_past_hold<'a>(
+            &'a self,
+            _: &'a [Record],
+            _: Instant,
+        ) -> Option<DeliveryFuture<'a>> {
+            Some(Box::pin(async { Delivery::Delivered }))
+        }
+
+        fn state(&self) -> Option<serde_json::Value> {
+            Some(serde_json::json!({"route": "internal"}))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_wrapper_passes_on_the_routed_sinks_state_hold_bypass_and_wake() {
+        let wrapped = ExplainTls::new(Arc::new(Routed), None);
+        assert_eq!(
+            wrapped.state(),
+            Some(serde_json::json!({"route": "internal"}))
+        );
+        let deadline = Instant::now() + Std::from_secs(1);
+        assert!(wrapped.deliver_past_hold(&[], deadline).is_some());
+        tokio::time::timeout(Std::from_secs(1), wrapped.ready())
+            .await
+            .expect("the wake reaches the pipeline");
     }
 
     #[tokio::test]
