@@ -170,10 +170,13 @@
         - [9.1.8.1.1. Property `Definition > logs > logs items > filters > filters items > action`](#logs_items_filters_items_action)
           - [9.1.8.1.1.1. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 0`](#logs_items_filters_items_action_oneOf_i0)
           - [9.1.8.1.1.2. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 1`](#logs_items_filters_items_action_oneOf_i1)
+          - [9.1.8.1.1.3. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 2`](#logs_items_filters_items_action_oneOf_i2)
         - [9.1.8.1.2. Property `Definition > logs > logs items > filters > filters items > expression`](#logs_items_filters_items_expression)
         - [9.1.8.1.3. Property `Definition > logs > logs items > filters > filters items > field`](#logs_items_filters_items_field)
-        - [9.1.8.1.4. Property `Definition > logs > logs items > filters > filters items > pattern`](#logs_items_filters_items_pattern)
-        - [9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > replace`](#logs_items_filters_items_replace)
+        - [9.1.8.1.4. Property `Definition > logs > logs items > filters > filters items > fields`](#logs_items_filters_items_fields)
+          - [9.1.8.1.4.1. Definition > logs > logs items > filters > filters items > fields > fields items](#logs_items_filters_items_fields_items)
+        - [9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > pattern`](#logs_items_filters_items_pattern)
+        - [9.1.8.1.6. Property `Definition > logs > logs items > filters > filters items > replace`](#logs_items_filters_items_replace)
     - [9.1.9. Property `Definition > logs > logs items > include`](#logs_items_include)
       - [9.1.9.1. Definition > logs > logs items > include > include items](#logs_items_include_items)
     - [9.1.10. Property `Definition > logs > logs items > journal`](#logs_items_journal)
@@ -2321,16 +2324,17 @@ Specific value: `"ymd"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
-| Property                                              | Pattern | Type           | Deprecated | Definition                     | Title/Description                                                                                                  |
-| ----------------------------------------------------- | ------- | -------------- | ---------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| - [action](#logs_items_filters_items_action )         | No      | object         | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                 |
-| + [expression](#logs_items_filters_items_expression ) | No      | string         | No         | -                              | The CEL expression.                                                                                                |
-| - [field](#logs_items_filters_items_field )           | No      | string or null | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`. |
-| - [pattern](#logs_items_filters_items_pattern )       | No      | string or null | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                 |
-| - [replace](#logs_items_filters_items_replace )       | No      | string or null | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                           |
+| Property                                              | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                          |
+| ----------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| - [action](#logs_items_filters_items_action )         | No      | object          | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                         |
+| + [expression](#logs_items_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression.                                                                                                        |
+| - [field](#logs_items_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.         |
+| - [fields](#logs_items_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed. |
+| - [pattern](#logs_items_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                         |
+| - [replace](#logs_items_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                   |
 
 ###### <a name="logs_items_filters_items_action"></a>9.1.8.1.1. Property `Definition > logs > logs items > filters > filters items > action`
 
@@ -2348,6 +2352,7 @@ it through unchanged.
 | --------------------------------------------------- |
 | [item 0](#logs_items_filters_items_action_oneOf_i0) |
 | [item 1](#logs_items_filters_items_action_oneOf_i1) |
+| [item 2](#logs_items_filters_items_action_oneOf_i2) |
 
 ###### <a name="logs_items_filters_items_action_oneOf_i0"></a>9.1.8.1.1.1. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 0`
 
@@ -2371,6 +2376,17 @@ Specific value: `"drop"`
 
 Specific value: `"mask"`
 
+###### <a name="logs_items_filters_items_action_oneOf_i2"></a>9.1.8.1.1.3. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** The record keeps only `fields` under `event`, and goes on.
+
+Specific value: `"keep"`
+
 ###### <a name="logs_items_filters_items_expression"></a>9.1.8.1.2. Property `Definition > logs > logs items > filters > filters items > expression`
 
 |              |          |
@@ -2390,7 +2406,36 @@ Specific value: `"mask"`
 **Description:** With `mask`: the field to rewrite, a dotted path under `event`, such as
 `event.event_data.CommandLine`.
 
-###### <a name="logs_items_filters_items_pattern"></a>9.1.8.1.4. Property `Definition > logs > logs items > filters > filters items > pattern`
+###### <a name="logs_items_filters_items_fields"></a>9.1.8.1.4. Property `Definition > logs > logs items > filters > filters items > fields`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+**Description:** With `keep`: the fields the record keeps, dotted paths under `event`. Any other field
+under `event` is removed.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                        | Description |
+| ------------------------------------------------------ | ----------- |
+| [fields items](#logs_items_filters_items_fields_items) | -           |
+
+###### <a name="logs_items_filters_items_fields_items"></a>9.1.8.1.4.1. Definition > logs > logs items > filters > filters items > fields > fields items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="logs_items_filters_items_pattern"></a>9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > pattern`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2399,7 +2444,7 @@ Specific value: `"mask"`
 
 **Description:** With `mask`: a regular expression, each match of which in the field is replaced.
 
-###### <a name="logs_items_filters_items_replace"></a>9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > replace`
+###### <a name="logs_items_filters_items_replace"></a>9.1.8.1.6. Property `Definition > logs > logs items > filters > filters items > replace`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2588,8 +2633,8 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="logs_items_rules"></a>9.1.14. Property `Definition > logs > logs items > rules`
 

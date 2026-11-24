@@ -39,6 +39,16 @@ logs:
       targeted:
         - expression: 'event.network.direction == "outbound" && event.dns.type == "query"'
         - expression: 'event.network.direction == "inbound" && event.dns.type == "answer"'
+        - expression: 'event.dns.type == "query" || event.dns.type == "answer"'
+          action: keep
+          fields:
+            - event.dns.type
+            - event.dns.question.name
+            - event.dns.question.type
+            - event.dns.response_code
+            - event.network.transport
+            - event.source.ip
+            - event.destination.ip
       standard:
         - expression: '!(event.network.direction == "outbound" && event.dns.type == "answer")'
       full: []

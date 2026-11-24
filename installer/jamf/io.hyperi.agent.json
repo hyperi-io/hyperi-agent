@@ -321,7 +321,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -341,6 +341,13 @@
                           "enum": [
                             "mask"
                           ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
                         }
                       ]
                     },
@@ -351,6 +358,13 @@
                     "field": {
                       "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
                       "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",
@@ -613,7 +627,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -633,6 +647,13 @@
                           "enum": [
                             "mask"
                           ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
                         }
                       ]
                     },
@@ -643,6 +664,13 @@
                     "field": {
                       "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
                       "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",
@@ -712,7 +740,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -732,6 +760,13 @@
                           "enum": [
                             "mask"
                           ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
                         }
                       ]
                     },
@@ -742,6 +777,13 @@
                     "field": {
                       "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
                       "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",

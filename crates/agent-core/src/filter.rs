@@ -36,7 +36,39 @@ pub type OnDrop = Arc<dyn Fn() + Send + Sync>;
 pub struct RecordFilter {
     masks: Vec<Mask>,
     drops: Option<TransportFilterEngine>,
+    keeps: Vec<Keep>,
     on_drop: OnDrop,
+}
+
+/// A keep rule: when its expression matches, the record's event is cut to these paths.
+struct Keep {
+    when: TransportFilterEngine,
+    /// Each path below `event`.
+    paths: Vec<Vec<String>>,
+}
+
+impl Keep {
+    /// `event` with only the kept paths that it has.
+    fn project(&self, event: &Value) -> Value {
+        let mut kept = Value::Object(serde_json::Map::new());
+        for path in &self.paths {
+            let Some(value) = path.iter().try_fold(event, |at, key| at.get(key.as_str())) else {
+                continue;
+            };
+            let Some((last, parents)) = path.split_last() else {
+                continue;
+            };
+            let mut at = &mut kept;
+            for key in parents {
+                if !at.get(key.as_str()).is_some_and(Value::is_object) {
+                    at[key.as_str()] = Value::Object(serde_json::Map::new());
+                }
+                at = &mut at[key.as_str()];
+            }
+            at[last.as_str()] = value.clone();
+        }
+        kept
+    }
 }
 
 /// A mask rule: when its expression matches, each match of `pattern` in the field is replaced.
@@ -91,17 +123,36 @@ fn engine(rules: &[&FilterSection], allow_complex: bool) -> Result<TransportFilt
     TransportFilterEngine::new(&rules, &[], &tiers).map_err(|e| e.to_string())
 }
 
+/// `field` as the path below `event`.
+fn event_path(field: &str) -> Result<Vec<String>, String> {
+    Ok(field
+        .strip_prefix("event.")
+        .filter(|rest| !rest.is_empty())
+        .ok_or_else(|| format!("`{field}` is not under `event.`"))?
+        .split('.')
+        .map(str::to_owned)
+        .collect())
+}
+
+fn keep(rule: &FilterSection, allow_complex: bool) -> Result<Keep, String> {
+    if rule.fields.is_empty() {
+        return Err("`keep` needs `fields`".to_owned());
+    }
+    Ok(Keep {
+        when: engine(&[rule], allow_complex)?,
+        paths: rule
+            .fields
+            .iter()
+            .map(|f| event_path(f))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
 fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
     let (Some(field), Some(pattern)) = (&rule.field, &rule.pattern) else {
         return Err("`mask` needs `field` and `pattern`".to_owned());
     };
-    let path: Vec<String> = field
-        .strip_prefix("event.")
-        .filter(|rest| !rest.is_empty())
-        .ok_or_else(|| format!("`field` `{field}` is not under `event.`"))?
-        .split('.')
-        .map(str::to_owned)
-        .collect();
+    let path = event_path(field).map_err(|e| format!("`field` {e}"))?;
     let pattern = Regex::new(pattern).map_err(|e| format!("`pattern` does not compile: {e}"))?;
     Ok(Mask {
         when: engine(&[rule], allow_complex)?,
@@ -160,16 +211,21 @@ impl RecordFilter {
         }
         let mut masks = Vec::new();
         let mut drops = Vec::new();
+        let mut keeps = Vec::new();
         for rule in rules {
+            if rule.action != FilterActionSection::Keep && !rule.fields.is_empty() {
+                return Err("`fields` goes with `action: keep`".to_owned());
+            }
             match rule.action {
                 FilterActionSection::Mask => masks.push(mask(rule, allow_complex)?),
-                FilterActionSection::Drop
+                FilterActionSection::Drop | FilterActionSection::Keep
                     if rule.field.is_some() || rule.pattern.is_some() || rule.replace.is_some() =>
                 {
                     return Err(
                         "`field`, `pattern` and `replace` go with `action: mask`".to_owned()
                     );
                 }
+                FilterActionSection::Keep => keeps.push(keep(rule, allow_complex)?),
                 FilterActionSection::Drop => drops.push(rule),
             }
         }
@@ -181,6 +237,7 @@ impl RecordFilter {
         Ok(Some(Arc::new(Self {
             masks,
             drops,
+            keeps,
             on_drop,
         })))
     }
@@ -197,7 +254,8 @@ impl RecordFilter {
         Ok(())
     }
 
-    /// Masks `record` and says whether it is sent. A record that cannot be serialised is sent
+    /// Masks `record`, says whether it is sent, and cuts a sent one to the fields its keep
+    /// rules name. A record that cannot be serialised is sent
     /// as it is.
     pub fn apply(&self, record: &mut Record) -> bool {
         let Ok(mut json) = serde_json::to_vec(&*record) else {
@@ -213,13 +271,18 @@ impl RecordFilter {
                 json = masked;
             }
         }
-        match self.drops.as_ref().map(|drops| drops.apply_inbound(&json)) {
-            Some(FilterDisposition::Drop | FilterDisposition::Dlq) => {
-                (self.on_drop)();
-                false
-            }
-            Some(FilterDisposition::Pass) | None => true,
+        if let Some(FilterDisposition::Drop | FilterDisposition::Dlq) =
+            self.drops.as_ref().map(|drops| drops.apply_inbound(&json))
+        {
+            (self.on_drop)();
+            return false;
         }
+        for keep in &self.keeps {
+            if matches!(keep.when.apply_inbound(&json), FilterDisposition::Drop) {
+                record.event = keep.project(&record.event);
+            }
+        }
+        true
     }
 }
 
@@ -583,6 +646,97 @@ mod tests {
             let mut record = record("windows", &event);
             assert!(filter.apply(&mut record), "{text}");
             assert_eq!(record.event["event_data"][field], masked, "{id} {text}");
+        }
+    }
+
+    /// True for a parsed DNS record, and false where `dns` is missing.
+    const DNS_RECORD: &str = r#"event.dns.type == "query" || event.dns.type == "answer""#;
+
+    #[test]
+    fn a_keep_rule_cuts_a_sent_record_to_its_fields_after_the_drops_have_read_it() {
+        let keep = |expression: &str| FilterSection {
+            action: FilterActionSection::Keep,
+            fields: vec![
+                "event.dns.type".into(),
+                "event.dns.question.name".into(),
+                "event.source.ip".into(),
+                "event.missing.field".into(),
+            ],
+            ..FilterSection::drop(expression)
+        };
+        let full = json!({
+            "message": "raw line",
+            "dns": {"type": "query", "id": 7, "question": {"name": "a.example", "type": "A"}},
+            "network": {"direction": "inbound"},
+            "source": {"ip": "10.0.0.5"},
+        });
+        let lean = json!({
+            "dns": {"type": "query", "question": {"name": "a.example"}},
+            "source": {"ip": "10.0.0.5"},
+        });
+        // (rules, event, kept, event after)
+        let cases = [
+            (vec![keep(DNS_RECORD)], full.clone(), true, lean.clone()),
+            (
+                vec![
+                    rule(r#"event.network.direction == "outbound""#),
+                    keep(DNS_RECORD),
+                ],
+                full.clone(),
+                true,
+                lean,
+            ),
+            (
+                vec![
+                    rule(r#"event.network.direction == "inbound""#),
+                    keep(DNS_RECORD),
+                ],
+                full.clone(),
+                false,
+                full,
+            ),
+            (
+                vec![keep(DNS_RECORD)],
+                json!({"message": "x", "parse_error": "bad"}),
+                true,
+                json!({"message": "x", "parse_error": "bad"}),
+            ),
+        ];
+        for (rules, event, kept, after) in cases {
+            let filter = RecordFilter::new(&rules, false, Arc::new(|| {}))
+                .unwrap()
+                .unwrap();
+            let mut record = record("dns-debug", &event);
+            assert_eq!(filter.apply(&mut record), kept, "{event}");
+            assert_eq!(record.event, after, "{event}");
+        }
+        let refused = [
+            (
+                FilterSection {
+                    action: FilterActionSection::Keep,
+                    ..rule("true")
+                },
+                "`keep` needs `fields`",
+            ),
+            (
+                FilterSection {
+                    fields: vec!["event.a".into()],
+                    ..rule("true")
+                },
+                "`fields` goes with `action: keep`",
+            ),
+            (
+                FilterSection {
+                    action: FilterActionSection::Keep,
+                    fields: vec!["source.name".into()],
+                    ..rule("true")
+                },
+                "is not under `event.`",
+            ),
+        ];
+        for (rule, needle) in refused {
+            let (_, why) = RecordFilter::check(std::slice::from_ref(&rule), false).unwrap_err();
+            assert!(why.contains(needle), "{rule:?}: {why}");
         }
     }
 
