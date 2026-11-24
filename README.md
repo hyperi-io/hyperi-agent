@@ -107,6 +107,7 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 ## Documentation
 
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
+- [Delivery](docs/delivery.md), [default collection](docs/collection.md) and [what the agent trusts](docs/security.md): the detail behind the architecture page.
 - [Filters](docs/filters.md): CEL rules that drop records at the host, per source or before the sink.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
 - `hyperi-agent validate --explain` prints what a given config will run, and why.
