@@ -79,7 +79,7 @@ pub enum Command {
     },
     /// Watch records live as the running agent handles them, one JSON object a line. Needs root or the agent's own account, or an elevated prompt on Windows.
     Tap {
-        /// Show records as the sources hand them over, rather than as they go to the sink.
+        /// Show records after each source's filter rules and before the sink's, rather than as they go to the sink.
         #[arg(long)]
         before_filter: bool,
         /// Show only the records this CEL expression matches, written as a filter rule is, such as `event.message.contains("denied")`.
@@ -139,6 +139,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
     #[cfg(windows)]
     {
         agent_core::secret::set_file_check(agent_windows::acl::check);
+        agent_core::secret::set_file_identity(agent_windows::file_identity::identity);
         agent_core::file_tail::set_link_check(agent_windows::links::CHECK);
     }
     let platform = platform();
@@ -306,7 +307,7 @@ impl Setup {
     /// logs name `path` whichever file was read.
     fn load_reading(platform: &dyn Platform, path: PathBuf, read: &Path) -> Result<Self> {
         let defaults = platform.paths();
-        let config = AgentConfig::load(read)?;
+        let config = AgentConfig::load_as(read, &path)?;
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -1021,9 +1022,13 @@ fn new_id() -> String {
     format!("{:016x}{:016x}", half(), half())
 }
 
-/// Builds from the config at `path`, and keeps a copy of it once it builds.
+/// Builds from the config at `path`, and keeps a copy of it once it builds. With no file,
+/// policy and the environment alone, there is nothing to copy.
 fn build_once<T>(state: &Path, path: &Path, make: impl Fn(&Path) -> Result<T>) -> Result<T> {
     let built = make(path)?;
+    if !path.exists() {
+        return Ok(built);
+    }
     if let Err(e) = keep_copy(state, path, &state.join(LAST_GOOD)) {
         tracing::warn!(error = %e, "the config builds, but no copy of it was kept");
     }

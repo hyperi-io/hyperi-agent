@@ -23,8 +23,8 @@ use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    GetFileInformationByHandle, GetFinalPathNameByHandleW, READ_CONTROL,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, GetFinalPathNameByHandleW,
+    READ_CONTROL,
 };
 
 use crate::acl;
@@ -119,14 +119,5 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
 ///
 /// Returns the error from `GetFileInformationByHandle`.
 pub fn hard_links(file: &File) -> io::Result<u32> {
-    #[allow(unsafe_code)]
-    // SAFETY: the struct is plain integers, for which all zeroes is valid.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    #[allow(unsafe_code)]
-    // SAFETY: the handle is open, and info is the struct the call fills.
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(info.nNumberOfLinks)
+    Ok(crate::file_identity::handle_info(file)?.nNumberOfLinks)
 }

@@ -317,11 +317,11 @@
                 }
               },
               "filters": {
-                "description": "Records matching any of these are dropped, after format has split the fields.",
+                "description": "Filter rules, each dropping, masking or keeping a matching record, run after format has split the fields.",
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in CEL, read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -623,11 +623,11 @@
                 "type": "string"
               },
               "filters": {
-                "description": "Records matching any of these are dropped. query is cheaper where XPath can say it.",
+                "description": "Filter rules, each dropping, masking or keeping a matching record. query is cheaper where XPath can say it.",
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in CEL, read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -736,11 +736,11 @@
             "type": "object",
             "properties": {
               "filters": {
-                "description": "Records matching any of these are dropped.",
+                "description": "Filter rules, each dropping, masking or keeping a matching record.",
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in CEL, read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -891,7 +891,7 @@
       "properties": {
         "enabled": {
           "title": "Let administrators watch records live",
-          "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM and Administrators through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
+          "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
           "property_order": 16,
           "type": "boolean",
           "options": {

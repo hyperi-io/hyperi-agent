@@ -12,8 +12,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use agent_core::config::FilterSection;
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
+use agent_core::filter::{FilteredSource, RecordFilter};
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::pipeline::PipelineStats;
 use agent_core::record::Record;
@@ -145,8 +147,14 @@ async fn a_source_behind_a_shut_sink_shows_its_channel_depth_and_it_drains_when_
     let stats = Arc::new(PipelineStats::default());
     let open = Arc::new(AtomicBool::new(false));
     append(&fixture.log("app.log"), &lines("q", 0..40));
+    // Its rules drop the 4 lines ending in 5, which must leave the depth too.
+    let rules = [FilterSection::drop(r#"event.message.endsWith("5")"#)];
+    let filter = RecordFilter::new(&rules, false, Arc::new(|| {}))
+        .unwrap()
+        .unwrap();
+    let tail = Arc::new(FileTailSource::new(fixture.tail_config("*.log")));
     let running = fixture.start_counting(
-        vec![Arc::new(FileTailSource::new(fixture.tail_config("*.log")))],
+        vec![Arc::new(FilteredSource::new(tail, filter))],
         Arc::new(Shut {
             open: Arc::clone(&open),
         }),
@@ -174,7 +182,7 @@ async fn a_source_behind_a_shut_sink_shows_its_channel_depth_and_it_drains_when_
     open.store(true, Ordering::Relaxed);
     assert!(
         eventually(Duration::from_secs(10), || {
-            stats.snapshot().delivered == 40 && entry(&stats).is_some_and(|s| s.depth == 0)
+            stats.snapshot().delivered == 36 && entry(&stats).is_some_and(|s| s.depth == 0)
         })
         .await,
         "{:?}",

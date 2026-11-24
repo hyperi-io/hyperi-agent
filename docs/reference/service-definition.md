@@ -2307,9 +2307,9 @@ Specific value: `"ymd"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be            | Description                                                                        |
-| ------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [FilterSection](#logs_items_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be            | Description                                                                                    |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#logs_items_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="logs_items_filters_items"></a>9.1.8.1. Definition > logs > logs items > filters > FilterSection
 
@@ -2320,7 +2320,7 @@ Specific value: `"ymd"`
 | **Additional properties** | Not allowed           |
 | **Defined in**            | #/$defs/FilterSection |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2616,9 +2616,9 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                                  | Description                                                                        |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [FilterSection](#logs_items_profiles_additionalProperties_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+| Each item of this array must be                                  | Description                                                                                    |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#logs_items_profiles_additionalProperties_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="logs_items_profiles_additionalProperties_items"></a>9.1.13.1.1. Definition > logs > logs items > profiles > additionalProperties > FilterSection
 
@@ -2629,7 +2629,7 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
 | **Additional properties** | Not allowed                                           |
 | **Same definition as**    | [logs_items_filters_items](#logs_items_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
