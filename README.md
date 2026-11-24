@@ -29,6 +29,10 @@ The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log th
 
 On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
 
+On macOS it reads the files the config lists, and nothing by default. It has no unified log source. A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, which nothing rotates.
+
+To install on macOS, put the config at `/Library/Application Support/HyperI/Agent/agent.yaml`, writable by root alone, then run `sudo sh install.sh` from the release's macOS folder. It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `install.sh --uninstall` keeps the config and state.
+
 Every service it finds is a YAML definition, and a site adds its own the same way with no code: [docs/services.md](docs/services.md). `hyperi-agent services list` prints the catalogue, and `services show <id>` prints a definition to start from.
 
 ## Quick start

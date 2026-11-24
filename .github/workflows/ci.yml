@@ -173,6 +173,24 @@ jobs:
           done
           echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"
 
+  # Outside hyperi-ci: the macOS tarballs, installed as a LaunchDaemon on a GitHub-hosted Mac.
+  macos:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/macos.yml
+
+  # A run that released builds the tarballs from its tag, signs their SHA256SUMS with the update
+  # key the Windows feed uses, and publishes them to R2.
+  macos-release:
+    needs: ci
+    if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
+    uses: ./.github/workflows/macos.yml
+    with:
+      release-version: ${{ needs.ci.outputs.next-version }}
+    secrets:
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
     if: github.event_name != 'pull_request' && !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '')
