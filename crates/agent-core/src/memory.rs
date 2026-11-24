@@ -8,9 +8,8 @@
 
 //! Opt-in memory ceiling: tells the pipeline when to stop reading.
 //!
-//! Wraps scalo's [`MemoryGuard`], which reads the cgroup's working set on Linux and
-//! `VmRSS` where there is no cgroup. Elsewhere the guard has no usage reading, so
-//! the ceiling never trips there and [`MemoryGate::new`] logs that.
+//! Wraps scalo's [`MemoryGuard`]. On a host where the guard has no usage reading the
+//! ceiling never trips, and [`MemoryGate::new`] logs that.
 
 use scalo::memory::{MemoryGuard, MemoryGuardConfig};
 

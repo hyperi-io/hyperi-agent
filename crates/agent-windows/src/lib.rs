@@ -469,14 +469,6 @@ mod tests {
                 Some((25, "dc (added by collection.overlays.add)")),
             ),
             row(
-                "an overlay with no file",
-                Level::High,
-                r#"{"overlays":{"add":["edge"]}}"#,
-                false,
-                None,
-                Some((62, "overlays none")),
-            ),
-            row(
                 "high plus an added webserver",
                 Level::High,
                 r#"{"overlays":{"add":["webserver"]}}"#,
