@@ -16,11 +16,11 @@ sink:
     - expression: 'source.name == "app" && event.level == "debug"'
 ```
 
-A filter on a source (`file`, `windows_event_log`, `journald`) runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask` or `keep`.
+A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask` or `keep`.
 
-A rule reads `source.type`, `source.name` and everything under `event`. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`.
+A rule reads `source.type`, `source.name` and everything under `event`. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`. Journal entries keep journald's field names, such as `event.MESSAGE` and `event._SYSTEMD_UNIT`.
 
-Plain comparisons and the operators `&&`, `||` and `!` work as they are. Regular expressions, iteration and time functions need `pipeline.allow_complex_filters: true`. `hyperi-agent validate` refuses a rule that doesn't compile, or one that needs those functions without the setting, and names the rule by its index.
+Plain comparisons and the operators `&&`, `||` and `!` work as they are. Regular expressions, iteration and time functions need `pipeline.allow_complex_filters: true`. `hyperi-agent validate` refuses a rule in the config that doesn't compile, or one that needs those functions without the setting, and names the rule by its index. The agent checks service definition rules and profiles against the setting when it runs them, and `validate` doesn't check them. With the setting off, a found service whose rules need those functions isn't read, and the log says why at every rescan.
 
 A dropped record's position still moves on, so a restart doesn't read it again. A rule that can't judge a record, such as one comparing a number to text, keeps it. The heartbeat counts a source's drops in that source's `dropped`, and the sink's in `filtered`.
 
@@ -41,4 +41,4 @@ Mask rules run first, in order, so a drop rule sees the masked text. `field` mus
 
 A `keep` rule cuts a record the drops let through to the `fields` it lists, each a path under `event`, and removes everything else under `event`. It runs last, so drop rules still read the whole record. A missing field compares as null, so `event.dns.type != ""` is true where `dns` is absent: test for the values you expect instead.
 
-The Windows default selection masks passwords and tokens in process command lines (Security 4688) and PowerShell script blocks (4104): the value after a flag such as `-Password` or `/token:`, after `net user <name>`, after `ConvertTo-SecureString`, and in a script a `$...password = ` assignment. `collection.keep_credentials: true` sends them as written. `hyperi-agent tap --before-filter` still shows the unmasked text, to root and the agent's account on the same host.
+The Windows default selection masks passwords and tokens in process command lines (Security 4688) and PowerShell script blocks (4104): the value after a flag such as `-Password` or `/token:`, after `net user <name>`, after `ConvertTo-SecureString`, and in a script a `$...password = ` assignment. `collection.keep_credentials: true` sends them as written. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text: it shows records after the source's rules and before the sink's.

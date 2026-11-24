@@ -17,13 +17,15 @@ Collects a host's logs and ships them over HTTPS
 - Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
 - Opens no network port. It never changes what the host logs.
-- Shows records live as they pass with `hyperi-agent tap`, to root or the agent's account on Linux and macOS, and to an elevated administrator on Windows.
+- Shows records live as they pass with `hyperi-agent tap`, to root or the agent's account on Linux and macOS, and to SYSTEM, an elevated administrator or the agent's account on Windows.
 
-On Windows it reads the Event Log by channel or by a WEF `QueryList`, and finds IIS, SQL Server, AD CS, AD FS, DHCP, DNS, NPS and Exchange and reads the logs their config names. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place. The service logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
+## Platforms
+
+On Windows it reads the Event Log by channel or by a WEF `QueryList`. It finds IIS, SQL Server, DHCP, DNS, NPS and Exchange and reads the logs their config names, plus the Event Log channels of AD CS and AD FS. It runs as a service under the account `NT SERVICE\HyperIAgent`, installed by an MSI that upgrades in place. The service logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
 On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. With no sources listed it reads `auth.log` or `secure`, else the journal's auth entries, and says why. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit when it logs to syslog or stderr.
 
-The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH` and writes only `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
+The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC sets the user and capability and confines no writes. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
 On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
 
@@ -70,7 +72,7 @@ On Linux, put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alo
 sudo sh install.sh
 ```
 
-The service starts once that config exists. Each build is a static binary that needs no system libraries. Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball. Removing the package keeps the config, the state and the user. The deb and rpm packages and the tarball install refuse to proceed when the filesystem holding `/var/lib/hyperi-agent` has less than 200 MB free. apk runs its scripts after it unpacks, so an Alpine install is not checked.
+The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball. Removing the package keeps the config, the state and the user. A first deb or rpm install, and any tarball install, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
 ## Configuration
 
@@ -97,10 +99,10 @@ sink:
 - `state_dir`: where positions are kept. Defaults per OS.
 - `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth, the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary (the start record has both hashes). 0 turns it off. On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [docs/events.md](docs/events.md).
-- `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart, not on a config reload.
+- `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
 - `pipeline.cpu_cap_percent`: the share of the host's CPU the Windows service may use. Defaults to 25, 0 turns the cap off. The service also runs at below-normal priority with low I/O priority. On Linux the service runs at nice 10 with the lowest I/O priority, and systemd caps it at one core.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.
+A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. At start it falls back to the last config that started. `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.
 
 Every key, with its type and default: [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
 
@@ -112,7 +114,7 @@ Every key, with its type and default: [docs/reference/agent-config.md](docs/refe
 - [Managed config](docs/managed-config.md): Group Policy, Jamf and macOS managed preferences, and how they layer over agent.yaml.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
 - `hyperi-agent validate --explain` prints what a given config will run, and why.
-- `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them as the sources hand them over, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.
+- `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them after each source's filter rules and before the sink's, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.
 
 ## Getting help
 
