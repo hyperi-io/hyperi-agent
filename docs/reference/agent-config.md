@@ -39,10 +39,13 @@
           - [3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`](#discover_overrides_additionalProperties_filters_items_action)
             - [3.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i0)
             - [3.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i1)
+            - [3.3.1.2.1.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i2)
           - [3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`](#discover_overrides_additionalProperties_filters_items_expression)
           - [3.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`](#discover_overrides_additionalProperties_filters_items_field)
-          - [3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`](#discover_overrides_additionalProperties_filters_items_pattern)
-          - [3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`](#discover_overrides_additionalProperties_filters_items_replace)
+          - [3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields`](#discover_overrides_additionalProperties_filters_items_fields)
+            - [3.3.1.2.1.4.1. AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields > fields items](#discover_overrides_additionalProperties_filters_items_fields_items)
+          - [3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`](#discover_overrides_additionalProperties_filters_items_pattern)
+          - [3.3.1.2.1.6. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`](#discover_overrides_additionalProperties_filters_items_replace)
       - [3.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
         - [3.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
       - [3.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`](#discover_overrides_additionalProperties_profile)
@@ -773,16 +776,17 @@ turns the definition's rules off.
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
-| Property                                                                           | Pattern | Type           | Deprecated | Definition                     | Title/Description                                                                                                  |
-| ---------------------------------------------------------------------------------- | ------- | -------------- | ---------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| - [action](#discover_overrides_additionalProperties_filters_items_action )         | No      | object         | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                 |
-| + [expression](#discover_overrides_additionalProperties_filters_items_expression ) | No      | string         | No         | -                              | The CEL expression.                                                                                                |
-| - [field](#discover_overrides_additionalProperties_filters_items_field )           | No      | string or null | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`. |
-| - [pattern](#discover_overrides_additionalProperties_filters_items_pattern )       | No      | string or null | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                 |
-| - [replace](#discover_overrides_additionalProperties_filters_items_replace )       | No      | string or null | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                           |
+| Property                                                                           | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                          |
+| ---------------------------------------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| - [action](#discover_overrides_additionalProperties_filters_items_action )         | No      | object          | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                         |
+| + [expression](#discover_overrides_additionalProperties_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression.                                                                                                        |
+| - [field](#discover_overrides_additionalProperties_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.         |
+| - [fields](#discover_overrides_additionalProperties_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed. |
+| - [pattern](#discover_overrides_additionalProperties_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                         |
+| - [replace](#discover_overrides_additionalProperties_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                   |
 
 ###### <a name="discover_overrides_additionalProperties_filters_items_action"></a>3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`
 
@@ -800,6 +804,7 @@ it through unchanged.
 | -------------------------------------------------------------------------------- |
 | [item 0](#discover_overrides_additionalProperties_filters_items_action_oneOf_i0) |
 | [item 1](#discover_overrides_additionalProperties_filters_items_action_oneOf_i1) |
+| [item 2](#discover_overrides_additionalProperties_filters_items_action_oneOf_i2) |
 
 ###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i0"></a>3.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`
 
@@ -823,6 +828,17 @@ Specific value: `"drop"`
 
 Specific value: `"mask"`
 
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i2"></a>3.3.1.2.1.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** The record keeps only `fields` under `event`, and goes on.
+
+Specific value: `"keep"`
+
 ###### <a name="discover_overrides_additionalProperties_filters_items_expression"></a>3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`
 
 |              |          |
@@ -842,7 +858,36 @@ Specific value: `"mask"`
 **Description:** With `mask`: the field to rewrite, a dotted path under `event`, such as
 `event.event_data.CommandLine`.
 
-###### <a name="discover_overrides_additionalProperties_filters_items_pattern"></a>3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`
+###### <a name="discover_overrides_additionalProperties_filters_items_fields"></a>3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+**Description:** With `keep`: the fields the record keeps, dotted paths under `event`. Any other field
+under `event` is removed.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                     | Description |
+| ----------------------------------------------------------------------------------- | ----------- |
+| [fields items](#discover_overrides_additionalProperties_filters_items_fields_items) | -           |
+
+###### <a name="discover_overrides_additionalProperties_filters_items_fields_items"></a>3.3.1.2.1.4.1. AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields > fields items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="discover_overrides_additionalProperties_filters_items_pattern"></a>3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -851,7 +896,7 @@ Specific value: `"mask"`
 
 **Description:** With `mask`: a regular expression, each match of which in the field is replaced.
 
-###### <a name="discover_overrides_additionalProperties_filters_items_replace"></a>3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`
+###### <a name="discover_overrides_additionalProperties_filters_items_replace"></a>3.3.1.2.1.6. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1611,8 +1656,8 @@ Specific value: `"bearer"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i0_gzip"></a>6.1.5. Property `AgentConfig > sink > oneOf > item 0 > gzip`
 
@@ -1811,8 +1856,8 @@ Specific value: `"http"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i1_max_message_bytes"></a>6.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
 
@@ -2012,8 +2057,8 @@ loopback receiver.
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i2_tls"></a>6.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
 
@@ -2152,8 +2197,8 @@ Specific value: `"grpc"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i3_keep"></a>6.4.2. Property `AgentConfig > sink > oneOf > item 3 > keep`
 
@@ -2257,8 +2302,8 @@ is proven.
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i4_metered"></a>6.5.2. Property `AgentConfig > sink > oneOf > item 4 > metered`
 
@@ -2851,8 +2896,8 @@ Specific value: `"utf-16be"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 ##### <a name="sources_items_oneOf_i0_follow_symlinks"></a>7.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > follow_symlinks`
 
@@ -3490,8 +3535,8 @@ Specific value: `"file"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 ##### <a name="sources_items_oneOf_i1_name"></a>7.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`
 
@@ -3651,8 +3696,8 @@ Specific value: `"windows_event_log"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. A rule that fails on a record lets
-it through unchanged.
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
 
 ##### <a name="sources_items_oneOf_i2_matches"></a>7.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`
 

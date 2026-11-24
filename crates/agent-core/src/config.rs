@@ -804,8 +804,8 @@ pub enum IdentitySection {
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
 /// Mask rules run first, in order, each on the record the one before left. Then drop rules run
-/// in order, and the first that matches drops the record. A rule that fails on a record lets
-/// it through unchanged.
+/// in order, and the first that matches drops the record. Keep rules run last, on a record
+/// that is sent. A rule that fails on a record lets it through unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSection {
@@ -824,6 +824,10 @@ pub struct FilterSection {
     /// With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replace: Option<String>,
+    /// With `keep`: the fields the record keeps, dotted paths under `event`. Any other field
+    /// under `event` is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 impl FilterSection {
@@ -836,6 +840,7 @@ impl FilterSection {
             field: None,
             pattern: None,
             replace: None,
+            fields: Vec::new(),
         }
     }
 }
@@ -849,6 +854,8 @@ pub enum FilterActionSection {
     Drop,
     /// Each match of `pattern` in `field` is replaced, and the record goes on.
     Mask,
+    /// The record keeps only `fields` under `event`, and goes on.
+    Keep,
 }
 
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way
