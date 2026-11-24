@@ -622,6 +622,7 @@ mod tests {
         let beat = HeartbeatSource::new(Duration::from_millis(20), stats, host, agent)
             .reporting(Arc::clone(&sink) as Arc<dyn Sink>);
         let (out, mut rx) = tokio::sync::mpsc::channel(1);
+        let full = out.clone();
         let shutdown = tokio_util::sync::CancellationToken::new();
         let ctx = SourceCtx {
             cursors: crate::cursor::Cursors::new(),
@@ -632,9 +633,14 @@ mod tests {
         };
         let task = beat.spawn(ctx);
         // The first beat fills the channel and the next waits for room.
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let limit = Instant::now() + Duration::from_secs(30);
+        while full.capacity() > 0 && Instant::now() < limit {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         sink.holding.store(true, Ordering::SeqCst);
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        while sink.past.load(Ordering::SeqCst) < 3 && Instant::now() < limit {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         shutdown.cancel();
         let _ = task.await;
         assert!(

@@ -113,6 +113,43 @@ plist="/Library/LaunchDaemons/${label}.plist"
 support="/Library/Application Support/HyperI/Agent"
 logs=/Library/Logs/HyperI
 
+# True while the service is running.
+service_running() {
+	if [ "${os}" = macos ]; then
+		launchctl print "system/${label}" 2>/dev/null | awk '$1 == "pid" { found = 1 } END { exit !found }'
+	elif [ -d /run/systemd/system ]; then
+		systemctl is-active --quiet hyperi-agent
+	elif command -v rc-service >/dev/null; then
+		rc-service hyperi-agent status >/dev/null 2>&1
+	else
+		pidof hyperi-agent >/dev/null 2>&1
+	fi
+}
+
+# Ends the install with what's left to do: the config, when there is none. With one, the package
+# or launchd has started the service, so it says whether that worked. $1 is the version line, $2
+# the config path and $3 where to look when the service isn't running.
+finish() {
+	if [ ! -f "$2" ]; then
+		if [ "${os}" = macos ]; then
+			echo "$1 is installed. Put the config at $2, and launchd starts the agent once it's there."
+		else
+			echo "$1 is installed. Put the config at $2, then start the hyperi-agent service."
+		fi
+		return
+	fi
+	n=0
+	until service_running || [ "${n}" -ge 10 ]; do
+		n=$((n + 1))
+		sleep 1
+	done
+	if service_running; then
+		echo "$1 is installed and running."
+	else
+		echo "$1 is installed, but the service isn't running. Look in $3."
+	fi
+}
+
 # Unloads the daemon and waits until launchd lets it go, as a bootstrap before then fails.
 macos_stop() {
 	launchctl bootout "system/${label}" 2>/dev/null || return 0
@@ -128,7 +165,7 @@ macos_stop() {
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" /usr/local/bin/hyperi-agent "${logs}/agent.log"
+		rm -f "${plist}" /usr/local/bin/hyperi-agent "${logs}"/agent.log* "${logs}/agent-launchd.log"
 		rmdir "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
 		return
@@ -141,13 +178,16 @@ macos() {
 	fetch "${name}" "${work}/hyperi-agent.tar.gz"
 	${local_pkgs} || verify_macos
 	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"
+	kind=install
+	[ -e /usr/local/bin/hyperi-agent ] && kind=upgrade
+	sh "${work}/preinstall.sh" "${kind}"
 	macos_stop
 	mkdir -p /usr/local/bin "${support}" "${logs}"
 	chmod 0755 "${support}"
 	install -o root -g wheel -m 0755 "${work}/hyperi-agent" /usr/local/bin/hyperi-agent
 	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
 	launchctl bootstrap system "${plist}"
-	echo "$(/usr/local/bin/hyperi-agent --version) is installed. Put the config at ${support}/agent.yaml, and launchd starts the agent once it's there."
+	finish "$(/usr/local/bin/hyperi-agent --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }
 
 # The rpm signatures are Ed25519, which rpm before 4.16 can't verify (EL8, SLES 15).
@@ -237,4 +277,9 @@ case " ${distro} " in
 	;;
 *) tarball ;;
 esac
-echo "$(/usr/bin/hyperi-agent --version) is installed. Put the config at /etc/hyperi-agent/agent.yaml, then start the hyperi-agent service."
+if [ -d /run/systemd/system ]; then
+	where="journalctl -u hyperi-agent"
+else
+	where="the syslog"
+fi
+finish "$(/usr/bin/hyperi-agent --version)" /etc/hyperi-agent/agent.yaml "${where}"
