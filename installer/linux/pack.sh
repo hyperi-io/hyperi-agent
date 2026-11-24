@@ -6,7 +6,7 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-# Run from the repo root with nfpm on the path: pack.sh <version> <binary folder> <out folder>.
+# Run from the repo root with nfpm on the path: pack.sh <version> <binary folder> <out folder> <channel>.
 # The binaries are named hyperi-agent-x86_64 and hyperi-agent-aarch64, and either may be absent.
 # Each has an SBOM beside it, hyperi-agent-<arch>.cdx.json, which is copied out with the packages.
 set -eu
@@ -14,10 +14,10 @@ set -eu
 version="${1:?the version}"
 bin="${2:?the binary folder}"
 out="${3:?the out folder}"
+channel="${4:?the release channel}"
 here=installer/linux
 
 # The download base follows the release channel, as msi.yml's feed does.
-channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
 prefix=hyperi-agent/linux
 [ "${channel}" = release ] || prefix="hyperi-agent/${channel}/linux"
 
@@ -44,5 +44,5 @@ for arch in x86_64 aarch64; do
 	cp "${bin}/hyperi-agent-${arch}.cdx.json" "${out}/hyperi-agent-linux-${arch}.cdx.json"
 	rm -rf "${tmp}"
 done
-sed "s|@BASE_URL@|https://downloads.hyperi.io/${prefix}/latest|" "${here}/install.sh" >"${out}/install.sh"
+sed -e "s|@BASE_URL@|https://downloads.hyperi.io/${prefix}/latest|" -e "s|@CHANNEL@|${channel}|" "${here}/install.sh" >"${out}/install.sh"
 (cd "${out}" && sha256sum -- * >SHA256SUMS)

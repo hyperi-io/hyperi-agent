@@ -81,13 +81,13 @@ jobs:
     secrets:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       ALERT_BRIDGE_TOKEN: ${{ secrets.ALERT_BRIDGE_TOKEN }}
-      GITLEAKS_GH_ACTIONS_KEY: ${{ secrets.GITLEAKS_GH_ACTIONS_KEY }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       CONTAINER_MGT_APP_PRIVATE_KEY: ${{ secrets.CONTAINER_MGT_APP_PRIVATE_KEY }}
       GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+      CI_TOOLS_APP_PRIVATE_KEY: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
   # Outside hyperi-ci: the Windows installer, built and installed on a runner. It runs only on the
   # self-hosted runner GH_RUNNER_WINDOWS names, never on GitHub-hosted Windows; msi-pr.yml runs
@@ -113,13 +113,33 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/linux-packages.yml
 
-  # A run that released builds the packages from its tag. They stay workflow artifacts for now.
+  # A run that released builds the packages from its tag, tests them, and publishes install.sh
+  # and the tarballs to R2.
   linux-packages-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
     uses: ./.github/workflows/linux-packages.yml
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
+    secrets:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+  # Signs the released packages and publishes them to the apt, dnf and apk repos under
+  # downloads.hyperi.io/hyperi-agent. OpenBao gives the signing keys only to this workflow on main.
+  linux-repo:
+    needs: [ci, linux-packages-release]
+    if: needs.ci.outputs.will-release == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: hyperi-io/hyperi-ci/.github/workflows/linux-repo.yml@main
+    with:
+      artifact: linux-packages-${{ needs.ci.outputs.next-version }}
+      channel: ${{ needs.linux-packages-release.outputs.channel }}
+    secrets:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
