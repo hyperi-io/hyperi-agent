@@ -31,6 +31,7 @@ use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
+use agent_core::otlp_sink::OtlpSink;
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
@@ -151,7 +152,13 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 allow_complex: setup.config.pipeline.allow_complex_filters,
             };
             let sources = setup.sources(&platform, &filtering)?;
-            build_sink(&setup.config.sink, &platform.net(), None)?;
+            build_sink(
+                &setup.config.sink,
+                &platform.net(),
+                None,
+                &setup.host,
+                &setup.agent,
+            )?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let services = platform.services(&setup.config.catalogue)?;
@@ -582,7 +589,13 @@ fn build(
     let mut sources = setup.sources(platform, &filtering)?;
     let level = setup.leveled(platform, &mut sources, &filtering);
     sources.extend(setup.services_source(platform, &filtering)?);
-    let sink = build_sink(&setup.config.sink, &platform.net(), None)?;
+    let sink = build_sink(
+        &setup.config.sink,
+        &platform.net(),
+        None,
+        &setup.host,
+        &setup.agent,
+    )?;
     let cert = setup
         .config
         .client_identity()
@@ -918,11 +931,14 @@ const fn limit_resources(_cpu_cap_percent: u8) -> Option<String> {
     None
 }
 
-/// The sink for `sink`. Given `proven`, it connects only to the address a route proved.
+/// The sink for `sink`. Given `proven`, it connects only to the address a route proved. `host`
+/// and `agent` are what an OTLP sink names on its resource.
 fn build_sink(
     sink: &SinkSection,
     net: &Arc<dyn Net>,
     proven: Option<Proven>,
+    host: &Host,
+    agent: &AgentInfo,
 ) -> Result<Arc<dyn Sink>> {
     Ok(match sink {
         SinkSection::Http(http) => {
@@ -949,6 +965,9 @@ fn build_sink(
             );
             Arc::new(built.context("building the gRPC sink")?)
         }
+        SinkSection::Otlp(otlp) => Arc::new(
+            OtlpSink::new(&otlp.to_sink_config(), host, agent).context("building the otlp sink")?,
+        ),
         SinkSection::File(file) => {
             let rotation = Rotation {
                 max_bytes: file.max_bytes,
@@ -958,7 +977,7 @@ fn build_sink(
         }
         SinkSection::Routes(routes) => {
             let build = |s: &SinkSection, proven: Option<Proven>| {
-                build_sink(s, net, proven).map_err(|e| format!("{e:#}"))
+                build_sink(s, net, proven, host, agent).map_err(|e| format!("{e:#}"))
             };
             let sink = RoutedSink::new(routes, &build, Arc::clone(net), Timing::default());
             Arc::new(

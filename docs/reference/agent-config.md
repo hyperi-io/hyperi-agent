@@ -134,42 +134,60 @@
     - [6.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
     - [6.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
   - [6.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
-    - [6.4.1. Property `AgentConfig > sink > oneOf > item 3 > filters`](#sink_oneOf_i3_filters)
-      - [6.4.1.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection](#sink_oneOf_i3_filters_items)
-    - [6.4.2. Property `AgentConfig > sink > oneOf > item 3 > keep`](#sink_oneOf_i3_keep)
-    - [6.4.3. Property `AgentConfig > sink > oneOf > item 3 > max_bytes`](#sink_oneOf_i3_max_bytes)
-    - [6.4.4. Property `AgentConfig > sink > oneOf > item 3 > path`](#sink_oneOf_i3_path)
-    - [6.4.5. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
+    - [6.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`](#sink_oneOf_i3_endpoint)
+    - [6.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`](#sink_oneOf_i3_filters)
+      - [6.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection](#sink_oneOf_i3_filters_items)
+    - [6.4.3. Property `AgentConfig > sink > oneOf > item 3 > gzip`](#sink_oneOf_i3_gzip)
+    - [6.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`](#sink_oneOf_i3_headers)
+      - [6.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`](#sink_oneOf_i3_headers_additionalProperties)
+    - [6.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`](#sink_oneOf_i3_protocol)
+      - [6.4.5.1. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 0`](#sink_oneOf_i3_protocol_oneOf_i0)
+      - [6.4.5.2. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 1`](#sink_oneOf_i3_protocol_oneOf_i1)
+    - [6.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`](#sink_oneOf_i3_proxy)
+    - [6.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`](#sink_oneOf_i3_timeout_ms)
+    - [6.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`](#sink_oneOf_i3_tls)
+      - [6.4.8.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
+      - [6.4.8.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
+      - [6.4.8.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
+        - [6.4.8.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
+    - [6.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
   - [6.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
     - [6.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`](#sink_oneOf_i4_filters)
       - [6.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection](#sink_oneOf_i4_filters_items)
-    - [6.5.2. Property `AgentConfig > sink > oneOf > item 4 > metered`](#sink_oneOf_i4_metered)
-      - [6.5.2.1. Property `AgentConfig > sink > oneOf > item 4 > metered > oneOf > item 0`](#sink_oneOf_i4_metered_oneOf_i0)
-      - [6.5.2.2. Property `AgentConfig > sink > oneOf > item 4 > metered > oneOf > item 1`](#sink_oneOf_i4_metered_oneOf_i1)
-    - [6.5.3. Property `AgentConfig > sink > oneOf > item 4 > routes`](#sink_oneOf_i4_routes)
-      - [6.5.3.1. AgentConfig > sink > oneOf > item 4 > routes > RouteSection](#sink_oneOf_i4_routes_items)
-        - [6.5.3.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > beacon`](#sink_oneOf_i4_routes_items_beacon)
-        - [6.5.3.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked`](#sink_oneOf_i4_routes_items_checked)
-          - [6.5.3.1.2.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > CheckedSection`](#sink_oneOf_i4_routes_items_checked_anyOf_i0)
-            - [6.5.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac`](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac)
-              - [6.5.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac_items)
-            - [6.5.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets`](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets)
-              - [6.5.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets_items)
-          - [6.5.3.1.2.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 1`](#sink_oneOf_i4_routes_items_checked_anyOf_i1)
-        - [6.5.3.1.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > dns`](#sink_oneOf_i4_routes_items_dns)
-          - [6.5.3.1.3.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > fallback`](#sink_oneOf_i4_routes_items_dns_fallback)
-            - [6.5.3.1.3.1.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > fallback > fallback items](#sink_oneOf_i4_routes_items_dns_fallback_items)
-          - [6.5.3.1.3.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > servers`](#sink_oneOf_i4_routes_items_dns_servers)
-            - [6.5.3.1.3.2.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > servers > servers items](#sink_oneOf_i4_routes_items_dns_servers_items)
-        - [6.5.3.1.4. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > name`](#sink_oneOf_i4_routes_items_name)
-        - [6.5.3.1.5. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > pin`](#sink_oneOf_i4_routes_items_pin)
-          - [6.5.3.1.5.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > pin > pin items](#sink_oneOf_i4_routes_items_pin_items)
-        - [6.5.3.1.6. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof`](#sink_oneOf_i4_routes_items_proof)
-          - [6.5.3.1.6.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 0`](#sink_oneOf_i4_routes_items_proof_oneOf_i0)
-          - [6.5.3.1.6.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 1`](#sink_oneOf_i4_routes_items_proof_oneOf_i1)
-          - [6.5.3.1.6.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 2`](#sink_oneOf_i4_routes_items_proof_oneOf_i2)
-        - [6.5.3.1.7. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > sink`](#sink_oneOf_i4_routes_items_sink)
-    - [6.5.4. Property `AgentConfig > sink > oneOf > item 4 > type`](#sink_oneOf_i4_type)
+    - [6.5.2. Property `AgentConfig > sink > oneOf > item 4 > keep`](#sink_oneOf_i4_keep)
+    - [6.5.3. Property `AgentConfig > sink > oneOf > item 4 > max_bytes`](#sink_oneOf_i4_max_bytes)
+    - [6.5.4. Property `AgentConfig > sink > oneOf > item 4 > path`](#sink_oneOf_i4_path)
+    - [6.5.5. Property `AgentConfig > sink > oneOf > item 4 > type`](#sink_oneOf_i4_type)
+  - [6.6. Property `AgentConfig > sink > oneOf > item 5`](#sink_oneOf_i5)
+    - [6.6.1. Property `AgentConfig > sink > oneOf > item 5 > filters`](#sink_oneOf_i5_filters)
+      - [6.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection](#sink_oneOf_i5_filters_items)
+    - [6.6.2. Property `AgentConfig > sink > oneOf > item 5 > metered`](#sink_oneOf_i5_metered)
+      - [6.6.2.1. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 0`](#sink_oneOf_i5_metered_oneOf_i0)
+      - [6.6.2.2. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 1`](#sink_oneOf_i5_metered_oneOf_i1)
+    - [6.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes`](#sink_oneOf_i5_routes)
+      - [6.6.3.1. AgentConfig > sink > oneOf > item 5 > routes > RouteSection](#sink_oneOf_i5_routes_items)
+        - [6.6.3.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > beacon`](#sink_oneOf_i5_routes_items_beacon)
+        - [6.6.3.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked`](#sink_oneOf_i5_routes_items_checked)
+          - [6.6.3.1.2.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > CheckedSection`](#sink_oneOf_i5_routes_items_checked_anyOf_i0)
+            - [6.6.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac`](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac)
+              - [6.6.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items)
+            - [6.6.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets`](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets)
+              - [6.6.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items)
+          - [6.6.3.1.2.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 1`](#sink_oneOf_i5_routes_items_checked_anyOf_i1)
+        - [6.6.3.1.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns`](#sink_oneOf_i5_routes_items_dns)
+          - [6.6.3.1.3.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback`](#sink_oneOf_i5_routes_items_dns_fallback)
+            - [6.6.3.1.3.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback > fallback items](#sink_oneOf_i5_routes_items_dns_fallback_items)
+          - [6.6.3.1.3.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers`](#sink_oneOf_i5_routes_items_dns_servers)
+            - [6.6.3.1.3.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers > servers items](#sink_oneOf_i5_routes_items_dns_servers_items)
+        - [6.6.3.1.4. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > name`](#sink_oneOf_i5_routes_items_name)
+        - [6.6.3.1.5. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > pin`](#sink_oneOf_i5_routes_items_pin)
+          - [6.6.3.1.5.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > pin > pin items](#sink_oneOf_i5_routes_items_pin_items)
+        - [6.6.3.1.6. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof`](#sink_oneOf_i5_routes_items_proof)
+          - [6.6.3.1.6.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 0`](#sink_oneOf_i5_routes_items_proof_oneOf_i0)
+          - [6.6.3.1.6.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 1`](#sink_oneOf_i5_routes_items_proof_oneOf_i1)
+          - [6.6.3.1.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 2`](#sink_oneOf_i5_routes_items_proof_oneOf_i2)
+        - [6.6.3.1.7. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > sink`](#sink_oneOf_i5_routes_items_sink)
+    - [6.6.4. Property `AgentConfig > sink > oneOf > item 5 > type`](#sink_oneOf_i5_type)
 - [7. Property `AgentConfig > sources`](#sources)
   - [7.1. AgentConfig > sources > SourceSection](#sources_items)
     - [7.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`](#sources_items_oneOf_i0)
@@ -1299,6 +1317,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | [item 2](#sink_oneOf_i2) |
 | [item 3](#sink_oneOf_i3) |
 | [item 4](#sink_oneOf_i4) |
+| [item 5](#sink_oneOf_i5) |
 
 ### <a name="sink_oneOf_i0"></a>6.1. Property `AgentConfig > sink > oneOf > item 0`
 
@@ -2126,17 +2145,32 @@ Specific value: `"grpc"`
 | **Required**              | No          |
 | **Additional properties** | Not allowed |
 
-**Description:** NDJSON file.
+**Description:** OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an
+`https://` address or plain to a loopback collector.
 
-| Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                   |
-| ---------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| - [filters](#sink_oneOf_i3_filters )     | No      | array   | No         | -          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
-| - [keep](#sink_oneOf_i3_keep )           | No      | integer | No         | -          | Rotated files kept.                                                                                                 |
-| - [max_bytes](#sink_oneOf_i3_max_bytes ) | No      | integer | No         | -          | Rotate past this size.                                                                                              |
-| + [path](#sink_oneOf_i3_path )           | No      | string  | No         | -          | Live file, an absolute path.                                                                                        |
-| + [type](#sink_oneOf_i3_type )           | No      | const   | No         | -          | -                                                                                                                   |
+| Property                                   | Pattern | Type    | Deprecated | Definition                     | Title/Description                                                                                                                                                 |
+| ------------------------------------------ | ------- | ------- | ---------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| + [endpoint](#sink_oneOf_i3_endpoint )     | No      | string  | No         | -                              | The collector's base URL: \`https://\`, or \`http://\` to a loopback host. With \`protocol:<br />http\`, \`/v1/logs\` is added unless the URL already ends in it. |
+| - [filters](#sink_oneOf_i3_filters )       | No      | array   | No         | -                              | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.                                               |
+| - [gzip](#sink_oneOf_i3_gzip )             | No      | boolean | No         | -                              | Compress requests with gzip. Off by default, because a collector that doesn't take gzip<br />refuses every request.                                               |
+| - [headers](#sink_oneOf_i3_headers )       | No      | object  | No         | -                              | Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed<br />preferences reject header values, so set them in the config file.          |
+| - [protocol](#sink_oneOf_i3_protocol )     | No      | object  | No         | In #/$defs/OtlpProtocolSection | \`grpc\` or \`http\`.                                                                                                                                             |
+| - [proxy](#sink_oneOf_i3_proxy )           | No      | string  | No         | -                              | \`none\`, \`system\`, or a proxy URL.                                                                                                                             |
+| - [timeout_ms](#sink_oneOf_i3_timeout_ms ) | No      | integer | No         | -                              | How long one export may take, connect and TLS handshake included. At least 100.                                                                                   |
+| - [tls](#sink_oneOf_i3_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                            |
+| + [type](#sink_oneOf_i3_type )             | No      | const   | No         | -                              | -                                                                                                                                                                 |
 
-#### <a name="sink_oneOf_i3_filters"></a>6.4.1. Property `AgentConfig > sink > oneOf > item 3 > filters`
+#### <a name="sink_oneOf_i3_endpoint"></a>6.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
+http`, `/v1/logs` is added unless the URL already ends in it.
+
+#### <a name="sink_oneOf_i3_filters"></a>6.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -2158,7 +2192,7 @@ Specific value: `"grpc"`
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i3_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i3_filters_items"></a>6.4.1.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection
+##### <a name="sink_oneOf_i3_filters_items"></a>6.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -2174,53 +2208,178 @@ Mask rules run first, in order, each on the record the one before left. Then dro
 in order, and the first that matches drops the record. Keep rules run last, on a record
 that is sent. A rule that fails on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i3_keep"></a>6.4.2. Property `AgentConfig > sink > oneOf > item 3 > keep`
+#### <a name="sink_oneOf_i3_gzip"></a>6.4.3. Property `AgentConfig > sink > oneOf > item 3 > gzip`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Compress requests with gzip. Off by default, because a collector that doesn't take gzip
+refuses every request.
+
+#### <a name="sink_oneOf_i3_headers"></a>6.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`
+
+|                           |                                                                                                    |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                           |
+| **Required**              | No                                                                                                 |
+| **Additional properties** | [Each additional property must conform to the schema](#sink_oneOf_i3_headers_additionalProperties) |
+| **Default**               | `{}`                                                                                               |
+
+**Description:** Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed
+preferences reject header values, so set them in the config file.
+
+| Property                                           | Pattern | Type   | Deprecated | Definition | Title/Description |
+| -------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
+| - [](#sink_oneOf_i3_headers_additionalProperties ) | No      | string | No         | -          | -                 |
+
+##### <a name="sink_oneOf_i3_headers_additionalProperties"></a>6.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+#### <a name="sink_oneOf_i3_protocol"></a>6.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`
+
+|                           |                             |
+| ------------------------- | --------------------------- |
+| **Type**                  | `combining`                 |
+| **Required**              | No                          |
+| **Additional properties** | Any type allowed            |
+| **Default**               | `"grpc"`                    |
+| **Defined in**            | #/$defs/OtlpProtocolSection |
+
+**Description:** `grpc` or `http`.
+
+| One of(Option)                             |
+| ------------------------------------------ |
+| [item 0](#sink_oneOf_i3_protocol_oneOf_i0) |
+| [item 1](#sink_oneOf_i3_protocol_oneOf_i1) |
+
+##### <a name="sink_oneOf_i3_protocol_oneOf_i0"></a>6.4.5.1. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `LogsService/Export` over gRPC.
+
+Specific value: `"grpc"`
+
+##### <a name="sink_oneOf_i3_protocol_oneOf_i1"></a>6.4.5.2. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `POST /v1/logs` with a protobuf body.
+
+Specific value: `"http"`
+
+#### <a name="sink_oneOf_i3_proxy"></a>6.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+| **Default**  | `"none"` |
+
+**Description:** `none`, `system`, or a proxy URL.
+
+#### <a name="sink_oneOf_i3_timeout_ms"></a>6.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`
 
 |              |           |
 | ------------ | --------- |
 | **Type**     | `integer` |
 | **Required** | No        |
-| **Format**   | `uint32`  |
-| **Default**  | `5`       |
+| **Format**   | `uint64`  |
+| **Default**  | `10000`   |
 
-**Description:** Rotated files kept.
+**Description:** How long one export may take, connect and TLS handshake included. At least 100.
 
-| Restrictions |        |
-| ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 100 |
 
-#### <a name="sink_oneOf_i3_max_bytes"></a>6.4.3. Property `AgentConfig > sink > oneOf > item 3 > max_bytes`
+#### <a name="sink_oneOf_i3_tls"></a>6.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`
 
-|              |             |
-| ------------ | ----------- |
-| **Type**     | `integer`   |
-| **Required** | No          |
-| **Format**   | `uint64`    |
-| **Default**  | `104857600` |
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| **Type**                  | `object`                                                        |
+| **Required**              | No                                                              |
+| **Additional properties** | Not allowed                                                     |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
+| **Defined in**            | #/$defs/TlsSection                                              |
 
-**Description:** Rotate past this size.
+**Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Restrictions |        |
-| ------------ | ------ |
-| **Minimum**  | &ge; 0 |
+| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
-#### <a name="sink_oneOf_i3_path"></a>6.4.4. Property `AgentConfig > sink > oneOf > item 3 > path`
+##### <a name="sink_oneOf_i0_tls_client_identity"></a>6.4.8.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** Absolute path of a PEM file with a client certificate chain and key.
+
+##### <a name="sink_oneOf_i0_tls_exclusive"></a>6.4.8.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Trust only `extra_ca`, which then needs at least one file.
+
+##### <a name="sink_oneOf_i0_tls_extra_ca"></a>6.4.8.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                     | Description |
+| --------------------------------------------------- | ----------- |
+| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+
+###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>6.4.8.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
-| **Required** | Yes      |
+| **Required** | No       |
 
-**Description:** Live file, an absolute path.
-
-#### <a name="sink_oneOf_i3_type"></a>6.4.5. Property `AgentConfig > sink > oneOf > item 3 > type`
+#### <a name="sink_oneOf_i3_type"></a>6.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | Yes     |
 
-Specific value: `"file"`
+Specific value: `"otlp"`
 
 ### <a name="sink_oneOf_i4"></a>6.5. Property `AgentConfig > sink > oneOf > item 4`
 
@@ -2230,16 +2389,15 @@ Specific value: `"file"`
 | **Required**              | No          |
 | **Additional properties** | Not allowed |
 
-**Description:** Ordered routes to one destination, each used while its proof holds: an internal
-collector on the corporate network, an external one elsewhere, and a hold when neither
-is proven.
+**Description:** NDJSON file.
 
-| Property                             | Pattern | Type   | Deprecated | Definition               | Title/Description                                                                                                                                                                         |
-| ------------------------------------ | ------- | ------ | ---------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [filters](#sink_oneOf_i4_filters ) | No      | array  | No         | -                        | Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.                                                                           |
-| - [metered](#sink_oneOf_i4_metered ) | No      | object | No         | In #/$defs/MeteredPolicy | On a network the OS reports as metered: \`hold\` keeps bulk records until it is not, while<br />heartbeats and the gap records in the held batch still go, and \`send\` sends everything. |
-| + [routes](#sink_oneOf_i4_routes )   | No      | array  | No         | -                        | Tried in order: records go through the first route whose proof holds, and with none the<br />agent holds.                                                                                 |
-| + [type](#sink_oneOf_i4_type )       | No      | const  | No         | -                        | -                                                                                                                                                                                         |
+| Property                                 | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                   |
+| ---------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| - [filters](#sink_oneOf_i4_filters )     | No      | array   | No         | -          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [keep](#sink_oneOf_i4_keep )           | No      | integer | No         | -          | Rotated files kept.                                                                                                 |
+| - [max_bytes](#sink_oneOf_i4_max_bytes ) | No      | integer | No         | -          | Rotate past this size.                                                                                              |
+| + [path](#sink_oneOf_i4_path )           | No      | string  | No         | -          | Live file, an absolute path.                                                                                        |
+| + [type](#sink_oneOf_i4_type )           | No      | const   | No         | -          | -                                                                                                                   |
 
 #### <a name="sink_oneOf_i4_filters"></a>6.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`
 
@@ -2249,7 +2407,7 @@ is proven.
 | **Required** | No      |
 | **Default**  | `[]`    |
 
-**Description:** Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2279,7 +2437,112 @@ Mask rules run first, in order, each on the record the one before left. Then dro
 in order, and the first that matches drops the record. Keep rules run last, on a record
 that is sent. A rule that fails on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i4_metered"></a>6.5.2. Property `AgentConfig > sink > oneOf > item 4 > metered`
+#### <a name="sink_oneOf_i4_keep"></a>6.5.2. Property `AgentConfig > sink > oneOf > item 4 > keep`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint32`  |
+| **Default**  | `5`       |
+
+**Description:** Rotated files kept.
+
+| Restrictions |        |
+| ------------ | ------ |
+| **Minimum**  | &ge; 0 |
+
+#### <a name="sink_oneOf_i4_max_bytes"></a>6.5.3. Property `AgentConfig > sink > oneOf > item 4 > max_bytes`
+
+|              |             |
+| ------------ | ----------- |
+| **Type**     | `integer`   |
+| **Required** | No          |
+| **Format**   | `uint64`    |
+| **Default**  | `104857600` |
+
+**Description:** Rotate past this size.
+
+| Restrictions |        |
+| ------------ | ------ |
+| **Minimum**  | &ge; 0 |
+
+#### <a name="sink_oneOf_i4_path"></a>6.5.4. Property `AgentConfig > sink > oneOf > item 4 > path`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Live file, an absolute path.
+
+#### <a name="sink_oneOf_i4_type"></a>6.5.5. Property `AgentConfig > sink > oneOf > item 4 > type`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | Yes     |
+
+Specific value: `"file"`
+
+### <a name="sink_oneOf_i5"></a>6.6. Property `AgentConfig > sink > oneOf > item 5`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** Ordered routes to one destination, each used while its proof holds: an internal
+collector on the corporate network, an external one elsewhere, and a hold when neither
+is proven.
+
+| Property                             | Pattern | Type   | Deprecated | Definition               | Title/Description                                                                                                                                                                         |
+| ------------------------------------ | ------- | ------ | ---------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [filters](#sink_oneOf_i5_filters ) | No      | array  | No         | -                        | Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.                                                                           |
+| - [metered](#sink_oneOf_i5_metered ) | No      | object | No         | In #/$defs/MeteredPolicy | On a network the OS reports as metered: \`hold\` keeps bulk records until it is not, while<br />heartbeats and the gap records in the held batch still go, and \`send\` sends everything. |
+| + [routes](#sink_oneOf_i5_routes )   | No      | array  | No         | -                        | Tried in order: records go through the first route whose proof holds, and with none the<br />agent holds.                                                                                 |
+| + [type](#sink_oneOf_i5_type )       | No      | const  | No         | -                        | -                                                                                                                                                                                         |
+
+#### <a name="sink_oneOf_i5_filters"></a>6.6.1. Property `AgentConfig > sink > oneOf > item 5 > filters`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `array` |
+| **Required** | No      |
+| **Default**  | `[]`    |
+
+**Description:** Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be               | Description                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i5_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+
+##### <a name="sink_oneOf_i5_filters_items"></a>6.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection
+
+|                           |                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                        |
+| **Required**              | No                                                                                                              |
+| **Additional properties** | Not allowed                                                                                                     |
+| **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
+
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
+
+#### <a name="sink_oneOf_i5_metered"></a>6.6.2. Property `AgentConfig > sink > oneOf > item 5 > metered`
 
 |                           |                       |
 | ------------------------- | --------------------- |
@@ -2294,10 +2557,10 @@ heartbeats and the gap records in the held batch still go, and `send` sends ever
 
 | One of(Option)                            |
 | ----------------------------------------- |
-| [item 0](#sink_oneOf_i4_metered_oneOf_i0) |
-| [item 1](#sink_oneOf_i4_metered_oneOf_i1) |
+| [item 0](#sink_oneOf_i5_metered_oneOf_i0) |
+| [item 1](#sink_oneOf_i5_metered_oneOf_i1) |
 
-##### <a name="sink_oneOf_i4_metered_oneOf_i0"></a>6.5.2.1. Property `AgentConfig > sink > oneOf > item 4 > metered > oneOf > item 0`
+##### <a name="sink_oneOf_i5_metered_oneOf_i0"></a>6.6.2.1. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2308,7 +2571,7 @@ heartbeats and the gap records in the held batch still go, and `send` sends ever
 
 Specific value: `"hold"`
 
-##### <a name="sink_oneOf_i4_metered_oneOf_i1"></a>6.5.2.2. Property `AgentConfig > sink > oneOf > item 4 > metered > oneOf > item 1`
+##### <a name="sink_oneOf_i5_metered_oneOf_i1"></a>6.6.2.2. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2319,7 +2582,7 @@ Specific value: `"hold"`
 
 Specific value: `"send"`
 
-#### <a name="sink_oneOf_i4_routes"></a>6.5.3. Property `AgentConfig > sink > oneOf > item 4 > routes`
+#### <a name="sink_oneOf_i5_routes"></a>6.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes`
 
 |              |         |
 | ------------ | ------- |
@@ -2339,9 +2602,9 @@ agent holds.
 
 | Each item of this array must be             | Description                                             |
 | ------------------------------------------- | ------------------------------------------------------- |
-| [RouteSection](#sink_oneOf_i4_routes_items) | One way to reach the destination, and how it is proven. |
+| [RouteSection](#sink_oneOf_i5_routes_items) | One way to reach the destination, and how it is proven. |
 
-##### <a name="sink_oneOf_i4_routes_items"></a>6.5.3.1. AgentConfig > sink > oneOf > item 4 > routes > RouteSection
+##### <a name="sink_oneOf_i5_routes_items"></a>6.6.3.1. AgentConfig > sink > oneOf > item 5 > routes > RouteSection
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -2354,15 +2617,15 @@ agent holds.
 
 | Property                                          | Pattern | Type            | Deprecated | Definition             | Title/Description                                                                                                                                |
 | ------------------------------------------------- | ------- | --------------- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| - [beacon](#sink_oneOf_i4_routes_items_beacon )   | No      | integer or null | No         | -                      | A TLS port on the sink's host, proven in place of a plaintext sink.                                                                              |
-| - [checked](#sink_oneOf_i4_routes_items_checked ) | No      | Combination     | No         | -                      | The network a \`checked\` proof matches.                                                                                                         |
-| - [dns](#sink_oneOf_i4_routes_items_dns )         | No      | object          | No         | In #/$defs/DnsSection  | Where the host is looked up, and the DNS over HTTPS cross-check.                                                                                 |
-| + [name](#sink_oneOf_i4_routes_items_name )       | No      | string          | No         | -                      | Names the route in the log and the heartbeat.                                                                                                    |
-| - [pin](#sink_oneOf_i4_routes_items_pin )         | No      | array of string | No         | -                      | Absolute paths of PEM CA files a TLS proof trusts, and nothing else. Defaults to the<br />sink's \`tls.extra_ca\` when \`tls.exclusive\` is set. |
-| - [proof](#sink_oneOf_i4_routes_items_proof )     | No      | object          | No         | In #/$defs/ProofLevel  | The weakest proof the route accepts: \`verified\`, \`checked\` or \`static\`.                                                                    |
-| + [sink](#sink_oneOf_i4_routes_items_sink )       | No      | object          | No         | Same as [sink](#sink ) | Where records go while this route is chosen: an \`http\`, \`syslog\` or \`grpc\` sink.                                                           |
+| - [beacon](#sink_oneOf_i5_routes_items_beacon )   | No      | integer or null | No         | -                      | A TLS port on the sink's host, proven in place of a plaintext sink.                                                                              |
+| - [checked](#sink_oneOf_i5_routes_items_checked ) | No      | Combination     | No         | -                      | The network a \`checked\` proof matches.                                                                                                         |
+| - [dns](#sink_oneOf_i5_routes_items_dns )         | No      | object          | No         | In #/$defs/DnsSection  | Where the host is looked up, and the DNS over HTTPS cross-check.                                                                                 |
+| + [name](#sink_oneOf_i5_routes_items_name )       | No      | string          | No         | -                      | Names the route in the log and the heartbeat.                                                                                                    |
+| - [pin](#sink_oneOf_i5_routes_items_pin )         | No      | array of string | No         | -                      | Absolute paths of PEM CA files a TLS proof trusts, and nothing else. Defaults to the<br />sink's \`tls.extra_ca\` when \`tls.exclusive\` is set. |
+| - [proof](#sink_oneOf_i5_routes_items_proof )     | No      | object          | No         | In #/$defs/ProofLevel  | The weakest proof the route accepts: \`verified\`, \`checked\` or \`static\`.                                                                    |
+| + [sink](#sink_oneOf_i5_routes_items_sink )       | No      | object          | No         | Same as [sink](#sink ) | Where records go while this route is chosen: an \`http\`, \`syslog\` or \`grpc\` sink.                                                           |
 
-###### <a name="sink_oneOf_i4_routes_items_beacon"></a>6.5.3.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > beacon`
+###### <a name="sink_oneOf_i5_routes_items_beacon"></a>6.6.3.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > beacon`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2377,7 +2640,7 @@ agent holds.
 | **Minimum**  | &ge; 0     |
 | **Maximum**  | &le; 65535 |
 
-###### <a name="sink_oneOf_i4_routes_items_checked"></a>6.5.3.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked`
+###### <a name="sink_oneOf_i5_routes_items_checked"></a>6.6.3.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2389,10 +2652,10 @@ agent holds.
 
 | Any of(Option)                                                 |
 | -------------------------------------------------------------- |
-| [CheckedSection](#sink_oneOf_i4_routes_items_checked_anyOf_i0) |
-| [item 1](#sink_oneOf_i4_routes_items_checked_anyOf_i1)         |
+| [CheckedSection](#sink_oneOf_i5_routes_items_checked_anyOf_i0) |
+| [item 1](#sink_oneOf_i5_routes_items_checked_anyOf_i1)         |
 
-###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0"></a>6.5.3.1.2.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > CheckedSection`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0"></a>6.6.3.1.2.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > CheckedSection`
 
 |                           |                        |
 | ------------------------- | ---------------------- |
@@ -2405,10 +2668,10 @@ agent holds.
 
 | Property                                                                   | Pattern | Type            | Deprecated | Definition | Title/Description                                                              |
 | -------------------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------------------------------------ |
-| + [gateway_mac](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac ) | No      | array of string | No         | -          | The default gateway's MAC address is one of these, as \`00:11:22:33:44:55\`.   |
-| + [subnets](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets )         | No      | array of string | No         | -          | The host's address toward the gateway is in one of these, as \`10.20.0.0/16\`. |
+| + [gateway_mac](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac ) | No      | array of string | No         | -          | The default gateway's MAC address is one of these, as \`00:11:22:33:44:55\`.   |
+| + [subnets](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets )         | No      | array of string | No         | -          | The host's address toward the gateway is in one of these, as \`10.20.0.0/16\`. |
 
-###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac"></a>6.5.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac"></a>6.6.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2427,16 +2690,16 @@ agent holds.
 
 | Each item of this array must be                                                     | Description |
 | ----------------------------------------------------------------------------------- | ----------- |
-| [gateway_mac items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac_items) | -           |
+| [gateway_mac items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items) | -           |
 
-###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_gateway_mac_items"></a>6.5.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items"></a>6.6.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets"></a>6.5.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets"></a>6.6.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2455,23 +2718,23 @@ agent holds.
 
 | Each item of this array must be                                             | Description |
 | --------------------------------------------------------------------------- | ----------- |
-| [subnets items](#sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets_items) | -           |
+| [subnets items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items) | -           |
 
-###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i0_subnets_items"></a>6.5.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items"></a>6.6.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i4_routes_items_checked_anyOf_i1"></a>6.5.3.1.2.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > checked > anyOf > item 1`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i1"></a>6.6.3.1.2.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="sink_oneOf_i4_routes_items_dns"></a>6.5.3.1.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > dns`
+###### <a name="sink_oneOf_i5_routes_items_dns"></a>6.6.3.1.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns`
 
 |                           |                                                                                                                        |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -2485,10 +2748,10 @@ agent holds.
 
 | Property                                                | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                                                                                         |
 | ------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [fallback](#sink_oneOf_i4_routes_items_dns_fallback ) | No      | array of string | No         | -          | DNS over HTTPS resolvers asked when a TLS proof fails and no route is \`verified\`, each an<br />\`https\` URL with an IP for its host. \`[]\` turns the cross-check off. |
-| - [servers](#sink_oneOf_i4_routes_items_dns_servers )   | No      | array of string | No         | -          | DNS servers asked for the route's host in place of the OS resolver, as \`10.0.0.53\` or<br />\`10.0.0.53:53\`, for split-horizon names and split-tunnel VPNs.             |
+| - [fallback](#sink_oneOf_i5_routes_items_dns_fallback ) | No      | array of string | No         | -          | DNS over HTTPS resolvers asked when a TLS proof fails and no route is \`verified\`, each an<br />\`https\` URL with an IP for its host. \`[]\` turns the cross-check off. |
+| - [servers](#sink_oneOf_i5_routes_items_dns_servers )   | No      | array of string | No         | -          | DNS servers asked for the route's host in place of the OS resolver, as \`10.0.0.53\` or<br />\`10.0.0.53:53\`, for split-horizon names and split-tunnel VPNs.             |
 
-###### <a name="sink_oneOf_i4_routes_items_dns_fallback"></a>6.5.3.1.3.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > fallback`
+###### <a name="sink_oneOf_i5_routes_items_dns_fallback"></a>6.6.3.1.3.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback`
 
 |              |                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------- |
@@ -2509,16 +2772,16 @@ agent holds.
 
 | Each item of this array must be                                  | Description |
 | ---------------------------------------------------------------- | ----------- |
-| [fallback items](#sink_oneOf_i4_routes_items_dns_fallback_items) | -           |
+| [fallback items](#sink_oneOf_i5_routes_items_dns_fallback_items) | -           |
 
-###### <a name="sink_oneOf_i4_routes_items_dns_fallback_items"></a>6.5.3.1.3.1.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > fallback > fallback items
+###### <a name="sink_oneOf_i5_routes_items_dns_fallback_items"></a>6.6.3.1.3.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback > fallback items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i4_routes_items_dns_servers"></a>6.5.3.1.3.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > servers`
+###### <a name="sink_oneOf_i5_routes_items_dns_servers"></a>6.6.3.1.3.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2539,16 +2802,16 @@ agent holds.
 
 | Each item of this array must be                                | Description |
 | -------------------------------------------------------------- | ----------- |
-| [servers items](#sink_oneOf_i4_routes_items_dns_servers_items) | -           |
+| [servers items](#sink_oneOf_i5_routes_items_dns_servers_items) | -           |
 
-###### <a name="sink_oneOf_i4_routes_items_dns_servers_items"></a>6.5.3.1.3.2.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > dns > servers > servers items
+###### <a name="sink_oneOf_i5_routes_items_dns_servers_items"></a>6.6.3.1.3.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers > servers items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i4_routes_items_name"></a>6.5.3.1.4. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > name`
+###### <a name="sink_oneOf_i5_routes_items_name"></a>6.6.3.1.4. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > name`
 
 |              |          |
 | ------------ | -------- |
@@ -2557,7 +2820,7 @@ agent holds.
 
 **Description:** Names the route in the log and the heartbeat.
 
-###### <a name="sink_oneOf_i4_routes_items_pin"></a>6.5.3.1.5. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > pin`
+###### <a name="sink_oneOf_i5_routes_items_pin"></a>6.6.3.1.5. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > pin`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2578,16 +2841,16 @@ sink's `tls.extra_ca` when `tls.exclusive` is set.
 
 | Each item of this array must be                    | Description |
 | -------------------------------------------------- | ----------- |
-| [pin items](#sink_oneOf_i4_routes_items_pin_items) | -           |
+| [pin items](#sink_oneOf_i5_routes_items_pin_items) | -           |
 
-###### <a name="sink_oneOf_i4_routes_items_pin_items"></a>6.5.3.1.5.1. AgentConfig > sink > oneOf > item 4 > routes > routes items > pin > pin items
+###### <a name="sink_oneOf_i5_routes_items_pin_items"></a>6.6.3.1.5.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > pin > pin items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i4_routes_items_proof"></a>6.5.3.1.6. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof`
+###### <a name="sink_oneOf_i5_routes_items_proof"></a>6.6.3.1.6. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -2601,11 +2864,11 @@ sink's `tls.extra_ca` when `tls.exclusive` is set.
 
 | One of(Option)                                       |
 | ---------------------------------------------------- |
-| [item 0](#sink_oneOf_i4_routes_items_proof_oneOf_i0) |
-| [item 1](#sink_oneOf_i4_routes_items_proof_oneOf_i1) |
-| [item 2](#sink_oneOf_i4_routes_items_proof_oneOf_i2) |
+| [item 0](#sink_oneOf_i5_routes_items_proof_oneOf_i0) |
+| [item 1](#sink_oneOf_i5_routes_items_proof_oneOf_i1) |
+| [item 2](#sink_oneOf_i5_routes_items_proof_oneOf_i2) |
 
-###### <a name="sink_oneOf_i4_routes_items_proof_oneOf_i0"></a>6.5.3.1.6.1. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 0`
+###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i0"></a>6.6.3.1.6.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2616,7 +2879,7 @@ sink's `tls.extra_ca` when `tls.exclusive` is set.
 
 Specific value: `"verified"`
 
-###### <a name="sink_oneOf_i4_routes_items_proof_oneOf_i1"></a>6.5.3.1.6.2. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 1`
+###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i1"></a>6.6.3.1.6.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2627,7 +2890,7 @@ Specific value: `"verified"`
 
 Specific value: `"checked"`
 
-###### <a name="sink_oneOf_i4_routes_items_proof_oneOf_i2"></a>6.5.3.1.6.3. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > proof > oneOf > item 2`
+###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i2"></a>6.6.3.1.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -2638,7 +2901,7 @@ Specific value: `"checked"`
 
 Specific value: `"static"`
 
-###### <a name="sink_oneOf_i4_routes_items_sink"></a>6.5.3.1.7. Property `AgentConfig > sink > oneOf > item 4 > routes > routes items > sink`
+###### <a name="sink_oneOf_i5_routes_items_sink"></a>6.6.3.1.7. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > sink`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2649,7 +2912,7 @@ Specific value: `"static"`
 
 **Description:** Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.
 
-#### <a name="sink_oneOf_i4_type"></a>6.5.4. Property `AgentConfig > sink > oneOf > item 4 > type`
+#### <a name="sink_oneOf_i5_type"></a>6.6.4. Property `AgentConfig > sink > oneOf > item 5 > type`
 
 |              |         |
 | ------------ | ------- |

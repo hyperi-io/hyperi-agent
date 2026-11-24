@@ -1118,6 +1118,10 @@ fn route_config_is_checked_at_load() {
             "sink.routes[0].sink: a route sends to",
         ),
         (
+            route("proof: static, sink: { type: otlp, endpoint: 'https://c.test' }"),
+            "sink.routes[0].sink: an otlp sink can't be held",
+        ),
+        (
             route("proof: static, sink: { type: http, endpoints: [{ url: 'https://c.test' }] }")
                 .replace("name: b", "name: a"),
             "sink.routes[1].name",
