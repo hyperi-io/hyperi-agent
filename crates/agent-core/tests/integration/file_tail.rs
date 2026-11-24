@@ -1485,7 +1485,7 @@ async fn a_windows_dns_debug_log_makes_a_record_of_each_packet_line_and_drops_th
         "PACKET is not followed by a packet id"
     );
     assert!(events[2].get("dns").is_none());
-    // The line's own wall-clock time, in the host's offset.
+    // The line's own real time, in the host's offset.
     let times: Vec<_> = read_records(&fixture.out())
         .into_iter()
         .filter(|r| r.source.kind == "file")

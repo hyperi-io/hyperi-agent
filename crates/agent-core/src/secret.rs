@@ -30,7 +30,8 @@ pub enum Readers {
 /// A credential's contents, trailing line ending removed.
 ///
 /// On Unix the file and every folder above it must be owned by root or the agent's own
-/// user and writable by nobody else, and the file readable by nobody else. A link as the
+/// user and writable by nobody else, and the file readable by nobody else. A group named
+/// like the agent's user, with the agent a member, counts as the agent. A link as the
 /// file is refused, and the file opened must be the one the path named when the check began.
 /// Elsewhere the check [`set_file_check`] installed is applied, with nobody else able to read
 /// the file, and with [`set_file_identity`] the file read must be the one checked. A build with

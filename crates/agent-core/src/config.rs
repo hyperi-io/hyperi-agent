@@ -518,10 +518,6 @@ pub enum Overlay {
     Webserver,
     /// SQL Server hosts.
     Sql,
-    /// Hosts at the network edge.
-    Edge,
-    /// Hosts that run containers.
-    ContainerHost,
 }
 
 impl Overlay {
@@ -543,8 +539,6 @@ impl fmt::Display for Overlay {
             Self::Dc => "dc",
             Self::Webserver => "webserver",
             Self::Sql => "sql",
-            Self::Edge => "edge",
-            Self::ContainerHost => "container-host",
         })
     }
 }

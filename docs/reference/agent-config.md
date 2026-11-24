@@ -22,8 +22,6 @@
         - [2.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
         - [2.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
         - [2.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
-        - [2.4.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`](#collection_overlays_add_items_oneOf_i3)
-        - [2.4.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`](#collection_overlays_add_items_oneOf_i4)
     - [2.4.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
       - [2.4.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
 - [3. Property `AgentConfig > discover`](#discover)
@@ -527,8 +525,6 @@ Specific value: `"high"`
 | [item 0](#collection_overlays_add_items_oneOf_i0) |
 | [item 1](#collection_overlays_add_items_oneOf_i1) |
 | [item 2](#collection_overlays_add_items_oneOf_i2) |
-| [item 3](#collection_overlays_add_items_oneOf_i3) |
-| [item 4](#collection_overlays_add_items_oneOf_i4) |
 
 ###### <a name="collection_overlays_add_items_oneOf_i0"></a>2.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
 
@@ -562,28 +558,6 @@ Specific value: `"webserver"`
 **Description:** SQL Server hosts.
 
 Specific value: `"sql"`
-
-###### <a name="collection_overlays_add_items_oneOf_i3"></a>2.4.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** Hosts at the network edge.
-
-Specific value: `"edge"`
-
-###### <a name="collection_overlays_add_items_oneOf_i4"></a>2.4.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** Hosts that run containers.
-
-Specific value: `"container-host"`
 
 #### <a name="collection_overlays_remove"></a>2.4.2. Property `AgentConfig > collection > overlays > remove`
 

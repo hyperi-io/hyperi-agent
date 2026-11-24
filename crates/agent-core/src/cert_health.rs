@@ -31,7 +31,7 @@ use crate::sink::{Delivery, DeliveryFuture, ReadyFuture, Sink};
 const WARN_DAYS: i64 = 30;
 /// Days left at or below which the agent logs an error.
 const ERROR_DAYS: i64 = 7;
-/// A wall-clock jump past this, beyond the monotonic elapsed time, counts as a clock step.
+/// A system clock jump past this, beyond the monotonic elapsed time, counts as a clock step.
 const STEP_SECS: i64 = 300;
 
 /// The dates a certificate is valid between.
@@ -258,7 +258,7 @@ impl Sink for ExplainTls {
     }
 }
 
-/// How far the wall clock moved past the monotonic clock between two looks, when it is more
+/// How far the system clock moved past the monotonic clock between two looks, when it is more
 /// than five minutes either way.
 #[must_use]
 pub fn clock_step(monotonic: std::time::Duration, wall: Duration) -> Option<Duration> {
@@ -267,7 +267,7 @@ pub fn clock_step(monotonic: std::time::Duration, wall: Duration) -> Option<Dura
     (step.whole_seconds().abs() > STEP_SECS).then_some(step)
 }
 
-/// Compares the wall clock with the monotonic clock from one heartbeat to the next.
+/// Compares the system clock with the monotonic clock from one heartbeat to the next.
 #[derive(Debug)]
 pub struct ClockWatch {
     last: Option<(Instant, OffsetDateTime)>,
@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wall_clock_step_past_five_minutes_is_found_either_way() {
+    fn a_system_clock_step_past_five_minutes_is_found_either_way() {
         let cases = [
             (60, 60, false),
             (60, 60 + 300, false),

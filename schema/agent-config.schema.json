@@ -738,16 +738,6 @@
           "description": "SQL Server hosts.",
           "type": "string",
           "const": "sql"
-        },
-        {
-          "description": "Hosts at the network edge.",
-          "type": "string",
-          "const": "edge"
-        },
-        {
-          "description": "Hosts that run containers.",
-          "type": "string",
-          "const": "container-host"
         }
       ]
     },
