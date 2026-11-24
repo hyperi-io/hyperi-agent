@@ -36,7 +36,7 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 
 use crate::cursor::{Cursor, StreamId};
-use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id, id_scope};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// The tracing field that names an event's [`Kind`]: `tracing::warn!(agent_event = "gap", ...)`.
@@ -541,7 +541,7 @@ impl OwnEventsSource {
         }
         Record {
             id: derive_id(&[
-                self.host.name.as_bytes(),
+                id_scope(&self.host).as_bytes(),
                 STREAM.as_bytes(),
                 &nanos,
                 &sequence.to_le_bytes(),

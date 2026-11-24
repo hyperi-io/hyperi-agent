@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
+use crate::own_events::Kind;
+
 /// One thing with its own position: an Event Log channel, a tailed file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StreamId(pub String);
@@ -260,7 +262,11 @@ impl CursorStore {
                 continue;
             }
             if path.file_name().is_some_and(|name| name == FILE) {
-                match read_file(&path) {
+                let bytes = fs::read(&path).map_err(|source| CursorError {
+                    path: path.clone(),
+                    source,
+                })?;
+                match parse_file(&bytes) {
                     Some(Err(newer)) => {
                         return Err(CursorError {
                             path,
@@ -282,7 +288,18 @@ impl CursorStore {
                         }
                     }
                     None => {
-                        tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
+                        // The next commit replaces the file, so a copy is kept to recover from.
+                        let aside = path.with_extension("json.damaged");
+                        let kept = match fs::rename(&path, &aside) {
+                            Ok(()) => aside.display().to_string(),
+                            Err(e) => format!("not kept: {e}"),
+                        };
+                        tracing::error!(
+                            agent_event = Kind::Gap.name(),
+                            path = %path.display(),
+                            kept = %kept,
+                            "the cursor file does not parse, so each stream starts from its `start` setting"
+                        );
                     }
                 }
             } else {
@@ -339,13 +356,8 @@ impl CursorStore {
 /// A stream's cursor and the number of the last record sent before it.
 type Stored = (StreamId, Cursor, u64);
 
-/// The file's cursors with their record numbers, or the newest format in it when that is
-/// newer than [`FORMAT`]. `None` for a file that doesn't parse.
-fn read_file(path: &Path) -> Option<Result<Vec<Stored>, u8>> {
-    parse_file(&fs::read(path).ok()?)
-}
-
-/// [`read_file`] on the file's bytes.
+/// The cursor file's cursors with their record numbers, or the newest format in it when that
+/// is newer than [`FORMAT`]. `None` for a file that doesn't parse.
 pub(crate) fn parse_file(bytes: &[u8]) -> Option<Result<Vec<Stored>, u8>> {
     let stored: Vec<StoredCursor> = serde_json::from_slice(bytes).ok()?;
     if let Some(newer) = stored
@@ -710,6 +722,16 @@ mod tests {
 
         let loaded = store.load().unwrap();
         assert_eq!(loaded.keys().collect::<Vec<_>>(), vec![&stream("good")]);
+
+        // A damaged cursor file is kept aside rather than overwritten by the next commit.
+        fs::write(dir.path().join(FILE), b"[{\"stream\":").unwrap();
+        let loaded = CursorStore::open(dir.path()).unwrap().load().unwrap();
+        assert!(loaded.is_empty(), "{loaded:?}");
+        assert!(!dir.path().join(FILE).exists());
+        assert_eq!(
+            fs::read(dir.path().join("cursors.json.damaged")).unwrap(),
+            b"[{\"stream\":"
+        );
     }
 
     #[test]

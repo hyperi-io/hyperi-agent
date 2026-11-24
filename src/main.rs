@@ -6,7 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! hyperi-agent: collects a host's logs and ships them over HTTPS.
+//! hyperi-agent: collects a host's logs and delivers them at least once to one receiver.
 
 #![forbid(unsafe_code)]
 

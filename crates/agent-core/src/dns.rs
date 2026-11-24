@@ -214,7 +214,7 @@ async fn ask_doh(
         kind,
     )
     .map_err(|e| e.to_string())?;
-    let response = client
+    let mut response = client
         .post(resolver.clone())
         .header(CONTENT_TYPE, DNS_MESSAGE)
         .header(ACCEPT, DNS_MESSAGE)
@@ -226,7 +226,14 @@ async fn ask_doh(
     if !status.is_success() {
         return Err(format!("HTTP {status}"));
     }
-    let body = response.bytes().await.map_err(describe)?;
+    // A DNS message is at most 65,535 bytes, so reading stops past that.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(describe)? {
+        if body.len() + chunk.len() > usize::from(u16::MAX) {
+            return Err("the answer is longer than a DNS message".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
     let reply = Message::from_vec(&body).map_err(|e| e.to_string())?;
     addresses(&reply)
 }
