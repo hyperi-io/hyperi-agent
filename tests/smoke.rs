@@ -178,6 +178,13 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
         .args(["validate", "--explain", "--config", &absent])
         .env("HYPERI_AGENT__STATE_DIR", dir.path().join("state"))
+        .env(
+            "HYPERI_AGENT__SOURCES",
+            format!(
+                r#"[{{type="file",name="logs",paths=["{}"]}}]"#,
+                dir.path().join("*.log").display()
+            ),
+        )
         .env("HYPERI_AGENT__SINK__TYPE", "file")
         .env("HYPERI_AGENT__SINK__PATH", dir.path().join("out.ndjson"))
         .output()
