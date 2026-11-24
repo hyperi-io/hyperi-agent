@@ -384,7 +384,15 @@ impl Service for DefinedService {
         for (_, i, value) in work {
             scope.emit(&mut found, &self.definition.logs[i], value, &units);
         }
-        found.done(self.probe.as_ref(), passed)
+        let mut logs = found.done(self.probe.as_ref(), passed)?;
+        for source in &mut logs.sources {
+            if let Some(log) = self.definition.logs.iter().find(|l| l.part == source.part)
+                && !log.filters.is_empty()
+            {
+                source.section.set_filters(log.filters.clone());
+            }
+        }
+        Ok(logs)
     }
 }
 
@@ -1054,6 +1062,7 @@ fn eventlog(channel: &EventLog) -> SourceSection {
             Vec::new()
         },
         start: StartSection::default(),
+        filters: Vec::new(),
     })
 }
 

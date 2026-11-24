@@ -207,6 +207,9 @@ pub struct PipelineSection {
     /// Percent of the host's total CPU the Windows service may use, at most, 0 to 100. 0 turns the cap off. Read at service start, so a change needs a restart. The Linux unit sets its own `CPUQuota`.
     #[schemars(range(max = MAX_CPU_CAP_PERCENT))]
     pub cpu_cap_percent: u8,
+    /// Lets filter rules use regular expressions, iteration and time functions, which cost
+    /// up to 50 microseconds a record against about 1 for a plain comparison.
+    pub allow_complex_filters: bool,
 }
 
 impl Default for PipelineSection {
@@ -222,6 +225,7 @@ impl Default for PipelineSection {
             heartbeat_secs: 300,
             memory_limit_mb: 0,
             cpu_cap_percent: 25,
+            allow_complex_filters: false,
         }
     }
 }
@@ -255,6 +259,25 @@ impl SourceSection {
             Self::File(s) => s.name = name,
             Self::WindowsEventLog(s) => s.name = name,
             Self::Journald(s) => s.name = name,
+        }
+    }
+
+    /// The source's filter rules.
+    #[must_use]
+    pub fn filters(&self) -> &[FilterSection] {
+        match self {
+            Self::File(s) => &s.filters,
+            Self::WindowsEventLog(s) => &s.filters,
+            Self::Journald(s) => &s.filters,
+        }
+    }
+
+    /// Replaces the source's filter rules.
+    pub fn set_filters(&mut self, filters: Vec<FilterSection>) {
+        match self {
+            Self::File(s) => s.filters = filters,
+            Self::WindowsEventLog(s) => s.filters = filters,
+            Self::Journald(s) => s.filters = filters,
         }
     }
 
@@ -567,6 +590,9 @@ pub struct ServiceOverride {
     pub config: Option<PathBuf>,
     /// Log globs, in place of the ones its config names.
     pub paths: Vec<String>,
+    /// Filter rules for every source the service has, in place of its definition's. `[]`
+    /// turns the definition's rules off.
+    pub filters: Option<Vec<FilterSection>>,
 }
 
 /// Where a stream with no stored cursor starts.
@@ -643,6 +669,9 @@ pub struct FileSection {
     /// line.
     #[serde(default)]
     pub format: FormatSection,
+    /// Records matching any of these are dropped, after `format` has split the fields.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 /// Lines joined into one record. A line matching `start` begins a record, and the lines after
@@ -764,6 +793,30 @@ pub enum IdentitySection {
     Fingerprint,
 }
 
+/// One filter rule, in CEL, read against the record as the sink sends it, such as
+/// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+///
+/// Rules run in order and the first that matches drops the record. A rule that fails on a
+/// record lets it through.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilterSection {
+    /// The CEL expression.
+    pub expression: String,
+    /// What a match does. `drop` is the only action: the agent has no dead-letter queue.
+    #[serde(default)]
+    pub action: FilterActionSection,
+}
+
+/// What a matching filter rule does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterActionSection {
+    /// The record is not sent, and its position is stored as if it had been.
+    #[default]
+    Drop,
+}
+
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way
 /// everywhere, built only on Windows.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -786,6 +839,9 @@ pub struct WindowsEventLogSection {
     /// Where a new channel starts.
     #[serde(default)]
     pub start: StartSection,
+    /// Records matching any of these are dropped. `query` is cheaper where `XPath` can say it.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 /// A systemd journal source, read through `journalctl`. Parsed on every OS so a config is
@@ -807,6 +863,9 @@ pub struct JournaldSection {
     /// Where the journal is read from when no position is stored.
     #[serde(default)]
     pub start: StartSection,
+    /// Records matching any of these are dropped.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 impl JournaldSection {
@@ -844,6 +903,20 @@ pub enum SinkSection {
     Routes(RoutesSection),
 }
 
+impl SinkSection {
+    /// The rules every record passes before it is sent.
+    #[must_use]
+    pub fn filters(&self) -> &[FilterSection] {
+        match self {
+            Self::Http(s) => &s.filters,
+            Self::Syslog(s) => &s.filters,
+            Self::Grpc(s) => &s.filters,
+            Self::File(s) => &s.filters,
+            Self::Routes(s) => &s.filters,
+        }
+    }
+}
+
 /// A gRPC receiver that speaks Vector's protocol, such as dfe-receiver.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -857,6 +930,9 @@ pub struct GrpcSection {
     /// Trust and identity, for an `https://` URL.
     #[serde(default)]
     pub tls: TlsSection,
+    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 const fn default_grpc_connect_ms() -> u64 {
@@ -896,6 +972,9 @@ pub struct SyslogSection {
     #[serde(default = "default_max_message_bytes")]
     #[schemars(range(min = MIN_MESSAGE_BYTES))]
     pub max_message_bytes: usize,
+    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 /// How syslog travels.
@@ -963,6 +1042,9 @@ pub struct HttpSection {
     /// `none`, `system`, or a proxy URL.
     #[serde(default = "default_proxy")]
     pub proxy: String,
+    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 impl fmt::Debug for HttpSection {
@@ -984,6 +1066,7 @@ impl fmt::Debug for HttpSection {
             .field("headers", &headers)
             .field("tls", &self.tls)
             .field("proxy", &proxy)
+            .field("filters", &self.filters)
             .finish()
     }
 }
@@ -1132,6 +1215,9 @@ pub struct FileSinkSection {
     /// Rotated files kept.
     #[serde(default = "default_keep")]
     pub keep: u32,
+    /// Records matching any of these are dropped before they are sent, whichever source read them.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 /// A config that cannot be used, and where.
@@ -1179,6 +1265,17 @@ impl Checker<'_> {
             key: key.into(),
             message: message.into(),
         }
+    }
+
+    /// Refuses a rule that does not compile, naming it as `<key>[<n>]`.
+    pub(crate) fn filters(
+        &self,
+        key: &str,
+        rules: &[FilterSection],
+        allow_complex: bool,
+    ) -> Result<(), ConfigError> {
+        crate::filter::RecordFilter::check(rules, allow_complex)
+            .map_err(|(i, why)| self.invalid(format!("{key}[{i}]"), why))
     }
 
     fn absolute(&self, key: &str, path: &Path) -> Result<(), ConfigError> {
@@ -1494,6 +1591,11 @@ impl AgentConfig {
                 format!("`{both}` is in both `add` and `remove`"),
             ));
         }
+        check.filters(
+            "sink.filters",
+            self.sink.filters(),
+            self.pipeline.allow_complex_filters,
+        )?;
         Self::validate_sink(&check, "sink", &self.sink)
     }
 
@@ -1534,6 +1636,11 @@ impl AgentConfig {
         let mut names = HashSet::new();
         for (i, source) in sources.iter().enumerate() {
             let key = format!("sources[{i}]");
+            check.filters(
+                &format!("{key}.filters"),
+                source.filters(),
+                self.pipeline.allow_complex_filters,
+            )?;
             let name = source.name();
             if name.is_empty() || !names.insert(name) {
                 return Err(check.invalid(
@@ -1723,6 +1830,13 @@ impl AgentConfig {
                     format!("discover.overrides.{id}"),
                     format!("`{id}` is not in the service catalogue"),
                 ));
+            }
+            if let Some(filters) = &fixed.filters {
+                check.filters(
+                    &format!("discover.overrides.{id}.filters"),
+                    filters,
+                    self.pipeline.allow_complex_filters,
+                )?;
             }
             if let Some(config) = &fixed.config {
                 check.absolute(&format!("discover.overrides.{id}.config"), config)?;
@@ -1999,6 +2113,7 @@ impl FileSection {
             identity: IdentitySection::default(),
             multiline: None,
             format: FormatSection::default(),
+            filters: Vec::new(),
         }
     }
 

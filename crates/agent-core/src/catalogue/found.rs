@@ -94,6 +94,7 @@ impl Found {
                 matches: Vec::new(),
                 units: units.to_vec(),
                 start: StartSection::default(),
+                filters: Vec::new(),
             }),
         );
     }

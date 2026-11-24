@@ -158,39 +158,43 @@
     - [8.1.6. Property `Definition > logs > logs items > file`](#logs_items_file)
       - [8.1.6.1. Property `Definition > logs > logs items > file > anyOf > OneOrMany`](#logs_items_file_anyOf_i0)
       - [8.1.6.2. Property `Definition > logs > logs items > file > anyOf > item 1`](#logs_items_file_anyOf_i1)
-    - [8.1.7. Property `Definition > logs > logs items > include`](#logs_items_include)
-      - [8.1.7.1. Definition > logs > logs items > include > include items](#logs_items_include_items)
-    - [8.1.8. Property `Definition > logs > logs items > journal`](#logs_items_journal)
-    - [8.1.9. Property `Definition > logs > logs items > multiline`](#logs_items_multiline)
-      - [8.1.9.1. Property `Definition > logs > logs items > multiline > anyOf > MultilineSection`](#logs_items_multiline_anyOf_i0)
-        - [8.1.9.1.1. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_lines`](#logs_items_multiline_anyOf_i0_max_lines)
-        - [8.1.9.1.2. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_wait_ms`](#logs_items_multiline_anyOf_i0_max_wait_ms)
-        - [8.1.9.1.3. Property `Definition > logs > logs items > multiline > anyOf > item 0 > start`](#logs_items_multiline_anyOf_i0_start)
-      - [8.1.9.2. Property `Definition > logs > logs items > multiline > anyOf > item 1`](#logs_items_multiline_anyOf_i1)
-    - [8.1.10. Property `Definition > logs > logs items > part`](#logs_items_part)
-    - [8.1.11. Property `Definition > logs > logs items > rules`](#logs_items_rules)
-      - [8.1.11.1. Definition > logs > logs items > rules > Rule](#logs_items_rules_items)
-        - [8.1.11.1.1. Property `Definition > logs > logs items > rules > rules items > file`](#logs_items_rules_items_file)
-        - [8.1.11.1.2. Property `Definition > logs > logs items > rules > rules items > journal`](#logs_items_rules_items_journal)
-        - [8.1.11.1.3. Property `Definition > logs > logs items > rules > rules items > match`](#logs_items_rules_items_match)
-          - [8.1.11.1.3.1. Property `Definition > logs > logs items > rules > rules items > match > anyOf > OneOrMany`](#logs_items_rules_items_match_anyOf_i0)
-          - [8.1.11.1.3.2. Property `Definition > logs > logs items > rules > rules items > match > anyOf > item 1`](#logs_items_rules_items_match_anyOf_i1)
-        - [8.1.11.1.4. Property `Definition > logs > logs items > rules > rules items > quiet_skip`](#logs_items_rules_items_quiet_skip)
-        - [8.1.11.1.5. Property `Definition > logs > logs items > rules > rules items > relative_to`](#logs_items_rules_items_relative_to)
-          - [8.1.11.1.5.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`](#logs_items_rules_items_relative_to_anyOf_i0)
-          - [8.1.11.1.5.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`](#logs_items_rules_items_relative_to_anyOf_i1)
-        - [8.1.11.1.6. Property `Definition > logs > logs items > rules > rules items > skip`](#logs_items_rules_items_skip)
-          - [8.1.11.1.6.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`](#logs_items_rules_items_skip_anyOf_i0)
-            - [8.1.11.1.6.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i0)
-            - [8.1.11.1.6.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i1)
-          - [8.1.11.1.6.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i1)
-        - [8.1.11.1.7. Property `Definition > logs > logs items > rules > rules items > variables`](#logs_items_rules_items_variables)
-          - [8.1.11.1.7.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`](#logs_items_rules_items_variables_anyOf_i0)
-          - [8.1.11.1.7.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`](#logs_items_rules_items_variables_anyOf_i1)
-    - [8.1.12. Property `Definition > logs > logs items > when`](#logs_items_when)
-      - [8.1.12.1. Definition > logs > logs items > when > Lookup](#logs_items_when_items)
-    - [8.1.13. Property `Definition > logs > logs items > when_any`](#logs_items_when_any)
-      - [8.1.13.1. Definition > logs > logs items > when_any > Lookup](#logs_items_when_any_items)
+    - [8.1.7. Property `Definition > logs > logs items > filters`](#logs_items_filters)
+      - [8.1.7.1. Definition > logs > logs items > filters > FilterSection](#logs_items_filters_items)
+        - [8.1.7.1.1. Property `Definition > logs > logs items > filters > filters items > action`](#logs_items_filters_items_action)
+        - [8.1.7.1.2. Property `Definition > logs > logs items > filters > filters items > expression`](#logs_items_filters_items_expression)
+    - [8.1.8. Property `Definition > logs > logs items > include`](#logs_items_include)
+      - [8.1.8.1. Definition > logs > logs items > include > include items](#logs_items_include_items)
+    - [8.1.9. Property `Definition > logs > logs items > journal`](#logs_items_journal)
+    - [8.1.10. Property `Definition > logs > logs items > multiline`](#logs_items_multiline)
+      - [8.1.10.1. Property `Definition > logs > logs items > multiline > anyOf > MultilineSection`](#logs_items_multiline_anyOf_i0)
+        - [8.1.10.1.1. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_lines`](#logs_items_multiline_anyOf_i0_max_lines)
+        - [8.1.10.1.2. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_wait_ms`](#logs_items_multiline_anyOf_i0_max_wait_ms)
+        - [8.1.10.1.3. Property `Definition > logs > logs items > multiline > anyOf > item 0 > start`](#logs_items_multiline_anyOf_i0_start)
+      - [8.1.10.2. Property `Definition > logs > logs items > multiline > anyOf > item 1`](#logs_items_multiline_anyOf_i1)
+    - [8.1.11. Property `Definition > logs > logs items > part`](#logs_items_part)
+    - [8.1.12. Property `Definition > logs > logs items > rules`](#logs_items_rules)
+      - [8.1.12.1. Definition > logs > logs items > rules > Rule](#logs_items_rules_items)
+        - [8.1.12.1.1. Property `Definition > logs > logs items > rules > rules items > file`](#logs_items_rules_items_file)
+        - [8.1.12.1.2. Property `Definition > logs > logs items > rules > rules items > journal`](#logs_items_rules_items_journal)
+        - [8.1.12.1.3. Property `Definition > logs > logs items > rules > rules items > match`](#logs_items_rules_items_match)
+          - [8.1.12.1.3.1. Property `Definition > logs > logs items > rules > rules items > match > anyOf > OneOrMany`](#logs_items_rules_items_match_anyOf_i0)
+          - [8.1.12.1.3.2. Property `Definition > logs > logs items > rules > rules items > match > anyOf > item 1`](#logs_items_rules_items_match_anyOf_i1)
+        - [8.1.12.1.4. Property `Definition > logs > logs items > rules > rules items > quiet_skip`](#logs_items_rules_items_quiet_skip)
+        - [8.1.12.1.5. Property `Definition > logs > logs items > rules > rules items > relative_to`](#logs_items_rules_items_relative_to)
+          - [8.1.12.1.5.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`](#logs_items_rules_items_relative_to_anyOf_i0)
+          - [8.1.12.1.5.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`](#logs_items_rules_items_relative_to_anyOf_i1)
+        - [8.1.12.1.6. Property `Definition > logs > logs items > rules > rules items > skip`](#logs_items_rules_items_skip)
+          - [8.1.12.1.6.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`](#logs_items_rules_items_skip_anyOf_i0)
+            - [8.1.12.1.6.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i0)
+            - [8.1.12.1.6.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i0_anyOf_i1)
+          - [8.1.12.1.6.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`](#logs_items_rules_items_skip_anyOf_i1)
+        - [8.1.12.1.7. Property `Definition > logs > logs items > rules > rules items > variables`](#logs_items_rules_items_variables)
+          - [8.1.12.1.7.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`](#logs_items_rules_items_variables_anyOf_i0)
+          - [8.1.12.1.7.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`](#logs_items_rules_items_variables_anyOf_i1)
+    - [8.1.13. Property `Definition > logs > logs items > when`](#logs_items_when)
+      - [8.1.13.1. Definition > logs > logs items > when > Lookup](#logs_items_when_items)
+    - [8.1.14. Property `Definition > logs > logs items > when_any`](#logs_items_when_any)
+      - [8.1.14.1. Definition > logs > logs items > when_any > Lookup](#logs_items_when_any_items)
 - [9. Property `Definition > name`](#name)
 - [10. Property `Definition > os`](#os)
   - [10.1. Property `Definition > os > oneOf > item 0`](#os_oneOf_i0)
@@ -1044,21 +1048,22 @@ decides.
 It reads either each value `each` selects, through `rules` or `file`, or the fixed `file`,
 `journal` or `eventlog` it names.
 
-| Property                              | Pattern | Type            | Deprecated | Definition | Title/Description                                                     |
-| ------------------------------------- | ------- | --------------- | ---------- | ---------- | --------------------------------------------------------------------- |
-| - [each](#logs_items_each )           | No      | Combination     | No         | -          | Selects the values the log is built from, in the config's order.      |
-| - [encoding](#logs_items_encoding )   | No      | Combination     | No         | -          | With a file: its character encoding, where it is not UTF-8.           |
-| - [eventlog](#logs_items_eventlog )   | No      | Combination     | No         | -          | An Event Log channel.                                                 |
-| - [exclude](#logs_items_exclude )     | No      | array of string | No         | -          | With a file: drop lines matching any of these.                        |
-| - [fields](#logs_items_fields )       | No      | Combination     | No         | -          | With a file: how a record is split into fields.                       |
-| - [file](#logs_items_file )           | No      | Combination     | No         | -          | File globs, as templates.                                             |
-| - [include](#logs_items_include )     | No      | array of string | No         | -          | With a file: keep only lines matching one of these.                   |
-| - [journal](#logs_items_journal )     | No      | boolean         | No         | -          | The journal of the service's units that \`installed\` names.          |
-| - [multiline](#logs_items_multiline ) | No      | Combination     | No         | -          | With a file: lines joined into records.                               |
-| + [part](#logs_items_part )           | No      | string          | No         | -          | The label in the source name, \`<id>-<part>\`.                        |
-| - [rules](#logs_items_rules )         | No      | array           | No         | -          | With \`each\`: the first rule whose \`match\` fits the value decides. |
-| - [when](#logs_items_when )           | No      | array           | No         | -          | The log is read only when every one of these holds.                   |
-| - [when_any](#logs_items_when_any )   | No      | array           | No         | -          | The log is read only when at least one of these holds.                |
+| Property                              | Pattern | Type            | Deprecated | Definition | Title/Description                                                                     |
+| ------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------------------------------------------- |
+| - [each](#logs_items_each )           | No      | Combination     | No         | -          | Selects the values the log is built from, in the config's order.                      |
+| - [encoding](#logs_items_encoding )   | No      | Combination     | No         | -          | With a file: its character encoding, where it is not UTF-8.                           |
+| - [eventlog](#logs_items_eventlog )   | No      | Combination     | No         | -          | An Event Log channel.                                                                 |
+| - [exclude](#logs_items_exclude )     | No      | array of string | No         | -          | With a file: drop lines matching any of these.                                        |
+| - [fields](#logs_items_fields )       | No      | Combination     | No         | -          | With a file: how a record is split into fields.                                       |
+| - [file](#logs_items_file )           | No      | Combination     | No         | -          | File globs, as templates.                                                             |
+| - [filters](#logs_items_filters )     | No      | array           | No         | -          | The source's default filter rules. \`discover.overrides.<id>.filters\` replaces them. |
+| - [include](#logs_items_include )     | No      | array of string | No         | -          | With a file: keep only lines matching one of these.                                   |
+| - [journal](#logs_items_journal )     | No      | boolean         | No         | -          | The journal of the service's units that \`installed\` names.                          |
+| - [multiline](#logs_items_multiline ) | No      | Combination     | No         | -          | With a file: lines joined into records.                                               |
+| + [part](#logs_items_part )           | No      | string          | No         | -          | The label in the source name, \`<id>-<part>\`.                                        |
+| - [rules](#logs_items_rules )         | No      | array           | No         | -          | With \`each\`: the first rule whose \`match\` fits the value decides.                 |
+| - [when](#logs_items_when )           | No      | array           | No         | -          | The log is read only when every one of these holds.                                   |
+| - [when_any](#logs_items_when_any )   | No      | array           | No         | -          | The log is read only when at least one of these holds.                                |
 
 #### <a name="logs_items_each"></a>8.1.1. Property `Definition > logs > logs items > each`
 
@@ -2175,7 +2180,71 @@ Specific value: `"ymd"`
 | **Type**     | `null` |
 | **Required** | No     |
 
-#### <a name="logs_items_include"></a>8.1.7. Property `Definition > logs > logs items > include`
+#### <a name="logs_items_filters"></a>8.1.7. Property `Definition > logs > logs items > filters`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `array` |
+| **Required** | No      |
+| **Default**  | `[]`    |
+
+**Description:** The source's default filter rules. `discover.overrides.<id>.filters` replaces them.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be            | Description                                                                        |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- |
+| [FilterSection](#logs_items_filters_items) | One filter rule, in CEL, read against the record as the sink sends it, such as ... |
+
+##### <a name="logs_items_filters_items"></a>8.1.7.1. Definition > logs > logs items > filters > FilterSection
+
+|                           |                       |
+| ------------------------- | --------------------- |
+| **Type**                  | `object`              |
+| **Required**              | No                    |
+| **Additional properties** | Not allowed           |
+| **Defined in**            | #/$defs/FilterSection |
+
+**Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+
+Rules run in order and the first that matches drops the record. A rule that fails on a
+record lets it through.
+
+| Property                                              | Pattern | Type   | Deprecated | Definition                     | Title/Description                                                                   |
+| ----------------------------------------------------- | ------- | ------ | ---------- | ------------------------------ | ----------------------------------------------------------------------------------- |
+| - [action](#logs_items_filters_items_action )         | No      | const  | No         | In #/$defs/FilterActionSection | What a match does. \`drop\` is the only action: the agent has no dead-letter queue. |
+| + [expression](#logs_items_filters_items_expression ) | No      | string | No         | -                              | The CEL expression.                                                                 |
+
+###### <a name="logs_items_filters_items_action"></a>8.1.7.1.1. Property `Definition > logs > logs items > filters > filters items > action`
+
+|                |                             |
+| -------------- | --------------------------- |
+| **Type**       | `const`                     |
+| **Required**   | No                          |
+| **Default**    | `"drop"`                    |
+| **Defined in** | #/$defs/FilterActionSection |
+
+**Description:** What a match does. `drop` is the only action: the agent has no dead-letter queue.
+
+Specific value: `"drop"`
+
+###### <a name="logs_items_filters_items_expression"></a>8.1.7.1.2. Property `Definition > logs > logs items > filters > filters items > expression`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** The CEL expression.
+
+#### <a name="logs_items_include"></a>8.1.8. Property `Definition > logs > logs items > include`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2197,14 +2266,14 @@ Specific value: `"ymd"`
 | ------------------------------------------ | ----------- |
 | [include items](#logs_items_include_items) | -           |
 
-##### <a name="logs_items_include_items"></a>8.1.7.1. Definition > logs > logs items > include > include items
+##### <a name="logs_items_include_items"></a>8.1.8.1. Definition > logs > logs items > include > include items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="logs_items_journal"></a>8.1.8. Property `Definition > logs > logs items > journal`
+#### <a name="logs_items_journal"></a>8.1.9. Property `Definition > logs > logs items > journal`
 
 |              |           |
 | ------------ | --------- |
@@ -2214,7 +2283,7 @@ Specific value: `"ymd"`
 
 **Description:** The journal of the service's units that `installed` names.
 
-#### <a name="logs_items_multiline"></a>8.1.9. Property `Definition > logs > logs items > multiline`
+#### <a name="logs_items_multiline"></a>8.1.10. Property `Definition > logs > logs items > multiline`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2229,7 +2298,7 @@ Specific value: `"ymd"`
 | [MultilineSection](#logs_items_multiline_anyOf_i0) |
 | [item 1](#logs_items_multiline_anyOf_i1)           |
 
-##### <a name="logs_items_multiline_anyOf_i0"></a>8.1.9.1. Property `Definition > logs > logs items > multiline > anyOf > MultilineSection`
+##### <a name="logs_items_multiline_anyOf_i0"></a>8.1.10.1. Property `Definition > logs > logs items > multiline > anyOf > MultilineSection`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -2250,7 +2319,7 @@ keeps the stored position at its first line, so a restart sends it whole.
 | - [max_wait_ms](#logs_items_multiline_anyOf_i0_max_wait_ms ) | No      | integer | No         | -          | Milliseconds with no further line after which the record is sent. At least 10.                                     |
 | + [start](#logs_items_multiline_anyOf_i0_start )             | No      | string  | No         | -          | A regular expression. A line that matches begins a record.                                                         |
 
-###### <a name="logs_items_multiline_anyOf_i0_max_lines"></a>8.1.9.1.1. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_lines`
+###### <a name="logs_items_multiline_anyOf_i0_max_lines"></a>8.1.10.1.1. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_lines`
 
 |              |           |
 | ------------ | --------- |
@@ -2267,7 +2336,7 @@ next line begins another.
 | **Minimum**  | &ge; 1      |
 | **Maximum**  | &le; 100000 |
 
-###### <a name="logs_items_multiline_anyOf_i0_max_wait_ms"></a>8.1.9.1.2. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_wait_ms`
+###### <a name="logs_items_multiline_anyOf_i0_max_wait_ms"></a>8.1.10.1.2. Property `Definition > logs > logs items > multiline > anyOf > item 0 > max_wait_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -2282,7 +2351,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-###### <a name="logs_items_multiline_anyOf_i0_start"></a>8.1.9.1.3. Property `Definition > logs > logs items > multiline > anyOf > item 0 > start`
+###### <a name="logs_items_multiline_anyOf_i0_start"></a>8.1.10.1.3. Property `Definition > logs > logs items > multiline > anyOf > item 0 > start`
 
 |              |          |
 | ------------ | -------- |
@@ -2291,14 +2360,14 @@ next line begins another.
 
 **Description:** A regular expression. A line that matches begins a record.
 
-##### <a name="logs_items_multiline_anyOf_i1"></a>8.1.9.2. Property `Definition > logs > logs items > multiline > anyOf > item 1`
+##### <a name="logs_items_multiline_anyOf_i1"></a>8.1.10.2. Property `Definition > logs > logs items > multiline > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-#### <a name="logs_items_part"></a>8.1.10. Property `Definition > logs > logs items > part`
+#### <a name="logs_items_part"></a>8.1.11. Property `Definition > logs > logs items > part`
 
 |              |          |
 | ------------ | -------- |
@@ -2307,7 +2376,7 @@ next line begins another.
 
 **Description:** The label in the source name, `<id>-<part>`.
 
-#### <a name="logs_items_rules"></a>8.1.11. Property `Definition > logs > logs items > rules`
+#### <a name="logs_items_rules"></a>8.1.12. Property `Definition > logs > logs items > rules`
 
 |              |         |
 | ------------ | ------- |
@@ -2329,7 +2398,7 @@ next line begins another.
 | ------------------------------- | ------------------------------------------------------------------------ |
 | [Rule](#logs_items_rules_items) | Maps a value to an outcome. Exactly one of 'file', 'journal' and 'skip'. |
 
-##### <a name="logs_items_rules_items"></a>8.1.11.1. Definition > logs > logs items > rules > Rule
+##### <a name="logs_items_rules_items"></a>8.1.12.1. Definition > logs > logs items > rules > Rule
 
 |                           |              |
 | ------------------------- | ------------ |
@@ -2350,7 +2419,7 @@ next line begins another.
 | - [skip](#logs_items_rules_items_skip )               | No      | Combination    | No         | -          | Read nothing: \`true\` says nothing, text says why.                                                                                               |
 | - [variables](#logs_items_rules_items_variables )     | No      | Combination    | No         | -          | Variables in the value become \`*\` in \`file\`.                                                                                                  |
 
-###### <a name="logs_items_rules_items_file"></a>8.1.11.1.1. Property `Definition > logs > logs items > rules > rules items > file`
+###### <a name="logs_items_rules_items_file"></a>8.1.12.1.1. Property `Definition > logs > logs items > rules > rules items > file`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2359,7 +2428,7 @@ next line begins another.
 
 **Description:** Read the files this template names.
 
-###### <a name="logs_items_rules_items_journal"></a>8.1.11.1.2. Property `Definition > logs > logs items > rules > rules items > journal`
+###### <a name="logs_items_rules_items_journal"></a>8.1.12.1.2. Property `Definition > logs > logs items > rules > rules items > journal`
 
 |              |           |
 | ------------ | --------- |
@@ -2369,7 +2438,7 @@ next line begins another.
 
 **Description:** Read the service's journal, as the `journal` log.
 
-###### <a name="logs_items_rules_items_match"></a>8.1.11.1.3. Property `Definition > logs > logs items > rules > rules items > match`
+###### <a name="logs_items_rules_items_match"></a>8.1.12.1.3. Property `Definition > logs > logs items > rules > rules items > match`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2384,7 +2453,7 @@ next line begins another.
 | [OneOrMany](#logs_items_rules_items_match_anyOf_i0) |
 | [item 1](#logs_items_rules_items_match_anyOf_i1)    |
 
-###### <a name="logs_items_rules_items_match_anyOf_i0"></a>8.1.11.1.3.1. Property `Definition > logs > logs items > rules > rules items > match > anyOf > OneOrMany`
+###### <a name="logs_items_rules_items_match_anyOf_i0"></a>8.1.12.1.3.1. Property `Definition > logs > logs items > rules > rules items > match > anyOf > OneOrMany`
 
 |                           |                                              |
 | ------------------------- | -------------------------------------------- |
@@ -2395,14 +2464,14 @@ next line begins another.
 
 **Description:** One string or several.
 
-###### <a name="logs_items_rules_items_match_anyOf_i1"></a>8.1.11.1.3.2. Property `Definition > logs > logs items > rules > rules items > match > anyOf > item 1`
+###### <a name="logs_items_rules_items_match_anyOf_i1"></a>8.1.12.1.3.2. Property `Definition > logs > logs items > rules > rules items > match > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_rules_items_quiet_skip"></a>8.1.11.1.4. Property `Definition > logs > logs items > rules > rules items > quiet_skip`
+###### <a name="logs_items_rules_items_quiet_skip"></a>8.1.12.1.4. Property `Definition > logs > logs items > rules > rules items > quiet_skip`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2412,7 +2481,7 @@ next line begins another.
 **Description:** Read nothing, and say why only when the log finds nothing else, for values that are never
 logs, such as a service's other startup arguments.
 
-###### <a name="logs_items_rules_items_relative_to"></a>8.1.11.1.5. Property `Definition > logs > logs items > rules > rules items > relative_to`
+###### <a name="logs_items_rules_items_relative_to"></a>8.1.12.1.5. Property `Definition > logs > logs items > rules > rules items > relative_to`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2427,7 +2496,7 @@ logs, such as a service's other startup arguments.
 | [OneOrMany](#logs_items_rules_items_relative_to_anyOf_i0) |
 | [item 1](#logs_items_rules_items_relative_to_anyOf_i1)    |
 
-###### <a name="logs_items_rules_items_relative_to_anyOf_i0"></a>8.1.11.1.5.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`
+###### <a name="logs_items_rules_items_relative_to_anyOf_i0"></a>8.1.12.1.5.1. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > OneOrMany`
 
 |                           |                                              |
 | ------------------------- | -------------------------------------------- |
@@ -2438,14 +2507,14 @@ logs, such as a service's other startup arguments.
 
 **Description:** One string or several.
 
-###### <a name="logs_items_rules_items_relative_to_anyOf_i1"></a>8.1.11.1.5.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`
+###### <a name="logs_items_rules_items_relative_to_anyOf_i1"></a>8.1.12.1.5.2. Property `Definition > logs > logs items > rules > rules items > relative_to > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_rules_items_skip"></a>8.1.11.1.6. Property `Definition > logs > logs items > rules > rules items > skip`
+###### <a name="logs_items_rules_items_skip"></a>8.1.12.1.6. Property `Definition > logs > logs items > rules > rules items > skip`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2460,7 +2529,7 @@ logs, such as a service's other startup arguments.
 | [Skip](#logs_items_rules_items_skip_anyOf_i0)   |
 | [item 1](#logs_items_rules_items_skip_anyOf_i1) |
 
-###### <a name="logs_items_rules_items_skip_anyOf_i0"></a>8.1.11.1.6.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`
+###### <a name="logs_items_rules_items_skip_anyOf_i0"></a>8.1.12.1.6.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > Skip`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2476,7 +2545,7 @@ logs, such as a service's other startup arguments.
 | [item 0](#logs_items_rules_items_skip_anyOf_i0_anyOf_i0) |
 | [item 1](#logs_items_rules_items_skip_anyOf_i0_anyOf_i1) |
 
-###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i0"></a>8.1.11.1.6.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`
+###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i0"></a>8.1.12.1.6.1.1. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 0`
 
 |              |           |
 | ------------ | --------- |
@@ -2485,7 +2554,7 @@ logs, such as a service's other startup arguments.
 
 **Description:** Say nothing.
 
-###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i1"></a>8.1.11.1.6.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`
+###### <a name="logs_items_rules_items_skip_anyOf_i0_anyOf_i1"></a>8.1.12.1.6.1.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 0 > anyOf > item 1`
 
 |              |          |
 | ------------ | -------- |
@@ -2494,14 +2563,14 @@ logs, such as a service's other startup arguments.
 
 **Description:** Say why, after the value.
 
-###### <a name="logs_items_rules_items_skip_anyOf_i1"></a>8.1.11.1.6.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`
+###### <a name="logs_items_rules_items_skip_anyOf_i1"></a>8.1.12.1.6.2. Property `Definition > logs > logs items > rules > rules items > skip > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="logs_items_rules_items_variables"></a>8.1.11.1.7. Property `Definition > logs > logs items > rules > rules items > variables`
+###### <a name="logs_items_rules_items_variables"></a>8.1.12.1.7. Property `Definition > logs > logs items > rules > rules items > variables`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2516,7 +2585,7 @@ logs, such as a service's other startup arguments.
 | [Variables](#logs_items_rules_items_variables_anyOf_i0) |
 | [item 1](#logs_items_rules_items_variables_anyOf_i1)    |
 
-###### <a name="logs_items_rules_items_variables_anyOf_i0"></a>8.1.11.1.7.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`
+###### <a name="logs_items_rules_items_variables_anyOf_i0"></a>8.1.12.1.7.1. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > Variables`
 
 |                           |                                                                                             |
 | ------------------------- | ------------------------------------------------------------------------------------------- |
@@ -2528,14 +2597,14 @@ logs, such as a service's other startup arguments.
 **Description:** Variables a service fills in when it writes a log, as in nginx's `$host` or PostgreSQL's
 `%Y`.
 
-###### <a name="logs_items_rules_items_variables_anyOf_i1"></a>8.1.11.1.7.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`
+###### <a name="logs_items_rules_items_variables_anyOf_i1"></a>8.1.12.1.7.2. Property `Definition > logs > logs items > rules > rules items > variables > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-#### <a name="logs_items_when"></a>8.1.12. Property `Definition > logs > logs items > when`
+#### <a name="logs_items_when"></a>8.1.13. Property `Definition > logs > logs items > when`
 
 |              |         |
 | ------------ | ------- |
@@ -2557,7 +2626,7 @@ logs, such as a service's other startup arguments.
 | -------------------------------- | --------------------------------------------------------------------------- |
 | [Lookup](#logs_items_when_items) | A selector, what is done with what it reads, and in a 'when', the test. ... |
 
-##### <a name="logs_items_when_items"></a>8.1.12.1. Definition > logs > logs items > when > Lookup
+##### <a name="logs_items_when_items"></a>8.1.13.1. Definition > logs > logs items > when > Lookup
 
 |                           |                                                       |
 | ------------------------- | ----------------------------------------------------- |
@@ -2572,7 +2641,7 @@ Exactly one selector is given: `directive`, `setting`, `registry`, `registry_mat
 `registry_dword`, `env`, `const`, `path` or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,
 and a `section` name without regard to case.
 
-#### <a name="logs_items_when_any"></a>8.1.13. Property `Definition > logs > logs items > when_any`
+#### <a name="logs_items_when_any"></a>8.1.14. Property `Definition > logs > logs items > when_any`
 
 |              |         |
 | ------------ | ------- |
@@ -2594,7 +2663,7 @@ and a `section` name without regard to case.
 | ------------------------------------ | --------------------------------------------------------------------------- |
 | [Lookup](#logs_items_when_any_items) | A selector, what is done with what it reads, and in a 'when', the test. ... |
 
-##### <a name="logs_items_when_any_items"></a>8.1.13.1. Definition > logs > logs items > when_any > Lookup
+##### <a name="logs_items_when_any_items"></a>8.1.14.1. Definition > logs > logs items > when_any > Lookup
 
 |                           |                                                       |
 | ------------------------- | ----------------------------------------------------- |
