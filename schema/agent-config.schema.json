@@ -333,7 +333,7 @@
           }
         },
         "keep_credentials": {
-          "description": "Send passwords and tokens in process command lines (Windows 4688) and PowerShell script\nblocks (4104) as written. Off, so the default selection masks them.",
+          "description": "Send passwords and tokens as written. Off, so the default Windows selection masks them in\nprocess command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline\noutput (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields\nand its message text alike.",
           "type": "boolean",
           "default": false
         },
@@ -980,6 +980,21 @@
         "start"
       ]
     },
+    "OtlpProtocolSection": {
+      "description": "How an OTLP collector is reached.",
+      "oneOf": [
+        {
+          "description": "`LogsService/Export` over gRPC.",
+          "type": "string",
+          "const": "grpc"
+        },
+        {
+          "description": "`POST /v1/logs` with a protobuf body.",
+          "type": "string",
+          "const": "http"
+        }
+      ]
+    },
     "Overlay": {
       "description": "Extra rules for a host role, on top of the level.",
       "oneOf": [
@@ -1434,6 +1449,72 @@
           "required": [
             "type",
             "url"
+          ]
+        },
+        {
+          "description": "OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an\n`https://` address or plain to a loopback collector.",
+          "type": "object",
+          "properties": {
+            "endpoint": {
+              "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` is added unless the URL already ends in it.",
+              "type": "string"
+            },
+            "filters": {
+              "description": "Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/FilterSection"
+              }
+            },
+            "gzip": {
+              "description": "Compress requests with gzip. Off by default, because a collector that doesn't take gzip\nrefuses every request.",
+              "type": "boolean",
+              "default": false
+            },
+            "headers": {
+              "description": "Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed\npreferences reject header values, so set them in the config file.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {}
+            },
+            "protocol": {
+              "description": "`grpc` or `http`.",
+              "$ref": "#/$defs/OtlpProtocolSection",
+              "default": "grpc"
+            },
+            "proxy": {
+              "description": "`none`, `system`, or a proxy URL.",
+              "type": "string",
+              "default": "none"
+            },
+            "timeout_ms": {
+              "description": "How long one export may take, connect and TLS handshake included. At least 100.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 10000,
+              "minimum": 100
+            },
+            "tls": {
+              "description": "Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.",
+              "$ref": "#/$defs/TlsSection",
+              "default": {
+                "client_identity": null,
+                "exclusive": false,
+                "extra_ca": []
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "otlp"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "endpoint"
           ]
         },
         {

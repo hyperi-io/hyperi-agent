@@ -1,6 +1,6 @@
 # hyperi-agent architecture
 
-hyperi-agent tails a host's logs and delivers every line at least once to a receiver over HTTPS, syslog or gRPC. It's the last resort below agentless and platform-native collection, for what neither reaches.
+hyperi-agent tails a host's logs and delivers every line at least once to a receiver over HTTPS, syslog, gRPC or OTLP. It's the last resort below agentless and platform-native collection, for what neither reaches.
 
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
@@ -24,17 +24,17 @@ Each step is a box or arrow in Figure 1.
 | Service discovery | Finds installed services from YAML definitions, built in from `catalogue/` or a site's own in `services.d/`, and starts a File tail, journal read or Event Log channel per log. Off by default | [services.md](services.md) |
 | File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
 | Pipeline | Filters, batching, the start record, retries, reject narrowing and cursor commits | [filters.md](filters.md) |
-| Sink | HTTPS, syslog, gRPC, or an NDJSON file, through one route or the first of several that proves itself | [delivery.md](delivery.md) |
+| Sink | HTTPS, syslog, gRPC, OTLP, or an NDJSON file, through one route or the first of several that proves itself | [delivery.md](delivery.md) |
 
 ## External dependencies
 
-One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC receiver taking Vector's `PushEvents`, or a local file. TLS trust comes from the OS certificate store. A list of routes can reach the receiver several ways, with DNS over HTTPS to catch a hijacked name ([delivery.md](delivery.md)).
+One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC receiver taking Vector's `PushEvents`, an OpenTelemetry collector taking OTLP logs, or a local file. TLS trust comes from the OS certificate store. A list of routes can reach the receiver several ways, with DNS over HTTPS to catch a hijacked name ([delivery.md](delivery.md)).
 
 ## Deployment variants
 
 One binary per OS, from a shared core and one crate per OS, all running the same pipeline and sinks. With no `sources` in the config, Linux reads its auth log, Windows reads an Event Log selection sized by `collection.level` plus an overlay per detected role, and macOS reads nothing ([collection.md](collection.md)).
 
-Each Linux and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
+Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, `hyperi-agent-macos-<arch>.cdx.json` beside the tarball, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
 
 ## Design considerations
 

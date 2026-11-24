@@ -19,8 +19,9 @@ no_new_privs=yes
 respawn_delay=5
 respawn_max=0
 rc_ulimit="-n 65536"
+# The agent logs to stderr, every level, so both streams go in at info as the systemd journal takes them.
 output_logger="logger -t hyperi-agent -p daemon.info"
-error_logger="logger -t hyperi-agent -p daemon.err"
+error_logger="logger -t hyperi-agent -p daemon.info"
 required_files=/etc/hyperi-agent/agent.yaml
 extra_started_commands="reload"
 

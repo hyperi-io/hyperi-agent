@@ -8,13 +8,14 @@
       "properties": {
         "type": {
           "title": "Sink type",
-          "description": "Where records go, and so which of the other Sink policies apply. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
+          "description": "Where records go, and so which of the other Sink policies apply. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
           "property_order": 1,
           "type": "string",
           "enum": [
             "http",
             "syslog",
             "grpc",
+            "otlp",
             "file",
             "routes"
           ],
@@ -24,6 +25,7 @@
               "http",
               "syslog",
               "grpc",
+              "otlp",
               "file",
               "routes"
             ]
@@ -107,8 +109,8 @@
           }
         },
         "proxy": {
-          "title": "HTTPS proxy",
-          "description": "none, system, or a proxy URL. Applies when the sink type is http. Default: none",
+          "title": "HTTPS and OTLP proxy",
+          "description": "none, system, or a proxy URL. Applies when the sink type is http or otlp. Default: none",
           "property_order": 3,
           "type": "string",
           "options": {
@@ -150,6 +152,32 @@
             "infoText": "Config key: sink.url"
           }
         },
+        "endpoint": {
+          "title": "OTLP endpoint",
+          "description": "The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs is added unless the URL already ends in it. Applies when the sink type is otlp.",
+          "property_order": 7,
+          "type": "string",
+          "options": {
+            "infoText": "Config key: sink.endpoint"
+          }
+        },
+        "protocol": {
+          "title": "OTLP protocol",
+          "description": "grpc or http. Applies when the sink type is otlp. grpc: LogsService/Export over gRPC. http: POST /v1/logs with a protobuf body. Default: grpc",
+          "property_order": 8,
+          "type": "string",
+          "enum": [
+            "grpc",
+            "http"
+          ],
+          "options": {
+            "infoText": "Config key: sink.protocol",
+            "enum_titles": [
+              "grpc",
+              "http"
+            ]
+          }
+        },
         "tls": {
           "title": "Tls",
           "type": "object",
@@ -157,7 +185,7 @@
             "extra_ca": {
               "title": "Extra trusted CA files",
               "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.",
-              "property_order": 7,
+              "property_order": 9,
               "type": "array",
               "items": {
                 "type": "string"
@@ -169,7 +197,7 @@
             "exclusive": {
               "title": "Trust only the extra CA files",
               "description": "Trust only extra_ca, which then needs at least one file. Default: false",
-              "property_order": 8,
+              "property_order": 10,
               "type": "boolean",
               "options": {
                 "infoText": "Config key: sink.tls.exclusive"
@@ -178,7 +206,7 @@
             "client_identity": {
               "title": "Client certificate file",
               "description": "Absolute path of a PEM file with a client certificate chain and key. The file holds a private key, so only the agent's service account may read it.",
-              "property_order": 9,
+              "property_order": 11,
               "type": "string",
               "options": {
                 "infoText": "Config key: sink.tls.client_identity"
@@ -195,7 +223,7 @@
         "services": {
           "title": "Services to discover",
           "description": "none, all, or a list of catalogue ids. Default: none",
-          "property_order": 10,
+          "property_order": 12,
           "default": "none",
           "anyOf": [
             {
@@ -232,7 +260,7 @@
         "exclude": {
           "title": "Services to leave out",
           "description": "With all: the ids to leave out.",
-          "property_order": 11,
+          "property_order": 13,
           "type": "array",
           "items": {
             "type": "string"
@@ -244,7 +272,7 @@
         "definitions": {
           "title": "Extra service definitions",
           "description": "Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.",
-          "property_order": 12,
+          "property_order": 14,
           "type": "array",
           "items": {
             "type": "string"
@@ -258,7 +286,7 @@
     "sources": {
       "title": "Sources",
       "description": "What to read. Left out, the platform detects what this host has. Set here, the list replaces the config file's sources rather than adding to them.",
-      "property_order": 13,
+      "property_order": 15,
       "type": "array",
       "default": null,
       "items": {
@@ -857,7 +885,7 @@
         "tags": {
           "title": "Record tags",
           "description": "Stamped on every record as tags, such as a site or a role.",
-          "property_order": 14,
+          "property_order": 16,
           "type": "array",
           "items": {
             "type": "string"
@@ -875,7 +903,7 @@
         "heartbeat_secs": {
           "title": "Heartbeat interval",
           "description": "Seconds between heartbeat records. 0 turns them off. Default: 300",
-          "property_order": 15,
+          "property_order": 17,
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
@@ -896,7 +924,7 @@
             "enabled": {
               "title": "Measure the host",
               "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records. Default: true",
-              "property_order": 16,
+              "property_order": 18,
               "type": "boolean",
               "options": {
                 "infoText": "Config key: metrics.host.enabled"
@@ -907,7 +935,7 @@
         "interval_secs": {
           "title": "Metrics interval",
           "description": "Seconds between samples, of the host and of the agent's counts. At least 10. Default: 60",
-          "property_order": 17,
+          "property_order": 19,
           "type": "integer",
           "minimum": 10,
           "maximum": 4294967295,
@@ -924,7 +952,7 @@
         "enabled": {
           "title": "Let administrators watch records live",
           "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
-          "property_order": 18,
+          "property_order": 20,
           "type": "boolean",
           "options": {
             "infoText": "Config key: tap.enabled"

@@ -49,6 +49,9 @@
           <item displayName="$(string.SinkType_grpc)">
             <value><string>grpc</string></value>
           </item>
+          <item displayName="$(string.SinkType_otlp)">
+            <value><string>otlp</string></value>
+          </item>
           <item displayName="$(string.SinkType_file)">
             <value><string>file</string></value>
           </item>
@@ -98,6 +101,27 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <text id="SinkUrl" valueName="url" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="SinkEndpoint" class="Machine" displayName="$(string.SinkEndpoint)" explainText="$(string.SinkEndpoint_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkEndpoint)">
+      <parentCategory ref="Sink" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="SinkEndpoint" valueName="endpoint" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="SinkProtocol" class="Machine" displayName="$(string.SinkProtocol)" explainText="$(string.SinkProtocol_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkProtocol)">
+      <parentCategory ref="Sink" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <enum id="SinkProtocol" valueName="protocol" required="true">
+          <item displayName="$(string.SinkProtocol_grpc)">
+            <value><string>grpc</string></value>
+          </item>
+          <item displayName="$(string.SinkProtocol_http)">
+            <value><string>http</string></value>
+          </item>
+        </enum>
       </elements>
     </policy>
     <policy name="SinkTlsExtraCa" class="Machine" displayName="$(string.SinkTlsExtraCa)" explainText="$(string.SinkTlsExtraCa_Help)" key="Software\Policies\HyperI\Agent\sink\tls" presentation="$(presentation.SinkTlsExtraCa)">

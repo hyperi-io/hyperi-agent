@@ -1,0 +1,658 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/integration/otlp_sink.rs
+// Purpose:   The OTLP sink against a local collector over gRPC and HTTP, alone and in the pipeline
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use agent_core::http_sink::{ProxySetting, TlsSettings};
+use agent_core::otlp_sink::{OtlpProtocol, OtlpSink, OtlpSinkConfig};
+use agent_core::pipeline::PipelineConfig;
+use agent_core::record::{Labels, Record, Sequence, SourceInfo};
+use agent_core::sink::{Delivery, Sink};
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::post;
+use opentelemetry_proto::tonic::collector::logs::v1::logs_service_server::{
+    LogsService, LogsServiceServer,
+};
+use opentelemetry_proto::tonic::collector::logs::v1::{
+    ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse,
+};
+use opentelemetry_proto::tonic::common::v1::any_value::Value;
+use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue};
+use opentelemetry_proto::tonic::logs::v1::LogRecord;
+use prost::Message as _;
+use tokio::time::Instant;
+
+use crate::common::{
+    Fixture, agent, append, eventually, host, lines, pipeline_config, whole_lines,
+};
+
+/// What the collector answers an export with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Accept,
+    /// Accepted, with this many records refused.
+    Partial(i64),
+    /// Unavailable on gRPC, 503 with `Retry-After: 1` on HTTP.
+    Busy,
+    /// Unauthenticated on gRPC, 401 on HTTP.
+    Unauthorized,
+    /// Invalid argument on gRPC, 400 on HTTP.
+    Bad,
+}
+
+type Rule = Arc<dyn Fn(&ExportLogsServiceRequest) -> Answer + Send + Sync>;
+
+/// One export the collector saw, and whether it answered that it took every record.
+#[derive(Clone)]
+struct Seen {
+    request: ExportLogsServiceRequest,
+    tenant: Option<String>,
+    gzip: bool,
+    taken: bool,
+}
+
+type Log = Arc<Mutex<Vec<Seen>>>;
+
+struct Collector {
+    url: String,
+    log: Log,
+}
+
+impl Collector {
+    async fn start(protocol: OtlpProtocol, rule: Rule) -> Self {
+        let log = Log::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        match protocol {
+            OtlpProtocol::Grpc => {
+                let service = LogsServiceServer::new(Grpc {
+                    rule,
+                    log: Arc::clone(&log),
+                })
+                .accept_compressed(tonic::codec::CompressionEncoding::Gzip);
+                tokio::spawn(
+                    tonic::transport::Server::builder()
+                        .add_service(service)
+                        .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener)),
+                );
+            }
+            OtlpProtocol::Http => {
+                let app = Router::new()
+                    .route("/v1/logs", post(http_export))
+                    .with_state((rule, Arc::clone(&log)));
+                tokio::spawn(async move { axum::serve(listener, app).await });
+            }
+        }
+        Self { url, log }
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The file records' messages in the exports the collector took, in order.
+    fn taken_messages(&self) -> Vec<String> {
+        self.seen()
+            .iter()
+            .filter(|s| s.taken)
+            .flat_map(|s| file_messages(&s.request))
+            .collect()
+    }
+}
+
+fn note(log: &Log, request: ExportLogsServiceRequest, tenant: Option<String>, gzip: bool) -> usize {
+    let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
+    log.push(Seen {
+        request,
+        tenant,
+        gzip,
+        taken: false,
+    });
+    log.len() - 1
+}
+
+fn mark_taken(log: &Log, index: usize) {
+    log.lock().unwrap_or_else(PoisonError::into_inner)[index].taken = true;
+}
+
+fn partial(rejected: i64) -> ExportLogsServiceResponse {
+    ExportLogsServiceResponse {
+        partial_success: Some(ExportLogsPartialSuccess {
+            rejected_log_records: rejected,
+            error_message: "some records were bad".into(),
+        }),
+    }
+}
+
+struct Grpc {
+    rule: Rule,
+    log: Log,
+}
+
+#[tonic::async_trait]
+impl LogsService for Grpc {
+    async fn export(
+        &self,
+        request: tonic::Request<ExportLogsServiceRequest>,
+    ) -> Result<tonic::Response<ExportLogsServiceResponse>, tonic::Status> {
+        let tenant = request
+            .metadata()
+            .get("x-tenant")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let gzip = request
+            .metadata()
+            .get("grpc-encoding")
+            .is_some_and(|v| v.to_str().ok() == Some("gzip"));
+        let request = request.into_inner();
+        let answer = (self.rule)(&request);
+        let index = note(&self.log, request, tenant, gzip);
+        match answer {
+            Answer::Accept => {
+                mark_taken(&self.log, index);
+                Ok(tonic::Response::new(ExportLogsServiceResponse::default()))
+            }
+            Answer::Partial(rejected) => Ok(tonic::Response::new(partial(rejected))),
+            Answer::Busy => Err(tonic::Status::unavailable("busy")),
+            Answer::Unauthorized => Err(tonic::Status::unauthenticated("no")),
+            Answer::Bad => Err(tonic::Status::invalid_argument("bad")),
+        }
+    }
+}
+
+async fn http_export(
+    State((rule, log)): State<(Rule, Log)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> axum::response::Response {
+    let gzip = headers
+        .get(header::CONTENT_ENCODING)
+        .is_some_and(|v| v == "gzip");
+    let plain = if gzip {
+        let mut plain = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&body[..]), &mut plain)
+            .unwrap();
+        plain
+    } else {
+        body.to_vec()
+    };
+    let request = ExportLogsServiceRequest::decode(&plain[..]).unwrap();
+    let tenant = headers
+        .get("x-tenant")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let answer = rule(&request);
+    let index = note(&log, request, tenant, gzip);
+    let protobuf = [(header::CONTENT_TYPE, "application/x-protobuf")];
+    match answer {
+        Answer::Accept => {
+            mark_taken(&log, index);
+            (StatusCode::OK, protobuf, Vec::new()).into_response()
+        }
+        Answer::Partial(rejected) => {
+            (StatusCode::OK, protobuf, partial(rejected).encode_to_vec()).into_response()
+        }
+        Answer::Busy => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "1")],
+        )
+            .into_response(),
+        Answer::Unauthorized => StatusCode::UNAUTHORIZED.into_response(),
+        Answer::Bad => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
+fn text(value: &AnyValue) -> &str {
+    match value.value.as_ref() {
+        Some(Value::StringValue(text)) => text,
+        other => panic!("not a string: {other:?}"),
+    }
+}
+
+fn attribute<'a>(attributes: &'a [KeyValue], name: &str) -> Option<&'a str> {
+    attributes
+        .iter()
+        .find(|kv| kv.key == name)
+        .and_then(|kv| kv.value.as_ref())
+        .map(text)
+}
+
+fn logs(request: &ExportLogsServiceRequest) -> Vec<&LogRecord> {
+    request
+        .resource_logs
+        .iter()
+        .flat_map(|r| &r.scope_logs)
+        .flat_map(|s| &s.log_records)
+        .collect()
+}
+
+fn body(log: &LogRecord) -> &str {
+    text(log.body.as_ref().unwrap())
+}
+
+/// The messages of the file records in `request`.
+fn file_messages(request: &ExportLogsServiceRequest) -> Vec<String> {
+    logs(request)
+        .into_iter()
+        .filter(|l| attribute(&l.attributes, "hyperi.source.type") == Some("file"))
+        .map(|l| body(l).to_owned())
+        .collect()
+}
+
+fn config(url: &str, protocol: OtlpProtocol) -> OtlpSinkConfig {
+    OtlpSinkConfig {
+        endpoint: url.into(),
+        protocol,
+        headers: vec![("x-tenant".into(), "blue".into())],
+        gzip: true,
+        timeout: Duration::from_secs(5),
+        tls: TlsSettings::default(),
+        proxy: ProxySetting::None,
+    }
+}
+
+fn sink(url: &str, protocol: OtlpProtocol) -> OtlpSink {
+    OtlpSink::new(&config(url, protocol), &host(), &agent()).unwrap()
+}
+
+fn soon() -> Instant {
+    Instant::now() + Duration::from_secs(5)
+}
+
+const PROTOCOLS: [OtlpProtocol; 2] = [OtlpProtocol::Grpc, OtlpProtocol::Http];
+
+fn accept_all() -> Rule {
+    Arc::new(|_| Answer::Accept)
+}
+
+fn record(i: usize) -> Record {
+    Record {
+        id: format!("id{i}"),
+        time: Some(
+            time::OffsetDateTime::from_unix_timestamp(1_700_000_000 + i64::try_from(i).unwrap())
+                .unwrap(),
+        ),
+        collected: time::OffsetDateTime::UNIX_EPOCH,
+        host: host(),
+        agent: agent(),
+        source: SourceInfo {
+            kind: "file".into(),
+            name: "logs".into(),
+        },
+        labels: Labels {
+            tags: vec!["site-a".into()],
+            fields: BTreeMap::from([("team".to_owned(), serde_json::json!("soc"))]),
+        },
+        sequence: Some(Sequence {
+            stream: "file:logs".into(),
+            seq: u64::try_from(i).unwrap() + 1,
+        }),
+        event: serde_json::json!({
+            "message": format!("line {i}"),
+            "level": if i == 0 { "error" } else { "info" },
+            "path": "/var/log/app.log",
+        }),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_arrives_as_one_export_with_body_severity_attributes_and_resource() {
+    for protocol in PROTOCOLS {
+        let collector = Collector::start(protocol, accept_all()).await;
+        let batch: Vec<Record> = (0..3).map(record).collect();
+        let answer = sink(&collector.url, protocol).deliver(&batch, soon()).await;
+        assert_eq!(answer, Delivery::Delivered, "{protocol:?}");
+
+        let seen = collector.seen();
+        assert_eq!(seen.len(), 1, "{protocol:?}: one export per batch");
+        assert_eq!(seen[0].tenant.as_deref(), Some("blue"), "{protocol:?}");
+        assert!(seen[0].gzip, "{protocol:?}: compressed");
+
+        let resource = seen[0].request.resource_logs[0].resource.as_ref().unwrap();
+        for (name, want) in [
+            ("service.name", "hyperi-agent"),
+            ("service.version", agent_core::VERSION),
+            ("service.instance.id", "test"),
+            ("host.name", "test-host"),
+            ("os.type", std::env::consts::OS),
+        ] {
+            assert_eq!(
+                attribute(&resource.attributes, name),
+                Some(want),
+                "{protocol:?}: {name}"
+            );
+        }
+
+        let sent = logs(&seen[0].request);
+        assert_eq!(sent.len(), 3, "{protocol:?}");
+        let first = sent[0];
+        assert_eq!(body(first), "line 0", "{protocol:?}");
+        assert_eq!(
+            (first.severity_number, first.severity_text.as_str()),
+            (17, "error"),
+            "{protocol:?}"
+        );
+        assert_eq!(
+            first.time_unix_nano, 1_700_000_000_000_000_000,
+            "{protocol:?}"
+        );
+        assert_eq!(sent[1].severity_number, 9, "{protocol:?}: info");
+        for (name, want) in [
+            ("log.record.uid", "id0"),
+            ("hyperi.source.type", "file"),
+            ("hyperi.source.name", "logs"),
+            ("hyperi.stream", "file:logs"),
+            ("hyperi.seq", "1"),
+            ("hyperi.tags", "site-a"),
+            ("fields.team", "soc"),
+            ("event.path", "/var/log/app.log"),
+        ] {
+            assert_eq!(
+                attribute(&first.attributes, name),
+                Some(want),
+                "{protocol:?}: {name}"
+            );
+        }
+        assert_eq!(
+            attribute(&first.attributes, "host.name"),
+            None,
+            "{protocol:?}: the agent's own host is on the resource alone"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_answer_is_delivered_retried_held_or_rejected() {
+    let cases = [
+        (Answer::Accept, "delivered"),
+        (Answer::Busy, "retry"),
+        (Answer::Unauthorized, "hold"),
+        (Answer::Bad, "reject"),
+        (Answer::Partial(1), "reject"),
+    ];
+    for protocol in PROTOCOLS {
+        for (answer, wanted) in cases {
+            let collector = Collector::start(protocol, Arc::new(move |_| answer)).await;
+            let batch: Vec<Record> = (0..2).map(record).collect();
+            let got = sink(&collector.url, protocol).deliver(&batch, soon()).await;
+            let kind = match &got {
+                Delivery::Delivered => "delivered",
+                Delivery::Retry { after, .. } => {
+                    let wait = (protocol == OtlpProtocol::Http && answer == Answer::Busy)
+                        .then_some(Duration::from_secs(1));
+                    assert_eq!(*after, wait, "{protocol:?} {answer:?}");
+                    "retry"
+                }
+                Delivery::Hold { .. } => "hold",
+                Delivery::Reject { .. } => "reject",
+            };
+            assert_eq!(kind, wanted, "{protocol:?} {answer:?}: {got:?}");
+            assert_eq!(
+                collector.taken_messages().len(),
+                if answer == Answer::Accept { 2 } else { 0 },
+                "{protocol:?} {answer:?}"
+            );
+        }
+
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        let batch = [record(0)];
+        let got = sink(&closed, protocol).deliver(&batch, soon()).await;
+        assert!(
+            matches!(got, Delivery::Retry { .. }),
+            "{protocol:?}: a closed port: {got:?}"
+        );
+    }
+}
+
+fn otlp_pipeline_config() -> PipelineConfig {
+    PipelineConfig {
+        attempt_timeout: Duration::from_millis(1500),
+        probe_after_rejects: 50,
+        ..pipeline_config()
+    }
+}
+
+fn rejected(fixture: &Fixture) -> Vec<String> {
+    whole_lines(&fixture.rejects())
+        .iter()
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l).unwrap()["record"]["event"]["message"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cursor_moves_only_after_the_collector_takes_the_records() {
+    for protocol in PROTOCOLS {
+        let fixture = Fixture::new();
+        let up = Arc::new(AtomicBool::new(false));
+        let gate = Arc::clone(&up);
+        let collector = Collector::start(
+            protocol,
+            Arc::new(move |_| {
+                if gate.load(Ordering::SeqCst) {
+                    Answer::Accept
+                } else {
+                    Answer::Busy
+                }
+            }),
+        )
+        .await;
+        append(&fixture.log("app.log"), &lines("x", 0..20));
+        let running = fixture.start_with(
+            fixture.tail_config("*.log"),
+            Arc::new(sink(&collector.url, protocol)),
+            otlp_pipeline_config(),
+        );
+
+        assert!(
+            eventually(Duration::from_secs(5), || !collector.seen().is_empty()).await,
+            "{protocol:?}: nothing was sent"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(collector.taken_messages().is_empty(), "{protocol:?}");
+        assert!(
+            fixture.stored_offsets().iter().all(|offset| *offset == 0),
+            "{protocol:?}: a cursor moved while the collector was refusing: {:?}",
+            fixture.stored_offsets()
+        );
+
+        up.store(true, Ordering::SeqCst);
+        assert!(
+            eventually(Duration::from_secs(10), || collector.taken_messages().len()
+                >= 20)
+            .await,
+            "{protocol:?}: the records did not arrive once the collector took them"
+        );
+        running.stop().await;
+        assert_eq!(
+            collector.taken_messages(),
+            lines("x", 0..20),
+            "{protocol:?}"
+        );
+        let end =
+            u64::try_from(lines("x", 0..20).iter().map(|l| l.len() + 1).sum::<usize>()).unwrap();
+        assert_eq!(fixture.stored_offsets(), vec![end], "{protocol:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_record_is_narrowed_out_and_goes_to_the_reject_file() {
+    for protocol in PROTOCOLS {
+        for partial_success in [false, true] {
+            let fixture = Fixture::new();
+            let collector = Collector::start(
+                protocol,
+                Arc::new(move |request| {
+                    let bad = file_messages(request)
+                        .iter()
+                        .filter(|m| m.starts_with("bad"))
+                        .count();
+                    match (bad, partial_success) {
+                        (0, _) => Answer::Accept,
+                        (n, true) => Answer::Partial(i64::try_from(n).unwrap()),
+                        (_, false) => Answer::Bad,
+                    }
+                }),
+            )
+            .await;
+            let mut written = lines("good", 0..30);
+            written.insert(4, "bad-a".into());
+            written.insert(19, "bad-b".into());
+            append(&fixture.log("app.log"), &written);
+            let running = fixture.start_with(
+                fixture.tail_config("*.log"),
+                Arc::new(sink(&collector.url, protocol)),
+                otlp_pipeline_config(),
+            );
+
+            assert!(
+                eventually(Duration::from_secs(15), || collector.taken_messages().len()
+                    >= 30
+                    && rejected(&fixture).len() >= 2)
+                .await,
+                "{protocol:?} partial={partial_success}: taken {}, rejected {:?}",
+                collector.taken_messages().len(),
+                rejected(&fixture)
+            );
+            running.stop().await;
+            assert_eq!(
+                collector.taken_messages(),
+                lines("good", 0..30),
+                "{protocol:?} partial={partial_success}"
+            );
+            assert_eq!(
+                rejected(&fixture),
+                vec!["bad-a", "bad-b"],
+                "{protocol:?} partial={partial_success}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forwarded_record_names_its_own_host() {
+    let collector = Collector::start(OtlpProtocol::Grpc, accept_all()).await;
+    let mut forwarded = record(0);
+    forwarded.host.name = "dc1".into();
+    forwarded.host.via = Some("wec1".into());
+    let answer = sink(&collector.url, OtlpProtocol::Grpc)
+        .deliver(&[forwarded], soon())
+        .await;
+    assert_eq!(answer, Delivery::Delivered);
+    let seen = collector.seen();
+    let sent = logs(&seen[0].request);
+    assert_eq!(attribute(&sent[0].attributes, "host.name"), Some("dc1"));
+    assert_eq!(
+        attribute(&sent[0].attributes, "hyperi.host.via"),
+        Some("wec1")
+    );
+}
+
+/// A gRPC collector over TLS for `localhost`, asking for a client certificate that `client_pem`
+/// holds when given one, and its certificate as PEM.
+async fn tls_collector(client_pem: Option<&str>) -> (String, Log, String) {
+    use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
+
+    let issued = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let cert_pem = issued.cert.pem();
+    let mut tls = ServerTlsConfig::new().identity(Identity::from_pem(
+        &cert_pem,
+        issued.signing_key.serialize_pem(),
+    ));
+    if let Some(client) = client_pem {
+        tls = tls.client_ca_root(Certificate::from_pem(client));
+    }
+    let log = Log::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let service = LogsServiceServer::new(Grpc {
+        rule: accept_all(),
+        log: Arc::clone(&log),
+    })
+    .accept_compressed(tonic::codec::CompressionEncoding::Gzip);
+    tokio::spawn(
+        Server::builder()
+            .tls_config(tls)
+            .unwrap()
+            .add_service(service)
+            .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener)),
+    );
+    (url, log, cert_pem)
+}
+
+fn write_private(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    path
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_collector_over_tls_is_trusted_by_its_ca_file_and_asked_for_the_client_identity() {
+    let client = rcgen::generate_simple_self_signed(vec!["client".to_owned()]).unwrap();
+    let client_cert = client.cert.pem();
+    let (url, log, ca_pem) = tls_collector(Some(&client_cert)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca = write_private(dir.path(), "ca.pem", &ca_pem);
+    let identity = write_private(
+        dir.path(),
+        "client.pem",
+        &format!("{client_cert}{}", client.signing_key.serialize_pem()),
+    );
+    let other = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let wrong_ca = write_private(dir.path(), "wrong.pem", &other.cert.pem());
+
+    let sink_with = |tls: TlsSettings| {
+        let mut c = config(&url, OtlpProtocol::Grpc);
+        c.tls = tls;
+        OtlpSink::new(&c, &host(), &agent()).unwrap()
+    };
+    let trusting = TlsSettings {
+        extra_ca: vec![ca],
+        exclusive: true,
+        client_identity: Some(identity),
+    };
+    let answer = sink_with(trusting.clone())
+        .deliver(&[record(0)], soon())
+        .await;
+    assert_eq!(answer, Delivery::Delivered);
+    assert_eq!(log.lock().unwrap().len(), 1);
+
+    let distrusting = TlsSettings {
+        extra_ca: vec![wrong_ca],
+        ..trusting
+    };
+    let answer = sink_with(distrusting).deliver(&[record(0)], soon()).await;
+    assert!(
+        matches!(answer, Delivery::Hold { .. }),
+        "a certificate the CA file does not vouch for: {answer:?}"
+    );
+    assert_eq!(log.lock().unwrap().len(), 1);
+}
