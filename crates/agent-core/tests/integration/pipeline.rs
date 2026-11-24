@@ -494,7 +494,7 @@ async fn filtered_records_are_not_sent_and_a_restart_does_not_read_them_again() 
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use agent_core::config::{FilterActionSection, FilterSection};
+    use agent_core::config::FilterSection;
     use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
     use agent_core::file_tail::FileTailSource;
     use agent_core::filter::{FilteredSource, RecordFilter};
@@ -502,10 +502,9 @@ async fn filtered_records_are_not_sent_and_a_restart_does_not_read_them_again() 
     use agent_core::source::Source;
 
     let rule = |prefix: &str| {
-        vec![FilterSection {
-            expression: format!(r#"event.message.startsWith("{prefix}")"#),
-            action: FilterActionSection::Drop,
-        }]
+        vec![FilterSection::drop(format!(
+            r#"event.message.startsWith("{prefix}")"#
+        ))]
     };
     let counting = |drops: &Arc<AtomicU64>| -> agent_core::filter::OnDrop {
         let drops = Arc::clone(drops);

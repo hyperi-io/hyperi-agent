@@ -370,6 +370,9 @@ pub struct CollectionSection {
     pub budget: BudgetSection,
     /// Overlays to add to, or remove from, the ones this host's roles pick.
     pub overlays: OverlaysSection,
+    /// Send passwords and tokens in process command lines (Windows 4688) and PowerShell script
+    /// blocks (4104) as written. Off, so the default selection masks them.
+    pub keep_credentials: bool,
     /// The level the budget stepped to, which detection uses in place of `level`'s start.
     #[serde(skip)]
     stepped: Option<Level>,
@@ -799,16 +802,41 @@ pub enum IdentitySection {
 /// One filter rule, in CEL, read against the record as the sink sends it, such as
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
-/// Rules run in order and the first that matches drops the record. A rule that fails on a
-/// record lets it through.
+/// Mask rules run first, in order, each on the record the one before left. Then drop rules run
+/// in order, and the first that matches drops the record. A rule that fails on a record lets
+/// it through unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSection {
     /// The CEL expression.
     pub expression: String,
-    /// What a match does. `drop` is the only action: the agent has no dead-letter queue.
+    /// What a match does.
     #[serde(default)]
     pub action: FilterActionSection,
+    /// With `mask`: the field to rewrite, a dotted path under `event`, such as
+    /// `event.event_data.CommandLine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// With `mask`: a regular expression, each match of which in the field is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    /// With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+}
+
+impl FilterSection {
+    /// A drop rule.
+    #[must_use]
+    pub fn drop(expression: impl Into<String>) -> Self {
+        Self {
+            expression: expression.into(),
+            action: FilterActionSection::Drop,
+            field: None,
+            pattern: None,
+            replace: None,
+        }
+    }
 }
 
 /// What a matching filter rule does.
@@ -818,6 +846,8 @@ pub enum FilterActionSection {
     /// The record is not sent, and its position is stored as if it had been.
     #[default]
     Drop,
+    /// Each match of `pattern` in `field` is replaced, and the record goes on.
+    Mask,
 }
 
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way

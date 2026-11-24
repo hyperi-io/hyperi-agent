@@ -10,21 +10,22 @@
 - [2. Property `AgentConfig > collection`](#collection)
   - [2.1. Property `AgentConfig > collection > budget`](#collection_budget)
     - [2.1.1. Property `AgentConfig > collection > budget > eps`](#collection_budget_eps)
-  - [2.2. Property `AgentConfig > collection > level`](#collection_level)
-    - [2.2.1. Property `AgentConfig > collection > level > oneOf > item 0`](#collection_level_oneOf_i0)
-    - [2.2.2. Property `AgentConfig > collection > level > oneOf > item 1`](#collection_level_oneOf_i1)
-    - [2.2.3. Property `AgentConfig > collection > level > oneOf > item 2`](#collection_level_oneOf_i2)
-    - [2.2.4. Property `AgentConfig > collection > level > oneOf > item 3`](#collection_level_oneOf_i3)
-  - [2.3. Property `AgentConfig > collection > overlays`](#collection_overlays)
-    - [2.3.1. Property `AgentConfig > collection > overlays > add`](#collection_overlays_add)
-      - [2.3.1.1. AgentConfig > collection > overlays > add > Overlay](#collection_overlays_add_items)
-        - [2.3.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
-        - [2.3.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
-        - [2.3.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
-        - [2.3.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`](#collection_overlays_add_items_oneOf_i3)
-        - [2.3.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`](#collection_overlays_add_items_oneOf_i4)
-    - [2.3.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
-      - [2.3.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
+  - [2.2. Property `AgentConfig > collection > keep_credentials`](#collection_keep_credentials)
+  - [2.3. Property `AgentConfig > collection > level`](#collection_level)
+    - [2.3.1. Property `AgentConfig > collection > level > oneOf > item 0`](#collection_level_oneOf_i0)
+    - [2.3.2. Property `AgentConfig > collection > level > oneOf > item 1`](#collection_level_oneOf_i1)
+    - [2.3.3. Property `AgentConfig > collection > level > oneOf > item 2`](#collection_level_oneOf_i2)
+    - [2.3.4. Property `AgentConfig > collection > level > oneOf > item 3`](#collection_level_oneOf_i3)
+  - [2.4. Property `AgentConfig > collection > overlays`](#collection_overlays)
+    - [2.4.1. Property `AgentConfig > collection > overlays > add`](#collection_overlays_add)
+      - [2.4.1.1. AgentConfig > collection > overlays > add > Overlay](#collection_overlays_add_items)
+        - [2.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
+        - [2.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
+        - [2.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
+        - [2.4.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`](#collection_overlays_add_items_oneOf_i3)
+        - [2.4.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`](#collection_overlays_add_items_oneOf_i4)
+    - [2.4.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
+      - [2.4.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
 - [3. Property `AgentConfig > discover`](#discover)
   - [3.1. Property `AgentConfig > discover > definitions`](#discover_definitions)
     - [3.1.1. AgentConfig > discover > definitions > definitions items](#discover_definitions_items)
@@ -36,7 +37,12 @@
       - [3.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters`](#discover_overrides_additionalProperties_filters)
         - [3.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection](#discover_overrides_additionalProperties_filters_items)
           - [3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`](#discover_overrides_additionalProperties_filters_items_action)
+            - [3.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i0)
+            - [3.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i1)
           - [3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`](#discover_overrides_additionalProperties_filters_items_expression)
+          - [3.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`](#discover_overrides_additionalProperties_filters_items_field)
+          - [3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`](#discover_overrides_additionalProperties_filters_items_pattern)
+          - [3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`](#discover_overrides_additionalProperties_filters_items_replace)
       - [3.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
         - [3.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
       - [3.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`](#discover_overrides_additionalProperties_profile)
@@ -341,21 +347,22 @@
 
 ## <a name="collection"></a>2. Property `AgentConfig > collection`
 
-|                           |                                                                                     |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                            |
-| **Required**              | No                                                                                  |
-| **Additional properties** | Not allowed                                                                         |
-| **Default**               | `{"budget": {"eps": null}, "level": "auto", "overlays": {"add": [], "remove": []}}` |
-| **Defined in**            | #/$defs/CollectionSection                                                           |
+|                           |                                                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                       |
+| **Required**              | No                                                                                                             |
+| **Additional properties** | Not allowed                                                                                                    |
+| **Default**               | `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}` |
+| **Defined in**            | #/$defs/CollectionSection                                                                                      |
 
 **Description:** How much the platform's default selection collects, when `sources` is left out.
 
-| Property                            | Pattern | Type   | Deprecated | Definition                 | Title/Description                                                               |
-| ----------------------------------- | ------- | ------ | ---------- | -------------------------- | ------------------------------------------------------------------------------- |
-| - [budget](#collection_budget )     | No      | object | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.    |
-| - [level](#collection_level )       | No      | object | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level. |
-| - [overlays](#collection_overlays ) | No      | object | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.            |
+| Property                                            | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                                                                |
+| --------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [budget](#collection_budget )                     | No      | object  | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.                                                                                     |
+| - [keep_credentials](#collection_keep_credentials ) | No      | boolean | No         | -                          | Send passwords and tokens in process command lines (Windows 4688) and PowerShell script<br />blocks (4104) as written. Off, so the default selection masks them. |
+| - [level](#collection_level )                       | No      | object  | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level.                                                                                  |
+| - [overlays](#collection_overlays )                 | No      | object  | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.                                                                                             |
 
 ### <a name="collection_budget"></a>2.1. Property `AgentConfig > collection > budget`
 
@@ -388,7 +395,18 @@
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="collection_level"></a>2.2. Property `AgentConfig > collection > level`
+### <a name="collection_keep_credentials"></a>2.2. Property `AgentConfig > collection > keep_credentials`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Send passwords and tokens in process command lines (Windows 4688) and PowerShell script
+blocks (4104) as written. Off, so the default selection masks them.
+
+### <a name="collection_level"></a>2.3. Property `AgentConfig > collection > level`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -407,7 +425,7 @@
 | [item 2](#collection_level_oneOf_i2) |
 | [item 3](#collection_level_oneOf_i3) |
 
-#### <a name="collection_level_oneOf_i0"></a>2.2.1. Property `AgentConfig > collection > level > oneOf > item 0`
+#### <a name="collection_level_oneOf_i0"></a>2.3.1. Property `AgentConfig > collection > level > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -418,7 +436,7 @@
 
 Specific value: `"auto"`
 
-#### <a name="collection_level_oneOf_i1"></a>2.2.2. Property `AgentConfig > collection > level > oneOf > item 1`
+#### <a name="collection_level_oneOf_i1"></a>2.3.2. Property `AgentConfig > collection > level > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -429,7 +447,7 @@ Specific value: `"auto"`
 
 Specific value: `"low"`
 
-#### <a name="collection_level_oneOf_i2"></a>2.2.3. Property `AgentConfig > collection > level > oneOf > item 2`
+#### <a name="collection_level_oneOf_i2"></a>2.3.3. Property `AgentConfig > collection > level > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -440,7 +458,7 @@ Specific value: `"low"`
 
 Specific value: `"medium"`
 
-#### <a name="collection_level_oneOf_i3"></a>2.2.4. Property `AgentConfig > collection > level > oneOf > item 3`
+#### <a name="collection_level_oneOf_i3"></a>2.3.4. Property `AgentConfig > collection > level > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -451,7 +469,7 @@ Specific value: `"medium"`
 
 Specific value: `"high"`
 
-### <a name="collection_overlays"></a>2.3. Property `AgentConfig > collection > overlays`
+### <a name="collection_overlays"></a>2.4. Property `AgentConfig > collection > overlays`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -468,7 +486,7 @@ Specific value: `"high"`
 | - [add](#collection_overlays_add )       | No      | array | No         | -          | Overlays to turn on whatever the host's roles.       |
 | - [remove](#collection_overlays_remove ) | No      | array | No         | -          | Overlays to leave off, even where a role picks them. |
 
-#### <a name="collection_overlays_add"></a>2.3.1. Property `AgentConfig > collection > overlays > add`
+#### <a name="collection_overlays_add"></a>2.4.1. Property `AgentConfig > collection > overlays > add`
 
 |              |         |
 | ------------ | ------- |
@@ -490,7 +508,7 @@ Specific value: `"high"`
 | ----------------------------------------- | ------------------------------------------------- |
 | [Overlay](#collection_overlays_add_items) | Extra rules for a host role, on top of the level. |
 
-##### <a name="collection_overlays_add_items"></a>2.3.1.1. AgentConfig > collection > overlays > add > Overlay
+##### <a name="collection_overlays_add_items"></a>2.4.1.1. AgentConfig > collection > overlays > add > Overlay
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -509,7 +527,7 @@ Specific value: `"high"`
 | [item 3](#collection_overlays_add_items_oneOf_i3) |
 | [item 4](#collection_overlays_add_items_oneOf_i4) |
 
-###### <a name="collection_overlays_add_items_oneOf_i0"></a>2.3.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
+###### <a name="collection_overlays_add_items_oneOf_i0"></a>2.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -520,7 +538,7 @@ Specific value: `"high"`
 
 Specific value: `"dc"`
 
-###### <a name="collection_overlays_add_items_oneOf_i1"></a>2.3.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`
+###### <a name="collection_overlays_add_items_oneOf_i1"></a>2.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -531,7 +549,7 @@ Specific value: `"dc"`
 
 Specific value: `"webserver"`
 
-###### <a name="collection_overlays_add_items_oneOf_i2"></a>2.3.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`
+###### <a name="collection_overlays_add_items_oneOf_i2"></a>2.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -542,7 +560,7 @@ Specific value: `"webserver"`
 
 Specific value: `"sql"`
 
-###### <a name="collection_overlays_add_items_oneOf_i3"></a>2.3.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`
+###### <a name="collection_overlays_add_items_oneOf_i3"></a>2.4.1.1.4. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -553,7 +571,7 @@ Specific value: `"sql"`
 
 Specific value: `"edge"`
 
-###### <a name="collection_overlays_add_items_oneOf_i4"></a>2.3.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`
+###### <a name="collection_overlays_add_items_oneOf_i4"></a>2.4.1.1.5. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 4`
 
 |              |         |
 | ------------ | ------- |
@@ -564,7 +582,7 @@ Specific value: `"edge"`
 
 Specific value: `"container-host"`
 
-#### <a name="collection_overlays_remove"></a>2.3.2. Property `AgentConfig > collection > overlays > remove`
+#### <a name="collection_overlays_remove"></a>2.4.2. Property `AgentConfig > collection > overlays > remove`
 
 |              |         |
 | ------------ | ------- |
@@ -586,7 +604,7 @@ Specific value: `"container-host"`
 | -------------------------------------------- | ------------------------------------------------- |
 | [Overlay](#collection_overlays_remove_items) | Extra rules for a host role, on top of the level. |
 
-##### <a name="collection_overlays_remove_items"></a>2.3.2.1. AgentConfig > collection > overlays > remove > Overlay
+##### <a name="collection_overlays_remove_items"></a>2.4.2.1. AgentConfig > collection > overlays > remove > Overlay
 
 |                           |                                                                 |
 | ------------------------- | --------------------------------------------------------------- |
@@ -754,26 +772,56 @@ turns the definition's rules off.
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
-| Property                                                                           | Pattern | Type   | Deprecated | Definition                     | Title/Description                                                                   |
-| ---------------------------------------------------------------------------------- | ------- | ------ | ---------- | ------------------------------ | ----------------------------------------------------------------------------------- |
-| - [action](#discover_overrides_additionalProperties_filters_items_action )         | No      | const  | No         | In #/$defs/FilterActionSection | What a match does. \`drop\` is the only action: the agent has no dead-letter queue. |
-| + [expression](#discover_overrides_additionalProperties_filters_items_expression ) | No      | string | No         | -                              | The CEL expression.                                                                 |
+| Property                                                                           | Pattern | Type           | Deprecated | Definition                     | Title/Description                                                                                                  |
+| ---------------------------------------------------------------------------------- | ------- | -------------- | ---------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| - [action](#discover_overrides_additionalProperties_filters_items_action )         | No      | object         | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                 |
+| + [expression](#discover_overrides_additionalProperties_filters_items_expression ) | No      | string         | No         | -                              | The CEL expression.                                                                                                |
+| - [field](#discover_overrides_additionalProperties_filters_items_field )           | No      | string or null | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`. |
+| - [pattern](#discover_overrides_additionalProperties_filters_items_pattern )       | No      | string or null | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                 |
+| - [replace](#discover_overrides_additionalProperties_filters_items_replace )       | No      | string or null | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                           |
 
 ###### <a name="discover_overrides_additionalProperties_filters_items_action"></a>3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`
 
-|                |                             |
-| -------------- | --------------------------- |
-| **Type**       | `const`                     |
-| **Required**   | No                          |
-| **Default**    | `"drop"`                    |
-| **Defined in** | #/$defs/FilterActionSection |
+|                           |                             |
+| ------------------------- | --------------------------- |
+| **Type**                  | `combining`                 |
+| **Required**              | No                          |
+| **Additional properties** | Any type allowed            |
+| **Default**               | `"drop"`                    |
+| **Defined in**            | #/$defs/FilterActionSection |
 
-**Description:** What a match does. `drop` is the only action: the agent has no dead-letter queue.
+**Description:** What a match does.
+
+| One of(Option)                                                                   |
+| -------------------------------------------------------------------------------- |
+| [item 0](#discover_overrides_additionalProperties_filters_items_action_oneOf_i0) |
+| [item 1](#discover_overrides_additionalProperties_filters_items_action_oneOf_i1) |
+
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i0"></a>3.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** The record is not sent, and its position is stored as if it had been.
 
 Specific value: `"drop"`
+
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i1"></a>3.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Each match of `pattern` in `field` is replaced, and the record goes on.
+
+Specific value: `"mask"`
 
 ###### <a name="discover_overrides_additionalProperties_filters_items_expression"></a>3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`
 
@@ -783,6 +831,34 @@ Specific value: `"drop"`
 | **Required** | Yes      |
 
 **Description:** The CEL expression.
+
+###### <a name="discover_overrides_additionalProperties_filters_items_field"></a>3.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** With `mask`: the field to rewrite, a dotted path under `event`, such as
+`event.event_data.CommandLine`.
+
+###### <a name="discover_overrides_additionalProperties_filters_items_pattern"></a>3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** With `mask`: a regular expression, each match of which in the field is replaced.
+
+###### <a name="discover_overrides_additionalProperties_filters_items_replace"></a>3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
 
 ##### <a name="discover_overrides_additionalProperties_paths"></a>3.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`
 
@@ -1534,8 +1610,9 @@ Specific value: `"bearer"`
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 #### <a name="sink_oneOf_i0_gzip"></a>6.1.5. Property `AgentConfig > sink > oneOf > item 0 > gzip`
 
@@ -1733,8 +1810,9 @@ Specific value: `"http"`
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 #### <a name="sink_oneOf_i1_max_message_bytes"></a>6.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
 
@@ -1933,8 +2011,9 @@ loopback receiver.
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 #### <a name="sink_oneOf_i2_tls"></a>6.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
 
@@ -2072,8 +2151,9 @@ Specific value: `"grpc"`
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 #### <a name="sink_oneOf_i3_keep"></a>6.4.2. Property `AgentConfig > sink > oneOf > item 3 > keep`
 
@@ -2176,8 +2256,9 @@ is proven.
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 #### <a name="sink_oneOf_i4_metered"></a>6.5.2. Property `AgentConfig > sink > oneOf > item 4 > metered`
 
@@ -2769,8 +2850,9 @@ Specific value: `"utf-16be"`
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 ##### <a name="sources_items_oneOf_i0_follow_symlinks"></a>7.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > follow_symlinks`
 
@@ -3407,8 +3489,9 @@ Specific value: `"file"`
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 ##### <a name="sources_items_oneOf_i1_name"></a>7.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`
 
@@ -3567,8 +3650,9 @@ Specific value: `"windows_event_log"`
 **Description:** One filter rule, in CEL, read against the record as the sink sends it, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
-Rules run in order and the first that matches drops the record. A rule that fails on a
-record lets it through.
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. A rule that fails on a record lets
+it through unchanged.
 
 ##### <a name="sources_items_oneOf_i2_matches"></a>7.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`
 

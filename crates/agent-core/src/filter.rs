@@ -12,12 +12,15 @@
 //! A dropped record keeps its envelope and cursor, so the position moves past it and a
 //! restart does not read it again.
 
+use std::borrow::Cow;
 use std::slice;
 use std::sync::Arc;
 
+use regex::Regex;
 use scalo::transport::filter::{
     FilterAction, FilterDisposition, FilterRule, TransportFilterEngine, TransportFilterTierConfig,
 };
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -31,8 +34,38 @@ pub type OnDrop = Arc<dyn Fn() + Send + Sync>;
 
 /// Compiled rules, and what counts the records they drop.
 pub struct RecordFilter {
-    engine: TransportFilterEngine,
+    masks: Vec<Mask>,
+    drops: Option<TransportFilterEngine>,
     on_drop: OnDrop,
+}
+
+/// A mask rule: when its expression matches, each match of `pattern` in the field is replaced.
+struct Mask {
+    when: TransportFilterEngine,
+    /// The path below `event`.
+    path: Vec<String>,
+    pattern: Regex,
+    replace: String,
+}
+
+impl Mask {
+    /// Rewrites the field in `event`, returning whether it changed.
+    fn rewrite(&self, event: &mut Value) -> bool {
+        let Some(Value::String(text)) = self
+            .path
+            .iter()
+            .try_fold(event, |at, key| at.get_mut(key.as_str()))
+        else {
+            return false;
+        };
+        match self.pattern.replace_all(text, self.replace.as_str()) {
+            Cow::Owned(masked) => {
+                *text = masked;
+                true
+            }
+            Cow::Borrowed(_) => false,
+        }
+    }
 }
 
 impl std::fmt::Debug for RecordFilter {
@@ -41,13 +74,82 @@ impl std::fmt::Debug for RecordFilter {
     }
 }
 
+/// The engine for `rules`, each a drop.
+fn engine(rules: &[&FilterSection], allow_complex: bool) -> Result<TransportFilterEngine, String> {
+    let rules: Vec<FilterRule> = rules
+        .iter()
+        .map(|rule| FilterRule {
+            expression: rule.expression.clone(),
+            action: FilterAction::Drop,
+        })
+        .collect();
+    let tiers = TransportFilterTierConfig {
+        allow_cel_filters_in: true,
+        allow_complex_filters_in: allow_complex,
+        ..TransportFilterTierConfig::default()
+    };
+    TransportFilterEngine::new(&rules, &[], &tiers).map_err(|e| e.to_string())
+}
+
+fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
+    let (Some(field), Some(pattern)) = (&rule.field, &rule.pattern) else {
+        return Err("`mask` needs `field` and `pattern`".to_owned());
+    };
+    let path: Vec<String> = field
+        .strip_prefix("event.")
+        .filter(|rest| !rest.is_empty())
+        .ok_or_else(|| format!("`field` `{field}` is not under `event.`"))?
+        .split('.')
+        .map(str::to_owned)
+        .collect();
+    let pattern = Regex::new(pattern).map_err(|e| format!("`pattern` does not compile: {e}"))?;
+    Ok(Mask {
+        when: engine(&[rule], allow_complex)?,
+        path,
+        pattern,
+        replace: rule.replace.clone().unwrap_or_else(|| "***".to_owned()),
+    })
+}
+
+/// What a credential mask keeps: a flag such as `-Password` or `/token:`, `net user <name>`,
+/// `ConvertTo-SecureString`, or in a script a `$...password = ` assignment. The value after it
+/// is masked, unless it starts with `/` or `-`, which is the next argument.
+const CREDENTIAL_PREFIX: &str = r#"(?:^|\s)(?:-{1,2}|/)(?:password|passwd|pwd|pass|secret|token|apikey|api-key)(?:\s+|[:=])|\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]*"|[^\s"]+)\s+|convertto-securestring\s+(?:-string\s+)?"#;
+const SCRIPT_ASSIGNMENT: &str = r"\$\w*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
+const CREDENTIAL_VALUE: &str = r#""[^"]*"|'[^']*'|[^\s/"'-][^\s]*"#;
+
+/// Rules masking credentials in process command lines (Security 4688) and PowerShell script
+/// blocks (4104), for the default Windows selection.
+#[must_use]
+pub fn credential_masks() -> Vec<FilterSection> {
+    let rule = |expression: &str, field: &str, prefix: &str| FilterSection {
+        action: FilterActionSection::Mask,
+        field: Some(field.to_owned()),
+        pattern: Some(format!("(?i)({prefix})({CREDENTIAL_VALUE})")),
+        replace: Some("${1}***".to_owned()),
+        ..FilterSection::drop(expression)
+    };
+    vec![
+        rule(
+            r#"event.system.event_id == 4688 && event.system.provider == "Microsoft-Windows-Security-Auditing""#,
+            "event.event_data.CommandLine",
+            CREDENTIAL_PREFIX,
+        ),
+        rule(
+            r#"event.system.event_id == 4104 && event.system.provider == "Microsoft-Windows-PowerShell""#,
+            "event.event_data.ScriptBlockText",
+            &format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}"),
+        ),
+    ]
+}
+
 impl RecordFilter {
     /// `rules` compiled, calling `on_drop` for each drop, or `None` when there are no rules.
     ///
     /// # Errors
     ///
     /// A rule that does not parse, exceeds the budget, or needs the complex tier without
-    /// `allow_complex`.
+    /// `allow_complex`, a mask rule missing its field or pattern, or a drop rule with them.
     pub fn new(
         rules: &[FilterSection],
         allow_complex: bool,
@@ -56,22 +158,31 @@ impl RecordFilter {
         if rules.is_empty() {
             return Ok(None);
         }
-        let rules: Vec<FilterRule> = rules
-            .iter()
-            .map(|rule| FilterRule {
-                expression: rule.expression.clone(),
-                action: match rule.action {
-                    FilterActionSection::Drop => FilterAction::Drop,
-                },
-            })
-            .collect();
-        let tiers = TransportFilterTierConfig {
-            allow_cel_filters_in: true,
-            allow_complex_filters_in: allow_complex,
-            ..TransportFilterTierConfig::default()
+        let mut masks = Vec::new();
+        let mut drops = Vec::new();
+        for rule in rules {
+            match rule.action {
+                FilterActionSection::Mask => masks.push(mask(rule, allow_complex)?),
+                FilterActionSection::Drop
+                    if rule.field.is_some() || rule.pattern.is_some() || rule.replace.is_some() =>
+                {
+                    return Err(
+                        "`field`, `pattern` and `replace` go with `action: mask`".to_owned()
+                    );
+                }
+                FilterActionSection::Drop => drops.push(rule),
+            }
+        }
+        let drops = if drops.is_empty() {
+            None
+        } else {
+            Some(engine(&drops, allow_complex)?)
         };
-        let engine = TransportFilterEngine::new(&rules, &[], &tiers).map_err(|e| e.to_string())?;
-        Ok(Some(Arc::new(Self { engine, on_drop })))
+        Ok(Some(Arc::new(Self {
+            masks,
+            drops,
+            on_drop,
+        })))
     }
 
     /// Checks each rule alone, so an error names the rule that caused it.
@@ -86,17 +197,28 @@ impl RecordFilter {
         Ok(())
     }
 
-    /// Whether `record` is sent. A record that cannot be serialised is sent.
-    pub fn keeps(&self, record: &Record) -> bool {
-        let Ok(json) = serde_json::to_vec(record) else {
+    /// Masks `record` and says whether it is sent. A record that cannot be serialised is sent
+    /// as it is.
+    pub fn apply(&self, record: &mut Record) -> bool {
+        let Ok(mut json) = serde_json::to_vec(&*record) else {
             return true;
         };
-        match self.engine.apply_inbound(&json) {
-            FilterDisposition::Pass => true,
-            FilterDisposition::Drop | FilterDisposition::Dlq => {
+        for mask in &self.masks {
+            if matches!(mask.when.apply_inbound(&json), FilterDisposition::Drop)
+                && mask.rewrite(&mut record.event)
+            {
+                let Ok(masked) = serde_json::to_vec(&*record) else {
+                    return true;
+                };
+                json = masked;
+            }
+        }
+        match self.drops.as_ref().map(|drops| drops.apply_inbound(&json)) {
+            Some(FilterDisposition::Drop | FilterDisposition::Dlq) => {
                 (self.on_drop)();
                 false
             }
+            Some(FilterDisposition::Pass) | None => true,
         }
     }
 }
@@ -134,7 +256,7 @@ impl Source for FilteredSource {
         let filter = Arc::clone(&self.filter);
         tokio::spawn(async move {
             while let Some(mut envelope) = rx.recv().await {
-                if envelope.record.as_ref().is_some_and(|r| !filter.keeps(r)) {
+                if envelope.record.as_mut().is_some_and(|r| !filter.apply(r)) {
                     envelope.record = None;
                 }
                 if out.send(envelope).await.is_err() {
@@ -157,10 +279,7 @@ mod tests {
     use crate::source::Envelope;
 
     fn rule(expression: &str) -> FilterSection {
-        FilterSection {
-            expression: expression.into(),
-            action: FilterActionSection::Drop,
-        }
+        FilterSection::drop(expression)
     }
 
     fn record(source: &str, event: &serde_json::Value) -> Record {
@@ -259,9 +378,9 @@ mod tests {
             let filter = RecordFilter::new(&[rule(expression)], complex, on_drop)
                 .unwrap()
                 .unwrap();
-            let record = record(source, &event);
+            let mut record = record(source, &event);
             assert_eq!(
-                filter.keeps(&record),
+                filter.apply(&mut record),
                 kept,
                 "{expression} on {source} {event}"
             );
@@ -270,6 +389,243 @@ mod tests {
                 u64::from(!kept),
                 "{expression}"
             );
+        }
+    }
+
+    fn mask_rule(
+        expression: &str,
+        field: &str,
+        pattern: &str,
+        replace: Option<&str>,
+    ) -> FilterSection {
+        FilterSection {
+            action: FilterActionSection::Mask,
+            field: Some(field.into()),
+            pattern: Some(pattern.into()),
+            replace: replace.map(Into::into),
+            ..FilterSection::drop(expression)
+        }
+    }
+
+    #[test]
+    fn a_mask_rewrites_its_field_where_its_expression_matches_and_a_later_drop_sees_it() {
+        let password = r"(?i)(-password\s+)\S+";
+        // (rules, event, kept, event after)
+        let cases = [
+            (
+                vec![mask_rule(
+                    "event.id == 4688",
+                    "event.data.cmd",
+                    password,
+                    Some("${1}***"),
+                )],
+                json!({"id": 4688, "data": {"cmd": "tool -Password hunter2 -x"}}),
+                true,
+                json!({"id": 4688, "data": {"cmd": "tool -Password *** -x"}}),
+            ),
+            (
+                vec![mask_rule(
+                    "event.id == 4688",
+                    "event.data.cmd",
+                    password,
+                    None,
+                )],
+                json!({"id": 4688, "data": {"cmd": "tool -password a"}}),
+                true,
+                json!({"id": 4688, "data": {"cmd": "tool ***"}}),
+            ),
+            (
+                vec![mask_rule(
+                    "event.id == 4688",
+                    "event.data.cmd",
+                    password,
+                    None,
+                )],
+                json!({"id": 4624, "data": {"cmd": "tool -password a"}}),
+                true,
+                json!({"id": 4624, "data": {"cmd": "tool -password a"}}),
+            ),
+            (
+                vec![mask_rule(
+                    "event.id == 4688",
+                    "event.data.cmd",
+                    password,
+                    None,
+                )],
+                json!({"id": 4688, "data": {"cmd": 7}}),
+                true,
+                json!({"id": 4688, "data": {"cmd": 7}}),
+            ),
+            (
+                vec![mask_rule(
+                    "event.id == 4688",
+                    "event.missing",
+                    password,
+                    None,
+                )],
+                json!({"id": 4688}),
+                true,
+                json!({"id": 4688}),
+            ),
+            (
+                vec![
+                    mask_rule("event.id == 4688", "event.data.cmd", password, None),
+                    rule(r#"event.data.cmd.contains("hunter2")"#),
+                ],
+                json!({"id": 4688, "data": {"cmd": "tool -Password hunter2"}}),
+                true,
+                json!({"id": 4688, "data": {"cmd": "tool ***"}}),
+            ),
+            (
+                vec![
+                    mask_rule("event.id == 4688", "event.data.cmd", password, None),
+                    rule(r#"event.data.cmd == "tool ***""#),
+                ],
+                json!({"id": 4688, "data": {"cmd": "tool -Password hunter2"}}),
+                false,
+                json!({"id": 4688, "data": {"cmd": "tool ***"}}),
+            ),
+        ];
+        for (rules, event, kept, after) in cases {
+            let filter = RecordFilter::new(&rules, false, Arc::new(|| {}))
+                .unwrap()
+                .unwrap();
+            let mut record = record("windows", &event);
+            assert_eq!(filter.apply(&mut record), kept, "{event}");
+            assert_eq!(record.event, after, "{event}");
+        }
+    }
+
+    #[test]
+    fn the_credential_masks_hide_passwords_on_command_lines_and_in_script_blocks() {
+        let security = "Microsoft-Windows-Security-Auditing";
+        let powershell = "Microsoft-Windows-PowerShell";
+        // (event id, provider, text, masked text)
+        let cases = [
+            (
+                4688,
+                security,
+                r"net user bob S3cret! /add",
+                r"net user bob *** /add",
+            ),
+            (
+                4688,
+                security,
+                r#"net1.exe user "Bob Smith" "pa ss""#,
+                r#"net1.exe user "Bob Smith" ***"#,
+            ),
+            (
+                4688,
+                security,
+                r"net user bob /delete",
+                r"net user bob /delete",
+            ),
+            (
+                4688,
+                security,
+                r"tool.exe -Password hunter2 -Verbose",
+                r"tool.exe -Password *** -Verbose",
+            ),
+            (
+                4688,
+                security,
+                r"mysql --password=hunter2 db",
+                r"mysql --password=*** db",
+            ),
+            (
+                4688,
+                security,
+                r"runner.exe /token:abc123",
+                r"runner.exe /token:***",
+            ),
+            (
+                4688,
+                security,
+                r"Get-Thing -PassThru -Verbose",
+                r"Get-Thing -PassThru -Verbose",
+            ),
+            (4688, security, r"ssh -p 22 host", r"ssh -p 22 host"),
+            (4688, security, r"tool -password -x", r"tool -password -x"),
+            (
+                4624,
+                security,
+                r"net user bob S3cret!",
+                r"net user bob S3cret!",
+            ),
+            (
+                4104,
+                powershell,
+                r#"$pw = ConvertTo-SecureString "hunter2" -AsPlainText -Force"#,
+                r"$pw = ConvertTo-SecureString *** -AsPlainText -Force",
+            ),
+            (
+                4104,
+                powershell,
+                r"$AdminPassword = 'hunter2'",
+                r"$AdminPassword = ***",
+            ),
+            (4104, powershell, r"$count = 3", r"$count = 3"),
+            (4104, security, r#"$password = "x""#, r#"$password = "x""#),
+        ];
+        let filter = RecordFilter::new(&credential_masks(), false, Arc::new(|| {}))
+            .unwrap()
+            .unwrap();
+        for (id, provider, text, masked) in cases {
+            let field = if id == 4104 {
+                "ScriptBlockText"
+            } else {
+                "CommandLine"
+            };
+            let event = json!({
+                "system": {"event_id": id, "provider": provider},
+                "event_data": {field: text},
+            });
+            let mut record = record("windows", &event);
+            assert!(filter.apply(&mut record), "{text}");
+            assert_eq!(record.event["event_data"][field], masked, "{id} {text}");
+        }
+    }
+
+    #[test]
+    fn a_mask_rule_needs_a_field_under_event_and_a_pattern_and_a_drop_takes_neither() {
+        let cases = [
+            (mask_rule("true", "event.a", "x", None), None),
+            (
+                mask_rule("true", "source.name", "x", None),
+                Some("is not under `event.`"),
+            ),
+            (
+                mask_rule("true", "event.", "x", None),
+                Some("is not under `event.`"),
+            ),
+            (
+                mask_rule("true", "event.a", "(", None),
+                Some("`pattern` does not compile"),
+            ),
+            (
+                FilterSection {
+                    pattern: None,
+                    ..mask_rule("true", "event.a", "x", None)
+                },
+                Some("needs `field` and `pattern`"),
+            ),
+            (
+                FilterSection {
+                    field: Some("event.a".into()),
+                    ..rule("true")
+                },
+                Some("go with `action: mask`"),
+            ),
+        ];
+        for (rule, refused) in cases {
+            let got = RecordFilter::check(std::slice::from_ref(&rule), false).err();
+            match refused {
+                None => assert!(got.is_none(), "{rule:?}: {got:?}"),
+                Some(needle) => {
+                    let (_, why) = got.unwrap_or_else(|| panic!("{rule:?} was accepted"));
+                    assert!(why.contains(needle), "{rule:?}: {why}");
+                }
+            }
         }
     }
 

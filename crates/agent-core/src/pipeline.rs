@@ -609,8 +609,8 @@ impl<'p> Batcher<'p> {
         if let (Some(tap), Some(record)) = (&self.config.tap, &envelope.record) {
             tap.offer(Stage::Before, record);
         }
-        if let (Some(filter), Some(record)) = (&self.config.sink_filter, &envelope.record)
-            && !filter.keeps(record)
+        if let (Some(filter), Some(record)) = (&self.config.sink_filter, &mut envelope.record)
+            && !filter.apply(record)
         {
             envelope.record = None;
         }

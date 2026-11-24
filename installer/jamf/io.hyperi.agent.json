@@ -321,11 +321,11 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nRules run in order and the first that matches drops the record. A rule that fails on a record lets it through.",
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
-                      "description": "What a match does. drop is the only action: the agent has no dead-letter queue.",
+                      "description": "What a match does.",
                       "default": "drop",
                       "anyOf": [
                         {
@@ -334,11 +334,30 @@
                           "enum": [
                             "drop"
                           ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
                         }
                       ]
                     },
                     "expression": {
                       "description": "The CEL expression.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
                     }
                   }
@@ -594,11 +613,11 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nRules run in order and the first that matches drops the record. A rule that fails on a record lets it through.",
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
-                      "description": "What a match does. drop is the only action: the agent has no dead-letter queue.",
+                      "description": "What a match does.",
                       "default": "drop",
                       "anyOf": [
                         {
@@ -607,11 +626,30 @@
                           "enum": [
                             "drop"
                           ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
                         }
                       ]
                     },
                     "expression": {
                       "description": "The CEL expression.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
                     }
                   }
@@ -674,11 +712,11 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nRules run in order and the first that matches drops the record. A rule that fails on a record lets it through.",
+                  "description": "One filter rule, in CEL, read against the record as the sink sends it, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
-                      "description": "What a match does. drop is the only action: the agent has no dead-letter queue.",
+                      "description": "What a match does.",
                       "default": "drop",
                       "anyOf": [
                         {
@@ -687,11 +725,30 @@
                           "enum": [
                             "drop"
                           ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
                         }
                       ]
                     },
                     "expression": {
                       "description": "The CEL expression.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
                     }
                   }
