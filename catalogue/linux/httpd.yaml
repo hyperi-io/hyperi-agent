@@ -15,10 +15,12 @@ installed:
   - unit: apache2.service
   - unit: httpd.service
   - file: /etc/apache2/apache2.conf
+  - file: /etc/apache2/httpd.conf
   - file: /etc/httpd/conf/httpd.conf
 config:
   - unit_arg: { unit: [apache2.service, httpd.service], flag: -f }
   - file: /etc/apache2/apache2.conf
+  - file: /etc/apache2/httpd.conf
   - file: /etc/httpd/conf/httpd.conf
 format: apache
 values:

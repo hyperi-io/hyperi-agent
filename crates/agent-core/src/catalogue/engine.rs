@@ -411,9 +411,11 @@ impl DefinedService {
             copy: self.copy_of(installed),
             entries: Vec::new(),
             broken: None,
+            partial: false,
             values: BTreeMap::new(),
         };
         let mut passed = scope.parse();
+        scope.partial = !passed.refused.is_empty();
         passed
             .refused
             .extend(self.unit_refusals(probe, scope.copy.as_deref()));
@@ -545,6 +547,8 @@ struct Scope<'a> {
     entries: Vec<Entry>,
     /// Why the config file is there and cannot be read: its settings are not defaulted.
     broken: Option<String>,
+    /// Part of the config was refused, so a setting it may hold is not defaulted either.
+    partial: bool,
     /// Named values, `None` while one is being read so a loop stops.
     values: BTreeMap<String, Option<Result<Option<Read>, String>>>,
 }
@@ -565,13 +569,17 @@ impl Scope<'_> {
             ConfigFormat::None => return Passed::default(),
             ConfigFormat::Nginx => {
                 let entries = &mut self.entries;
-                return walk_blocks(probe, self.config, false, &mut |node, around| {
+                let passed = walk_blocks(probe, self.config, false, &mut |node, around| {
                     entries.push(Entry {
                         name: node.name.clone(),
                         args: node.args.clone(),
                         context: around.to_vec(),
                     });
                 });
+                // A main config that doesn't parse names no directive, so no default stands in.
+                let own = format!("{}: ", self.config.display());
+                self.broken = passed.notes.iter().find(|n| n.starts_with(&own)).cloned();
+                return passed;
             }
             ConfigFormat::Apache => {
                 let mut apache = Apache::new(probe, self.config);
@@ -688,6 +696,8 @@ impl Scope<'_> {
             raw.push((usize::MAX, value));
         }
         if raw.is_empty()
+            && !(self.partial
+                && matches!(selector, Selector::Directive(..) | Selector::Setting(..)))
             && let Some(default) = &lookup.default
         {
             let text = default.text();

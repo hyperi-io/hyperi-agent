@@ -5,9 +5,10 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# The compiled-in default log paths are not read: a config naming no error_log has no error
-# source. A syslog target on unix:/dev/log or the journal's dev-log socket is read from the
-# journal. An if= condition on access_log is not evaluated.
+# A config naming no error_log or access_log falls back to /var/log/nginx/error.log and
+# access.log, the paths distribution packages build in. A syslog target on unix:/dev/log or the
+# journal's dev-log socket is read from the journal. An if= condition on access_log is not
+# evaluated.
 
 id: nginx
 name: nginx
@@ -25,7 +26,7 @@ config:
 format: nginx
 logs:
   - part: error
-    each: { directive: error_log }
+    each: { directive: error_log, default: /var/log/nginx/error.log }
     rules: &targets
       - { match: "off", skip: true }
       - { match: stderr, journal: true }
@@ -38,5 +39,5 @@ logs:
       - { match: "/*", file: "{value}", variables: dollar }
       - { skip: "is relative to nginx's prefix, which the config does not name" }
   - part: access
-    each: { directive: access_log }
+    each: { directive: access_log, default: /var/log/nginx/access.log }
     rules: *targets
