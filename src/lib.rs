@@ -65,7 +65,8 @@ pub enum Command {
         /// The config file. Defaults to this OS's config path.
         #[arg(short, long)]
         config: Option<PathBuf>,
-        /// Run under the Windows service control manager, as the installed service does.
+        /// Run as the installed service does: under the Windows service control manager, or on
+        /// macOS with the log written to a rotated file.
         #[arg(long, hide = true)]
         service: bool,
     },
@@ -257,7 +258,16 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Run {
             config,
             service: true,
-        } => run_service(platform, config),
+        } => {
+            #[cfg(target_os = "macos")]
+            {
+                run_launchd(platform, config).await
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                run_service(platform, config)
+            }
+        }
     }
 }
 
@@ -553,9 +563,36 @@ fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()>
     .map_err(anyhow::Error::msg)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn run_service(_platform: Arc<dyn Platform>, _path: Option<PathBuf>) -> Result<()> {
-    bail!("--service runs under the Windows service control manager, which this OS does not have")
+    bail!(
+        "--service runs under the Windows service control manager or launchd, which this OS does not have"
+    )
+}
+
+/// Runs as the launchd daemon: launchd never rotates the file it appends stderr to, so the log
+/// goes to a file the agent rotates. The error that stops the agent is logged before the file
+/// closes, as stderr then goes nowhere.
+#[cfg(target_os = "macos")]
+async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
+    let log = agent_macos::service_log::copy_stderr_to_file(&agent_macos::service_log::path())
+        .inspect_err(|e| tracing::warn!(error = %e, "the log file can't be written, so launchd keeps the log"))
+        .ok();
+    let reload = ReloadRequest::default();
+    reload_on_sighup(&reload);
+    let result = run(
+        &platform,
+        path,
+        scalo::shutdown::install_signal_handler(),
+        true,
+        reload,
+    )
+    .await;
+    if let Err(e) = &result {
+        tracing::error!(error = %format!("{e:#}"), "the agent stopped with an error");
+    }
+    drop(log);
+    result
 }
 
 /// Asks for a reload each time the process gets SIGHUP.

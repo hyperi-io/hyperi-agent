@@ -27,6 +27,7 @@ fail() {
 	echo "FAIL: $1" >&2
 	launchctl print "system/${label}" >&2 || true
 	tail -n 30 /Library/Logs/HyperI/agent.log >&2 || true
+	tail -n 30 /Library/Logs/HyperI/agent-launchd.log >&2 || true
 	exit 1
 }
 
@@ -89,6 +90,15 @@ printf 'x' >>"${signed}/${name}"
 refuses "doesn't match its signed checksum" env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh"
 cp "${work}/${name}" "${signed}/${name}"
 
+# A df reporting 64 MB free, as a small volume would, refuses a first install and leaves nothing behind.
+stubs="${work}/stubs"
+mkdir -p "${stubs}"
+printf '%s\n' '#!/bin/sh' \
+	'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"' \
+	'echo "stub 65536 0 65536 0% /"' >"${stubs}/df"
+chmod +x "${stubs}/df"
+refuses "agent needs 200 MB for its state" env PATH="${stubs}:${PATH}" HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
+
 # The site's config, placed before the install as a deployment tool would, and a log only root reads.
 echo "only root reads this" >"${log}"
 chmod 0600 "${log}"
@@ -96,10 +106,17 @@ mkdir -p "$(dirname "${out}")"
 mkdir -p "$(dirname "${config}")"
 printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >"${config}"
 
-env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh"
+if ! env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+	cat "${work}/install.out" >&2
+	fail "the signed install failed"
+fi
+cat "${work}/install.out"
+grep -q 'is installed and running\.$' "${work}/install.out" || fail "install.sh does not say the agent is running"
+echo "ok: install.sh says the agent is running when the config was already there"
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ -n "$(agent_pid)" ]' "the daemon runs after a signed install"
 first=$(agent_pid)
+wait_for "grep -q 'agent starting' /Library/Logs/HyperI/agent.log" "the agent writes agent.log itself"
 
 # A reinstall from a local folder skips the check, and replaces the running agent.
 env HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
@@ -125,6 +142,7 @@ sh "${installer}" --uninstall
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
 [ ! -e /usr/local/bin/hyperi-agent ] || fail "the removal left the binary"
 [ ! -e "/Library/LaunchDaemons/${label}.plist" ] || fail "the removal left the plist"
+[ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
 [ -f "${config}" ] || fail "the removal took the site config"
 echo "ok: the removal stopped the agent and kept the config"
