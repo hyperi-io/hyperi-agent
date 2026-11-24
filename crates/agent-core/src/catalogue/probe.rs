@@ -13,7 +13,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Why a file was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,8 +113,28 @@ pub trait Probe: Send + Sync {
 /// One service's view of a host: a file the trust check refuses is tried again trusting each of
 /// the definition's `config_owners`, and the first refusal is kept when none passes.
 pub(crate) struct OwnedBy {
-    pub(crate) inner: Arc<dyn Probe>,
-    pub(crate) owners: Vec<String>,
+    inner: Arc<dyn Probe>,
+    owners: Vec<String>,
+    /// The accounts a file was read by trusting, in the order first used.
+    trusted: Mutex<Vec<String>>,
+}
+
+impl OwnedBy {
+    pub(crate) fn new(inner: Arc<dyn Probe>, owners: Vec<String>) -> Self {
+        Self {
+            inner,
+            owners,
+            trusted: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The accounts a file was read by trusting, so the logs those files name are held to them.
+    pub(crate) fn trusted(&self) -> Vec<String> {
+        self.trusted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl Probe for OwnedBy {
@@ -127,10 +147,17 @@ impl Probe for OwnedBy {
             Err(Unread::Untrusted(why)) => why,
             read => return read,
         };
-        self.owners
+        let (owner, text) = self
+            .owners
             .iter()
-            .find_map(|owner| self.inner.read_text_owned_by(path, owner).ok())
-            .ok_or(Unread::Untrusted(refused))
+            .find_map(|owner| Some((owner, self.inner.read_text_owned_by(path, owner).ok()?)))
+            .ok_or(Unread::Untrusted(refused))?;
+        let mut trusted = self.trusted.lock().unwrap_or_else(PoisonError::into_inner);
+        if !trusted.contains(owner) {
+            trusted.push(owner.clone());
+        }
+        drop(trusted);
+        Ok(text)
     }
 
     fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {

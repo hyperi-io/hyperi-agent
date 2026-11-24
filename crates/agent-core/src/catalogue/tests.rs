@@ -204,7 +204,14 @@ fn run(body: &str, host: &Mem) -> Result<Vec<String>, String> {
         let config = service.config_of(&copy)?;
         for log in service.logs_from(&copy, &config)?.sources {
             let reads = match &log.section {
-                SourceSection::File(file) => file.paths.join(","),
+                SourceSection::File(file) if file.owners.is_empty() => file.paths.join(","),
+                SourceSection::File(file) => {
+                    format!(
+                        "{} owned by {}",
+                        file.paths.join(","),
+                        file.owners.join(",")
+                    )
+                }
                 SourceSection::Journald(journal) => format!("journal {}", journal.units.join(",")),
                 SourceSection::WindowsEventLog(e) => {
                     format!("channel {}", e.channel.as_deref().unwrap_or_default())
@@ -1258,22 +1265,24 @@ fn a_config_its_service_account_owns_is_read_only_when_the_definition_names_that
              format: keyvalue\nlogs: [{{ part: p, each: {{ setting: log, word: 1 }} }}]"
         )
     };
-    let host = Mem::default()
-        .file("/c/a.conf", "log /v/a.log\n")
-        .owned_by("/c/a.conf", "svc");
+    let root = Mem::default().file("/c/a.conf", "log /v/a.log\n");
+    let svc = root.clone().owned_by("/c/a.conf", "svc");
     let refused: Want<'_> = Err(&[
         "/c/a.conf",
         "fails the file trust check: others can write it",
     ]);
-    let found: Want<'_> = Ok(&["-/p /v/a.log"]);
+    // A log a config names is held to the account the config was read by trusting.
+    let held: Want<'_> = Ok(&["-/p /v/a.log owned by svc"]);
+    let free: Want<'_> = Ok(&["-/p /v/a.log"]);
     let cases = [
-        ("", refused),
-        ("config_owners: [other]\n", refused),
-        ("config_owners: [svc]\n", found),
-        ("config_owners: [other, svc]\n", found),
+        ("", &svc, refused),
+        ("config_owners: [other]\n", &svc, refused),
+        ("config_owners: [svc]\n", &svc, held),
+        ("config_owners: [other, svc]\n", &svc, held),
+        ("config_owners: [svc]\n", &root, free),
     ];
-    for (owners, want) in cases {
-        check(owners, run(&body(owners), &host), want);
+    for (owners, host, want) in cases {
+        check(owners, run(&body(owners), host), want);
     }
 }
 

@@ -96,9 +96,9 @@ pub enum Start {
 /// Whether a path through a symbolic link is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Links {
-    /// A link below the fixed part of a pattern, or a link as the file, is skipped. A link on
-    /// the fixed part is followed only if root or the agent's own account owns it. A file with
-    /// more than one hard link is skipped too, on Unix.
+    /// A link below the fixed part of a pattern, or a link as the file, is skipped. On Unix a
+    /// link on the fixed part is followed only if root or the agent's own account owns it, and a
+    /// file with more than one hard link is skipped too. Windows checks neither.
     Skip,
     /// Links are followed.
     Follow,
@@ -174,7 +174,12 @@ pub struct FileTailConfig {
     /// The most records sent in a second. Past it the source stops reading until the next is
     /// due, and nothing is dropped. `None` leaves the rate alone.
     pub max_events_per_sec: Option<NonZeroU32>,
-    /// A file with no stored cursor, unmodified for this long, is not read.
+    /// Accounts one of which must own each file, on Unix. Empty, any owner. A file owned by
+    /// another account is refused at the open.
+    pub owners: Vec<String>,
+    /// A file with no stored cursor, unmodified for this long, is not read until it is written
+    /// again. Under [`Start::Now`] one found so at the first listing is then read from where it
+    /// ended.
     pub ignore_older: Option<Duration>,
     /// The stored cursor of a file missing this long is dropped.
     pub clean_removed: Duration,
@@ -618,12 +623,17 @@ struct Tail {
     missing: HashMap<StreamId, Instant>,
     /// Quiet files closed while still in the glob, with the size and modified time they had.
     closed: HashMap<StreamId, Stamp>,
+    /// Files too old to read at the first listing under [`Start::Now`], with the size they had
+    /// then, so a line written later is read from there and not from the first byte.
+    dormant: HashMap<StreamId, u64>,
     /// The fixed part of each pattern, resolved through links when first found.
     canonical: HashMap<PathBuf, PathBuf>,
     /// Fixed prefixes refused for a link nobody trustworthy owns, so each is reported once.
     refused: HashSet<PathBuf>,
     /// Listed files that would not open, with why, so each is reported once a cause.
     unopened: HashMap<PathBuf, io::ErrorKind>,
+    /// Who must own each file, when the config names anyone.
+    owners: Option<Owners>,
     /// Paces every record of the source, when it has a cap.
     throttle: Option<Throttle>,
     last_scan: Option<Instant>,
@@ -672,6 +682,7 @@ impl Tail {
         Self {
             stats: ctx.registry.source(&config.name),
             throttle: config.max_events_per_sec.map(Throttle::new),
+            owners: (!config.owners.is_empty()).then(|| Owners::resolve(&config.owners)),
             config,
             prefix,
             ctx,
@@ -679,6 +690,7 @@ impl Tail {
             seen: HashSet::new(),
             missing: HashMap::new(),
             closed: HashMap::new(),
+            dormant: HashMap::new(),
             canonical: HashMap::new(),
             refused: HashSet::new(),
             unopened: HashMap::new(),
@@ -764,6 +776,7 @@ impl Tail {
             }
         }
         self.closed.retain(|stream, _| seen.contains(stream));
+        self.dormant.retain(|stream, _| seen.contains(stream));
         self.seen = seen;
         self.publish_held();
         self.clean_removed()
@@ -931,9 +944,9 @@ impl Tail {
         })
     }
 
-    /// The stream a file belongs to, with the file opened when that took opening it. A native
-    /// identity is read from the open file, so it cannot name a different file than the one
-    /// read.
+    /// The stream a file belongs to, with the file opened when that took opening it. On Unix a
+    /// native identity is read from the open file, so it cannot name a different file than the
+    /// one read. Windows reads it by path.
     fn identify(
         &mut self,
         path: &Path,
@@ -951,7 +964,7 @@ impl Tail {
                 return Some((stream, None));
             }
         }
-        let mut file = match open_file(path, self.config.links, real) {
+        let mut file = match open_file(path, self.config.links, real, self.owners.as_ref()) {
             Ok(file) => {
                 if self.unopened.remove(path).is_some() {
                     tracing::info!(path = %path.display(), "file opens now");
@@ -1016,8 +1029,12 @@ impl Tail {
         let size = meta.len();
         let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
         if stored.is_none() && self.is_too_old(&meta) {
+            if first_scan && self.config.start == Start::Now {
+                self.dormant.insert(stream, size);
+            }
             return Ok(());
         }
+        let dormant = self.dormant.get(&stream).copied();
         let Ok(head_bytes) = read_head(&mut file, FINGERPRINT_BYTES) else {
             return Ok(());
         };
@@ -1057,10 +1074,13 @@ impl Tail {
                 self.send_cursor(stream.clone(), Some(gap), encode_position(bom, head, None))?;
                 bom
             }
-            None if first_scan && self.config.start == Start::Now => {
-                align(size.max(bom), bom, text)
-            }
-            None => bom,
+            None => match dormant {
+                Some(end) if end <= size => align(end.max(bom), bom, text),
+                _ if first_scan && self.config.start == Start::Now => {
+                    align(size.max(bom), bom, text)
+                }
+                _ => bom,
+            },
         };
         if file.seek(SeekFrom::Start(offset)).is_err() {
             return Ok(());
@@ -1096,6 +1116,7 @@ impl Tail {
             names,
         };
         tracked.set_path(path, &self.config.format);
+        self.dormant.remove(&stream);
         self.tracked.insert(stream, tracked);
         Ok(())
     }
@@ -1821,8 +1842,14 @@ const fn own_uid() -> Option<u32> {
 /// Opens a regular file for reading. The open never blocks, so a pipe swapped in for the file
 /// does not hold the source. With [`Links::Skip`] a symbolic link as the file is refused at
 /// the open itself, so is a file with a second hard link, and on Linux the open file must be
-/// the one the listing named, so a folder swapped for a link in between is caught too.
-fn open_file(path: &Path, links: Links, expected: &Path) -> io::Result<File> {
+/// the one the listing named, so a folder swapped for a link in between is caught too. With
+/// `owners`, the open file must belong to one of them.
+fn open_file(
+    path: &Path,
+    links: Links,
+    expected: &Path,
+    owners: Option<&Owners>,
+) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     open_flags(&mut options, links);
@@ -1848,7 +1875,71 @@ fn open_file(path: &Path, links: Links, expected: &Path) -> io::Result<File> {
             "the open file is not the one listed: a folder on its path was swapped for a link",
         ));
     }
+    if let Some(owners) = owners {
+        owners.check(&meta)?;
+    }
     Ok(file)
+}
+
+/// The accounts one of which must own a file, by id, with their names for a refusal.
+#[derive(Debug)]
+#[cfg_attr(
+    not(unix),
+    expect(dead_code, reason = "accounts are checked on Unix only")
+)]
+struct Owners {
+    names: String,
+    ids: Vec<u32>,
+}
+
+impl Owners {
+    /// An account the host does not have owns nothing, so a file is refused rather than read.
+    fn resolve(names: &[String]) -> Self {
+        Self {
+            names: names.join(", "),
+            ids: names.iter().filter_map(|name| account_id(name)).collect(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn check(&self, meta: &fs::Metadata) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        if self.ids.contains(&meta.uid()) {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "owned by uid {}, not by {}, the account whose config names it",
+                meta.uid(),
+                self.names
+            ),
+        ))
+    }
+
+    /// Accounts are named only on Linux.
+    #[cfg(not(unix))]
+    #[allow(
+        clippy::unnecessary_wraps,
+        clippy::unused_self,
+        reason = "the same signature as the Unix check, which can fail"
+    )]
+    const fn check(&self, _meta: &fs::Metadata) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn account_id(name: &str) -> Option<u32> {
+    pwd_grp::getpwnam(name)
+        .ok()
+        .flatten()
+        .map(|account| account.uid)
+}
+
+#[cfg(not(unix))]
+const fn account_id(_name: &str) -> Option<u32> {
+    None
 }
 
 /// The size of `file` when it is open but its name is gone from disk, so deleting it has freed
@@ -1931,6 +2022,7 @@ fn native_id(file: &File, _path: &Path) -> Option<String> {
     Some(format!("{}-{}", meta.dev(), meta.ino()))
 }
 
+/// The identity of the file at `path`, read by path and not from the open handle.
 #[cfg(not(unix))]
 fn native_id(_file: &File, path: &Path) -> Option<String> {
     file_id::get_file_id(path).ok().map(format_file_id)
@@ -2897,7 +2989,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let path = fifo;
         std::thread::spawn(move || {
-            let _ = tx.send(open_file(&path, Links::Skip, &path).is_err());
+            let _ = tx.send(open_file(&path, Links::Skip, &path, None).is_err());
         });
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(5)),
@@ -2921,13 +3013,13 @@ mod tests {
 
         let path = logs.join("sub").join("app.log");
         let expected = fs::canonicalize(&logs).unwrap().join("sub").join("app.log");
-        assert!(open_file(&path, Links::Skip, &expected).is_ok());
+        assert!(open_file(&path, Links::Skip, &expected, None).is_ok());
 
         fs::remove_dir_all(logs.join("sub")).unwrap();
         symlink(&outside, logs.join("sub")).unwrap();
-        assert!(open_file(&path, Links::Skip, &expected).is_err());
+        assert!(open_file(&path, Links::Skip, &expected, None).is_err());
         assert!(
-            open_file(&path, Links::Follow, &expected).is_ok(),
+            open_file(&path, Links::Follow, &expected, None).is_ok(),
             "followed links are the config's choice"
         );
     }
@@ -2940,19 +3032,51 @@ mod tests {
         let path = folder.join("app.log");
         let other = folder.join("other.log");
         fs::write(&path, "line\n").unwrap();
-        assert!(open_file(&path, Links::Skip, &path).is_ok());
+        assert!(open_file(&path, Links::Skip, &path, None).is_ok());
 
         fs::hard_link(&path, &other).unwrap();
         for name in [&path, &other] {
-            let refused = open_file(name, Links::Skip, name).unwrap_err();
+            let refused = open_file(name, Links::Skip, name, None).unwrap_err();
             assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         }
         assert!(
-            open_file(&path, Links::Follow, &path).is_ok(),
+            open_file(&path, Links::Follow, &path, None).is_ok(),
             "followed links are the config's choice"
         );
 
         fs::remove_file(&other).unwrap();
-        assert!(open_file(&path, Links::Skip, &path).is_ok());
+        assert!(open_file(&path, Links::Skip, &path, None).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_opened_only_when_one_of_the_owners_given_owns_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fs::canonicalize(dir.path()).unwrap().join("app.log");
+        fs::write(&path, "line\n").unwrap();
+        let id = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .unwrap();
+        let me = String::from_utf8(id.stdout).unwrap().trim().to_owned();
+        let other = if me == "root" { "nobody" } else { "root" }.to_owned();
+        // (owners, opens): an account the host lacks owns nothing.
+        let cases = [
+            (None, true),
+            (Some(vec![me.clone()]), true),
+            (Some(vec![other.clone(), me]), true),
+            (Some(vec![other]), false),
+            (Some(vec!["no-such-account-hyperi".to_owned()]), false),
+        ];
+        for (names, opens) in cases {
+            let owners = names.as_deref().map(Owners::resolve);
+            match open_file(&path, Links::Skip, &path, owners.as_ref()) {
+                Ok(_) => assert!(opens, "{names:?} opened"),
+                Err(refused) => {
+                    assert!(!opens, "{names:?}: {refused}");
+                    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+                }
+            }
+        }
     }
 }

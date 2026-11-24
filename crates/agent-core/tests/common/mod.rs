@@ -84,6 +84,7 @@ impl Fixture {
             close_after_idle_polls: u32::MAX,
             links: Links::Skip,
             max_events_per_sec: None,
+            owners: Vec::new(),
             ignore_older: None,
             clean_removed: Duration::from_secs(3600),
             encoding: Encoding::Auto,
