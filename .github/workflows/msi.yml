@@ -82,12 +82,14 @@ jobs:
       - name: Build the agent
         run: cargo build --release --locked
 
-      # The runner has the Visual C++ runtime, and a clean server does not.
+      # The runner has the Visual C++ runtime, and a clean server does not. -products * finds Build
+      # Tools as well as Visual Studio, as a self-hosted runner may carry only Build Tools.
       - name: Check the agent needs no Visual C++ runtime
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'vswhere found no Visual Studio or Build Tools with the C++ tools' }
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
           $imports = & $dumpbin.FullName /dependents target\release\hyperi-agent.exe
           $imports | Where-Object { $_ -match '\.dll' } | ForEach-Object { Write-Host "imports $($_.Trim())" }
