@@ -25,10 +25,10 @@ use scalo::logger::format::ColouredFormatter;
 use scalo::logger::{LogFormat, MaskingWriter, default_sensitive_fields};
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
-use tracing_subscriber::filter::{FilterExt, LevelFilter, filter_fn};
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::time::UtcTime;
-use tracing_subscriber::layer::{Filter, SubscriberExt};
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Registry, reload};
 
@@ -102,15 +102,6 @@ impl Level {
     }
 }
 
-/// Passes every event but scalo's notice that no app environment is set.
-///
-/// scalo logs it once, at the first metrics push, and says production-only checks are off. The
-/// agent builds none of the constructors those checks gate, and the notice would ship as a
-/// record from every host.
-fn not_the_app_environment_notice<S>() -> impl Filter<S> {
-    filter_fn(|metadata| metadata.target() != "scalo::env")
-}
-
 /// A subscriber writing `format` to `writer`, and the handle that changes its level.
 fn compose<W>(
     level: LevelFilter,
@@ -144,11 +135,8 @@ where
     };
     let subscriber: Box<dyn Subscriber + Send + Sync> = Box::new(
         tracing_subscriber::registry()
-            .with(printed.with_filter(filter.and(not_the_app_environment_notice())))
-            .with(
-                OwnEventsLayer::new(own_events::global())
-                    .with_filter(LevelFilter::INFO.and(not_the_app_environment_notice())),
-            ),
+            .with(printed.with_filter(filter))
+            .with(OwnEventsLayer::new(own_events::global()).with_filter(LevelFilter::INFO)),
     );
     (subscriber, handle)
 }
@@ -229,30 +217,6 @@ mod tests {
                     "{message} in {format:?}: {text}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn scalos_app_environment_notice_is_not_printed_and_other_warnings_are() {
-        for format in [LogFormat::Json, LogFormat::Text] {
-            let captured = Captured::default();
-            let sink = captured.clone();
-            let (subscriber, _) = compose(LevelFilter::INFO, format, false, move || sink.clone());
-            tracing::subscriber::with_default(subscriber, || {
-                tracing::warn!(target: "scalo::env", "none of APP_ENV, ENVIRONMENT or ENV is set");
-                tracing::warn!(target: "scalo::config", "a warning from scalo's config");
-                tracing::warn!("a warning from the agent");
-            });
-            let text = captured.text();
-            assert!(!text.contains("none of APP_ENV"), "{format:?}: {text}");
-            assert!(
-                text.contains("a warning from scalo's config"),
-                "{format:?}: {text}"
-            );
-            assert!(
-                text.contains("a warning from the agent"),
-                "{format:?}: {text}"
-            );
         }
     }
 

@@ -1782,6 +1782,9 @@ impl AgentConfig {
             key: String::new(),
             message: e.to_string(),
         };
+        // scalo's `get_app_env` reads the global cascade, which the first call sets up and the
+        // typed read below would build with no default environment. A reload keeps the first.
+        let _ = scalo::config::setup(policy_options(Some(managed_source())));
         let mut config =
             scalo::config::load_typed_managed::<Self>(Some(&file), ENV_PREFIX, &managed_source())
                 .map_err(invalid)?;
@@ -2802,12 +2805,17 @@ fn unknown_metrics_otlp_keys(metrics: &serde_json::Value) -> Vec<String> {
     unknown
 }
 
+/// The app environment when the host sets none through `APP_ENV`, `ENVIRONMENT`, `ENV` or the
+/// cascade's `app_env`, as most hosts don't. scalo falls back to `development` and warns.
+const APP_ENV: &str = "production";
+
 /// The cascade read with no config file: policy and the environment, with no standard paths
-/// or `.env`.
+/// or `.env`, and the agent's default app environment.
 fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::config::ConfigOptions {
     scalo::config::ConfigOptions {
         // figment strips `<prefix>_`, so this leaves `SINK__TYPE` for the nested form.
         env_prefix: format!("{ENV_PREFIX}_"),
+        app_env: Some(APP_ENV.to_owned()),
         search_standard_paths: false,
         load_dotenv: false,
         managed,
@@ -3579,6 +3587,21 @@ sink:
                 "{pipeline:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_app_environment_is_production_unless_the_host_names_one() {
+        load(GOOD).unwrap();
+        // What scalo reads first: APP_ENV, then ENVIRONMENT, then ENV.
+        let named = ["APP_ENV", "ENVIRONMENT", "ENV"].iter().find_map(|name| {
+            let value = std::env::var(name).ok()?;
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        });
+        assert_eq!(
+            scalo::env::get_app_env(),
+            named.unwrap_or_else(|| "production".to_owned())
+        );
     }
 
     #[test]

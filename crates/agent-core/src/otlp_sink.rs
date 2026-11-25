@@ -38,6 +38,9 @@ use crate::record::{AgentInfo, Host, Record};
 use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
+/// The resource attribute that names the deployment environment.
+const ENVIRONMENT: &str = "deployment.environment.name";
+
 /// The `service.name` on every request's resource, metrics included.
 pub const SERVICE_NAME: &str = "hyperi-agent";
 
@@ -147,9 +150,12 @@ pub fn connect(
 ) -> Result<OtlpConnection, OtlpSinkError> {
     let settings = transport_config(config, host, agent)?;
     let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
+    // scalo's metrics resource names the environment itself, from the same `get_app_env`.
+    let mut resource = settings.resource_attributes;
+    resource.remove(ENVIRONMENT);
     Ok(OtlpConnection {
         transport: Arc::new(transport),
-        resource: settings.resource_attributes,
+        resource,
     })
 }
 
@@ -164,10 +170,6 @@ pub fn transport_config(
     agent: &AgentInfo,
 ) -> Result<OtlpConfig, OtlpSinkError> {
     let mut resource_attributes = BTreeMap::from([
-        (
-            "deployment.environment.name".to_owned(),
-            deployment_environment(|name| std::env::var(name).ok()),
-        ),
         ("service.version".to_owned(), agent.version.clone()),
         ("service.instance.id".to_owned(), agent.id.clone()),
         ("host.name".to_owned(), host.name.clone()),
@@ -176,6 +178,8 @@ pub fn transport_config(
     if let Some(id) = &host.id {
         resource_attributes.insert("host.id".to_owned(), id.clone());
     }
+    // scalo's logs resource lacks the environment, which its metrics resource has.
+    resource_attributes.insert(ENVIRONMENT.to_owned(), scalo::env::get_app_env());
     Ok(OtlpConfig {
         endpoint: config.endpoint.clone(),
         protocol: config.protocol,
@@ -246,20 +250,6 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
         client_key_path: tls.client_identity.clone(),
         ..ClientTlsConfig::default()
     }))
-}
-
-/// The deployment environment the resource names: the first of `APP_ENV`, `ENVIRONMENT` and `ENV`
-/// that `var` gives a value, as scalo reads them, else `production`. An agent is installed on a
-/// host that rarely sets any of them.
-fn deployment_environment(var: impl Fn(&str) -> Option<String>) -> String {
-    ["APP_ENV", "ENVIRONMENT", "ENV"]
-        .into_iter()
-        .find_map(|name| {
-            let value = var(name)?;
-            let value = value.trim();
-            (!value.is_empty()).then(|| value.to_owned())
-        })
-        .unwrap_or_else(|| "production".to_owned())
 }
 
 /// OpenTelemetry's `os.type` for the agent's `os`.
@@ -691,17 +681,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(built.service_name.as_deref(), Some("hyperi-agent"));
-        // The environment is the host's to name, so what it gives is left to its own test.
+        // The environment is the host's to name, so it is checked on its own.
         let attributes: Vec<(&str, &str)> = built
             .resource_attributes
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
-            .filter(|(k, _)| *k != "deployment.environment.name")
+            .filter(|(k, _)| *k != ENVIRONMENT)
             .collect();
-        assert!(
-            built
-                .resource_attributes
-                .contains_key("deployment.environment.name")
+        assert_eq!(
+            built.resource_attributes.get(ENVIRONMENT),
+            Some(&scalo::env::get_app_env())
         );
         assert_eq!(
             attributes,
@@ -717,25 +706,20 @@ mod tests {
         assert_eq!(built.compression, Compression::new(Codec::Gzip));
     }
 
-    #[test]
-    fn the_deployment_environment_is_the_hosts_or_production() {
-        // variables set, environment named
-        let cases: [(&[(&str, &str)], &str); 6] = [
-            (&[], "production"),
-            (&[("APP_ENV", "staging")], "staging"),
-            (&[("ENVIRONMENT", "qa"), ("ENV", "other")], "qa"),
-            (&[("ENV", "dev")], "dev"),
-            (&[("APP_ENV", "  "), ("ENV", " dev ")], "dev"),
-            (&[("APP_ENV", ""), ("ENVIRONMENT", "\t")], "production"),
-        ];
-        for (set, want) in cases {
-            let named = deployment_environment(|name| {
-                set.iter()
-                    .find(|(k, _)| *k == name)
-                    .map(|(_, v)| (*v).to_owned())
-            });
-            assert_eq!(named, want, "{set:?}");
-        }
+    #[tokio::test]
+    async fn a_connections_resource_leaves_the_environment_to_scalos_metrics() {
+        let agent = AgentInfo {
+            version: "1.2.3".into(),
+            id: "agent-9".into(),
+        };
+        let connection = connect(
+            &config("http://127.0.0.1:4318", OtlpProtocol::Http),
+            &own(),
+            &agent,
+        )
+        .unwrap();
+        assert!(!connection.resource.contains_key(ENVIRONMENT));
+        assert_eq!(connection.resource["host.name"], "web1");
     }
 
     #[test]
