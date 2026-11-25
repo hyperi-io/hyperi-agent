@@ -42,6 +42,22 @@ use crate::source::{Envelope, Source, SourceCtx};
 use crate::source_stats::{SourceRegistry, SourceStats};
 use crate::tap::{Stage, Tap};
 
+/// How long a stop gives the batch in hand, and then the sources, each.
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// How long the process may take, once the pipeline has stopped, to end blocking threads still
+/// running. A read stuck on a dead mount never returns, and the process leaves it behind.
+pub const EXIT_GRACE: Duration = Duration::from_secs(5);
+
+/// The shortest stop a supervisor allows: the Windows service wait hint, and launchd's default
+/// `ExitTimeOut`. systemd waits 90 s by default.
+pub const STOP_LIMIT: Duration = Duration::from_secs(20);
+
+const _: () = assert!(
+    2 * STOP_GRACE.as_secs() + EXIT_GRACE.as_secs() <= STOP_LIMIT.as_secs(),
+    "a stop that uses every grace period must end inside the shortest supervisor limit"
+);
+
 /// Tuning for one pipeline.
 #[derive(Debug, Clone)]
 pub struct PipelineConfig {
@@ -87,7 +103,7 @@ impl Default for PipelineConfig {
             backoff_min: Duration::from_millis(500),
             backoff_max: Duration::from_secs(300),
             probe_after_rejects: 10,
-            stop_grace: Duration::from_secs(5),
+            stop_grace: STOP_GRACE,
             sink_failing_after: Duration::from_secs(300),
             labels: Labels::default(),
             memory: None,
