@@ -206,6 +206,16 @@ Default: 300
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
+      <string id="MetricsEnabled">Send metrics</string>
+      <string id="MetricsEnabled_Help">Turns metrics on. They go to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with otlp set whatever this says, and an OTLP log sink alone sends none.
+
+Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this. With neither, the agent refuses the config.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics, value enabled (REG_SZ). Config key: metrics.enabled.</string>
       <string id="MetricsHostEnabled">Measure the host</string>
       <string id="MetricsHostEnabled_Help">Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
 

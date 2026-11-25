@@ -690,6 +690,7 @@ struct Current {
     /// push started with. None when there is no such destination.
     destination: Option<serde_json::Value>,
     /// The connection to that destination: `metrics.otlp`'s, else the sink's when it is OTLP.
+    /// None when metrics are off.
     otlp: Option<OtlpConnection>,
 }
 
@@ -721,11 +722,16 @@ impl Current {
         }
     }
 
-    /// What `built` runs under, with the OTLP connection metrics go over: the one `metrics.otlp`
-    /// names, else the sink's.
+    /// What `built` runs under, with the OTLP connection metrics go over: none when metrics are
+    /// off, else the one `metrics.otlp` names, else the sink's.
     fn of_built(built: &Built) -> Self {
         let config = &built.setup.config;
-        let (otlp, destination) = match (&built.metrics_otlp, built.sink.otlp_connection()) {
+        let sink_connection = config
+            .metrics
+            .is_on()
+            .then(|| built.sink.otlp_connection())
+            .flatten();
+        let (otlp, destination) = match (&built.metrics_otlp, sink_connection) {
             (Some(own), _) => (
                 Some(own.clone()),
                 serde_json::to_value(&config.metrics.otlp).ok(),
@@ -1536,13 +1542,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metrics_go_over_metrics_otlp_before_the_sinks_connection() {
+    async fn metrics_are_on_with_enabled_or_a_collector_and_go_over_the_collector_first() {
         /// Which connection the metrics are to go over.
         #[derive(Debug, PartialEq)]
         enum Over {
             Nothing,
             TheSink,
             MetricsOtlp,
+            /// The config is refused.
+            Refused,
         }
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("agent.yaml");
@@ -1555,18 +1563,33 @@ mod tests {
         let otlp_sink = "{ type: otlp, endpoint: 'http://127.0.0.1:4318', protocol: http }";
         let metrics_otlp =
             "metrics: { otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
+        let enabled = "metrics: { enabled: true }\n";
+        let enabled_with_otlp = "metrics: { enabled: true, otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
+        let off_with_otlp = "metrics: { enabled: false, otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
         let cases = [
             (
-                "a file sink and no destination",
+                "a file sink and no key",
                 file_sink.as_str(),
                 "",
                 Over::Nothing,
             ),
             (
-                "an OTLP sink shares its connection",
+                "an OTLP sink alone sends nothing",
                 otlp_sink,
                 "",
+                Over::Nothing,
+            ),
+            (
+                "enabled shares the OTLP sink's connection",
+                otlp_sink,
+                enabled,
                 Over::TheSink,
+            ),
+            (
+                "enabled with a file sink is refused",
+                file_sink.as_str(),
+                enabled,
+                Over::Refused,
             ),
             (
                 "metrics.otlp with a file sink",
@@ -1580,6 +1603,18 @@ mod tests {
                 metrics_otlp,
                 Over::MetricsOtlp,
             ),
+            (
+                "enabled with metrics.otlp goes to the collector",
+                otlp_sink,
+                enabled_with_otlp,
+                Over::MetricsOtlp,
+            ),
+            (
+                "enabled false does not turn off a named collector",
+                file_sink.as_str(),
+                off_with_otlp,
+                Over::MetricsOtlp,
+            ),
         ];
         for (name, sink, metrics, want) in cases {
             let text = format!(
@@ -1587,7 +1622,18 @@ mod tests {
                 d = dir.path().display()
             );
             std::fs::write(&config, text).unwrap();
-            let built = build(&platform, &config, &config, &counts).expect(name);
+            let built = match build(&platform, &config, &config, &counts) {
+                Ok(built) => built,
+                Err(e) => {
+                    assert_eq!(want, Over::Refused, "{name}: {e:#}");
+                    assert!(
+                        format!("{e:#}").contains("metrics.enabled"),
+                        "{name}: {e:#}"
+                    );
+                    continue;
+                }
+            };
+            assert_ne!(want, Over::Refused, "{name}: the config loaded");
             let current = Current::of_built(&built);
             let shared = built.sink.otlp_connection();
             let over = match &current.otlp {

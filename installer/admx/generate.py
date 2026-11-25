@@ -177,6 +177,12 @@ CHOICES = (
     ),
     Choice("agent.tags", "Records", "Record tags", "Tags", example="site-syd"),
     Choice("pipeline.heartbeat_secs", "Records", "Heartbeat interval", "Seconds"),
+    Choice(
+        "metrics.enabled",
+        "Metrics",
+        "Send metrics",
+        note="Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this. With neither, the agent refuses the config.",
+    ),
     Choice("metrics.host.enabled", "Metrics", "Measure the host"),
     Choice("metrics.interval_secs", "Metrics", "Metrics interval", "Seconds"),
     Choice(

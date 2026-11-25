@@ -146,22 +146,33 @@ impl Default for TapSection {
     }
 }
 
-/// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
+/// What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsSection {
+    /// Turns metrics on. They go to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with `otlp` set whatever this says, and an OTLP log sink alone sends none.
+    pub enabled: bool,
     /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
     #[schemars(range(min = MIN_METRICS_INTERVAL_SECS))]
     pub interval_secs: u64,
     /// The host's CPU, memory, filesystems and network.
     pub host: HostMetricsSection,
-    /// A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise.
+    /// A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.
     pub otlp: Option<OtlpSection>,
+}
+
+impl MetricsSection {
+    /// Whether the agent measures and sends metrics: `enabled`, or a collector named in `otlp`.
+    #[must_use]
+    pub const fn is_on(&self) -> bool {
+        self.enabled || self.otlp.is_some()
+    }
 }
 
 impl Default for MetricsSection {
     fn default() -> Self {
         Self {
+            enabled: false,
             interval_secs: 60,
             host: HostMetricsSection::default(),
             otlp: None,
@@ -2264,6 +2275,12 @@ impl AgentConfig {
                 ));
             }
         }
+        if m.enabled && m.otlp.is_none() && !matches!(self.sink, SinkSection::Otlp(_)) {
+            return Err(check.invalid(
+                "metrics.enabled",
+                "metrics have nowhere to go: set metrics.otlp to a collector, or make the sink an OTLP sink with sink.type: otlp",
+            ));
+        }
         let (filesystems, interfaces) = (&m.host.filesystems, &m.host.interfaces);
         for (key, patterns) in [
             (
@@ -3475,6 +3492,10 @@ sink:
                 "collection.budget.eps: 0 is below the minimum, 1",
             ),
             (
+                &GOOD.replace("state_dir:", "metrics: { enabled: true }\nstate_dir:"),
+                "metrics.enabled: metrics have nowhere to go: set metrics.otlp to a collector, or make the sink an OTLP sink with sink.type: otlp",
+            ),
+            (
                 &GOOD.replace("state_dir:", "metrics: { interval_secs: 9 }\nstate_dir:"),
                 "metrics.interval_secs: 9 is below the minimum, 10",
             ),
@@ -3630,6 +3651,63 @@ sink:
             let config =
                 load(&GOOD.replace("state_dir:", &format!("{tap}state_dir:"))).expect("loads");
             assert_eq!(config.tap.enabled, enabled, "{tap:?}");
+        }
+    }
+
+    #[test]
+    fn metrics_are_on_with_enabled_or_a_collector_and_enabled_needs_somewhere_to_go() {
+        let otlp_sink = "sink: { type: otlp, endpoint: 'https://logs.example:4317' }\n";
+        let collector = "otlp: { endpoint: 'https://collector.example:4317' }";
+        // sink, metrics section, on (None when the config is refused)
+        let cases = [
+            ("a file sink and no metrics key", "", "", Some(false)),
+            ("an OTLP sink alone", otlp_sink, "", Some(false)),
+            (
+                "enabled with an OTLP sink",
+                otlp_sink,
+                "enabled: true",
+                Some(true),
+            ),
+            (
+                "enabled false with an OTLP sink",
+                otlp_sink,
+                "enabled: false",
+                Some(false),
+            ),
+            ("enabled with no destination", "", "enabled: true", None),
+            ("a collector alone", "", collector, Some(true)),
+            (
+                "a collector with an OTLP sink",
+                otlp_sink,
+                collector,
+                Some(true),
+            ),
+            (
+                "enabled with a collector",
+                "",
+                "enabled: true, otlp: { endpoint: 'https://collector.example:4317' }",
+                Some(true),
+            ),
+            (
+                "enabled false with a collector",
+                "",
+                "enabled: false, otlp: { endpoint: 'https://collector.example:4317' }",
+                Some(true),
+            ),
+        ];
+        for (name, sink, metrics, on) in cases {
+            let mut text = GOOD.to_owned();
+            if !sink.is_empty() {
+                text = text.split("sink:").next().unwrap().to_owned() + sink;
+            }
+            if !metrics.is_empty() {
+                text = text.replace(
+                    "state_dir:",
+                    &format!("metrics: {{ {metrics} }}\nstate_dir:"),
+                );
+            }
+            let loaded = load(&text).map(|config| config.metrics.is_on());
+            assert_eq!(loaded.as_ref().ok().copied(), on, "{name}: {loaded:?}");
         }
     }
 

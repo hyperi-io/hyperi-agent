@@ -189,6 +189,12 @@
         <decimal id="PipelineHeartbeatSecs" valueName="heartbeat_secs" required="true" minValue="0" maxValue="4294967295" />
       </elements>
     </policy>
+    <policy name="MetricsEnabled" class="Machine" displayName="$(string.MetricsEnabled)" explainText="$(string.MetricsEnabled_Help)" key="Software\Policies\HyperI\Agent\metrics" valueName="enabled">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
     <policy name="MetricsHostEnabled" class="Machine" displayName="$(string.MetricsHostEnabled)" explainText="$(string.MetricsHostEnabled_Help)" key="Software\Policies\HyperI\Agent\metrics\host" valueName="enabled">
       <parentCategory ref="Metrics" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />

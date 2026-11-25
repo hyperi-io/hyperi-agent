@@ -62,42 +62,43 @@
     - [4.1.4. Property `AgentConfig > log > level > oneOf > item 3`](#log_level_oneOf_i3)
     - [4.1.5. Property `AgentConfig > log > level > oneOf > item 4`](#log_level_oneOf_i4)
 - [5. Property `AgentConfig > metrics`](#metrics)
-  - [5.1. Property `AgentConfig > metrics > host`](#metrics_host)
-    - [5.1.1. Property `AgentConfig > metrics > host > enabled`](#metrics_host_enabled)
-    - [5.1.2. Property `AgentConfig > metrics > host > filesystems`](#metrics_host_filesystems)
-      - [5.1.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`](#metrics_host_filesystems_exclude_mountpoints)
-        - [5.1.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items](#metrics_host_filesystems_exclude_mountpoints_items)
-      - [5.1.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`](#metrics_host_filesystems_exclude_types)
-        - [5.1.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items](#metrics_host_filesystems_exclude_types_items)
-      - [5.1.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`](#metrics_host_filesystems_include_mountpoints)
-        - [5.1.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items](#metrics_host_filesystems_include_mountpoints_items)
-      - [5.1.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`](#metrics_host_filesystems_include_types)
-        - [5.1.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items](#metrics_host_filesystems_include_types_items)
-    - [5.1.3. Property `AgentConfig > metrics > host > interfaces`](#metrics_host_interfaces)
-      - [5.1.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`](#metrics_host_interfaces_exclude)
-        - [5.1.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items](#metrics_host_interfaces_exclude_items)
-      - [5.1.3.2. Property `AgentConfig > metrics > host > interfaces > include`](#metrics_host_interfaces_include)
-        - [5.1.3.2.1. AgentConfig > metrics > host > interfaces > include > include items](#metrics_host_interfaces_include_items)
-  - [5.2. Property `AgentConfig > metrics > interval_secs`](#metrics_interval_secs)
-  - [5.3. Property `AgentConfig > metrics > otlp`](#metrics_otlp)
-    - [5.3.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`](#metrics_otlp_anyOf_i0)
-      - [5.3.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`](#metrics_otlp_anyOf_i0_endpoint)
-      - [5.3.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`](#metrics_otlp_anyOf_i0_filters)
-        - [5.3.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection](#metrics_otlp_anyOf_i0_filters_items)
-      - [5.3.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`](#metrics_otlp_anyOf_i0_gzip)
-      - [5.3.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`](#metrics_otlp_anyOf_i0_headers)
-        - [5.3.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`](#metrics_otlp_anyOf_i0_headers_additionalProperties)
-      - [5.3.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`](#metrics_otlp_anyOf_i0_protocol)
-        - [5.3.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
-        - [5.3.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
-      - [5.3.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`](#metrics_otlp_anyOf_i0_proxy)
-      - [5.3.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`](#metrics_otlp_anyOf_i0_timeout_ms)
-      - [5.3.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`](#metrics_otlp_anyOf_i0_tls)
-        - [5.3.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-        - [5.3.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-        - [5.3.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-          - [5.3.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-    - [5.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
+  - [5.1. Property `AgentConfig > metrics > enabled`](#metrics_enabled)
+  - [5.2. Property `AgentConfig > metrics > host`](#metrics_host)
+    - [5.2.1. Property `AgentConfig > metrics > host > enabled`](#metrics_host_enabled)
+    - [5.2.2. Property `AgentConfig > metrics > host > filesystems`](#metrics_host_filesystems)
+      - [5.2.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`](#metrics_host_filesystems_exclude_mountpoints)
+        - [5.2.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items](#metrics_host_filesystems_exclude_mountpoints_items)
+      - [5.2.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`](#metrics_host_filesystems_exclude_types)
+        - [5.2.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items](#metrics_host_filesystems_exclude_types_items)
+      - [5.2.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`](#metrics_host_filesystems_include_mountpoints)
+        - [5.2.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items](#metrics_host_filesystems_include_mountpoints_items)
+      - [5.2.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`](#metrics_host_filesystems_include_types)
+        - [5.2.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items](#metrics_host_filesystems_include_types_items)
+    - [5.2.3. Property `AgentConfig > metrics > host > interfaces`](#metrics_host_interfaces)
+      - [5.2.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`](#metrics_host_interfaces_exclude)
+        - [5.2.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items](#metrics_host_interfaces_exclude_items)
+      - [5.2.3.2. Property `AgentConfig > metrics > host > interfaces > include`](#metrics_host_interfaces_include)
+        - [5.2.3.2.1. AgentConfig > metrics > host > interfaces > include > include items](#metrics_host_interfaces_include_items)
+  - [5.3. Property `AgentConfig > metrics > interval_secs`](#metrics_interval_secs)
+  - [5.4. Property `AgentConfig > metrics > otlp`](#metrics_otlp)
+    - [5.4.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`](#metrics_otlp_anyOf_i0)
+      - [5.4.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`](#metrics_otlp_anyOf_i0_endpoint)
+      - [5.4.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`](#metrics_otlp_anyOf_i0_filters)
+        - [5.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection](#metrics_otlp_anyOf_i0_filters_items)
+      - [5.4.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`](#metrics_otlp_anyOf_i0_gzip)
+      - [5.4.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`](#metrics_otlp_anyOf_i0_headers)
+        - [5.4.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`](#metrics_otlp_anyOf_i0_headers_additionalProperties)
+      - [5.4.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`](#metrics_otlp_anyOf_i0_protocol)
+        - [5.4.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
+        - [5.4.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
+      - [5.4.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`](#metrics_otlp_anyOf_i0_proxy)
+      - [5.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`](#metrics_otlp_anyOf_i0_timeout_ms)
+      - [5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`](#metrics_otlp_anyOf_i0_tls)
+        - [5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+        - [5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+        - [5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+          - [5.4.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+    - [5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
 - [6. Property `AgentConfig > pipeline`](#pipeline)
   - [6.1. Property `AgentConfig > pipeline > allow_complex_filters`](#pipeline_allow_complex_filters)
   - [6.2. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
@@ -1169,23 +1170,34 @@ Specific value: `"trace"`
 
 ## <a name="metrics"></a>5. Property `AgentConfig > metrics`
 
-|                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **Required**              | No                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **Additional properties** | Not allowed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| **Default**               | `{"host": {"enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*"], "exclude_types": ["autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc", "pstore", "ramfs", "securityfs", "squashfs", "sysfs", "tmpfs", "tracefs"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"], "include": []}}, "interval_secs": 60, "otlp": null}` |
-| **Defined in**            | #/$defs/MetricsSection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+|                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Required**              | No                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| **Additional properties** | Not allowed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **Default**               | `{"enabled": false, "host": {"enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*"], "exclude_types": ["autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc", "pstore", "ramfs", "securityfs", "squashfs", "sysfs", "tmpfs", "tracefs"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"], "include": []}}, "interval_secs": 60, "otlp": null}` |
+| **Defined in**            | #/$defs/MetricsSection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 **Description:** What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
 
-| Property                                   | Pattern | Type        | Deprecated | Definition                    | Title/Description                                                                                                                                                                                                                        |
-| ------------------------------------------ | ------- | ----------- | ---------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [host](#metrics_host )                   | No      | object      | No         | In #/$defs/HostMetricsSection | The host's CPU, memory, filesystems and network.                                                                                                                                                                                         |
-| - [interval_secs](#metrics_interval_secs ) | No      | integer     | No         | -                             | Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.                                                                                                                        |
-| - [otlp](#metrics_otlp )                   | No      | Combination | No         | -                             | A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of \`sink.type: otlp\`, \`filters\` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise. |
+| Property                                   | Pattern | Type        | Deprecated | Definition                    | Title/Description                                                                                                                                                                                                                                        |
+| ------------------------------------------ | ------- | ----------- | ---------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [enabled](#metrics_enabled )             | No      | boolean     | No         | -                             | Turns metrics on. They go to \`otlp\` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with \`otlp\` set whatever this says, and an OTLP log sink alone sends none.                   |
+| - [host](#metrics_host )                   | No      | object      | No         | In #/$defs/HostMetricsSection | The host's CPU, memory, filesystems and network.                                                                                                                                                                                                         |
+| - [interval_secs](#metrics_interval_secs ) | No      | integer     | No         | -                             | Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.                                                                                                                                        |
+| - [otlp](#metrics_otlp )                   | No      | Combination | No         | -                             | A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on. It takes the keys of \`sink.type: otlp\`, \`filters\` excepted. Left out, \`enabled: true\` sends metrics over the sink's connection when the sink is OTLP. |
 
-### <a name="metrics_host"></a>5.1. Property `AgentConfig > metrics > host`
+### <a name="metrics_enabled"></a>5.1. Property `AgentConfig > metrics > enabled`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Turns metrics on. They go to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with `otlp` set whatever this says, and an OTLP log sink alone sends none.
+
+### <a name="metrics_host"></a>5.2. Property `AgentConfig > metrics > host`
 
 |                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1203,7 +1215,7 @@ Specific value: `"trace"`
 | - [filesystems](#metrics_host_filesystems ) | No      | object  | No         | In #/$defs/FilesystemMetricsSection | Which filesystems are reported.                                                                                                                       |
 | - [interfaces](#metrics_host_interfaces )   | No      | object  | No         | In #/$defs/InterfaceMetricsSection  | Which network interfaces are reported.                                                                                                                |
 
-#### <a name="metrics_host_enabled"></a>5.1.1. Property `AgentConfig > metrics > host > enabled`
+#### <a name="metrics_host_enabled"></a>5.2.1. Property `AgentConfig > metrics > host > enabled`
 
 |              |           |
 | ------------ | --------- |
@@ -1213,7 +1225,7 @@ Specific value: `"trace"`
 
 **Description:** Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
 
-#### <a name="metrics_host_filesystems"></a>5.1.2. Property `AgentConfig > metrics > host > filesystems`
+#### <a name="metrics_host_filesystems"></a>5.2.2. Property `AgentConfig > metrics > host > filesystems`
 
 |                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1232,7 +1244,7 @@ Specific value: `"trace"`
 | - [include_mountpoints](#metrics_host_filesystems_include_mountpoints ) | No      | array of string | No         | -          | Mount point patterns to report, \`*\` standing for any run of characters. Empty reports every mount point the other lists leave.                                                                                                                                                                                 |
 | - [include_types](#metrics_host_filesystems_include_types )             | No      | array of string | No         | -          | Filesystem types to report, such as \`ext4\`, \`apfs\` or \`NTFS\`, matched without regard to case. Empty reports every type the other lists leave.                                                                                                                                                              |
 
-##### <a name="metrics_host_filesystems_exclude_mountpoints"></a>5.1.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`
+##### <a name="metrics_host_filesystems_exclude_mountpoints"></a>5.2.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`
 
 |              |                                                                                                        |
 | ------------ | ------------------------------------------------------------------------------------------------------ |
@@ -1254,14 +1266,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------------------- | ----------- |
 | [exclude_mountpoints items](#metrics_host_filesystems_exclude_mountpoints_items) | -           |
 
-###### <a name="metrics_host_filesystems_exclude_mountpoints_items"></a>5.1.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items
+###### <a name="metrics_host_filesystems_exclude_mountpoints_items"></a>5.2.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_filesystems_exclude_types"></a>5.1.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`
+##### <a name="metrics_host_filesystems_exclude_types"></a>5.2.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`
 
 |              |                                                                                                                                                                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1283,14 +1295,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------- | ----------- |
 | [exclude_types items](#metrics_host_filesystems_exclude_types_items) | -           |
 
-###### <a name="metrics_host_filesystems_exclude_types_items"></a>5.1.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items
+###### <a name="metrics_host_filesystems_exclude_types_items"></a>5.2.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_filesystems_include_mountpoints"></a>5.1.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`
+##### <a name="metrics_host_filesystems_include_mountpoints"></a>5.2.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1312,14 +1324,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------------------- | ----------- |
 | [include_mountpoints items](#metrics_host_filesystems_include_mountpoints_items) | -           |
 
-###### <a name="metrics_host_filesystems_include_mountpoints_items"></a>5.1.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items
+###### <a name="metrics_host_filesystems_include_mountpoints_items"></a>5.2.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_filesystems_include_types"></a>5.1.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`
+##### <a name="metrics_host_filesystems_include_types"></a>5.2.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1341,14 +1353,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------- | ----------- |
 | [include_types items](#metrics_host_filesystems_include_types_items) | -           |
 
-###### <a name="metrics_host_filesystems_include_types_items"></a>5.1.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items
+###### <a name="metrics_host_filesystems_include_types_items"></a>5.2.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="metrics_host_interfaces"></a>5.1.3. Property `AgentConfig > metrics > host > interfaces`
+#### <a name="metrics_host_interfaces"></a>5.2.3. Property `AgentConfig > metrics > host > interfaces`
 
 |                           |                                                                                                                                                              |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1365,7 +1377,7 @@ Specific value: `"trace"`
 | - [exclude](#metrics_host_interfaces_exclude ) | No      | array of string | No         | -          | Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.                        |
 | - [include](#metrics_host_interfaces_include ) | No      | array of string | No         | -          | Interface name patterns to report, \`*\` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves. |
 
-##### <a name="metrics_host_interfaces_exclude"></a>5.1.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`
+##### <a name="metrics_host_interfaces_exclude"></a>5.2.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`
 
 |              |                                                                                                                                  |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -1387,14 +1399,14 @@ Specific value: `"trace"`
 | ------------------------------------------------------- | ----------- |
 | [exclude items](#metrics_host_interfaces_exclude_items) | -           |
 
-###### <a name="metrics_host_interfaces_exclude_items"></a>5.1.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items
+###### <a name="metrics_host_interfaces_exclude_items"></a>5.2.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_interfaces_include"></a>5.1.3.2. Property `AgentConfig > metrics > host > interfaces > include`
+##### <a name="metrics_host_interfaces_include"></a>5.2.3.2. Property `AgentConfig > metrics > host > interfaces > include`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1416,14 +1428,14 @@ Specific value: `"trace"`
 | ------------------------------------------------------- | ----------- |
 | [include items](#metrics_host_interfaces_include_items) | -           |
 
-###### <a name="metrics_host_interfaces_include_items"></a>5.1.3.2.1. AgentConfig > metrics > host > interfaces > include > include items
+###### <a name="metrics_host_interfaces_include_items"></a>5.2.3.2.1. AgentConfig > metrics > host > interfaces > include > include items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="metrics_interval_secs"></a>5.2. Property `AgentConfig > metrics > interval_secs`
+### <a name="metrics_interval_secs"></a>5.3. Property `AgentConfig > metrics > interval_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -1438,7 +1450,7 @@ Specific value: `"trace"`
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-### <a name="metrics_otlp"></a>5.3. Property `AgentConfig > metrics > otlp`
+### <a name="metrics_otlp"></a>5.4. Property `AgentConfig > metrics > otlp`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1447,14 +1459,14 @@ Specific value: `"trace"`
 | **Additional properties** | Any type allowed |
 | **Default**               | `null`           |
 
-**Description:** A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise.
+**Description:** A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.
 
 | Any of(Option)                        |
 | ------------------------------------- |
 | [OtlpSection](#metrics_otlp_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i1)      |
 
-#### <a name="metrics_otlp_anyOf_i0"></a>5.3.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`
+#### <a name="metrics_otlp_anyOf_i0"></a>5.4.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -1476,7 +1488,7 @@ Specific value: `"trace"`
 | - [timeout_ms](#metrics_otlp_anyOf_i0_timeout_ms ) | No      | integer | No         | -                              | How long one export may take, connect and TLS handshake included. At least 100.                                                                                                                                         |
 | - [tls](#metrics_otlp_anyOf_i0_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                                                                                  |
 
-##### <a name="metrics_otlp_anyOf_i0_endpoint"></a>5.3.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`
+##### <a name="metrics_otlp_anyOf_i0_endpoint"></a>5.4.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`
 
 |              |          |
 | ------------ | -------- |
@@ -1487,7 +1499,7 @@ Specific value: `"trace"`
 http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
 is read as the base.
 
-##### <a name="metrics_otlp_anyOf_i0_filters"></a>5.3.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`
+##### <a name="metrics_otlp_anyOf_i0_filters"></a>5.4.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -1509,7 +1521,7 @@ is read as the base.
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | [FilterSection](#metrics_otlp_anyOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="metrics_otlp_anyOf_i0_filters_items"></a>5.3.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection
+###### <a name="metrics_otlp_anyOf_i0_filters_items"></a>5.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -1525,7 +1537,7 @@ Mask rules run first, in order, each on the record the one before left. Then dro
 in order, and the first that matches drops the record. Keep rules run last, on a record
 that is sent. A rule that fails on a record lets it through unchanged.
 
-##### <a name="metrics_otlp_anyOf_i0_gzip"></a>5.3.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`
+##### <a name="metrics_otlp_anyOf_i0_gzip"></a>5.4.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`
 
 |              |           |
 | ------------ | --------- |
@@ -1536,7 +1548,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 **Description:** Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request.
 
-##### <a name="metrics_otlp_anyOf_i0_headers"></a>5.3.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`
+##### <a name="metrics_otlp_anyOf_i0_headers"></a>5.4.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`
 
 |                           |                                                                                                            |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -1552,14 +1564,14 @@ preferences reject header values, so set them in the config file.
 | ---------------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
 | - [](#metrics_otlp_anyOf_i0_headers_additionalProperties ) | No      | string | No         | -          | -                 |
 
-###### <a name="metrics_otlp_anyOf_i0_headers_additionalProperties"></a>5.3.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`
+###### <a name="metrics_otlp_anyOf_i0_headers_additionalProperties"></a>5.4.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_protocol"></a>5.3.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`
+##### <a name="metrics_otlp_anyOf_i0_protocol"></a>5.4.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -1576,7 +1588,7 @@ preferences reject header values, so set them in the config file.
 | [item 0](#metrics_otlp_anyOf_i0_protocol_oneOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_protocol_oneOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>5.3.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>5.4.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1587,7 +1599,7 @@ preferences reject header values, so set them in the config file.
 
 Specific value: `"grpc"`
 
-###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>5.3.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>5.4.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1598,7 +1610,7 @@ Specific value: `"grpc"`
 
 Specific value: `"http"`
 
-##### <a name="metrics_otlp_anyOf_i0_proxy"></a>5.3.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`
+##### <a name="metrics_otlp_anyOf_i0_proxy"></a>5.4.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`
 
 |              |          |
 | ------------ | -------- |
@@ -1608,7 +1620,7 @@ Specific value: `"http"`
 
 **Description:** `none`, `system`, or a proxy URL.
 
-##### <a name="metrics_otlp_anyOf_i0_timeout_ms"></a>5.3.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`
+##### <a name="metrics_otlp_anyOf_i0_timeout_ms"></a>5.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -1623,7 +1635,7 @@ Specific value: `"http"`
 | ------------ | -------- |
 | **Minimum**  | &ge; 100 |
 
-##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.3.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
+##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
 
 |                           |                                                                 |
 | ------------------------- | --------------------------------------------------------------- |
@@ -1641,7 +1653,7 @@ Specific value: `"http"`
 | - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.3.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1650,7 +1662,7 @@ Specific value: `"http"`
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>5.3.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -1660,7 +1672,7 @@ Specific value: `"http"`
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>5.3.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1682,14 +1694,14 @@ Specific value: `"http"`
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>5.3.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>5.4.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="metrics_otlp_anyOf_i1"></a>5.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
+#### <a name="metrics_otlp_anyOf_i1"></a>5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |

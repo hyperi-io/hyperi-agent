@@ -50,6 +50,7 @@
       "description": "What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.",
       "$ref": "#/$defs/MetricsSection",
       "default": {
+        "enabled": false,
         "host": {
           "enabled": true,
           "filesystems": {
@@ -938,9 +939,14 @@
       ]
     },
     "MetricsSection": {
-      "description": "What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.",
+      "description": "What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector.",
       "type": "object",
       "properties": {
+        "enabled": {
+          "description": "Turns metrics on. They go to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with `otlp` set whatever this says, and an OTLP log sink alone sends none.",
+          "type": "boolean",
+          "default": false
+        },
         "host": {
           "description": "The host's CPU, memory, filesystems and network.",
           "$ref": "#/$defs/HostMetricsSection",
@@ -1010,7 +1016,7 @@
           "minimum": 10
         },
         "otlp": {
-          "description": "A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise.",
+          "description": "A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.",
           "anyOf": [
             {
               "$ref": "#/$defs/OtlpSection"

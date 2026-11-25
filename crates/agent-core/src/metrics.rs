@@ -734,7 +734,7 @@ pub struct Run<'a> {
     /// The sink's `type`, which labels the delivery series.
     pub transport: &'static str,
     /// The OTLP connection metrics go over: the one `metrics.otlp` names, else the sink's when
-    /// the sink is OTLP, else none.
+    /// the sink is OTLP. None when metrics are off.
     pub otlp: Option<&'a OtlpConnection>,
     /// The settings that connection was built from, as written down, to tell a reload that
     /// changed them.
@@ -772,7 +772,7 @@ impl Export {
         let Some(otlp) = run.otlp else {
             if self.manager.is_some() {
                 tracing::info!(
-                    "metrics push ended: no OTLP destination is set, and the push starts again at the next agent start"
+                    "metrics push ended: metrics are off or have no OTLP destination, and the push starts again at the next agent start"
                 );
                 self.end().await;
             }

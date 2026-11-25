@@ -1,8 +1,17 @@
 # Metrics
 
-The agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
+Metrics are off until you turn them on. Set `metrics.enabled: true` and they go over the OTLP sink's connection, or name a collector in `metrics.otlp` and they go there, which turns them on by itself. An OTLP sink alone sends none. `enabled: true` with neither a collector nor an OTLP sink is a config error, because the metrics would have nowhere to go.
 
-Metrics leave over OTLP, on one of two routes, whatever the sink is. `metrics.otlp` names a collector and takes the keys of `sink.type: otlp`, `filters` excepted: `endpoint`, `protocol`, `headers`, `tls`, `proxy`, `gzip` and `timeout_ms`. The metrics then use a separate connection. Without it, an OTLP sink's connection sends the metrics as well, with the sink's endpoint, TLS, proxy and headers. With neither, such as an HTTP sink and no `metrics.otlp`, the agent samples nothing, as nothing would send it. A `routes` sink counts as neither, so it needs `metrics.otlp`.
+```yaml
+metrics:
+  enabled: true
+```
+
+Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
+
+## Where they go
+
+Metrics leave over OTLP, on one of two routes, whatever the sink is. `metrics.otlp` names a collector and takes the keys of `sink.type: otlp`, `filters` excepted: `endpoint`, `protocol`, `headers`, `tls`, `proxy`, `gzip` and `timeout_ms`. The metrics then use a separate connection. With `enabled: true` and no `metrics.otlp`, the OTLP sink's connection sends them, with the sink's endpoint, TLS, proxy and headers. A `routes` sink has no connection to share, so it needs `metrics.otlp`.
 
 ```yaml
 sink:
@@ -13,7 +22,7 @@ metrics:
     endpoint: https://collector.example.com:4317
 ```
 
-Both routes name the same resource as the OTLP logs do: `service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`. Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload keeps the connection the metrics started with until the agent restarts, and warns when `metrics.otlp` or the OTLP sink changed. A reload that leaves no destination ends the push until the next start. The agent flushes the last interval when it stops. Group Policy and Jamf set `metrics.otlp.endpoint`, `protocol` and the `tls` keys, and reject `headers`, as they do for the OTLP sink.
+Both routes name the same resource as the OTLP logs do: `service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`. Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload keeps the connection the metrics started with until the agent restarts, and warns when `metrics.otlp` or the OTLP sink changed. A reload that turns metrics off, or leaves them no destination, ends the push until the next start. The agent flushes the last interval when it stops. Group Policy and Jamf set `metrics.enabled`, `metrics.otlp.endpoint`, `protocol` and the `tls` keys, and reject `headers`, as they do for the OTLP sink.
 
 ## The host
 
