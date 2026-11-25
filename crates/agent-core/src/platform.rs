@@ -138,6 +138,81 @@ pub enum BuildError {
     },
 }
 
+/// A `cpu.mode` of the OpenTelemetry system conventions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuMode {
+    /// Running user code, guests included.
+    User,
+    /// Running user code at a lowered priority.
+    Nice,
+    /// Running kernel code.
+    System,
+    /// Doing nothing.
+    Idle,
+    /// Waiting on disk or network I/O.
+    Iowait,
+    /// Serving hardware and software interrupts.
+    Interrupt,
+    /// Held back by the hypervisor for another guest.
+    Steal,
+}
+
+impl CpuMode {
+    /// The attribute value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Nice => "nice",
+            Self::System => "system",
+            Self::Idle => "idle",
+            Self::Iowait => "iowait",
+            Self::Interrupt => "interrupt",
+            Self::Steal => "steal",
+        }
+    }
+}
+
+/// CPU time since boot, summed over every logical CPU, in the OS's own unit. A mode the OS has
+/// no figure for is absent, and the modes listed add up to all the time there is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CpuTimes {
+    modes: Vec<(CpuMode, u64)>,
+}
+
+impl CpuTimes {
+    /// Adds `time` to `mode`, so two OS counters that share a mode, such as hardware and
+    /// software interrupts, are one figure.
+    pub fn add(&mut self, mode: CpuMode, time: u64) {
+        match self.modes.iter_mut().find(|(m, _)| *m == mode) {
+            Some((_, total)) => *total = total.saturating_add(time),
+            None => self.modes.push((mode, time)),
+        }
+    }
+
+    /// The time in `mode`, or None where the OS has no figure for it.
+    #[must_use]
+    pub fn get(&self, mode: CpuMode) -> Option<u64> {
+        self.modes.iter().find(|(m, _)| *m == mode).map(|(_, t)| *t)
+    }
+
+    /// Every mode with its time.
+    pub fn iter(&self) -> impl Iterator<Item = (CpuMode, u64)> + '_ {
+        self.modes.iter().copied()
+    }
+}
+
+/// Packets an interface dropped with no error, since the host started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceDrops {
+    /// The name the OS gives the interface, the one the interface filters match.
+    pub name: String,
+    /// Dropped on receive.
+    pub received: u64,
+    /// Dropped on transmit. None where the OS has no such count.
+    pub transmitted: Option<u64>,
+}
+
 /// Everything OS-shaped the core needs.
 pub trait Platform: Send + Sync {
     /// Facts about this host.
@@ -191,6 +266,17 @@ pub trait Platform: Send + Sync {
     /// The gateway and the change signals location routes prove against.
     fn net(&self) -> Arc<dyn Net> {
         Arc::new(NoGateway)
+    }
+
+    /// CPU time by mode, read natively because the host metrics' crate gives none by mode.
+    /// None where it can't be read.
+    fn cpu_times(&self) -> Option<CpuTimes> {
+        None
+    }
+
+    /// Dropped packets per interface, read natively. Empty where they can't be read.
+    fn interface_drops(&self) -> Vec<InterfaceDrops> {
+        Vec::new()
     }
 }
 

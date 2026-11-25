@@ -9,7 +9,7 @@
     {
       "name": "system.cpu.utilization",
       "type": "gauge",
-      "description": "Fraction of the host's CPU time spent idle over the last interval, 0 to 1. Busy is 1 minus it",
+      "description": "Fraction of the host's CPU time spent in each mode over the last interval, 0 to 1. The modes the OS reports add up to 1",
       "unit": "",
       "labels": [
         "cpu.mode"
@@ -80,6 +80,17 @@
       "type": "counter",
       "description": "Receive and transmit errors on an interface since the host started",
       "unit": "{error}",
+      "labels": [
+        "network.interface.name",
+        "network.io.direction"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.network.packet.dropped",
+      "type": "counter",
+      "description": "Packets an interface dropped with no error since the host started. macOS has no transmit count",
+      "unit": "{packet}",
       "labels": [
         "network.interface.name",
         "network.io.direction"

@@ -22,7 +22,7 @@ metrics:
     endpoint: https://collector.example.com:4317
 ```
 
-Both routes name the same resource as the OTLP logs do: `service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`. Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload keeps the connection the metrics started with until the agent restarts, and warns when `metrics.otlp` or the OTLP sink changed. A reload that turns metrics off, or leaves them no destination, ends the push until the next start. The agent flushes the last interval when it stops. Group Policy and Jamf set `metrics.enabled`, `metrics.otlp.endpoint`, `protocol` and the `tls` keys, and reject `headers`, as they do for the OTLP sink.
+Both routes name the same resource as the OTLP logs do: `service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`. Units are UCUM, `By`, `s` and `1`, `system.network.errors` is `{error}` and `system.network.packet.dropped` is `{packet}`. A reload keeps the connection the metrics started with until the agent restarts, and warns when `metrics.otlp` or the OTLP sink changed. A reload that turns metrics off, or leaves them no destination, ends the push until the next start. The agent flushes the last interval when it stops. Group Policy and Jamf set `metrics.enabled`, `metrics.otlp.endpoint`, `protocol` and the `tls` keys, and reject `headers`, as they do for the OTLP sink.
 
 ## The host
 
@@ -39,13 +39,14 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 | `system.filesystem.utilization` | gauge | | the same five |
 | `system.network.io` | counter | bytes | `network.interface.name`, `network.io.direction` |
 | `system.network.errors` | counter | `{error}` | the same two |
+| `system.network.packet.dropped` | counter | `{packet}` | the same two |
 
-- CPU is the whole host, with no per-core series. sysinfo, the crate the agent reads the host with, reports total busy time and no split by mode, so `system.cpu.utilization` is published for `cpu.mode=idle`, a fraction from 0 to 1. Busy is 1 minus it.
+- CPU is the whole host, with no per-core series. `system.cpu.utilization` is a fraction from 0 to 1 per `cpu.mode`, taken over the last interval, and the modes add up to 1. The modes are what the OS counts: Linux gives `user`, `nice`, `system`, `idle`, `iowait`, `interrupt` (hardware and software interrupts together) and `steal`, macOS gives `user`, `system`, `idle` and `nice`, and Windows gives `user`, `system` and `idle`. Busy is 1 minus `idle`. Each OS crate reads its own counters: `/proc/stat`, `host_statistics` and `GetSystemTimes`.
 - Memory `used` is the total less `available`, so the two add up to the total.
 - Paging is swap, or the pagefile on Windows. A host with no swap reports none.
 - Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
-- The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are not reported, as sysinfo has no counter for them.
-- Linux, macOS and Windows report the same series.
+- The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are the OS's count of packets an interface discarded with no error: `/proc/net/dev` on Linux, `InDiscards` and `OutDiscards` on Windows. macOS counts receive drops only, so `direction=transmit` has no series there.
+- Linux, macOS and Windows report the same series, with the modes and the macOS drops above the only differences.
 - The host is read on a separate thread, apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, with one warning for the stall. A read that never returns doesn't hold up a stop.
 
 The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.

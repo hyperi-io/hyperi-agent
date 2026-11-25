@@ -257,6 +257,7 @@ async fn export_metrics(connection: &OtlpConnection, transport: &'static str) {
                 otlp: Some(connection),
                 destination: None,
                 cert: None,
+                platform: None,
             },
             &stats,
             stop.clone(),

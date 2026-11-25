@@ -10,6 +10,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+pub mod host;
 pub mod journald;
 #[cfg(target_os = "linux")]
 pub mod net;
@@ -97,6 +99,16 @@ impl Platform for LinuxPlatform {
     #[cfg(target_os = "linux")]
     fn net(&self) -> Arc<dyn agent_core::route::Net> {
         Arc::new(net::LinuxNet)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn cpu_times(&self) -> Option<agent_core::platform::CpuTimes> {
+        host::cpu_times()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
+        host::interface_drops()
     }
 }
 
