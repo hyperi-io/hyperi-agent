@@ -349,7 +349,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -380,7 +380,7 @@
                       ]
                     },
                     "expression": {
-                      "description": "The CEL expression.",
+                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
                       "type": "string"
                     },
                     "field": {
@@ -655,7 +655,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -686,7 +686,7 @@
                       ]
                     },
                     "expression": {
-                      "description": "The CEL expression.",
+                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
                       "type": "string"
                     },
                     "field": {
@@ -768,7 +768,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in CEL, read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -799,7 +799,7 @@
                       ]
                     },
                     "expression": {
-                      "description": "The CEL expression.",
+                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
                       "type": "string"
                     },
                     "field": {
