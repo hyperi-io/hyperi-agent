@@ -106,15 +106,14 @@ pub enum Command {
 
 impl Command {
     /// The filter the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
-    /// logs at info. The other commands log warnings, but scalo's warning about an unset
-    /// `APP_ENV` describes the running agent, so they silence it.
+    /// logs at info and the other commands at warn.
     #[must_use]
     pub fn default_log_filter(&self) -> Targets {
         match self {
             Self::Run { .. } => Targets::new().with_default(LevelFilter::INFO),
-            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Targets::new()
-                .with_default(LevelFilter::WARN)
-                .with_target("scalo::env", LevelFilter::ERROR),
+            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => {
+                Targets::new().with_default(LevelFilter::WARN)
+            }
         }
     }
 }

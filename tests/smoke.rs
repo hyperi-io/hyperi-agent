@@ -141,7 +141,7 @@ fn validate_and_services_print_nothing_to_stderr_on_a_good_config() {
 }
 
 #[test]
-fn a_log_level_in_the_environment_restores_the_warning_on_validate() {
+fn the_agent_supplies_its_app_environment_so_validate_prints_no_notice_at_warn() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
@@ -154,7 +154,7 @@ fn a_log_level_in_the_environment_restores_the_warning_on_validate() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("none of APP_ENV"), "{stderr}");
+    assert!(!stderr.contains("none of APP_ENV"), "{stderr}");
 }
 
 #[test]
