@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      .github/workflows/msi-pr.yml
-# Purpose:   Builds and tests the MSI on a pull request that changes the installer or Windows code
+# Purpose:   Builds and tests the MSI on a pull request that changes the installer or code the Windows build compiles
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -13,7 +13,12 @@ name: MSI (pull request)
     paths:
       - "installer/**"
       - "crates/agent-windows/**"
+      - "crates/agent-core/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/msi.yml"
+      - ".github/workflows/msi-pr.yml"
 
 permissions:
   contents: read
