@@ -41,7 +41,8 @@ pub struct SourceCtx {
     pub cursors: Cursors,
     /// Bounded: a full channel is how a stopped sink holds the source back.
     pub out: mpsc::Sender<Envelope>,
-    /// Cancelled at shutdown.
+    /// Cancelled at shutdown, and when the pipeline starts the source again from its stored
+    /// cursors.
     pub shutdown: CancellationToken,
     /// Rises with every start of every source: all supervisors draw it from one counter, so a
     /// restarted source always gets a higher number than its earlier start.

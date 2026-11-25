@@ -73,6 +73,7 @@ CATEGORIES = {
     "Metrics": "Metrics",
     "MetricsTls": "Metrics TLS",
     "Tap": "Live view",
+    "Spool": "Disk queue",
 }
 
 
@@ -214,6 +215,8 @@ CHOICES = (
         note="The file holds a private key, so only the agent's service account may read it.",
     ),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
+    Choice("spool.enabled", "Spool", "Queue records on disk while the sink fails"),
+    Choice("spool.max_mb", "Spool", "Disk queue size", "MiB"),
 )
 
 # Text read as a list or section, so its explanation says how to write one.

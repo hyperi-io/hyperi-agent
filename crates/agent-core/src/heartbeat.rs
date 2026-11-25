@@ -403,7 +403,7 @@ mod tests {
         let stats = Arc::new(PipelineStats::default());
         stats.delivered.store(42, Ordering::Relaxed);
         stats.rejected.store(2, Ordering::Relaxed);
-        let beat = source(stats).record(1, None);
+        let beat = source(Arc::clone(&stats)).record(1, None);
         assert_eq!(beat.source.kind, "agent");
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
@@ -423,6 +423,18 @@ mod tests {
         assert!(
             beat.event.get("update").is_none(),
             "no status file, no field"
+        );
+        assert!(beat.event.get("spool").is_none(), "no spool, no field");
+
+        stats.note_spool(Some(scalo::tiered_sink::SpoolState {
+            entries: 7,
+            bytes: 4096,
+            oldest_age: Some(std::time::Duration::from_secs(90)),
+        }));
+        let beat = source(stats).record(2, None);
+        assert_eq!(
+            beat.event["spool"],
+            serde_json::json!({ "available": true, "records": 7, "bytes": 4096, "oldest_age_secs": 90 })
         );
     }
 

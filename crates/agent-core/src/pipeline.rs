@@ -15,6 +15,11 @@
 //! Each record leaves numbered in its stream. The number is stored with the stream's cursor, so
 //! a replay after a crash numbers the same records the same way, and a receiver that sees a
 //! number missing knows a record was lost on the way to it.
+//!
+//! With a spool, batches go through it ([`crate::spool`]) and the pipeline reads on while the
+//! sink fails. A batch's cursors are stored once the sink has it or a spool sync covers it, in
+//! the order the batches left. A batch the spool could not keep sends its streams back to their
+//! stored cursors.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -24,9 +29,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use scalo::tiered_sink::{SpoolState, TieredSinkError};
+use scalo::transport::DeliveryStatus;
 use serde::Serialize;
 use time::OffsetDateTime;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -40,10 +47,15 @@ use crate::record::{Labels, Record, Sequence};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
 use crate::source_stats::{SourceRegistry, SourceStats};
+use crate::spool::{SenderParts, SinkSender, Spool, SpoolConfig, Unsettled};
 use crate::tap::{Stage, Tap};
 
 /// How long a stop gives the batch in hand, and then the sources, each.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// How long a stop gives the spool's last sync, which stores the cursors of batches spilled
+/// since the one before.
+pub const SPOOL_SYNC_GRACE: Duration = Duration::from_secs(1);
 
 /// How long the process may take, once the pipeline has stopped, to end blocking threads still
 /// running. A read stuck on a dead mount never returns, and the process leaves it behind.
@@ -54,7 +66,8 @@ pub const EXIT_GRACE: Duration = Duration::from_secs(5);
 pub const STOP_LIMIT: Duration = Duration::from_secs(20);
 
 const _: () = assert!(
-    2 * STOP_GRACE.as_secs() + EXIT_GRACE.as_secs() <= STOP_LIMIT.as_secs(),
+    2 * STOP_GRACE.as_secs() + SPOOL_SYNC_GRACE.as_secs() + EXIT_GRACE.as_secs()
+        <= STOP_LIMIT.as_secs(),
     "a stop that uses every grace period must end inside the shortest supervisor limit"
 );
 
@@ -92,6 +105,8 @@ pub struct PipelineConfig {
     pub tap: Option<Arc<Tap>>,
     /// The sink's filter rules, run on every record after its labels are stamped.
     pub sink_filter: Option<Arc<RecordFilter>>,
+    /// Holds batches on disk while the sink fails. None stops the sources instead.
+    pub spool: Option<SpoolConfig>,
 }
 
 impl Default for PipelineConfig {
@@ -112,12 +127,16 @@ impl Default for PipelineConfig {
             memory: None,
             tap: None,
             sink_filter: None,
+            spool: None,
         }
     }
 }
 
 /// How often a paused pipeline checks memory again.
 const MEMORY_RECHECK: Duration = Duration::from_secs(1);
+
+/// How often a full spool is offered the batch again, on top of scalo's own wait for room.
+const SPOOL_FULL_RECHECK: Duration = Duration::from_secs(1);
 
 /// Errors that stop the pipeline.
 #[derive(Debug, thiserror::Error)]
@@ -151,6 +170,33 @@ pub struct PipelineStats {
     oldest_unread_nanos: AtomicI64,
     /// Records the sink's filter rules dropped.
     filtered: AtomicU64,
+    /// What the spool holds, while there is one.
+    spool: SpoolGauge,
+}
+
+/// What the spool holds, copied from scalo's counts.
+#[derive(Debug, Default)]
+struct SpoolGauge {
+    on: AtomicBool,
+    /// The spool is configured and could not be opened.
+    unavailable: AtomicBool,
+    records: AtomicU64,
+    bytes: AtomicU64,
+    /// Age of the oldest spilled record in seconds, 0 when the spool is empty.
+    oldest_secs: AtomicU64,
+}
+
+/// What the spool holds at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SpoolSnapshot {
+    /// False when the spool could not be opened, and the pipeline runs without it.
+    pub available: bool,
+    /// Records spilled and not yet delivered.
+    pub records: u64,
+    /// The bytes they take on disk, compressed.
+    pub bytes: u64,
+    /// Seconds since the oldest of them was spilled, 0 when there are none.
+    pub oldest_age_secs: u64,
 }
 
 /// A copy of [`PipelineStats`] at one moment.
@@ -170,12 +216,56 @@ pub struct StatsSnapshot {
     pub memory_paused: bool,
     /// Records the sink's filter rules dropped.
     pub filtered: u64,
+    /// What the spool holds. None when there is no spool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spool: Option<SpoolSnapshot>,
 }
 
 impl PipelineStats {
     /// Counts a record the sink's filter rules dropped.
     pub fn note_filtered(&self) {
         self.filtered.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a delivery attempt answered with a retry.
+    pub(crate) fn note_retry(&self) {
+        self.retries.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Notes what the spool holds, or that there is no spool.
+    pub(crate) fn note_spool(&self, state: Option<SpoolState>) {
+        let gauge = &self.spool;
+        gauge.on.store(state.is_some(), Ordering::Relaxed);
+        gauge.unavailable.store(false, Ordering::Relaxed);
+        let state = state.unwrap_or(SpoolState {
+            entries: 0,
+            bytes: 0,
+            oldest_age: None,
+        });
+        gauge.records.store(state.entries, Ordering::Relaxed);
+        gauge.bytes.store(state.bytes, Ordering::Relaxed);
+        let oldest = state.oldest_age.map_or(0, |age| age.as_secs());
+        gauge.oldest_secs.store(oldest, Ordering::Relaxed);
+    }
+
+    /// Notes a configured spool that could not be opened.
+    fn note_spool_unavailable(&self) {
+        self.note_spool(Some(SpoolState {
+            entries: 0,
+            bytes: 0,
+            oldest_age: None,
+        }));
+        self.spool.unavailable.store(true, Ordering::Relaxed);
+    }
+
+    fn spool_snapshot(&self) -> Option<SpoolSnapshot> {
+        let gauge = &self.spool;
+        gauge.on.load(Ordering::Relaxed).then(|| SpoolSnapshot {
+            available: !gauge.unavailable.load(Ordering::Relaxed),
+            records: gauge.records.load(Ordering::Relaxed),
+            bytes: gauge.bytes.load(Ordering::Relaxed),
+            oldest_age_secs: gauge.oldest_secs.load(Ordering::Relaxed),
+        })
     }
 
     /// Counts `records` as stored, and notes when.
@@ -210,6 +300,7 @@ impl PipelineStats {
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
             filtered: self.filtered.load(Ordering::Relaxed),
+            spool: self.spool_snapshot(),
         }
     }
 }
@@ -277,51 +368,133 @@ impl Pipeline {
         self.stats.sources.begin_run();
         let acked = Arc::new(Mutex::new(self.store.load()?));
         let sequences = self.store.sequences()?;
+        let spool = match &self.config.spool {
+            Some(config) => self.open_spool(config).await,
+            None => None,
+        };
+        let spool_unavailable = self.config.spool.is_some() && spool.is_none();
         let (tx, mut rx) = mpsc::channel(self.config.channel_capacity.max(1));
         let start_counter = Arc::new(AtomicU32::new(0));
+        let (restart, restarts) = watch::channel(0_u64);
 
         let mut supervisors = JoinSet::new();
         for source in &self.sources {
             supervisors.spawn(supervise(
                 Arc::clone(source),
-                Arc::clone(&acked),
-                tx.clone(),
-                shutdown.clone(),
-                Arc::clone(&start_counter),
-                self.config.clone(),
-                Arc::clone(&self.stats),
+                Supervisor {
+                    acked: Arc::clone(&acked),
+                    out: tx.clone(),
+                    shutdown: shutdown.clone(),
+                    restarts: restarts.clone(),
+                    start_counter: Arc::clone(&start_counter),
+                    config: self.config.clone(),
+                    stats: Arc::clone(&self.stats),
+                },
             ));
         }
         drop(tx);
 
-        let mut batcher = Batcher::new(&self, Arc::clone(&acked), sequences, shutdown.clone());
-        batcher.run(&mut rx).await;
+        {
+            let mut batcher = Batcher::new(
+                &self,
+                Arc::clone(&acked),
+                sequences,
+                shutdown.clone(),
+                spool.as_ref().map(|spool| Spooling {
+                    spool,
+                    unsettled: Unsettled::default(),
+                    restart,
+                    start_counter,
+                    floor: 0,
+                }),
+            );
+            batcher.run(&mut rx).await;
+            batcher.finish().await;
+        }
 
         rx.close();
-        let stopped = tokio::time::timeout(self.config.stop_grace, async {
-            while supervisors.join_next().await.is_some() {}
-        })
-        .await;
-        if stopped.is_err() {
-            tracing::warn!("sources did not stop within the grace period; aborting them");
-            supervisors.abort_all();
+        let sources = async {
+            let stopped = tokio::time::timeout(self.config.stop_grace, async {
+                while supervisors.join_next().await.is_some() {}
+            })
+            .await;
+            if stopped.is_err() {
+                tracing::warn!("sources did not stop within the grace period; aborting them");
+                supervisors.abort_all();
+            }
+        };
+        let spool = async {
+            if let Some(spool) = spool {
+                spool.close(self.config.stop_grace).await;
+            }
+        };
+        tokio::join!(sources, spool);
+        if spool_unavailable {
+            self.stats.note_spool(None);
         }
         Ok(())
     }
+
+    /// Opens the spool. One that will not open is logged, and the pipeline runs without it:
+    /// cursors hold while the sink fails, so nothing is lost.
+    async fn open_spool(&self, config: &SpoolConfig) -> Option<Spool> {
+        match Spool::open(config, || self.sink_sender()).await {
+            Ok(spool) => Some(spool),
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    path = %config.dir.display(),
+                    "the spool could not be opened; running without it, so reading stops while the sink fails"
+                );
+                self.stats.note_spool_unavailable();
+                None
+            }
+        }
+    }
+
+    /// The sink as the spool sends to it.
+    fn sink_sender(&self) -> SinkSender {
+        SinkSender::new(SenderParts {
+            sink: Arc::clone(&self.sink),
+            start_record: self.start_record.clone(),
+            rejects: self.rejects.clone(),
+            stats: Arc::clone(&self.stats),
+            transport: self.config.transport,
+            attempt_timeout: self.config.attempt_timeout,
+            backoff_max: self.config.backoff_max,
+            probe_after_rejects: self.config.probe_after_rejects,
+            sink_failing_after: self.config.sink_failing_after,
+        })
+    }
 }
 
-/// Starts a source and restarts it from its acknowledged cursors until shutdown.
-async fn supervise(
-    source: Arc<dyn Source>,
+/// What a source's supervisor shares with the pipeline.
+struct Supervisor {
     acked: Arc<Mutex<Cursors>>,
     out: mpsc::Sender<Envelope>,
     shutdown: CancellationToken,
+    /// Changes when the pipeline sends every source back to its stored cursors.
+    restarts: watch::Receiver<u64>,
     start_counter: Arc<AtomicU32>,
     config: PipelineConfig,
     stats: Arc<PipelineStats>,
-) {
+}
+
+/// Starts a source and restarts it from its acknowledged cursors until shutdown, at once when
+/// the pipeline asks and after a backoff when it fails.
+async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
+    let Supervisor {
+        acked,
+        out,
+        shutdown,
+        mut restarts,
+        start_counter,
+        config,
+        stats,
+    } = shared;
     let mut backoff = Backoff::new(config.backoff_min, config.backoff_max);
     loop {
+        restarts.borrow_and_update();
         let cursors: Cursors = {
             let all = acked.lock().unwrap_or_else(PoisonError::into_inner);
             all.iter()
@@ -330,15 +503,30 @@ async fn supervise(
                 .collect()
         };
         let start_no = start_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let run = shutdown.child_token();
         let ctx = SourceCtx {
             cursors,
             out: out.clone(),
-            shutdown: shutdown.clone(),
+            shutdown: run.clone(),
             start_no,
             registry: Arc::clone(&stats.sources),
         };
         let started = Instant::now();
-        let outcome = source.spawn(ctx).await;
+        let mut task = source.spawn(ctx);
+        let outcome = tokio::select! {
+            outcome = &mut task => outcome,
+            Ok(()) = restarts.changed() => {
+                run.cancel();
+                if tokio::time::timeout(config.stop_grace, &mut task).await.is_err() {
+                    tracing::warn!(source = source.name(), "source did not stop within the grace period; aborting it");
+                    task.abort();
+                }
+                if shutdown.is_cancelled() {
+                    return;
+                }
+                continue;
+            }
+        };
         let ran = started.elapsed();
         if shutdown.is_cancelled() {
             return;
@@ -377,10 +565,11 @@ fn note_error(stats: &PipelineStats, source: &str, text: &str) {
     stats.sources.source(source).note_error(text);
 }
 
+/// One line of the reject file.
 #[derive(Serialize)]
-struct RejectEntry<'a> {
-    reason: &'a str,
-    record: &'a Record,
+pub(crate) struct RejectEntry<'a> {
+    pub reason: &'a str,
+    pub record: &'a Record,
 }
 
 struct Batcher<'p> {
@@ -413,16 +602,56 @@ struct Batcher<'p> {
     /// The counts of the source that stamps each source name, looked up once. None for a name
     /// no source counts under, such as the agent's heartbeat.
     owners: HashMap<String, Option<Arc<SourceStats>>>,
+    spooling: Option<Spooling<'p>>,
+}
+
+/// The batcher's side of the spool.
+struct Spooling<'p> {
+    spool: &'p Spool,
+    /// Batches sent and not yet settled, in the order they left.
+    unsettled: Unsettled,
+    /// Sends every source back to its stored cursors.
+    restart: watch::Sender<u64>,
+    start_counter: Arc<AtomicU32>,
+    /// Envelopes from a start at or below this number were read before a restart, and are
+    /// read again after it.
+    floor: u32,
 }
 
 /// How long the sink has been failing, and when that was last said.
 #[derive(Default)]
-struct SinkDown {
+pub(crate) struct SinkDown {
     since: Option<Instant>,
     said: Option<Instant>,
 }
 
 impl SinkDown {
+    /// Notes a failed attempt, and warns, as an event that ships once the sink is back, when
+    /// the sink has been failing for `after`.
+    pub(crate) fn note_failed(&mut self, after: Duration, reason: &str) {
+        if let Some(down) = self.failed(Instant::now(), after) {
+            tracing::warn!(
+                agent_event = Kind::SinkFailing.name(),
+                down_secs = down.as_secs(),
+                reason,
+                "the sink has been failing for {}s",
+                down.as_secs()
+            );
+        }
+    }
+
+    /// Notes a delivery, and says the sink works again when its failure was said.
+    pub(crate) fn note_delivered(&mut self) {
+        if let Some(down) = self.recovered(Instant::now()) {
+            tracing::info!(
+                agent_event = Kind::SinkRecovered.name(),
+                down_secs = down.as_secs(),
+                "the sink works again after {}s",
+                down.as_secs()
+            );
+        }
+    }
+
     /// Notes a failed attempt. Returns how long the sink has been failing when it has been
     /// `after` and that long has passed since it was last said.
     fn failed(&mut self, now: Instant, after: Duration) -> Option<Duration> {
@@ -450,6 +679,7 @@ impl<'p> Batcher<'p> {
         acked: Arc<Mutex<Cursors>>,
         sequences: HashMap<StreamId, u64>,
         shutdown: CancellationToken,
+        spooling: Option<Spooling<'p>>,
     ) -> Self {
         let config = &pipeline.config;
         Self {
@@ -476,6 +706,7 @@ impl<'p> Batcher<'p> {
             memory_paused: false,
             sink_down: SinkDown::default(),
             owners: HashMap::new(),
+            spooling,
         }
     }
 
@@ -494,40 +725,21 @@ impl<'p> Batcher<'p> {
         self.owners.insert(name.to_owned(), found);
     }
 
-    /// Warns, as an event that ships once the sink is back, when the sink has been failing for
-    /// longer than the configured time.
     fn sink_failed(&mut self, reason: &str) {
-        if let Some(down) = self
-            .sink_down
-            .failed(Instant::now(), self.config.sink_failing_after)
-        {
-            tracing::warn!(
-                agent_event = Kind::SinkFailing.name(),
-                down_secs = down.as_secs(),
-                reason,
-                "the sink has been failing for {}s",
-                down.as_secs()
-            );
-        }
+        self.sink_down
+            .note_failed(self.config.sink_failing_after, reason);
     }
 
     fn sink_delivered(&mut self) {
-        if let Some(down) = self.sink_down.recovered(Instant::now()) {
-            tracing::info!(
-                agent_event = Kind::SinkRecovered.name(),
-                down_secs = down.as_secs(),
-                "the sink works again after {}s",
-                down.as_secs()
-            );
-        }
+        self.sink_down.note_delivered();
     }
 
     async fn run(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
         self.publish_oldest();
         // The start record goes first, so the receiver sees every start and the envelope is
         // proven before anything can be rejected. Meanwhile new streams' starting positions
-        // are stored and records are buffered up to one batch.
-        if self.probe(Some(&mut *rx)).await.is_err() {
+        // are stored and records are buffered up to one batch. The spool's sender probes itself.
+        if self.spooling.is_none() && self.probe(Some(&mut *rx)).await.is_err() {
             return;
         }
         loop {
@@ -536,6 +748,12 @@ impl<'p> Batcher<'p> {
             tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => return,
+                Some((id, status)) = next_report(self.spooling.as_mut()) => {
+                    if let Some(spooling) = &mut self.spooling {
+                        spooling.unsettled.note(id, status);
+                    }
+                    self.settle().await;
+                }
                 () = sleep_until_opt(flush_at) => {
                     if self.flush().await.is_err() {
                         return;
@@ -583,10 +801,18 @@ impl<'p> Batcher<'p> {
         paused
     }
 
-    /// Stores a new stream's starting position at once, and adds anything else to the batch.
+    /// Stores a new stream's starting position at once, without a spool, and adds anything else
+    /// to the batch.
     async fn accept(&mut self, envelope: Envelope) {
         if let Some(record) = &envelope.record {
             self.left_channel(&record.source.name);
+        }
+        if self
+            .spooling
+            .as_ref()
+            .is_some_and(|s| envelope.start_no <= s.floor)
+        {
+            return;
         }
         if self.is_start_marker(&envelope) {
             let stale = self
@@ -596,9 +822,12 @@ impl<'p> Batcher<'p> {
             if stale {
                 return;
             }
-            let marker = HashMap::from([(envelope.stream.clone(), envelope.cursor.clone())]);
-            if self.commit(marker, HashMap::new()).await {
-                return;
+            // Through the spool it waits its turn, or it could pass a batch not yet settled.
+            if self.spooling.is_none() {
+                let marker = HashMap::from([(envelope.stream.clone(), envelope.cursor.clone())]);
+                if self.commit(marker, HashMap::new()).await {
+                    return;
+                }
             }
         }
         self.push(envelope);
@@ -680,7 +909,8 @@ impl<'p> Batcher<'p> {
             .store(oldest, Ordering::Relaxed);
     }
 
-    /// Resolves every record in the pending batch, then stores its cursors.
+    /// Resolves every record in the pending batch, then stores its cursors. Through the spool,
+    /// its cursors are stored once its piece reports.
     async fn flush(&mut self) -> Result<(), Stopped> {
         let mut pending = std::mem::take(&mut self.pending);
         self.pending_records = 0;
@@ -689,15 +919,6 @@ impl<'p> Batcher<'p> {
         self.number(&mut pending);
 
         let records: Vec<Record> = pending.iter().filter_map(|e| e.record.clone()).collect();
-        self.in_flight_oldest = records.iter().map(|r| unix_nanos(r.collected)).min();
-        self.pending_oldest = None;
-        self.publish_oldest();
-        if !records.is_empty() {
-            self.resolve(&records).await?;
-        }
-        self.in_flight_oldest = None;
-        self.publish_oldest();
-
         let mut last: HashMap<StreamId, Cursor> = HashMap::new();
         for envelope in pending {
             last.insert(envelope.stream, envelope.cursor);
@@ -705,12 +926,141 @@ impl<'p> Batcher<'p> {
         for stream in last.iter().filter(|(_, c)| c.is_forget()).map(|(s, _)| s) {
             self.sequences.remove(stream);
         }
-        let sequences = last
+        let sequences: HashMap<StreamId, u64> = last
             .keys()
             .filter_map(|s| self.sequences.get(s).map(|n| (s.clone(), *n)))
             .collect();
+
+        self.in_flight_oldest = records.iter().map(|r| unix_nanos(r.collected)).min();
+        self.pending_oldest = None;
+        self.publish_oldest();
+        if self.spooling.is_some() {
+            self.spill(&records, last, sequences).await?;
+            self.in_flight_oldest = None;
+            self.publish_oldest();
+            self.settle().await;
+            return Ok(());
+        }
+        if !records.is_empty() {
+            self.resolve(&records).await?;
+        }
+        self.in_flight_oldest = None;
+        self.publish_oldest();
         self.commit(last, sequences).await;
         Ok(())
+    }
+
+    /// Sends `records` through the spool, holding the batcher while the spool is full or
+    /// cannot be written.
+    async fn spill(
+        &mut self,
+        records: &[Record],
+        cursors: HashMap<StreamId, Cursor>,
+        sequences: HashMap<StreamId, u64>,
+    ) -> Result<(), Stopped> {
+        let encoded = crate::spool::encode(records);
+        let Some(spooling) = &mut self.spooling else {
+            return Ok(());
+        };
+        if encoded.is_empty() {
+            spooling.unsettled.resolved(cursors, sequences);
+            return Ok(());
+        }
+        let spool = spooling.spool;
+        let mut full = false;
+        loop {
+            let Some(spooling) = &mut self.spooling else {
+                return Ok(());
+            };
+            let (id, piece) = spooling.unsettled.piece(cursors.clone(), sequences.clone());
+            let sent = self.receiving(spool.send(&encoded, piece), None).await?;
+            let Err(e) = sent else {
+                if full {
+                    tracing::info!("the spool has room again; reading resumes");
+                }
+                self.backoff.reset();
+                return Ok(());
+            };
+            if let Some(spooling) = &mut self.spooling {
+                spooling.unsettled.abandon(id);
+            }
+            self.stats.note_retry();
+            match e {
+                TieredSinkError::SpoolFull(_) | TieredSinkError::DiskUnavailable => {
+                    if !full {
+                        tracing::warn!(error = %e, "the spool is full; reading holds until the sink takes some of it");
+                        full = true;
+                    }
+                    self.pause(Some(SPOOL_FULL_RECHECK), None).await?;
+                }
+                e => {
+                    tracing::error!(local_only = true, error = %e, records = records.len(), "the spool did not take the batch; retrying");
+                    self.pause(None, None).await?;
+                }
+            }
+        }
+    }
+
+    /// Stores the cursors of the batches the spool has settled, in the order they left. A
+    /// batch it did not keep sends every source back to its stored cursors.
+    async fn settle(&mut self) {
+        let Some(spooling) = &mut self.spooling else {
+            return;
+        };
+        let settled = spooling.unsettled.settle();
+        if !settled.cursors.is_empty() {
+            self.commit(settled.cursors, settled.sequences).await;
+        }
+        if let Some(status) = settled.failed
+            && !self.shutdown.is_cancelled()
+        {
+            self.read_again(status).await;
+        }
+    }
+
+    /// Drops what was read past the stored cursors and restarts every source from them, so
+    /// the records of a batch the spool did not keep are read again.
+    async fn read_again(&mut self, status: DeliveryStatus) {
+        tracing::warn!(
+            local_only = true,
+            ?status,
+            "a batch was not stored in the spool; reading again from the stored cursors"
+        );
+        self.stats.note_retry();
+        self.pending.clear();
+        self.recount();
+        self.first_at = None;
+        self.publish_oldest();
+        let store = self.store.clone();
+        match tokio::task::spawn_blocking(move || store.sequences()).await {
+            Ok(Ok(stored)) => self.sequences = stored,
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, "stored record numbers not read; numbering carries on");
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "stored record numbers not read; numbering carries on");
+            }
+        }
+        if let Some(spooling) = &mut self.spooling {
+            spooling.floor = spooling.start_counter.load(Ordering::Relaxed);
+            spooling.restart.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// Syncs the spool once more and stores the cursors that sync and earlier ones settled.
+    async fn finish(&mut self) {
+        let Some(spooling) = &self.spooling else {
+            return;
+        };
+        let synced: Result<(), String> =
+            tokio::time::timeout(SPOOL_SYNC_GRACE, spooling.spool.sync())
+                .await
+                .map_err(|_| "it did not finish in time".to_owned())
+                .and_then(|synced| synced.map_err(|e| e.to_string()));
+        if let Err(error) = synced {
+            tracing::warn!(%error, "the spool's last sync failed; its batches are read again at the next start");
+        }
+        self.settle().await;
     }
 
     /// Numbers each record in its stream, in the order the stream sent them. Done as a batch
@@ -950,6 +1300,14 @@ async fn next_envelope(rx: Option<&mut mpsc::Receiver<Envelope>>, room: bool) ->
     }
 }
 
+/// The next report from the spool, or nothing ever without one.
+async fn next_report(spooling: Option<&mut Spooling<'_>>) -> Option<(u64, DeliveryStatus)> {
+    match spooling {
+        Some(spooling) => spooling.unsettled.next_report().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// One delivery attempt, cut off at `limit`, its time recorded under `transport`.
 async fn deliver_once(
     sink: &dyn Sink,
@@ -957,8 +1315,17 @@ async fn deliver_once(
     batch: &[Record],
     transport: &'static str,
 ) -> Delivery {
+    deliver_by(sink, batch, Instant::now() + limit, transport).await
+}
+
+/// One delivery attempt, cut off at `deadline`, its time recorded under `transport`.
+pub(crate) async fn deliver_by(
+    sink: &dyn Sink,
+    batch: &[Record],
+    deadline: Instant,
+    transport: &'static str,
+) -> Delivery {
     let started = Instant::now();
-    let deadline = started + limit;
     let delivery = tokio::time::timeout_at(deadline, sink.deliver(batch, deadline))
         .await
         .unwrap_or_else(|_| Delivery::Retry {
@@ -1065,6 +1432,23 @@ mod tests {
         }
     }
 
+    /// A supervisor's share of a pipeline with no other sources and no batcher.
+    fn supervisor(
+        shutdown: &CancellationToken,
+        config: PipelineConfig,
+        stats: &Arc<PipelineStats>,
+    ) -> Supervisor {
+        Supervisor {
+            acked: Arc::new(Mutex::new(Cursors::default())),
+            out: mpsc::channel(1).0,
+            shutdown: shutdown.clone(),
+            restarts: watch::channel(0).1,
+            start_counter: Arc::new(AtomicU32::new(0)),
+            config,
+            stats: Arc::clone(stats),
+        }
+    }
+
     #[tokio::test]
     async fn a_source_that_panics_is_restarted_and_the_agent_keeps_running() {
         let source = Arc::new(PanicsOnce {
@@ -1078,12 +1462,7 @@ mod tests {
         };
         let supervisor = tokio::spawn(supervise(
             source.clone(),
-            Arc::new(Mutex::new(Cursors::default())),
-            mpsc::channel(1).0,
-            shutdown.clone(),
-            Arc::new(AtomicU32::new(0)),
-            config,
-            stats.clone(),
+            supervisor(&shutdown, config, &stats),
         ));
         let deadline = Instant::now() + Duration::from_secs(5);
         while source.starts.load(Ordering::Relaxed) < 2 && Instant::now() < deadline {
@@ -1150,12 +1529,7 @@ mod tests {
         };
         let supervisor = tokio::spawn(supervise(
             source.clone(),
-            Arc::new(Mutex::new(Cursors::default())),
-            mpsc::channel(1).0,
-            shutdown.clone(),
-            Arc::new(AtomicU32::new(0)),
-            config,
-            stats.clone(),
+            supervisor(&shutdown, config, &stats),
         ));
         assert!(
             within_five_seconds(|| source.starts.load(Ordering::Relaxed) >= 2).await,
@@ -1170,6 +1544,64 @@ mod tests {
             Some("cannot reach the journal")
         );
         assert!(stats.sources.find("fails-once").is_none());
+    }
+
+    /// Notes the cursors each start is given, then runs until it is stopped.
+    struct NotesStarts {
+        starts: Mutex<Vec<Cursors>>,
+    }
+
+    impl Source for NotesStarts {
+        fn name(&self) -> &'static str {
+            "notes-starts"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            true
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            self.starts.lock().unwrap().push(ctx.cursors);
+            tokio::spawn(async move {
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_restart_starts_every_source_again_from_the_stored_cursors_at_once() {
+        let source = Arc::new(NotesStarts {
+            starts: Mutex::new(Vec::new()),
+        });
+        let stats = Arc::new(PipelineStats::default());
+        let shutdown = CancellationToken::new();
+        let (restart, restarts) = watch::channel(0_u64);
+        let shared = Supervisor {
+            restarts,
+            config: PipelineConfig {
+                backoff_min: Duration::from_secs(60),
+                ..PipelineConfig::default()
+            },
+            ..supervisor(&shutdown, PipelineConfig::default(), &stats)
+        };
+        let acked = Arc::clone(&shared.acked);
+        let supervisor = tokio::spawn(supervise(source.clone(), shared));
+        assert!(within_five_seconds(|| source.starts.lock().unwrap().len() == 1).await);
+
+        let stream = StreamId("s".into());
+        let stored = Cursor(bytes::Bytes::from_static(b"at"));
+        acked.lock().unwrap().insert(stream.clone(), stored.clone());
+        restart.send_modify(|n| *n += 1);
+        assert!(
+            within_five_seconds(|| source.starts.lock().unwrap().len() == 2).await,
+            "not started again, or only after the 60 s backoff"
+        );
+        assert_eq!(source.starts.lock().unwrap()[1].get(&stream), Some(&stored));
+        assert_eq!(stats.restarts.load(Ordering::Relaxed), 0, "not a failure");
+
+        shutdown.cancel();
+        supervisor.await.unwrap();
     }
 
     /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
