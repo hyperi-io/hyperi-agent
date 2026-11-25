@@ -3262,8 +3262,9 @@ dependencies = [
 
 [[package]]
 name = "scalo"
-version = "0.0.0"
-source = "git+https://github.com/hyperi-io/scalo-rs?rev=8f32533ffe0bc0bbe1906666b9ff0fd0f82d24f1#8f32533ffe0bc0bbe1906666b9ff0fd0f82d24f1"
+version = "2.14.39"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef4a9620a07645c5fe06c21ea41d14e3157e685fec1582ea0479f1e0e0e746fa"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
