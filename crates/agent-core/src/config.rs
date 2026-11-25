@@ -219,6 +219,19 @@ pub const PSEUDO_FILESYSTEMS: &[&str] = &[
     "tracefs",
 ];
 
+/// Mount points that come and go with each pod, snap or removable disk.
+///
+/// Their paths hold pod ids, user names or volume names, so each would add a series. One list
+/// serves every OS, and a pattern for another OS's folder matches nothing.
+pub const DEFAULT_EXCLUDED_MOUNTPOINTS: &[&str] = &[
+    "/var/lib/kubelet/*",
+    "/var/lib/containerd/*",
+    "/snap/*",
+    "/media/*",
+    "/run/media/*",
+    "/Volumes/*",
+];
+
 /// The loopback on Linux, macOS and Windows, and the per-container interfaces Docker and Kubernetes CNIs create and remove with each container, which would otherwise add new series without bound. `veth` takes hex after it, so Hyper-V's `vEthernet` stays in.
 pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
     "lo",
@@ -240,7 +253,7 @@ pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
 pub struct FilesystemMetricsSection {
     /// Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.
     pub include_mountpoints: Vec<String>,
-    /// Mount point patterns to leave out.
+    /// Mount point patterns to leave out. The default is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`, which have pod ids, user names and volume names in their paths. Setting it replaces that list.
     pub exclude_mountpoints: Vec<String>,
     /// Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.
     pub include_types: Vec<String>,
@@ -252,7 +265,10 @@ impl Default for FilesystemMetricsSection {
     fn default() -> Self {
         Self {
             include_mountpoints: Vec::new(),
-            exclude_mountpoints: Vec::new(),
+            exclude_mountpoints: DEFAULT_EXCLUDED_MOUNTPOINTS
+                .iter()
+                .map(|p| (*p).to_owned())
+                .collect(),
             include_types: Vec::new(),
             exclude_types: PSEUDO_FILESYSTEMS.iter().map(|t| (*t).to_owned()).collect(),
         }
@@ -3649,6 +3665,16 @@ sink:
             assert_eq!(listed(&m.host.interfaces.exclude, "lo"), loopback);
             assert!(
                 m.host.filesystems.include_mountpoints.is_empty(),
+                "{metrics:?}"
+            );
+            // A pod volume has a pod id in its path, so the default leaves such mounts out.
+            let mounts = &m.host.filesystems.exclude_mountpoints;
+            assert_eq!(
+                (
+                    listed(mounts, "/var/lib/kubelet/*"),
+                    listed(mounts, "/Volumes/*")
+                ),
+                (true, true),
                 "{metrics:?}"
             );
         }

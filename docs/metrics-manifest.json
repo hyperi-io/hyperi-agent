@@ -78,8 +78,8 @@
     {
       "name": "system.network.errors",
       "type": "counter",
-      "description": "{error} Receive and transmit errors on an interface since the host started",
-      "unit": "",
+      "description": "Receive and transmit errors on an interface since the host started",
+      "unit": "{error}",
       "labels": [
         "network.interface.name",
         "network.io.direction"

@@ -286,7 +286,7 @@ struct ManifestMetric {
     #[serde(rename = "type")]
     kind: &'static str,
     description: &'static str,
-    unit: &'static str,
+    unit: String,
     labels: &'static [&'static str],
     group: &'static str,
 }
@@ -309,19 +309,35 @@ pub fn manifest() -> String {
         registered_at: "",
         metrics: DESCRIPTORS
             .iter()
-            .map(|d| ManifestMetric {
-                name: d.name,
-                kind: d.instrument.label(),
-                description: d.description,
-                unit: d.unit.map_or("", |u| u.as_str()),
-                labels: d.labels,
-                group: d.group,
+            .map(|d| {
+                let (unit, description) = manifest_unit(d);
+                ManifestMetric {
+                    name: d.name,
+                    kind: d.instrument.label(),
+                    description,
+                    unit,
+                    labels: d.labels,
+                    group: d.group,
+                }
             })
             .collect(),
     };
     let mut text = serde_json::to_string_pretty(&manifest).unwrap_or_default();
     text.push('\n');
     text
+}
+
+/// A descriptor's unit and description as the manifest holds them, which is how scalo exports
+/// them: with no facade unit, a description that opens with an `{annotation}` gives it as the
+/// unit and loses it from the text.
+fn manifest_unit(d: &Descriptor) -> (String, &'static str) {
+    if d.unit.is_none()
+        && let Some(rest) = d.description.trim_start().strip_prefix('{')
+        && let Some((annotation, text)) = rest.split_once('}')
+    {
+        return (format!("{{{annotation}}}"), text.trim());
+    }
+    (d.unit.map_or("", |u| u.as_str()).to_owned(), d.description)
 }
 
 /// The filesystems and interfaces a config lets through.
@@ -614,26 +630,25 @@ impl HostCollector {
     }
 
     /// Runs `work` on a blocking thread, because a refresh can wait on a disk or a network share.
-    async fn blocking<T: Send + 'static>(
+    fn spawn<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut HostSampler, &HostFilters) -> T + Send + 'static,
-    ) -> Option<T> {
+    ) -> JoinHandle<T> {
         let (sampler, filters) = (Arc::clone(&self.sampler), Arc::clone(&self.filters));
         tokio::task::spawn_blocking(move || {
             let mut sampler = sampler.lock().unwrap_or_else(PoisonError::into_inner);
             work(&mut sampler, &filters)
         })
-        .await
-        .ok()
     }
 
-    async fn prime(&self) {
-        self.blocking(|sampler, _| sampler.prime()).await;
+    /// Takes the CPU baseline.
+    fn prime(&self) -> JoinHandle<()> {
+        self.spawn(|sampler, _| sampler.prime())
     }
 
-    async fn collect(&self) {
-        self.blocking(|sampler, filters| record_host(&sampler.read(), filters))
-            .await;
+    /// Reads the host and records it.
+    fn pass(&self) -> JoinHandle<()> {
+        self.spawn(|sampler, filters| record_host(&sampler.read(), filters))
     }
 }
 
@@ -741,17 +756,19 @@ impl Export {
             );
         }
         let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
-        let host = run
+        if let Some(host) = run
             .config
             .host
             .enabled
             .then(|| HostCollector::new(&run.config.host))
-            .flatten();
-        Some(tokio::spawn(sample(
+            .flatten()
+        {
+            tokio::spawn(sample_host(period, host, stop.clone()));
+        }
+        Some(tokio::spawn(sample_agent(
             period,
             run.transport,
             Arc::clone(stats),
-            host,
             stop,
         )))
     }
@@ -799,20 +816,14 @@ fn install(config: &MetricsSection, otlp: &OtlpConnection) -> MetricsManager {
     )
 }
 
-async fn sample(
+/// Records the agent's counts every `period`. It never waits on the host's passes, so a disk or
+/// share that doesn't answer leaves the agent's series as they are.
+async fn sample_agent(
     period: Duration,
     transport: &'static str,
     stats: Arc<PipelineStats>,
-    host: Option<HostCollector>,
     shutdown: CancellationToken,
 ) {
-    if let Some(host) = &host {
-        host.prime().await;
-        tokio::select! {
-            () = shutdown.cancelled() => return,
-            () = tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL) => {}
-        }
-    }
     let mut tick = tokio::time::interval(period);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -822,9 +833,54 @@ async fn sample(
             _ = tick.tick() => {}
         }
         record_agent(&stats, transport);
-        if let Some(host) = &host {
-            host.collect().await;
+    }
+}
+
+/// Reads the host every `period`, as soon as the CPU has a baseline.
+async fn sample_host(period: Duration, host: HostCollector, shutdown: CancellationToken) {
+    let primed = host.prime();
+    tokio::select! {
+        () = shutdown.cancelled() => return,
+        _ = primed => {}
+    }
+    tokio::select! {
+        () = shutdown.cancelled() => return,
+        () = tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL) => {}
+    }
+    run_passes(period, shutdown, || host.pass()).await;
+}
+
+/// Starts a pass through `start` every `period` until `shutdown`, unless the last pass has not
+/// finished. A pass stuck on a dead network or FUSE mount is waited for, not stacked behind, so
+/// threads don't pile up, and one warning says so.
+async fn run_passes(
+    period: Duration,
+    shutdown: CancellationToken,
+    mut start: impl FnMut() -> JoinHandle<()>,
+) {
+    let mut tick = tokio::time::interval(period);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut last: Option<JoinHandle<()>> = None;
+    let mut stalled = false;
+    loop {
+        tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return,
+            _ = tick.tick() => {}
         }
+        if last.as_ref().is_some_and(|pass| !pass.is_finished()) {
+            if !stalled {
+                stalled = true;
+                tracing::warn!(
+                    "host metrics skipped: the last pass is still reading, so a disk or a network share is not answering"
+                );
+            }
+            continue;
+        }
+        if std::mem::take(&mut stalled) {
+            tracing::info!("host metrics read again");
+        }
+        last = Some(start());
     }
 }
 
@@ -832,7 +888,7 @@ async fn sample(
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
@@ -1027,7 +1083,8 @@ mod tests {
     }
 
     #[test]
-    fn the_default_filters_leave_out_pseudo_filesystems_and_the_loopback_on_every_os() {
+    fn the_default_filters_leave_out_pseudo_filesystems_transient_mounts_and_container_interfaces_on_every_os()
+     {
         let defaults = filters(&serde_json::json!({}));
         let filesystems = [
             ("/", "ext4", true),
@@ -1042,6 +1099,24 @@ mod tests {
             ("/System/Volumes/Data", "apfs", true),
             ("C:\\", "NTFS", true),
             ("C:\\", "TMPFS", false),
+            // A real disk stays, and a pod, snap or removable mount goes, by its path.
+            ("/data", "ext4", true),
+            ("/mnt/data", "xfs", true),
+            ("/var/lib/kubelet", "ext4", true),
+            (
+                "/var/lib/kubelet/pods/6f1c2a/volumes/kubernetes.io~csi/pvc-1/mount",
+                "ext4",
+                false,
+            ),
+            (
+                "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/4/fs",
+                "ext4",
+                false,
+            ),
+            ("/snap/core22/1380", "ext4", false),
+            ("/media/derek/USB", "vfat", false),
+            ("/run/media/derek/Backup", "exfat", false),
+            ("/Volumes/Backup", "apfs", false),
         ];
         for (mountpoint, fs_type, want) in filesystems {
             assert_eq!(
@@ -1203,6 +1278,146 @@ mod tests {
         assert!(export.manager.is_none() && !export.ended);
         export.finish(&stats).await;
         assert!(export.ended);
+    }
+
+    #[test]
+    fn the_manifest_gives_an_annotated_description_as_its_unit() {
+        let manifest: serde_json::Value = serde_json::from_str(&manifest()).unwrap();
+        let metrics = manifest["metrics"].as_array().unwrap();
+        // name, unit, description
+        let cases = [
+            (
+                "system.network.errors",
+                "{error}",
+                "Receive and transmit errors on an interface since the host started",
+            ),
+            (
+                "system.memory.usage",
+                "bytes",
+                "Memory in bytes by state: available, and used as the total less available",
+            ),
+            (
+                "records_received_total",
+                "",
+                "Records read from each source, those it dropped and those read again after a reload included",
+            ),
+        ];
+        for (name, unit, description) in cases {
+            let found = metrics
+                .iter()
+                .find(|m| m["name"] == name)
+                .unwrap_or_else(|| panic!("no {name}"));
+            assert_eq!(
+                (found["unit"].as_str(), found["description"].as_str()),
+                (Some(unit), Some(description)),
+                "{name}"
+            );
+        }
+        for m in metrics {
+            assert!(
+                !m["description"].as_str().unwrap().starts_with('{'),
+                "{} keeps its annotation in the text",
+                m["name"]
+            );
+        }
+    }
+
+    /// Runs `run_passes` for `ticks` ticks of paused time and returns how many passes started.
+    /// With `hang_first` the first pass blocks until `release_before` names the tick it is freed
+    /// before, so a tick sees a stuck pass or a finished one, never a race between the two.
+    async fn passes_started(
+        hang_first: bool,
+        release_before: Option<usize>,
+        ticks: usize,
+    ) -> usize {
+        let period = Duration::from_secs(10);
+        let started = Arc::new(AtomicUsize::new(0));
+        let finished = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let stop = CancellationToken::new();
+        let task = {
+            let (started, finished, release) = (
+                Arc::clone(&started),
+                Arc::clone(&finished),
+                Arc::clone(&release),
+            );
+            tokio::spawn(run_passes(period, stop.clone(), move || {
+                let first = started.fetch_add(1, Ordering::SeqCst) == 0;
+                let (finished, release) = (Arc::clone(&finished), Arc::clone(&release));
+                tokio::task::spawn_blocking(move || {
+                    while hang_first && first && !release.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    finished.fetch_add(1, Ordering::SeqCst);
+                })
+            }))
+        };
+        // Lets the task run and every pass that is free to finish do so.
+        let settle = |stuck: usize| {
+            let (started, finished) = (Arc::clone(&started), Arc::clone(&finished));
+            async move {
+                for _ in 0..5000 {
+                    tokio::task::yield_now().await;
+                    if finished.load(Ordering::SeqCst) + stuck >= started.load(Ordering::SeqCst) {
+                        // A pass's handle reads finished a moment after its last line runs.
+                        std::thread::sleep(Duration::from_millis(20));
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                panic!("a pass that was free to finish did not");
+            }
+        };
+        // The first tick is immediate, so a pass starts before time moves.
+        while started.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for tick in 0..ticks {
+            if release_before == Some(tick) {
+                release.store(true, Ordering::SeqCst);
+                settle(0).await;
+            }
+            if tick > 0 {
+                tokio::time::advance(period).await;
+            }
+            settle(usize::from(hang_first && !release.load(Ordering::SeqCst))).await;
+        }
+        stop.cancel();
+        // The runtime waits for blocking threads when the test ends.
+        release.store(true, Ordering::SeqCst);
+        task.await.unwrap();
+        started.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_pass_that_is_stuck_is_waited_for_and_never_stacked() {
+        // name, first pass hangs, tick it is freed before, ticks, passes started
+        let cases = [
+            ("every pass finishes", false, None, 4, 4),
+            ("the first pass never finishes", true, None, 5, 1),
+            (
+                "the first pass is freed before the fourth tick",
+                true,
+                Some(3),
+                5,
+                3,
+            ),
+            (
+                "the first pass is freed before the second tick",
+                true,
+                Some(1),
+                4,
+                4,
+            ),
+        ];
+        for (name, hang_first, release_before, ticks, want) in cases {
+            assert_eq!(
+                passes_started(hang_first, release_before, ticks).await,
+                want,
+                "{name}"
+            );
+        }
     }
 
     #[test]

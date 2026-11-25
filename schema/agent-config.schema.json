@@ -53,7 +53,14 @@
         "host": {
           "enabled": true,
           "filesystems": {
-            "exclude_mountpoints": [],
+            "exclude_mountpoints": [
+              "/var/lib/kubelet/*",
+              "/var/lib/containerd/*",
+              "/snap/*",
+              "/media/*",
+              "/run/media/*",
+              "/Volumes/*"
+            ],
             "exclude_types": [
               "autofs",
               "binfmt_misc",
@@ -535,9 +542,16 @@
       "type": "object",
       "properties": {
         "exclude_mountpoints": {
-          "description": "Mount point patterns to leave out.",
+          "description": "Mount point patterns to leave out. The default is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`, which have pod ids, user names and volume names in their paths. Setting it replaces that list.",
           "type": "array",
-          "default": [],
+          "default": [
+            "/var/lib/kubelet/*",
+            "/var/lib/containerd/*",
+            "/snap/*",
+            "/media/*",
+            "/run/media/*",
+            "/Volumes/*"
+          ],
           "items": {
             "type": "string"
           }
@@ -725,7 +739,14 @@
           "description": "Which filesystems are reported.",
           "$ref": "#/$defs/FilesystemMetricsSection",
           "default": {
-            "exclude_mountpoints": [],
+            "exclude_mountpoints": [
+              "/var/lib/kubelet/*",
+              "/var/lib/containerd/*",
+              "/snap/*",
+              "/media/*",
+              "/run/media/*",
+              "/Volumes/*"
+            ],
             "exclude_types": [
               "autofs",
               "binfmt_misc",
@@ -926,7 +947,14 @@
           "default": {
             "enabled": true,
             "filesystems": {
-              "exclude_mountpoints": [],
+              "exclude_mountpoints": [
+                "/var/lib/kubelet/*",
+                "/var/lib/containerd/*",
+                "/snap/*",
+                "/media/*",
+                "/run/media/*",
+                "/Volumes/*"
+              ],
               "exclude_types": [
                 "autofs",
                 "binfmt_misc",
