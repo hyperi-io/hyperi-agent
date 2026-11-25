@@ -67,6 +67,19 @@ metrics:
 
 The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
 
+## The process
+
+The agent's own CPU time and memory come from scalo's process gauges, read for this process alone on every `metrics.interval_secs`. scalo describes them, so they are not in the manifest.
+
+| Series | Type | Unit | What it is |
+|---|---|---|---|
+| `process_cpu_seconds_total` | gauge | seconds | CPU time the agent has used |
+| `process_resident_memory_bytes` | gauge | bytes | Memory the agent holds in RAM |
+| `process_virtual_memory_bytes` | gauge | bytes | Address space the agent has mapped |
+| `process_start_time_seconds` | gauge | seconds | Unix time the agent started |
+| `process_open_fds` | gauge | | Open file descriptors, on Linux |
+| `process_open_handles` | gauge | | Open handles, on Windows |
+
 ## The agent
 
 The agent's series come from the counts the heartbeat reports, so a series and the heartbeat never disagree. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.

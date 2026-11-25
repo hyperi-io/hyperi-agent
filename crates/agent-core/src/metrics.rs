@@ -16,6 +16,7 @@
 //! names, units and attributes: [`describe_all`] hands it to the recorder and [`manifest`]
 //! writes it as `docs/metrics-manifest.json`.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -928,23 +929,31 @@ impl Export {
 }
 
 /// Installs scalo's OTLP push through `otlp`: its connection, trust, proxy and headers, and
-/// the resource its logs name. Names are bare, and the process and container gauges are off.
+/// the resource its logs name.
 fn install(config: &MetricsSection, otlp: &OtlpConnection) -> MetricsManager {
-    let otel = OtelMetricsConfig {
-        service_name: SERVICE_NAME.to_owned(),
-        resource_attributes: otlp.resource.clone().into_iter().collect(),
-        export_interval_secs: config.interval_secs.max(MIN_METRICS_INTERVAL_SECS),
-        ..OtelMetricsConfig::default()
-    };
     MetricsManager::with_otlp_transport(
-        MetricsConfig {
-            enable_process_metrics: false,
-            enable_container_metrics: false,
-            otel,
-            ..MetricsConfig::default()
-        },
+        metrics_config(config.interval_secs, &otlp.resource),
         Arc::clone(&otlp.transport),
     )
+}
+
+/// What scalo's push runs under. Names are bare. The process gauges are on and the container
+/// gauges are off, and one interval, `interval_secs` held to the minimum, drives the export and
+/// the refresh of the process gauges.
+fn metrics_config(interval_secs: u64, resource: &BTreeMap<String, String>) -> MetricsConfig {
+    let interval = interval_secs.max(MIN_METRICS_INTERVAL_SECS);
+    MetricsConfig {
+        enable_process_metrics: true,
+        enable_container_metrics: false,
+        update_interval: Duration::from_secs(interval),
+        otel: OtelMetricsConfig {
+            service_name: SERVICE_NAME.to_owned(),
+            resource_attributes: resource.clone().into_iter().collect(),
+            export_interval_secs: interval,
+            ..OtelMetricsConfig::default()
+        },
+        ..MetricsConfig::default()
+    }
 }
 
 /// Records the agent's counts every `period`. It never waits on the host's passes, so a disk or
@@ -1362,6 +1371,32 @@ mod tests {
                 not_after: at(not_after),
             };
             assert_eq!(recorded(|| record_cert(&window)), want, "{not_after}");
+        }
+    }
+
+    #[test]
+    fn one_interval_drives_the_export_and_the_process_gauges() {
+        let resource = BTreeMap::from([("host.name".to_owned(), "web1".to_owned())]);
+        // interval_secs, the interval both run at
+        let cases = [(0, 10), (5, 10), (10, 10), (60, 60), (3600, 3600)];
+        for (interval_secs, want) in cases {
+            let config = metrics_config(interval_secs, &resource);
+            assert!(config.enable_process_metrics, "{interval_secs}");
+            assert!(!config.enable_container_metrics, "{interval_secs}");
+            assert_eq!(
+                config.update_interval,
+                Duration::from_secs(want),
+                "{interval_secs}"
+            );
+            assert_eq!(config.otel.export_interval_secs, want, "{interval_secs}");
+            assert_eq!(
+                config
+                    .otel
+                    .resource_attributes
+                    .get("host.name")
+                    .map(String::as_str),
+                Some("web1")
+            );
         }
     }
 
