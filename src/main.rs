@@ -14,9 +14,14 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-#[cfg(all(feature = "jemalloc", not(target_env = "msvc")))]
+// jemalloc on Linux (musl's allocator is slow), mimalloc on Windows, the system allocator on macOS.
+#[cfg(all(feature = "jemalloc", target_os = "linux"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+#[cfg(windows)]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> ExitCode {
