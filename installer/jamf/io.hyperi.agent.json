@@ -919,7 +919,7 @@
       "properties": {
         "enabled": {
           "title": "Send metrics",
-          "description": "Turns metrics on. They go to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with otlp set whatever this says, and an OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this. With neither, the agent refuses the config. Default: false",
+          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.",
           "property_order": 18,
           "type": "boolean",
           "options": {

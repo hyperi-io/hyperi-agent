@@ -653,13 +653,14 @@ fn build(
     })
 }
 
-/// The connection `metrics.otlp` names, when the config sets one.
+/// The connection `metrics.otlp` names, when the config sets one and metrics are on.
 fn metrics_destination(setup: &Setup) -> Result<Option<OtlpConnection>> {
     setup
         .config
         .metrics
         .otlp
         .as_ref()
+        .filter(|_| setup.config.metrics.is_on())
         .map(|otlp| {
             connect(&otlp.to_sink_config(), &setup.host, &setup.agent)
                 .context("building the metrics.otlp destination")
@@ -1547,7 +1548,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metrics_are_on_with_enabled_or_a_collector_and_go_over_the_collector_first() {
+    async fn metrics_are_on_with_enabled_or_a_collector_false_wins_and_the_collector_goes_first() {
         /// Which connection the metrics are to go over.
         #[derive(Debug, PartialEq)]
         enum Over {
@@ -1615,10 +1616,22 @@ mod tests {
                 Over::MetricsOtlp,
             ),
             (
-                "enabled false does not turn off a named collector",
+                "enabled false turns off a named collector",
                 file_sink.as_str(),
                 off_with_otlp,
-                Over::MetricsOtlp,
+                Over::Nothing,
+            ),
+            (
+                "enabled false turns off a named collector and an OTLP sink",
+                otlp_sink,
+                off_with_otlp,
+                Over::Nothing,
+            ),
+            (
+                "enabled false with an OTLP sink",
+                otlp_sink,
+                "metrics: { enabled: false }\n",
+                Over::Nothing,
             ),
         ];
         for (name, sink, metrics, want) in cases {

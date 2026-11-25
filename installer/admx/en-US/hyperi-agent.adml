@@ -207,11 +207,9 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
       <string id="MetricsEnabled">Send metrics</string>
-      <string id="MetricsEnabled_Help">Turns metrics on. They go to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with otlp set whatever this says, and an OTLP log sink alone sends none.
+      <string id="MetricsEnabled_Help">Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
 
-Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this. With neither, the agent refuses the config.
-
-Default: false
+Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.
 
 Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
 

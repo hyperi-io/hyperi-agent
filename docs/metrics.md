@@ -1,6 +1,6 @@
 # Metrics
 
-Metrics are off until you turn them on. Set `metrics.enabled: true` and they go over the OTLP sink's connection, or name a collector in `metrics.otlp` and they go there, which turns them on by itself. An OTLP sink alone sends none. `enabled: true` with neither a collector nor an OTLP sink is a config error, because the metrics would have nowhere to go.
+Metrics are off until you turn them on. Set `metrics.enabled: true` and they go over the OTLP sink's connection, or name a collector in `metrics.otlp` and they go there, which turns them on by itself. An OTLP sink alone sends none. `enabled: true` with neither a collector nor an OTLP sink is a config error, because the metrics would have nowhere to go. `enabled: false` always wins, so a site can turn metrics off and keep the collector in the config.
 
 ```yaml
 metrics:

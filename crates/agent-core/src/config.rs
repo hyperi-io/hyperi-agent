@@ -146,33 +146,37 @@ impl Default for TapSection {
     }
 }
 
-/// What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector.
+/// What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector, and `enabled: false` always turns it off.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsSection {
-    /// Turns metrics on. They go to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. Metrics are on with `otlp` set whatever this says, and an OTLP log sink alone sends none.
-    pub enabled: bool,
+    /// Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
+    pub enabled: Option<bool>,
     /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
     #[schemars(range(min = MIN_METRICS_INTERVAL_SECS))]
     pub interval_secs: u64,
     /// The host's CPU, memory, filesystems and network.
     pub host: HostMetricsSection,
-    /// A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.
+    /// A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on, unless `enabled` is false. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.
     pub otlp: Option<OtlpSection>,
 }
 
 impl MetricsSection {
-    /// Whether the agent measures and sends metrics: `enabled`, or a collector named in `otlp`.
+    /// Whether the agent measures and sends metrics: `enabled` when it is set, else whether a
+    /// collector is named in `otlp`.
     #[must_use]
     pub const fn is_on(&self) -> bool {
-        self.enabled || self.otlp.is_some()
+        match self.enabled {
+            Some(on) => on,
+            None => self.otlp.is_some(),
+        }
     }
 }
 
 impl Default for MetricsSection {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: None,
             interval_secs: 60,
             host: HostMetricsSection::default(),
             otlp: None,
@@ -2275,7 +2279,8 @@ impl AgentConfig {
                 ));
             }
         }
-        if m.enabled && m.otlp.is_none() && !matches!(self.sink, SinkSection::Otlp(_)) {
+        if m.enabled == Some(true) && m.otlp.is_none() && !matches!(self.sink, SinkSection::Otlp(_))
+        {
             return Err(check.invalid(
                 "metrics.enabled",
                 "metrics have nowhere to go: set metrics.otlp to a collector, or make the sink an OTLP sink with sink.type: otlp",
@@ -3692,7 +3697,19 @@ sink:
                 "enabled false with a collector",
                 "",
                 "enabled: false, otlp: { endpoint: 'https://collector.example:4317' }",
-                Some(true),
+                Some(false),
+            ),
+            (
+                "enabled false with a collector and an OTLP sink",
+                otlp_sink,
+                "enabled: false, otlp: { endpoint: 'https://collector.example:4317' }",
+                Some(false),
+            ),
+            (
+                "enabled false with no destination",
+                "",
+                "enabled: false",
+                Some(false),
             ),
         ];
         for (name, sink, metrics, on) in cases {

@@ -274,6 +274,26 @@ fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys
         String::from_utf8_lossy(&output.stderr)
     );
 
+    // `enabled` is read as a boolean from the environment: false is taken with a destination
+    // set, and true with nowhere to send is refused.
+    let enabled = "HYPERI_AGENT__METRICS__ENABLED";
+    let output = validate(&[
+        (enabled, "false"),
+        (endpoint, "https://collector.example:4317"),
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("config: metrics.enabled from the environment"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = validate(&[(enabled, "true")]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("metrics.enabled"),
+        "{stderr}"
+    );
+
     // A key an OTLP section lacks, and a destination its checks refuse, are errors.
     let cases = [
         (
