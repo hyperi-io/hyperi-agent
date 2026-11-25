@@ -31,6 +31,7 @@ bytes = { version = ">=1.12.2, <2" }
 dispatch2 = { version = ">=0.3.1, <0.4", default-features = false, features = ["std"] }
 flate2 = { version = ">=1.1.11, <2" }
 hickory-proto = { version = ">=0.26.3, <0.27", default-features = false, features = ["std"] }
+mimalloc = { version = ">=0.1.52, <0.2", default-features = false }
 netlink-packet-core = { version = ">=0.9.0, <0.10" }
 netlink-packet-route = { version = ">=0.34.0, <0.35" }
 netlink-sys = { version = ">=0.9.0, <0.10", features = ["tokio_socket"] }
@@ -103,7 +104,8 @@ license = "Apache-2.0"
 
 [features]
 default = []
-# hyperi-ci builds every leg with this on. It is a no-op on msvc, where jemalloc does not build.
+# jemalloc for the Linux build. It does nothing on Windows, which uses mimalloc, or on macOS, which
+# uses the system allocator, so hyperi-ci can build every leg with it on.
 jemalloc = ["dep:tikv-jemallocator"]
 # Runs TLS on aws-lc-rs's FIPS 140-3 module, and refuses to start on any other provider.
 fips = ["agent-core/fips"]
@@ -128,15 +130,15 @@ tokio = { workspace = true, features = ["net", "io-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 agent-linux.workspace = true
+tikv-jemallocator = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 agent-windows.workspace = true
+mimalloc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 agent-macos.workspace = true
 
-[target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = { workspace = true, optional = true }
 
 [lints]
 workspace = true

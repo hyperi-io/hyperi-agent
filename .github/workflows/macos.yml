@@ -70,10 +70,11 @@ jobs:
           uvx --python 3.14 hyperi-ci stamp-version "$RELEASE_VERSION" --no-stamp-cmd
           cargo update --workspace
 
-      # COPYFILE_DISABLE keeps macOS metadata files out of the tarball.
+      # COPYFILE_DISABLE keeps macOS metadata files out of the tarball. The agent uses macOS's own
+      # allocator, as jemalloc is only for the musl Linux build.
       - name: Build and pack the agent
         run: |
-          cargo build --release --locked --features jemalloc
+          cargo build --release --locked
           [ "$(lipo -archs target/release/hyperi-agent)" = "${{ matrix.lipo }}" ] || { echo "the runner built $(lipo -archs target/release/hyperi-agent)"; exit 1; }
           mkdir -p pack dist
           cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist installer/linux/preinstall.sh pack/
@@ -88,7 +89,7 @@ jobs:
           curl -fsSL -o cdx.tar.xz "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CDX_VERSION}/cargo-cyclonedx-${{ matrix.arch }}-apple-darwin.tar.xz"
           echo "${CDX_SHA256}  cdx.tar.xz" | shasum -a 256 -c -
           mkdir cdx && tar -xJf cdx.tar.xz -C cdx --strip-components=1
-          env PATH="$PWD/cdx:$PATH" cargo cyclonedx --format json --spec-version 1.6 --features jemalloc --target ${{ matrix.arch }}-apple-darwin
+          env PATH="$PWD/cdx:$PATH" cargo cyclonedx --format json --spec-version 1.6 --target ${{ matrix.arch }}-apple-darwin
           cp hyperi-agent.cdx.json dist/hyperi-agent-macos-${{ matrix.arch }}.cdx.json
 
       - name: Install, reload, kill and remove
