@@ -36,22 +36,25 @@ netlink-packet-core = { version = ">=0.9.0, <0.10" }
 netlink-packet-route = { version = ">=0.34.0, <0.35" }
 netlink-sys = { version = ">=0.9.0, <0.10", features = ["tokio_socket"] }
 objc2-io-kit = { version = ">=0.3.2, <0.4", default-features = false, features = ["std", "dispatch2", "libc", "pwr_mgt"] }
-opentelemetry-proto = { version = ">=0.33.1, <0.34", default-features = false, features = ["gen-tonic", "logs"] }
+opentelemetry-proto = { version = ">=0.33.1, <0.34", default-features = false, features = ["gen-tonic", "logs", "metrics"] }
 proptest = { version = ">=1.12.0, <2", default-features = false, features = ["std"] }
 prost = { version = ">=0.14.6, <0.15" }
 ratelimit = { version = ">=2.0.0, <3" }
 reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["http2", "rustls", "system-proxy"] }
-scalo = { version = ">=2.14.36, <3", default-features = false }
+scalo = { version = ">=2.14.39, <3", default-features = false }
 hostname = { version = ">=0.4.2, <0.5" }
 clap = { version = ">=4.6.8, <5", features = ["derive"] }
 file-id = { version = ">=0.2.3, <0.3" }
 glob = { version = ">=0.3.4, <0.4" }
 ipnet = { version = ">=2.12.2, <3" }
 libc = { version = ">=0.2.191, <0.3" }
+metrics = { version = ">=0.24.6, <0.25" }
+metrics-util = { version = ">=0.20.4, <0.21", default-features = false, features = ["debugging"] }
 fs-mistrust = { version = ">=0.16.1, <0.17", default-features = false }
 pwd-grp = { version = ">=1.0.2, <2" }
 rcgen = { version = ">=0.14.10, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 syslog_rfc5424 = { version = ">=0.11.0, <0.12" }
+sysinfo = { version = ">=0.40.4, <0.41", default-features = false, features = ["disk", "network", "system"] }
 regex = { version = ">=1.13.1, <2" }
 roxmltree = { version = ">=0.21.2, <0.22" }
 rustls-platform-verifier = { version = ">=0.7.1, <0.8" }

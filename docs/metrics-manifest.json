@@ -1,0 +1,256 @@
+{
+  "schema_version": 1,
+  "app": "hyperi-agent",
+  "namespace": "",
+  "version": "0.1.0",
+  "commit": "unknown",
+  "registered_at": "",
+  "metrics": [
+    {
+      "name": "system.cpu.utilization",
+      "type": "gauge",
+      "description": "Fraction of the host's CPU time spent idle over the last interval, 0 to 1. Busy is 1 minus it",
+      "unit": "",
+      "labels": [
+        "cpu.mode"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.memory.usage",
+      "type": "gauge",
+      "description": "Memory in bytes by state: available, and used as the total less available",
+      "unit": "bytes",
+      "labels": [
+        "system.memory.state"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.memory.utilization",
+      "type": "gauge",
+      "description": "Fraction of memory by state, 0 to 1. Used and available add up to 1",
+      "unit": "",
+      "labels": [
+        "system.memory.state"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.filesystem.usage",
+      "type": "gauge",
+      "description": "Filesystem bytes by state: free to unprivileged users, and used as the size less free",
+      "unit": "bytes",
+      "labels": [
+        "system.device.name",
+        "system.filesystem.mode",
+        "system.filesystem.mountpoint",
+        "system.filesystem.state",
+        "system.filesystem.type"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.filesystem.utilization",
+      "type": "gauge",
+      "description": "Fraction of the filesystem's bytes used, 0 to 1",
+      "unit": "",
+      "labels": [
+        "system.device.name",
+        "system.filesystem.mode",
+        "system.filesystem.mountpoint",
+        "system.filesystem.state",
+        "system.filesystem.type"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.network.io",
+      "type": "counter",
+      "description": "Bytes received and transmitted by an interface since the host started",
+      "unit": "bytes",
+      "labels": [
+        "network.interface.name",
+        "network.io.direction"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.network.errors",
+      "type": "counter",
+      "description": "Receive and transmit errors on an interface since the host started",
+      "unit": "{error}",
+      "labels": [
+        "network.interface.name",
+        "network.io.direction"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.uptime",
+      "type": "gauge",
+      "description": "Seconds the host has been running",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.paging.usage",
+      "type": "gauge",
+      "description": "Swap, or the pagefile on Windows, in bytes by state: free, and used as the total less free",
+      "unit": "bytes",
+      "labels": [
+        "system.paging.state"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "records_received_total",
+      "type": "counter",
+      "description": "Records read from each source, those it dropped and those read again after a reload included",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "platform"
+    },
+    {
+      "name": "records_filtered_total",
+      "type": "counter",
+      "description": "Records a source read and did not send: dropped by its include and exclude patterns or its filter rules, or a line it could not use",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "platform"
+    },
+    {
+      "name": "records_delivered_total",
+      "type": "counter",
+      "description": "Records the sink stored",
+      "unit": "",
+      "labels": [
+        "transport"
+      ],
+      "group": "platform"
+    },
+    {
+      "name": "records_dlq_total",
+      "type": "counter",
+      "description": "Records the receiver rejected for good, written to the reject file",
+      "unit": "",
+      "labels": [
+        "transport"
+      ],
+      "group": "platform"
+    },
+    {
+      "name": "pipeline_retries_total",
+      "type": "counter",
+      "description": "Source restarts after a failure (stage source) and delivery attempts answered with a retry or a hold (stage sink)",
+      "unit": "",
+      "labels": [
+        "stage"
+      ],
+      "group": "platform"
+    },
+    {
+      "name": "transport_send_duration_seconds",
+      "type": "histogram",
+      "description": "Time a delivery attempt to the sink took, a failed or timed-out attempt included",
+      "unit": "seconds",
+      "labels": [
+        "transport"
+      ],
+      "group": "platform"
+    },
+    {
+      "name": "sink_filtered_total",
+      "type": "counter",
+      "description": "Records the sink's filter rules dropped before delivery",
+      "unit": "",
+      "labels": [
+        "transport"
+      ],
+      "group": "app"
+    },
+    {
+      "name": "source_queue_depth",
+      "type": "gauge",
+      "description": "Records a source has sent into the pipeline's channel and the pipeline has not taken out yet",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "app"
+    },
+    {
+      "name": "pipeline_oldest_unread_age_seconds",
+      "type": "gauge",
+      "description": "Age of the oldest record read and not yet delivered or rejected, 0 when none waits",
+      "unit": "seconds",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "pipeline_last_delivery_timestamp_seconds",
+      "type": "gauge",
+      "description": "Unix time the sink last stored a batch, 0 before the first",
+      "unit": "seconds",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "pipeline_memory_paused",
+      "type": "gauge",
+      "description": "1 while reading is paused because process memory reached pipeline.memory_limit_mb, else 0",
+      "unit": "",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "pipeline_memory_pauses_total",
+      "type": "counter",
+      "description": "Times reading paused because process memory reached its limit",
+      "unit": "",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "source_errors_total",
+      "type": "counter",
+      "description": "Errors a source has hit since the agent started, as the heartbeat counts them",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "app"
+    },
+    {
+      "name": "source_gaps_total",
+      "type": "counter",
+      "description": "Gap records a source has sent, each marking records it could not read",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "app"
+    },
+    {
+      "name": "held_deleted_bytes",
+      "type": "gauge",
+      "description": "Bytes held in deleted files that running sources still have open, which the disk can't free",
+      "unit": "bytes",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "tls_client_cert_expiry_timestamp_seconds",
+      "type": "gauge",
+      "description": "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
+      "unit": "seconds",
+      "labels": [],
+      "group": "app"
+    }
+  ]
+}

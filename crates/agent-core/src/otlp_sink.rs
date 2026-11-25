@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -37,8 +38,8 @@ use crate::record::{AgentInfo, Host, Record};
 use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
-/// The `service.name` on every request's resource.
-const SERVICE_NAME: &str = "hyperi-agent";
+/// The `service.name` on every request's resource, metrics included.
+pub const SERVICE_NAME: &str = "hyperi-agent";
 
 /// Levels of nesting under `event` that become dotted attribute names. Deeper values are JSON text.
 const MAX_ATTRIBUTE_DEPTH: usize = 6;
@@ -86,9 +87,27 @@ impl fmt::Debug for OtlpSinkConfig {
 #[error("otlp sink: {0}")]
 pub struct OtlpSinkError(String);
 
+/// The connection to an OTLP collector, and the resource it names. An OTLP sink sends its logs on
+/// one, and the metrics push shares it unless `metrics.otlp` names another collector.
+#[derive(Clone)]
+pub struct OtlpConnection {
+    /// The transport, with the endpoint, trust, proxy and headers of the collector's config.
+    pub transport: Arc<OtlpTransport>,
+    /// The resource attributes the sink's logs have, so metrics name the same host and agent.
+    pub resource: BTreeMap<String, String>,
+}
+
+impl fmt::Debug for OtlpConnection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OtlpConnection")
+            .field("resource", &self.resource)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Sends each batch as one OTLP logs export.
 pub struct OtlpSink {
-    transport: OtlpTransport,
+    connection: OtlpConnection,
     endpoint: String,
     host: Host,
 }
@@ -107,14 +126,31 @@ impl OtlpSink {
         host: &Host,
         agent: &AgentInfo,
     ) -> Result<Self, OtlpSinkError> {
-        let transport = OtlpTransport::new(&transport_config(config, host, agent)?)
-            .map_err(|e| OtlpSinkError(e.to_string()))?;
         Ok(Self {
-            transport,
+            connection: connect(config, host, agent)?,
             endpoint: without_userinfo(&config.endpoint),
             host: host.clone(),
         })
     }
+}
+
+/// The connection to the collector `config` names, with `host` and `agent` on its resource. A
+/// gRPC connection is built inside a Tokio runtime.
+///
+/// # Errors
+///
+/// As [`OtlpSink::new`].
+pub fn connect(
+    config: &OtlpSinkConfig,
+    host: &Host,
+    agent: &AgentInfo,
+) -> Result<OtlpConnection, OtlpSinkError> {
+    let settings = transport_config(config, host, agent)?;
+    let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
+    Ok(OtlpConnection {
+        transport: Arc::new(transport),
+        resource: settings.resource_attributes,
+    })
 }
 
 /// The transport settings for `config`: the connection, trust and resource, with no log mapping.
@@ -224,11 +260,16 @@ impl Sink for OtlpSink {
                 .map(|record| log_entry(record, &self.host))
                 .collect();
             let sent = self
+                .connection
                 .transport
                 .send_batch_by(&entries, deadline.into_std())
                 .await;
             classify(&self.endpoint, sent)
         })
+    }
+
+    fn otlp_connection(&self) -> Option<OtlpConnection> {
+        Some(self.connection.clone())
     }
 }
 
@@ -632,6 +673,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(built.service_name.as_deref(), Some("hyperi-agent"));
+        // scalo adds `deployment.environment.name` to the logs and metrics resources itself.
         let attributes: Vec<(&str, &str)> = built
             .resource_attributes
             .iter()

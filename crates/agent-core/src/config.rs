@@ -55,6 +55,8 @@ const MIN_ATTEMPT_TIMEOUT_MS: u64 = 1;
 const MIN_BACKOFF_MAX_SECS: u64 = 1;
 /// Shortest wait between reads of a file, in milliseconds.
 const MIN_POLL_MS: u64 = 10;
+/// Shortest wait between metric samples, in seconds.
+pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
 
 /// How long a file in the glob stays open with nothing new before it is closed.
 const CLOSE_IDLE_MS: u64 = 5 * 60 * 1000;
@@ -106,6 +108,9 @@ pub struct AgentConfig {
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
+    /// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
+    #[serde(default)]
+    pub metrics: MetricsSection,
     /// Where to send it.
     pub sink: SinkSection,
     /// The service definitions, built in and the site's own, read when the file is loaded.
@@ -138,6 +143,172 @@ pub struct TapSection {
 impl Default for TapSection {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+
+/// What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector, and `enabled: false` always turns it off.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MetricsSection {
+    /// Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
+    pub enabled: Option<bool>,
+    /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
+    #[schemars(range(min = MIN_METRICS_INTERVAL_SECS))]
+    pub interval_secs: u64,
+    /// The host's CPU, memory, filesystems and network.
+    pub host: HostMetricsSection,
+    /// A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on, unless `enabled` is false. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.
+    pub otlp: Option<OtlpSection>,
+}
+
+impl MetricsSection {
+    /// Whether the agent measures and sends metrics: `enabled` when it is set, else whether a
+    /// collector is named in `otlp`.
+    #[must_use]
+    pub const fn is_on(&self) -> bool {
+        match self.enabled {
+            Some(on) => on,
+            None => self.otlp.is_some(),
+        }
+    }
+}
+
+impl Default for MetricsSection {
+    fn default() -> Self {
+        Self {
+            enabled: None,
+            interval_secs: 60,
+            host: HostMetricsSection::default(),
+            otlp: None,
+        }
+    }
+}
+
+/// The host's CPU, memory, filesystems and network.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostMetricsSection {
+    /// Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
+    pub enabled: bool,
+    /// Which filesystems are reported.
+    pub filesystems: FilesystemMetricsSection,
+    /// Which network interfaces are reported.
+    pub interfaces: InterfaceMetricsSection,
+}
+
+impl Default for HostMetricsSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            filesystems: FilesystemMetricsSection::default(),
+            interfaces: InterfaceMetricsSection::default(),
+        }
+    }
+}
+
+/// Filesystem types that are the kernel's, memory's or a container layer's, never storage an administrator sizes.
+pub const PSEUDO_FILESYSTEMS: &[&str] = &[
+    "autofs",
+    "binfmt_misc",
+    "bpf",
+    "cgroup",
+    "cgroup2",
+    "configfs",
+    "debugfs",
+    "devfs",
+    "devpts",
+    "devtmpfs",
+    "efivarfs",
+    "fusectl",
+    "hugetlbfs",
+    "mqueue",
+    "nsfs",
+    "overlay",
+    "proc",
+    "pstore",
+    "ramfs",
+    "securityfs",
+    "squashfs",
+    "sysfs",
+    "tmpfs",
+    "tracefs",
+];
+
+/// Mount points that come and go with each pod, snap or removable disk.
+///
+/// Their paths hold pod ids, user names or volume names, so each would add a series. One list
+/// serves every OS, and a pattern for another OS's folder matches nothing.
+pub const DEFAULT_EXCLUDED_MOUNTPOINTS: &[&str] = &[
+    "/var/lib/kubelet/*",
+    "/var/lib/containerd/*",
+    "/snap/*",
+    "/media/*",
+    "/run/media/*",
+    "/Volumes/*",
+];
+
+/// The loopback on Linux, macOS and Windows, and the per-container interfaces Docker and Kubernetes CNIs create and remove with each container, which would otherwise add new series without bound. `veth` takes hex after it, so Hyper-V's `vEthernet` stays in.
+pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
+    "lo",
+    "lo0",
+    "Loopback*",
+    "veth[0-9a-f][0-9a-f][0-9a-f]*",
+    "docker*",
+    "br-*",
+    "cni*",
+    "flannel*",
+    "cali*",
+    "cilium*",
+    "lxc*",
+];
+
+/// Which filesystems are reported: those that pass every list that is set.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct FilesystemMetricsSection {
+    /// Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.
+    pub include_mountpoints: Vec<String>,
+    /// Mount point patterns to leave out. The default is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`, which have pod ids, user names and volume names in their paths. Setting it replaces that list.
+    pub exclude_mountpoints: Vec<String>,
+    /// Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.
+    pub include_types: Vec<String>,
+    /// Filesystem types to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs. Setting it replaces that list.
+    pub exclude_types: Vec<String>,
+}
+
+impl Default for FilesystemMetricsSection {
+    fn default() -> Self {
+        Self {
+            include_mountpoints: Vec::new(),
+            exclude_mountpoints: DEFAULT_EXCLUDED_MOUNTPOINTS
+                .iter()
+                .map(|p| (*p).to_owned())
+                .collect(),
+            include_types: Vec::new(),
+            exclude_types: PSEUDO_FILESYSTEMS.iter().map(|t| (*t).to_owned()).collect(),
+        }
+    }
+}
+
+/// Which network interfaces are reported: those that pass both lists.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct InterfaceMetricsSection {
+    /// Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.
+    pub include: Vec<String>,
+    /// Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.
+    pub exclude: Vec<String>,
+}
+
+impl Default for InterfaceMetricsSection {
+    fn default() -> Self {
+        Self {
+            include: Vec::new(),
+            exclude: DEFAULT_EXCLUDED_INTERFACES
+                .iter()
+                .map(|n| (*n).to_owned())
+                .collect(),
+        }
     }
 }
 
@@ -957,6 +1128,19 @@ pub enum SinkSection {
 }
 
 impl SinkSection {
+    /// The `type` value, as written in the file.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Http(_) => "http",
+            Self::Syslog(_) => "syslog",
+            Self::Grpc(_) => "grpc",
+            Self::Otlp(_) => "otlp",
+            Self::File(_) => "file",
+            Self::Routes(_) => "routes",
+        }
+    }
+
     /// The rules every record passes before it is sent.
     #[must_use]
     pub fn filters(&self) -> &[FilterSection] {
@@ -1009,19 +1193,20 @@ impl GrpcSection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OtlpProtocolSection {
-    /// `LogsService/Export` over gRPC.
+    /// OTLP over gRPC: `LogsService/Export` for logs, `MetricsService/Export` for metrics.
     #[default]
     Grpc,
-    /// `POST /v1/logs` with a protobuf body.
+    /// OTLP over HTTP: `POST /v1/logs` and `POST /v1/metrics`, with a protobuf body.
     Http,
 }
 
-/// An OpenTelemetry collector, which takes logs as OTLP over gRPC or HTTP/protobuf.
+/// An OpenTelemetry collector, which takes OTLP over gRPC or HTTP/protobuf: the sink's logs, and the agent's metrics on the same connection unless `metrics.otlp` names another collector.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct OtlpSection {
     /// The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
-    /// http`, `/v1/logs` is added unless the URL already ends in it.
+    /// http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
+    /// is read as the base.
     pub endpoint: String,
     /// `grpc` or `http`.
     #[serde(default)]
@@ -1600,7 +1785,12 @@ impl AgentConfig {
         // The strict read refuses unknown keys, which the cascade only logs.
         let loaded =
             scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
-        let mut unknown = loaded.unknown_keys;
+        // serde_ignored writes the step into an `Option` as `?`, which no key's name has.
+        let mut unknown: Vec<String> = loaded
+            .unknown_keys
+            .into_iter()
+            .map(|key| key.replace(".?", ""))
+            .collect();
         let raw = scalo::yaml::from_str_reporting::<serde_json::Value>(
             &text,
             &file,
@@ -1623,6 +1813,9 @@ impl AgentConfig {
             key: String::new(),
             message: e.to_string(),
         };
+        // scalo's `get_app_env` reads the global cascade, which the first call sets up and the
+        // typed read below would build with no default environment. A reload keeps the first.
+        let _ = scalo::config::setup(policy_options(Some(managed_source())));
         let mut config =
             scalo::config::load_typed_managed::<Self>(Some(&file), ENV_PREFIX, &managed_source())
                 .map_err(invalid)?;
@@ -1638,6 +1831,15 @@ impl AgentConfig {
                 set.entry("type").or_insert(kind);
             }
             let keys = unknown_sink_keys(&sink, "sink");
+            if !keys.is_empty() {
+                return Err(ConfigError::UnknownKeys { file, keys });
+            }
+        }
+        if overrides.contains("metrics") {
+            let metrics = overrides
+                .unmarshal_key::<serde_json::Value>("metrics")
+                .map_err(invalid)?;
+            let keys = unknown_metrics_otlp_keys(&metrics);
             if !keys.is_empty() {
                 return Err(ConfigError::UnknownKeys { file, keys });
             }
@@ -1680,10 +1882,16 @@ impl AgentConfig {
                 sections.insert(key.clone(), value);
             }
         }
-        let keys = sections
+        let mut keys = sections
             .get("sink")
             .map(|sink| unknown_sink_keys(sink, "sink"))
             .unwrap_or_default();
+        keys.extend(
+            sections
+                .get("metrics")
+                .map(unknown_metrics_otlp_keys)
+                .unwrap_or_default(),
+        );
         if !keys.is_empty() {
             return Err(ConfigError::UnknownKeys { file, keys });
         }
@@ -1766,6 +1974,7 @@ impl AgentConfig {
         self.validate_pipeline(&check)?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
+        self.validate_metrics(&check)?;
         if let Some(eps) = self.collection.budget.eps {
             check.at_least("collection.budget.eps", eps, 1)?;
         }
@@ -2054,6 +2263,50 @@ impl AgentConfig {
         Ok(())
     }
 
+    fn validate_metrics(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
+        let m = &self.metrics;
+        check.at_least(
+            "metrics.interval_secs",
+            m.interval_secs,
+            MIN_METRICS_INTERVAL_SECS,
+        )?;
+        if let Some(otlp) = &m.otlp {
+            Self::validate_otlp(check, "metrics.otlp", otlp)?;
+            if !otlp.filters.is_empty() {
+                return Err(check.invalid(
+                    "metrics.otlp.filters",
+                    "filter rules apply to records, and metrics are not records",
+                ));
+            }
+        }
+        if m.enabled == Some(true) && m.otlp.is_none() && !matches!(self.sink, SinkSection::Otlp(_))
+        {
+            return Err(check.invalid(
+                "metrics.enabled",
+                "metrics have nowhere to go: set metrics.otlp to a collector, or make the sink an OTLP sink with sink.type: otlp",
+            ));
+        }
+        let (filesystems, interfaces) = (&m.host.filesystems, &m.host.interfaces);
+        for (key, patterns) in [
+            (
+                "metrics.host.filesystems.include_mountpoints",
+                &filesystems.include_mountpoints,
+            ),
+            (
+                "metrics.host.filesystems.exclude_mountpoints",
+                &filesystems.exclude_mountpoints,
+            ),
+            ("metrics.host.interfaces.include", &interfaces.include),
+            ("metrics.host.interfaces.exclude", &interfaces.exclude),
+        ] {
+            for (j, pattern) in patterns.iter().enumerate() {
+                glob::Pattern::new(pattern)
+                    .map_err(|e| check.invalid(format!("{key}[{j}]"), e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     fn validate_sink(
         check: &Checker<'_>,
         key: &str,
@@ -2168,7 +2421,7 @@ impl AgentConfig {
                 if o.tls.extra_ca.len() > 1 {
                     return Err(check.invalid(
                         format!("{sink}.tls.extra_ca"),
-                        "an otlp sink takes at most one CA file: put the roots in one PEM file",
+                        "an OTLP destination takes at most one CA file: put the roots in one PEM file",
                     ));
                 }
             }
@@ -2305,6 +2558,7 @@ impl AgentConfig {
             ),
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
             sink_failing_after: Duration::from_secs(p.sink_failing_secs),
+            transport: self.sink.kind(),
             labels: Labels {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
@@ -2571,12 +2825,35 @@ fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
     unknown
 }
 
+/// The keys in a `metrics` section's `otlp` destination that an OTLP section doesn't take, as
+/// `metrics.otlp.<key>`. An OTLP section reads leniently, so a key from policy or the
+/// environment is checked here, as the sink's is.
+fn unknown_metrics_otlp_keys(metrics: &serde_json::Value) -> Vec<String> {
+    use serde::de::IntoDeserializer;
+    let Some(otlp) = metrics.get("otlp") else {
+        return Vec::new();
+    };
+    let mut unknown = Vec::new();
+    let mut note = |path: serde_ignored::Path<'_>| unknown.push(format!("metrics.otlp.{path}"));
+    // A section that doesn't parse is reported by the full read.
+    let _ = serde_ignored::deserialize::<_, _, OtlpSection>(
+        otlp.clone().into_deserializer(),
+        &mut note,
+    );
+    unknown
+}
+
+/// The app environment when the host sets none through `APP_ENV`, `ENVIRONMENT`, `ENV` or the
+/// cascade's `app_env`, as most hosts don't. scalo falls back to `development` and warns.
+const APP_ENV: &str = "production";
+
 /// The cascade read with no config file: policy and the environment, with no standard paths
-/// or `.env`.
+/// or `.env`, and the agent's default app environment.
 fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::config::ConfigOptions {
     scalo::config::ConfigOptions {
         // figment strips `<prefix>_`, so this leaves `SINK__TYPE` for the nested form.
         env_prefix: format!("{ENV_PREFIX}_"),
+        app_env: Some(APP_ENV.to_owned()),
         search_standard_paths: false,
         load_dotenv: false,
         managed,
@@ -2838,6 +3115,63 @@ sink:
         ] {
             let error = load(&otlp(&rest)).unwrap_err().to_string();
             assert!(error.contains(key), "{rest}: {error}");
+        }
+    }
+
+    #[test]
+    fn metrics_otlp_takes_an_otlp_sections_keys_and_is_held_to_its_checks() {
+        let with = |otlp: &str| {
+            GOOD.replace(
+                "state_dir:",
+                &format!("metrics: {{ otlp: {{ {otlp} }} }}\nstate_dir:"),
+            )
+        };
+        assert!(load(GOOD).unwrap().metrics.otlp.is_none(), "off unless set");
+        let config = load(&with(
+            "endpoint: 'http://127.0.0.1:4318', protocol: http, headers: { x-tenant: blue }, timeout_ms: 2000",
+        ))
+        .unwrap();
+        let sink = config.metrics.otlp.expect("a destination").to_sink_config();
+        assert_eq!(sink.endpoint, "http://127.0.0.1:4318");
+        assert_eq!(sink.protocol, OtlpProtocol::Http);
+        assert_eq!(sink.headers, [("x-tenant".to_owned(), "blue".to_owned())]);
+        assert_eq!(sink.timeout, Duration::from_secs(2));
+
+        let cases = [
+            ("endpoint: not a url", "metrics.otlp.endpoint"),
+            ("endpoint: 'ftp://c.example'", "metrics.otlp.endpoint"),
+            (
+                "endpoint: 'http://collector.example:4317'",
+                "metrics.otlp.endpoint: `http://collector.example:4317`: plain http:// is for a loopback address",
+            ),
+            (
+                "endpoint: 'https://c.example', timeout_ms: 10",
+                "metrics.otlp.timeout_ms: at least 100",
+            ),
+            (
+                "endpoint: 'http://127.0.0.1:4318', tls: { exclusive: true }",
+                "metrics.otlp.tls: applies only to an https:// endpoint",
+            ),
+            (
+                "endpoint: 'https://c.example', filters: [{ expression: 'true' }]",
+                "metrics.otlp.filters",
+            ),
+            (
+                "endpoint: 'https://c.example', url: 'https://c.example'",
+                "metrics.otlp.url",
+            ),
+            ("protocol: http", "endpoint"),
+            (
+                "endpoint: 'https://c.example', protocol: carrier-pigeon",
+                "carrier-pigeon",
+            ),
+        ];
+        for (otlp, needle) in cases {
+            let error = load(&with(otlp)).unwrap_err().to_string();
+            assert!(
+                error.contains(needle),
+                "{otlp}: wanted `{needle}` in {error}"
+            );
         }
     }
 
@@ -3173,6 +3507,50 @@ sink:
                 "collection.budget.eps: 0 is below the minimum, 1",
             ),
             (
+                &GOOD.replace("state_dir:", "metrics: { enabled: true }\nstate_dir:"),
+                "metrics.enabled: metrics have nowhere to go: set metrics.otlp to a collector, or make the sink an OTLP sink with sink.type: otlp",
+            ),
+            (
+                &GOOD.replace("state_dir:", "metrics: { interval_secs: 9 }\nstate_dir:"),
+                "metrics.interval_secs: 9 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("state_dir:", "metrics: { interval_secs: 0 }\nstate_dir:"),
+                "metrics.interval_secs: 0 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { filesystems: { include_mountpoints: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.filesystems.include_mountpoints[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { filesystems: { exclude_mountpoints: ['/ok', '[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.filesystems.exclude_mountpoints[1]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { interfaces: { include: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.interfaces.include[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { interfaces: { exclude: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.interfaces.exclude[0]",
+            ),
+            (
+                &GOOD.replace("state_dir:", "metrics: { host: { cpu: true } }\nstate_dir:"),
+                "unknown field `cpu`, expected one of enabled, filesystems, interfaces",
+            ),
+            (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),
                 "sources[0].multiline.start",
             ),
@@ -3264,6 +3642,21 @@ sink:
     }
 
     #[test]
+    fn the_app_environment_is_production_unless_the_host_names_one() {
+        load(GOOD).unwrap();
+        // What scalo reads first: APP_ENV, then ENVIRONMENT, then ENV.
+        let named = ["APP_ENV", "ENVIRONMENT", "ENV"].iter().find_map(|name| {
+            let value = std::env::var(name).ok()?;
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        });
+        assert_eq!(
+            scalo::env::get_app_env(),
+            named.unwrap_or_else(|| "production".to_owned())
+        );
+    }
+
+    #[test]
     fn the_tap_is_on_unless_turned_off() {
         for (tap, enabled) in [
             ("", true),
@@ -3273,6 +3666,122 @@ sink:
             let config =
                 load(&GOOD.replace("state_dir:", &format!("{tap}state_dir:"))).expect("loads");
             assert_eq!(config.tap.enabled, enabled, "{tap:?}");
+        }
+    }
+
+    #[test]
+    fn metrics_are_on_with_enabled_or_a_collector_and_enabled_needs_somewhere_to_go() {
+        let otlp_sink = "sink: { type: otlp, endpoint: 'https://logs.example:4317' }\n";
+        let collector = "otlp: { endpoint: 'https://collector.example:4317' }";
+        // sink, metrics section, on (None when the config is refused)
+        let cases = [
+            ("a file sink and no metrics key", "", "", Some(false)),
+            ("an OTLP sink alone", otlp_sink, "", Some(false)),
+            (
+                "enabled with an OTLP sink",
+                otlp_sink,
+                "enabled: true",
+                Some(true),
+            ),
+            (
+                "enabled false with an OTLP sink",
+                otlp_sink,
+                "enabled: false",
+                Some(false),
+            ),
+            ("enabled with no destination", "", "enabled: true", None),
+            ("a collector alone", "", collector, Some(true)),
+            (
+                "a collector with an OTLP sink",
+                otlp_sink,
+                collector,
+                Some(true),
+            ),
+            (
+                "enabled with a collector",
+                "",
+                "enabled: true, otlp: { endpoint: 'https://collector.example:4317' }",
+                Some(true),
+            ),
+            (
+                "enabled false with a collector",
+                "",
+                "enabled: false, otlp: { endpoint: 'https://collector.example:4317' }",
+                Some(false),
+            ),
+            (
+                "enabled false with a collector and an OTLP sink",
+                otlp_sink,
+                "enabled: false, otlp: { endpoint: 'https://collector.example:4317' }",
+                Some(false),
+            ),
+            (
+                "enabled false with no destination",
+                "",
+                "enabled: false",
+                Some(false),
+            ),
+        ];
+        for (name, sink, metrics, on) in cases {
+            let mut text = GOOD.to_owned();
+            if !sink.is_empty() {
+                text = text.split("sink:").next().unwrap().to_owned() + sink;
+            }
+            if !metrics.is_empty() {
+                text = text.replace(
+                    "state_dir:",
+                    &format!("metrics: {{ {metrics} }}\nstate_dir:"),
+                );
+            }
+            let loaded = load(&text).map(|config| config.metrics.is_on());
+            assert_eq!(loaded.as_ref().ok().copied(), on, "{name}: {loaded:?}");
+        }
+    }
+
+    #[test]
+    fn metrics_sample_every_minute_and_leave_out_pseudo_filesystems_and_the_loopback() {
+        // config, interval, host on, exclude_types lists tmpfs, exclude lists the loopback
+        let cases = [
+            ("", 60, true, true, true),
+            ("metrics: { interval_secs: 10 }\n", 10, true, true, true),
+            (
+                "metrics: { host: { enabled: false } }\n",
+                60,
+                false,
+                true,
+                true,
+            ),
+            (
+                "metrics: { host: { filesystems: { exclude_types: [] }, interfaces: { exclude: [] } } }\n",
+                60,
+                true,
+                false,
+                false,
+            ),
+        ];
+        for (metrics, interval, host, pseudo, loopback) in cases {
+            let config =
+                load(&GOOD.replace("state_dir:", &format!("{metrics}state_dir:"))).expect("loads");
+            let m = &config.metrics;
+            assert_eq!(m.interval_secs, interval, "{metrics:?}");
+            assert_eq!(m.host.enabled, host, "{metrics:?}");
+            let listed = |list: &[String], name: &str| list.iter().any(|t| t == name);
+            assert_eq!(listed(&m.host.filesystems.exclude_types, "tmpfs"), pseudo);
+            assert_eq!(listed(&m.host.interfaces.exclude, "lo"), loopback);
+            assert!(
+                m.host.filesystems.include_mountpoints.is_empty(),
+                "{metrics:?}"
+            );
+            // A pod volume has a pod id in its path, so the default leaves such mounts out.
+            let mounts = &m.host.filesystems.exclude_mountpoints;
+            assert_eq!(
+                (
+                    listed(mounts, "/var/lib/kubelet/*"),
+                    listed(mounts, "/Volumes/*")
+                ),
+                (true, true),
+                "{metrics:?}"
+            );
         }
     }
 

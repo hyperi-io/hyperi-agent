@@ -8,6 +8,8 @@
 
 //! Integration tests, compiled as one binary.
 
+#[path = "integration/agent_metrics.rs"]
+mod agent_metrics;
 #[path = "common/mod.rs"]
 mod common;
 #[path = "integration/discover.rs"]
@@ -24,6 +26,8 @@ mod grpc_sink;
 mod http_sink;
 #[path = "integration/level.rs"]
 mod level;
+#[path = "integration/otlp_metrics.rs"]
+mod otlp_metrics;
 #[path = "integration/otlp_sink.rs"]
 mod otlp_sink;
 #[path = "integration/pipeline.rs"]

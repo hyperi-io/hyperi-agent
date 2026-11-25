@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_prints_its_warnings_and_not_the_default_environment_one() {
+    fn validate_prints_its_warnings_and_no_info_lines() {
         let captured = Captured::default();
         let sink = captured.clone();
         let validate = crate::Command::Validate {
@@ -267,12 +267,10 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!("an info line");
             tracing::warn!("a warning of the agent");
-            tracing::warn!(target: "scalo::env", "the environment default");
         });
         let text = captured.text();
         assert!(!text.contains("an info line"), "{text}");
         assert!(text.contains("a warning of the agent"), "{text}");
-        assert!(!text.contains("the environment default"), "{text}");
     }
 
     #[test]

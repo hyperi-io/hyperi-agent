@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
-use agent_core::config::{AgentConfig, LogLevel, SinkSection, SourceSection};
+use agent_core::config::{AgentConfig, LogLevel, MetricsSection, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
@@ -31,7 +31,8 @@ use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
-use agent_core::otlp_sink::OtlpSink;
+use agent_core::metrics::{Export, Run as MetricsRun};
+use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
@@ -132,15 +133,14 @@ pub enum Command {
 
 impl Command {
     /// The filter the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
-    /// logs at info. The other commands log warnings, but scalo's warning about an unset
-    /// `APP_ENV` describes the running agent, so they silence it.
+    /// logs at info and the other commands at warn.
     #[must_use]
     pub fn default_log_filter(&self) -> Targets {
         match self {
             Self::Run { .. } => Targets::new().with_default(LevelFilter::INFO),
-            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Targets::new()
-                .with_default(LevelFilter::WARN)
-                .with_target("scalo::env", LevelFilter::ERROR),
+            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => {
+                Targets::new().with_default(LevelFilter::WARN)
+            }
         }
     }
 }
@@ -203,6 +203,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 &setup.host,
                 &setup.agent,
             )?;
+            metrics_destination(&setup)?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let services = platform.services(&setup.config.catalogue)?;
@@ -655,6 +656,8 @@ struct Built {
     cert: Option<Arc<CertWatch>>,
     /// Steps the default selection's level, when the config lists no sources.
     level: Option<Arc<LevelControl>>,
+    /// The connection `metrics.otlp` names, when the config sets one.
+    metrics_otlp: Option<OtlpConnection>,
 }
 
 /// Reads the config in `read` as the config at `path`, and builds its sources and sink. Filter
@@ -685,13 +688,30 @@ fn build(
         .client_identity()
         .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
+    let metrics_otlp = metrics_destination(&setup)?;
     Ok(Built {
         setup,
         sources,
         sink,
         cert,
         level,
+        metrics_otlp,
     })
+}
+
+/// The connection `metrics.otlp` names, when the config sets one and metrics are on.
+fn metrics_destination(setup: &Setup) -> Result<Option<OtlpConnection>> {
+    setup
+        .config
+        .metrics
+        .otlp
+        .as_ref()
+        .filter(|_| setup.config.metrics.is_on())
+        .map(|otlp| {
+            connect(&otlp.to_sink_config(), &setup.host, &setup.agent)
+                .context("building the metrics.otlp destination")
+        })
+        .transpose()
 }
 
 /// What a pipeline start follows from.
@@ -709,6 +729,18 @@ struct Current {
     /// definitions. None when it could not be written down, which no reload equals.
     fingerprint: Option<serde_json::Value>,
     log: LogLevel,
+    /// What the sampler runs under, which a reload that changes it restarts with the pipeline.
+    metrics: MetricsSection,
+    /// The sink's `type`, which labels the agent's delivery series.
+    transport: &'static str,
+    /// The settings of the OTLP destination metrics go to, to tell a reload that changed what the
+    /// push started with. None when there is no such destination.
+    destination: Option<serde_json::Value>,
+    /// The connection to that destination: `metrics.otlp`'s, else the sink's when it is OTLP.
+    /// None when metrics are off.
+    otlp: Option<OtlpConnection>,
+    /// Watches the sink's client certificate, whose expiry the metrics report.
+    cert: Option<Arc<CertWatch>>,
 }
 
 impl Current {
@@ -732,6 +764,36 @@ impl Current {
         Self {
             fingerprint,
             log: setup.config.log.level,
+            metrics: setup.config.metrics.clone(),
+            transport: setup.config.sink.kind(),
+            destination: None,
+            otlp: None,
+            cert: None,
+        }
+    }
+
+    /// What `built` runs under, with the OTLP connection metrics go over: none when metrics are
+    /// off, else the one `metrics.otlp` names, else the sink's.
+    fn of_built(built: &Built) -> Self {
+        let config = &built.setup.config;
+        let sink_connection = config
+            .metrics
+            .is_on()
+            .then(|| built.sink.otlp_connection())
+            .flatten();
+        let (otlp, destination) = match (&built.metrics_otlp, sink_connection) {
+            (Some(own), _) => (
+                Some(own.clone()),
+                serde_json::to_value(&config.metrics.otlp).ok(),
+            ),
+            (None, Some(shared)) => (Some(shared), serde_json::to_value(&config.sink).ok()),
+            (None, None) => (None, None),
+        };
+        Self {
+            destination,
+            otlp,
+            cert: built.cert.clone(),
+            ..Self::of(&built.setup)
         }
     }
 
@@ -772,6 +834,7 @@ fn assemble(
         sink,
         cert,
         level,
+        ..
     } = built;
     let hashes = Hashes::of(&setup.config);
     if setup.config.pipeline.heartbeat_secs > 0 {
@@ -882,7 +945,7 @@ fn reload_config(
             "tap.enabled changed; it takes effect at the next restart"
         );
     }
-    let next = Current::of(&built.setup);
+    let next = Current::of_built(&built);
     if running.only_the_log_differs(&next) {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
         logging::apply(next.log);
@@ -908,13 +971,38 @@ async fn run(
     service: bool,
     reload: ReloadRequest,
 ) -> Result<()> {
+    let counts = Arc::new(PipelineStats::default());
+    let mut export = Export::default();
+    let stopped = run_pipelines(
+        platform,
+        path,
+        shutdown,
+        service,
+        reload,
+        &counts,
+        &mut export,
+    )
+    .await;
+    export.finish(&counts).await;
+    stopped
+}
+
+/// Runs the pipeline, and a new one after each reload that changes it, until the agent stops.
+async fn run_pipelines(
+    platform: &Arc<dyn Platform>,
+    path: Option<PathBuf>,
+    shutdown: tokio_util::sync::CancellationToken,
+    service: bool,
+    reload: ReloadRequest,
+    counts: &Arc<PipelineStats>,
+    export: &mut Export,
+) -> Result<()> {
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
     let state_dir = platform.paths().state;
-    let counts = Arc::new(PipelineStats::default());
     let (built, refused) = with_last_good(&state_dir, &path, |read| {
-        build(platform, &path, read, &counts)
+        build(platform, &path, read, counts)
     })?;
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
@@ -932,13 +1020,13 @@ async fn run(
         .flatten();
     let shared = Shared {
         platform,
-        stats: &counts,
+        stats: counts,
         started: Instant::now(),
         limits: limits.as_deref(),
         tap,
         tap_enabled,
     };
-    let mut running = Current::of(&built.setup);
+    let mut running = Current::of_built(&built);
     logging::apply(running.log);
     let config = built.setup.path.display().to_string();
     let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
@@ -952,6 +1040,19 @@ async fn run(
         if let Some(level) = &level {
             level.spawn(stop.clone());
         }
+        export
+            .run(
+                &MetricsRun {
+                    config: &running.metrics,
+                    transport: running.transport,
+                    otlp: running.otlp.as_ref(),
+                    destination: running.destination.as_ref(),
+                    cert: running.cert.as_ref(),
+                },
+                counts,
+                stop.clone(),
+            )
+            .await;
         let mut current = pin!(pipeline.run(stop.clone()));
         let (next, next_running) = loop {
             tokio::select! {
@@ -1544,6 +1645,142 @@ mod tests {
 
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn metrics_are_on_with_enabled_or_a_collector_false_wins_and_the_collector_goes_first() {
+        /// Which connection the metrics are to go over.
+        #[derive(Debug, PartialEq)]
+        enum Over {
+            Nothing,
+            TheSink,
+            MetricsOtlp,
+            /// The config is refused.
+            Refused,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("agent.yaml");
+        let platform = platform();
+        let counts = Arc::new(PipelineStats::default());
+        let file_sink = format!(
+            "{{ type: file, path: '{}/out.ndjson' }}",
+            dir.path().display()
+        );
+        let otlp_sink = "{ type: otlp, endpoint: 'http://127.0.0.1:4318', protocol: http }";
+        let metrics_otlp =
+            "metrics: { otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
+        let enabled = "metrics: { enabled: true }\n";
+        let enabled_with_otlp = "metrics: { enabled: true, otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
+        let off_with_otlp = "metrics: { enabled: false, otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
+        let cases = [
+            (
+                "a file sink and no key",
+                file_sink.as_str(),
+                "",
+                Over::Nothing,
+            ),
+            (
+                "an OTLP sink alone sends nothing",
+                otlp_sink,
+                "",
+                Over::Nothing,
+            ),
+            (
+                "enabled shares the OTLP sink's connection",
+                otlp_sink,
+                enabled,
+                Over::TheSink,
+            ),
+            (
+                "enabled with a file sink is refused",
+                file_sink.as_str(),
+                enabled,
+                Over::Refused,
+            ),
+            (
+                "metrics.otlp with a file sink",
+                file_sink.as_str(),
+                metrics_otlp,
+                Over::MetricsOtlp,
+            ),
+            (
+                "metrics.otlp before the OTLP sink",
+                otlp_sink,
+                metrics_otlp,
+                Over::MetricsOtlp,
+            ),
+            (
+                "enabled with metrics.otlp goes to the collector",
+                otlp_sink,
+                enabled_with_otlp,
+                Over::MetricsOtlp,
+            ),
+            (
+                "enabled false turns off a named collector",
+                file_sink.as_str(),
+                off_with_otlp,
+                Over::Nothing,
+            ),
+            (
+                "enabled false turns off a named collector and an OTLP sink",
+                otlp_sink,
+                off_with_otlp,
+                Over::Nothing,
+            ),
+            (
+                "enabled false with an OTLP sink",
+                otlp_sink,
+                "metrics: { enabled: false }\n",
+                Over::Nothing,
+            ),
+        ];
+        for (name, sink, metrics, want) in cases {
+            let text = format!(
+                "state_dir: '{d}/state'\nsources:\n  - {{ type: file, name: logs, paths: ['{d}/*.log'] }}\n{metrics}sink: {sink}\n",
+                d = dir.path().display()
+            );
+            std::fs::write(&config, text).unwrap();
+            let built = match build(&platform, &config, &config, &counts) {
+                Ok(built) => built,
+                Err(e) => {
+                    assert_eq!(want, Over::Refused, "{name}: {e:#}");
+                    assert!(
+                        format!("{e:#}").contains("metrics.enabled"),
+                        "{name}: {e:#}"
+                    );
+                    continue;
+                }
+            };
+            assert_ne!(want, Over::Refused, "{name}: the config loaded");
+            let current = Current::of_built(&built);
+            let shared = built.sink.otlp_connection();
+            let over = match &current.otlp {
+                None => Over::Nothing,
+                Some(c)
+                    if built
+                        .metrics_otlp
+                        .as_ref()
+                        .is_some_and(|m| Arc::ptr_eq(&m.transport, &c.transport)) =>
+                {
+                    Over::MetricsOtlp
+                }
+                Some(c)
+                    if shared
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(&s.transport, &c.transport)) =>
+                {
+                    Over::TheSink
+                }
+                Some(_) => panic!("{name}: the metrics have a connection that is neither"),
+            };
+            assert_eq!(over, want, "{name}");
+            assert_eq!(
+                current.destination.is_some(),
+                want != Over::Nothing,
+                "{name}"
+            );
+            assert_eq!(current.transport, built.setup.config.sink.kind(), "{name}");
         }
     }
 

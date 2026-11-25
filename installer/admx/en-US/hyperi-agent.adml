@@ -12,6 +12,8 @@
       <string id="Category_Discovery">Service discovery</string>
       <string id="Category_Sources">Sources</string>
       <string id="Category_Records">Records</string>
+      <string id="Category_Metrics">Metrics</string>
+      <string id="Category_MetricsTls">Metrics TLS</string>
       <string id="Category_Tap">Live view</string>
       <string id="SinkType">Sink type</string>
       <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
@@ -94,7 +96,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink, value url (REG_SZ). Config key: sink.url.</string>
       <string id="SinkEndpoint">OTLP endpoint</string>
-      <string id="SinkEndpoint_Help">The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs is added unless the URL already ends in it.
+      <string id="SinkEndpoint_Help">The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base.
 
 Applies when the sink type is otlp.
 
@@ -108,8 +110,8 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink, value endpoint (REG_SZ). Con
 
 Applies when the sink type is otlp.
 
-grpc: LogsService/Export over gRPC.
-http: POST /v1/logs with a protobuf body.
+grpc: OTLP over gRPC: LogsService/Export for logs, MetricsService/Export for metrics.
+http: OTLP over HTTP: POST /v1/logs and POST /v1/metrics, with a protobuf body.
 
 Default: grpc
 
@@ -204,6 +206,83 @@ Default: 300
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
+      <string id="MetricsEnabled">Send metrics</string>
+      <string id="MetricsEnabled_Help">Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
+
+Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics, value enabled (REG_SZ). Config key: metrics.enabled.</string>
+      <string id="MetricsHostEnabled">Measure the host</string>
+      <string id="MetricsHostEnabled_Help">Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
+
+Default: true
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\host, value enabled (REG_SZ). Config key: metrics.host.enabled.</string>
+      <string id="MetricsIntervalSecs">Metrics interval</string>
+      <string id="MetricsIntervalSecs_Help">Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
+
+Default: 60
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics, value interval_secs (REG_DWORD). Config key: metrics.interval_secs.</string>
+      <string id="MetricsOtlpEndpoint">Metrics collector URL</string>
+      <string id="MetricsOtlpEndpoint_Help">The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base.
+
+Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: Group Policy rejects them, so set them in the config file.
+
+Example: https://collector.example.com:4317
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp, value endpoint (REG_SZ). Config key: metrics.otlp.endpoint.</string>
+      <string id="MetricsOtlpProtocol">Metrics collector protocol</string>
+      <string id="MetricsOtlpProtocol_Help">grpc or http.
+
+grpc: OTLP over gRPC: LogsService/Export for logs, MetricsService/Export for metrics.
+http: OTLP over HTTP: POST /v1/logs and POST /v1/metrics, with a protobuf body.
+
+Default: grpc
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp, value protocol (REG_SZ). Config key: metrics.otlp.protocol.</string>
+      <string id="MetricsOtlpProtocol_grpc">grpc</string>
+      <string id="MetricsOtlpProtocol_http">http</string>
+      <string id="MetricsOtlpTlsExtraCa">Extra trusted CA file for metrics</string>
+      <string id="MetricsOtlpTlsExtraCa_Help">Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
+
+Takes at most one file.
+
+One per line.
+
+Example: C:\ProgramData\HyperI\Agent\collector-ca.pem
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value extra_ca (REG_MULTI_SZ). Config key: metrics.otlp.tls.extra_ca.</string>
+      <string id="MetricsOtlpTlsExclusive">Trust only the metrics CA file</string>
+      <string id="MetricsOtlpTlsExclusive_Help">Trust only extra_ca, which then needs at least one file.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value exclusive (REG_SZ). Config key: metrics.otlp.tls.exclusive.</string>
+      <string id="MetricsOtlpTlsClientIdentity">Metrics client certificate file</string>
+      <string id="MetricsOtlpTlsClientIdentity_Help">Absolute path of a PEM file with a client certificate chain and key.
+
+The file holds a private key, so only the agent's service account may read it.
+
+Example: C:\ProgramData\HyperI\Agent\metrics-client.pem
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value client_identity (REG_SZ). Config key: metrics.otlp.tls.client_identity.</string>
       <string id="TapEnabled">Let administrators watch records live</string>
       <string id="TapEnabled_Help">Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
 
@@ -261,6 +340,21 @@ Registry: HKLM\Software\Policies\HyperI\Agent\tap, value enabled (REG_SZ). Confi
       </presentation>
       <presentation id="PipelineHeartbeatSecs">
         <decimalTextBox refId="PipelineHeartbeatSecs" defaultValue="300">Seconds</decimalTextBox>
+      </presentation>
+      <presentation id="MetricsIntervalSecs">
+        <decimalTextBox refId="MetricsIntervalSecs" defaultValue="60">Seconds</decimalTextBox>
+      </presentation>
+      <presentation id="MetricsOtlpEndpoint">
+        <textBox refId="MetricsOtlpEndpoint"><label>URL</label></textBox>
+      </presentation>
+      <presentation id="MetricsOtlpProtocol">
+        <dropdownList refId="MetricsOtlpProtocol" noSort="true" defaultItem="0">Protocol</dropdownList>
+      </presentation>
+      <presentation id="MetricsOtlpTlsExtraCa">
+        <multiTextBox refId="MetricsOtlpTlsExtraCa">CA file</multiTextBox>
+      </presentation>
+      <presentation id="MetricsOtlpTlsClientIdentity">
+        <textBox refId="MetricsOtlpTlsClientIdentity"><label>PEM file</label></textBox>
       </presentation>
     </presentationTable>
   </resources>

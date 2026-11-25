@@ -27,6 +27,12 @@
     <category name="Records" displayName="$(string.Category_Records)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Metrics" displayName="$(string.Category_Metrics)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
+    <category name="MetricsTls" displayName="$(string.Category_MetricsTls)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
     <category name="Tap" displayName="$(string.Category_Tap)">
       <parentCategory ref="HyperIAgent" />
     </category>
@@ -181,6 +187,66 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <decimal id="PipelineHeartbeatSecs" valueName="heartbeat_secs" required="true" minValue="0" maxValue="4294967295" />
+      </elements>
+    </policy>
+    <policy name="MetricsEnabled" class="Machine" displayName="$(string.MetricsEnabled)" explainText="$(string.MetricsEnabled_Help)" key="Software\Policies\HyperI\Agent\metrics" valueName="enabled">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="MetricsHostEnabled" class="Machine" displayName="$(string.MetricsHostEnabled)" explainText="$(string.MetricsHostEnabled_Help)" key="Software\Policies\HyperI\Agent\metrics\host" valueName="enabled">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="MetricsIntervalSecs" class="Machine" displayName="$(string.MetricsIntervalSecs)" explainText="$(string.MetricsIntervalSecs_Help)" key="Software\Policies\HyperI\Agent\metrics" presentation="$(presentation.MetricsIntervalSecs)">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <decimal id="MetricsIntervalSecs" valueName="interval_secs" required="true" minValue="10" maxValue="4294967295" />
+      </elements>
+    </policy>
+    <policy name="MetricsOtlpEndpoint" class="Machine" displayName="$(string.MetricsOtlpEndpoint)" explainText="$(string.MetricsOtlpEndpoint_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp" presentation="$(presentation.MetricsOtlpEndpoint)">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="MetricsOtlpEndpoint" valueName="endpoint" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="MetricsOtlpProtocol" class="Machine" displayName="$(string.MetricsOtlpProtocol)" explainText="$(string.MetricsOtlpProtocol_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp" presentation="$(presentation.MetricsOtlpProtocol)">
+      <parentCategory ref="Metrics" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <enum id="MetricsOtlpProtocol" valueName="protocol" required="true">
+          <item displayName="$(string.MetricsOtlpProtocol_grpc)">
+            <value><string>grpc</string></value>
+          </item>
+          <item displayName="$(string.MetricsOtlpProtocol_http)">
+            <value><string>http</string></value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="MetricsOtlpTlsExtraCa" class="Machine" displayName="$(string.MetricsOtlpTlsExtraCa)" explainText="$(string.MetricsOtlpTlsExtraCa_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp\tls" presentation="$(presentation.MetricsOtlpTlsExtraCa)">
+      <parentCategory ref="MetricsTls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <multiText id="MetricsOtlpTlsExtraCa" valueName="extra_ca" required="true" />
+      </elements>
+    </policy>
+    <policy name="MetricsOtlpTlsExclusive" class="Machine" displayName="$(string.MetricsOtlpTlsExclusive)" explainText="$(string.MetricsOtlpTlsExclusive_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp\tls" valueName="exclusive">
+      <parentCategory ref="MetricsTls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="MetricsOtlpTlsClientIdentity" class="Machine" displayName="$(string.MetricsOtlpTlsClientIdentity)" explainText="$(string.MetricsOtlpTlsClientIdentity_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp\tls" presentation="$(presentation.MetricsOtlpTlsClientIdentity)">
+      <parentCategory ref="MetricsTls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="MetricsOtlpTlsClientIdentity" valueName="client_identity" required="true" maxLength="4096" />
       </elements>
     </policy>
     <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">

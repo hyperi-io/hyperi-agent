@@ -1,0 +1,1781 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/metrics.rs
+// Purpose:   Host and agent measurements, recorded through the metrics facade
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Host and agent measurements, recorded through the `metrics` facade.
+//!
+//! Every value goes through `metrics::gauge!`, `counter!` and `histogram!`, so collection is
+//! apart from the exporter: [`Export`] installs scalo's OTLP push when the sink is OTLP, and
+//! with no recorder installed the facade discards each value. Host series follow
+//! the OpenTelemetry semantic conventions for system metrics (v1.45.0). The agent's series use
+//! scalo's `ServiceMetrics` names where scalo has one. `DESCRIPTORS` is the one list of
+//! names, units and attributes: [`describe_all`] hands it to the recorder and [`manifest`]
+//! writes it as `docs/metrics-manifest.json`.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use glob::{MatchOptions, Pattern, PatternError};
+use metrics::Unit;
+use scalo::metrics::{MetricsConfig, MetricsManager, OtelMetricsConfig};
+use serde::Serialize;
+use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
+use time::OffsetDateTime;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+use tokio_util::sync::CancellationToken;
+
+use crate::cert_health::{CertWatch, CertWindow};
+use crate::config::{HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection};
+use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
+use crate::pipeline::PipelineStats;
+
+const CPU_UTILIZATION: &str = "system.cpu.utilization";
+const MEMORY_USAGE: &str = "system.memory.usage";
+const MEMORY_UTILIZATION: &str = "system.memory.utilization";
+const FILESYSTEM_USAGE: &str = "system.filesystem.usage";
+const FILESYSTEM_UTILIZATION: &str = "system.filesystem.utilization";
+const NETWORK_IO: &str = "system.network.io";
+const NETWORK_ERRORS: &str = "system.network.errors";
+const UPTIME: &str = "system.uptime";
+const PAGING_USAGE: &str = "system.paging.usage";
+
+const RECORDS_RECEIVED: &str = "records_received_total";
+const RECORDS_FILTERED: &str = "records_filtered_total";
+const RECORDS_DELIVERED: &str = "records_delivered_total";
+const RECORDS_DLQ: &str = "records_dlq_total";
+const PIPELINE_RETRIES: &str = "pipeline_retries_total";
+const SEND_DURATION: &str = "transport_send_duration_seconds";
+const SINK_FILTERED: &str = "sink_filtered_total";
+const SOURCE_QUEUE_DEPTH: &str = "source_queue_depth";
+const OLDEST_UNREAD_AGE: &str = "pipeline_oldest_unread_age_seconds";
+const LAST_DELIVERY: &str = "pipeline_last_delivery_timestamp_seconds";
+const MEMORY_PAUSED: &str = "pipeline_memory_paused";
+const MEMORY_PAUSES: &str = "pipeline_memory_pauses_total";
+const SOURCE_ERRORS: &str = "source_errors_total";
+const SOURCE_GAPS: &str = "source_gaps_total";
+const HELD_DELETED: &str = "held_deleted_bytes";
+const CERT_EXPIRY: &str = "tls_client_cert_expiry_timestamp_seconds";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Instrument {
+    Counter,
+    Gauge,
+    Histogram,
+}
+
+impl Instrument {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Counter => "counter",
+            Self::Gauge => "gauge",
+            Self::Histogram => "histogram",
+        }
+    }
+}
+
+/// One series name with the type, unit and attribute keys every value recorded under it has.
+struct Descriptor {
+    name: &'static str,
+    instrument: Instrument,
+    /// None for a count, and for a fraction, which the facade has no unit for.
+    unit: Option<Unit>,
+    description: &'static str,
+    labels: &'static [&'static str],
+    /// `host` for the system conventions, `platform` for scalo's names, `app` for the rest.
+    group: &'static str,
+}
+
+const FILESYSTEM_LABELS: &[&str] = &[
+    "system.device.name",
+    "system.filesystem.mode",
+    "system.filesystem.mountpoint",
+    "system.filesystem.state",
+    "system.filesystem.type",
+];
+
+const NETWORK_LABELS: &[&str] = &["network.interface.name", "network.io.direction"];
+
+const DESCRIPTORS: &[Descriptor] = &[
+    Descriptor {
+        name: CPU_UTILIZATION,
+        instrument: Instrument::Gauge,
+        unit: None,
+        description: "Fraction of the host's CPU time spent idle over the last interval, 0 to 1. Busy is 1 minus it",
+        labels: &["cpu.mode"],
+        group: "host",
+    },
+    Descriptor {
+        name: MEMORY_USAGE,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Bytes),
+        description: "Memory in bytes by state: available, and used as the total less available",
+        labels: &["system.memory.state"],
+        group: "host",
+    },
+    Descriptor {
+        name: MEMORY_UTILIZATION,
+        instrument: Instrument::Gauge,
+        unit: None,
+        description: "Fraction of memory by state, 0 to 1. Used and available add up to 1",
+        labels: &["system.memory.state"],
+        group: "host",
+    },
+    Descriptor {
+        name: FILESYSTEM_USAGE,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Bytes),
+        description: "Filesystem bytes by state: free to unprivileged users, and used as the size less free",
+        labels: FILESYSTEM_LABELS,
+        group: "host",
+    },
+    Descriptor {
+        name: FILESYSTEM_UTILIZATION,
+        instrument: Instrument::Gauge,
+        unit: None,
+        description: "Fraction of the filesystem's bytes used, 0 to 1",
+        labels: FILESYSTEM_LABELS,
+        group: "host",
+    },
+    Descriptor {
+        name: NETWORK_IO,
+        instrument: Instrument::Counter,
+        unit: Some(Unit::Bytes),
+        description: "Bytes received and transmitted by an interface since the host started",
+        labels: NETWORK_LABELS,
+        group: "host",
+    },
+    Descriptor {
+        name: NETWORK_ERRORS,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "{error} Receive and transmit errors on an interface since the host started",
+        labels: NETWORK_LABELS,
+        group: "host",
+    },
+    Descriptor {
+        name: UPTIME,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Seconds),
+        description: "Seconds the host has been running",
+        labels: &[],
+        group: "host",
+    },
+    Descriptor {
+        name: PAGING_USAGE,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Bytes),
+        description: "Swap, or the pagefile on Windows, in bytes by state: free, and used as the total less free",
+        labels: &["system.paging.state"],
+        group: "host",
+    },
+    Descriptor {
+        name: RECORDS_RECEIVED,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Records read from each source, those it dropped and those read again after a reload included",
+        labels: &["source"],
+        group: "platform",
+    },
+    Descriptor {
+        name: RECORDS_FILTERED,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Records a source read and did not send: dropped by its include and exclude patterns or its filter rules, or a line it could not use",
+        labels: &["source"],
+        group: "platform",
+    },
+    Descriptor {
+        name: RECORDS_DELIVERED,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Records the sink stored",
+        labels: &["transport"],
+        group: "platform",
+    },
+    Descriptor {
+        name: RECORDS_DLQ,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Records the receiver rejected for good, written to the reject file",
+        labels: &["transport"],
+        group: "platform",
+    },
+    Descriptor {
+        name: PIPELINE_RETRIES,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Source restarts after a failure (stage source) and delivery attempts answered with a retry or a hold (stage sink)",
+        labels: &["stage"],
+        group: "platform",
+    },
+    Descriptor {
+        name: SEND_DURATION,
+        instrument: Instrument::Histogram,
+        unit: Some(Unit::Seconds),
+        description: "Time a delivery attempt to the sink took, a failed or timed-out attempt included",
+        labels: &["transport"],
+        group: "platform",
+    },
+    Descriptor {
+        name: SINK_FILTERED,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Records the sink's filter rules dropped before delivery",
+        labels: &["transport"],
+        group: "app",
+    },
+    Descriptor {
+        name: SOURCE_QUEUE_DEPTH,
+        instrument: Instrument::Gauge,
+        unit: None,
+        description: "Records a source has sent into the pipeline's channel and the pipeline has not taken out yet",
+        labels: &["source"],
+        group: "app",
+    },
+    Descriptor {
+        name: OLDEST_UNREAD_AGE,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Seconds),
+        description: "Age of the oldest record read and not yet delivered or rejected, 0 when none waits",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: LAST_DELIVERY,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Seconds),
+        description: "Unix time the sink last stored a batch, 0 before the first",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: MEMORY_PAUSED,
+        instrument: Instrument::Gauge,
+        unit: None,
+        description: "1 while reading is paused because process memory reached pipeline.memory_limit_mb, else 0",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: MEMORY_PAUSES,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Times reading paused because process memory reached its limit",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: SOURCE_ERRORS,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Errors a source has hit since the agent started, as the heartbeat counts them",
+        labels: &["source"],
+        group: "app",
+    },
+    Descriptor {
+        name: SOURCE_GAPS,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Gap records a source has sent, each marking records it could not read",
+        labels: &["source"],
+        group: "app",
+    },
+    Descriptor {
+        name: HELD_DELETED,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Bytes),
+        description: "Bytes held in deleted files that running sources still have open, which the disk can't free",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: CERT_EXPIRY,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Seconds),
+        description: "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
+        labels: &[],
+        group: "app",
+    },
+];
+
+/// Describes every series to the installed recorder, so an exporter has each one's unit and
+/// description before the first value arrives. Call it before the values are recorded.
+pub fn describe_all() {
+    for d in DESCRIPTORS {
+        match (d.instrument, d.unit) {
+            (Instrument::Counter, Some(unit)) => {
+                metrics::describe_counter!(d.name, unit, d.description);
+            }
+            (Instrument::Counter, None) => metrics::describe_counter!(d.name, d.description),
+            (Instrument::Gauge, Some(unit)) => {
+                metrics::describe_gauge!(d.name, unit, d.description);
+            }
+            (Instrument::Gauge, None) => metrics::describe_gauge!(d.name, d.description),
+            (Instrument::Histogram, Some(unit)) => {
+                metrics::describe_histogram!(d.name, unit, d.description);
+            }
+            (Instrument::Histogram, None) => metrics::describe_histogram!(d.name, d.description),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Manifest {
+    schema_version: u32,
+    app: &'static str,
+    namespace: &'static str,
+    version: &'static str,
+    commit: &'static str,
+    registered_at: &'static str,
+    metrics: Vec<ManifestMetric>,
+}
+
+#[derive(Serialize)]
+struct ManifestMetric {
+    name: &'static str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    description: &'static str,
+    unit: String,
+    labels: &'static [&'static str],
+    group: &'static str,
+}
+
+/// The metric manifest, in the format scalo's `/metrics/manifest` serves, as
+/// `docs/metrics-manifest.json` holds it. Names are bare: no namespace prefix.
+///
+/// # Panics
+///
+/// Never in practice: the manifest holds only strings and numbers.
+#[must_use]
+#[allow(clippy::missing_panics_doc, reason = "serialising strings can't fail")]
+pub fn manifest() -> String {
+    let manifest = Manifest {
+        schema_version: 1,
+        app: "hyperi-agent",
+        namespace: "",
+        version: crate::VERSION,
+        commit: "unknown",
+        registered_at: "",
+        metrics: DESCRIPTORS
+            .iter()
+            .map(|d| {
+                let (unit, description) = manifest_unit(d);
+                ManifestMetric {
+                    name: d.name,
+                    kind: d.instrument.label(),
+                    description,
+                    unit,
+                    labels: d.labels,
+                    group: d.group,
+                }
+            })
+            .collect(),
+    };
+    let mut text = serde_json::to_string_pretty(&manifest).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// A descriptor's unit and description as the manifest holds them, which is how scalo exports
+/// them: with no facade unit, a description that opens with an `{annotation}` gives it as the
+/// unit and loses it from the text.
+fn manifest_unit(d: &Descriptor) -> (String, &'static str) {
+    if d.unit.is_none()
+        && let Some(rest) = d.description.trim_start().strip_prefix('{')
+        && let Some((annotation, text)) = rest.split_once('}')
+    {
+        return (format!("{{{annotation}}}"), text.trim());
+    }
+    (d.unit.map_or("", |u| u.as_str()).to_owned(), d.description)
+}
+
+/// The filesystems and interfaces a config lets through.
+#[derive(Debug)]
+pub struct HostFilters {
+    include_mountpoints: Vec<Pattern>,
+    exclude_mountpoints: Vec<Pattern>,
+    include_types: Vec<String>,
+    exclude_types: Vec<String>,
+    include_interfaces: Vec<Pattern>,
+    exclude_interfaces: Vec<Pattern>,
+}
+
+fn patterns(list: &[String]) -> Result<Vec<Pattern>, PatternError> {
+    list.iter().map(|p| Pattern::new(p)).collect()
+}
+
+fn lowered(list: &[String]) -> Vec<String> {
+    list.iter().map(|t| t.to_lowercase()).collect()
+}
+
+/// Whether the list is empty or `hit` is true for some entry: an include list.
+fn included<T>(list: &[T], hit: impl Fn(&T) -> bool) -> bool {
+    list.is_empty() || list.iter().any(hit)
+}
+
+impl HostFilters {
+    /// Compiles the patterns of `section`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first pattern that does not compile. The config check rejects those.
+    pub fn new(section: &HostMetricsSection) -> Result<Self, PatternError> {
+        let (filesystems, interfaces) = (&section.filesystems, &section.interfaces);
+        Ok(Self {
+            include_mountpoints: patterns(&filesystems.include_mountpoints)?,
+            exclude_mountpoints: patterns(&filesystems.exclude_mountpoints)?,
+            include_types: lowered(&filesystems.include_types),
+            exclude_types: lowered(&filesystems.exclude_types),
+            include_interfaces: patterns(&interfaces.include)?,
+            exclude_interfaces: patterns(&interfaces.exclude)?,
+        })
+    }
+
+    /// Whether the filesystem at `mountpoint` of type `fs_type` is reported.
+    #[must_use]
+    pub fn filesystem(&self, mountpoint: &str, fs_type: &str) -> bool {
+        // Windows drive letters differ in case between tools, and no other OS folds it.
+        let options = MatchOptions {
+            case_sensitive: !cfg!(windows),
+            require_literal_separator: false,
+            require_literal_leading_dot: false,
+        };
+        let matches = |p: &Pattern| p.matches_with(mountpoint, options);
+        let fs_type = fs_type.to_lowercase();
+        included(&self.include_mountpoints, matches)
+            && !self.exclude_mountpoints.iter().any(matches)
+            && included(&self.include_types, |t| *t == fs_type)
+            && !self.exclude_types.contains(&fs_type)
+    }
+
+    /// Whether the network interface called `name` is reported.
+    #[must_use]
+    pub fn interface(&self, name: &str) -> bool {
+        let options = MatchOptions {
+            case_sensitive: false,
+            require_literal_separator: false,
+            require_literal_leading_dot: false,
+        };
+        let matches = |p: &Pattern| p.matches_with(name, options);
+        included(&self.include_interfaces, matches) && !self.exclude_interfaces.iter().any(matches)
+    }
+}
+
+/// What one pass read from the host, before any filter.
+#[derive(Debug, Default)]
+struct HostReading {
+    /// Fraction of CPU time idle, 0 to 1.
+    cpu_idle: Option<f64>,
+    memory: Option<MemoryReading>,
+    /// Swap, or the pagefile. None when the host has none.
+    paging: Option<PagingReading>,
+    /// Seconds since the host started.
+    uptime: Option<u64>,
+    filesystems: Vec<FilesystemReading>,
+    interfaces: Vec<InterfaceReading>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MemoryReading {
+    total: u64,
+    available: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PagingReading {
+    total: u64,
+    free: u64,
+}
+
+#[derive(Debug)]
+struct FilesystemReading {
+    device: String,
+    mountpoint: String,
+    fs_type: String,
+    read_only: bool,
+    total: u64,
+    available: u64,
+}
+
+#[derive(Debug)]
+struct InterfaceReading {
+    name: String,
+    received: u64,
+    transmitted: u64,
+    receive_errors: u64,
+    transmit_errors: u64,
+}
+
+/// A byte or count as a gauge value. A host's counts stay far below 2^53, where `f64` is exact.
+#[allow(clippy::cast_precision_loss, reason = "counts below 2^53 are exact")]
+const fn as_value(n: u64) -> f64 {
+    n as f64
+}
+
+/// `part` over `whole`, or None when there is no whole.
+fn fraction(part: u64, whole: u64) -> Option<f64> {
+    (whole > 0).then(|| (as_value(part) / as_value(whole)).clamp(0.0, 1.0))
+}
+
+/// Records one pass of the host's values, those `filters` leave out excepted.
+fn record_host(reading: &HostReading, filters: &HostFilters) {
+    if let Some(idle) = reading.cpu_idle {
+        metrics::gauge!(CPU_UTILIZATION, "cpu.mode" => "idle").set(idle);
+    }
+    if let Some(MemoryReading { total, available }) = reading.memory {
+        let used = total.saturating_sub(available);
+        for (state, bytes) in [("used", used), ("available", available)] {
+            metrics::gauge!(MEMORY_USAGE, "system.memory.state" => state).set(as_value(bytes));
+            if let Some(share) = fraction(bytes, total) {
+                metrics::gauge!(MEMORY_UTILIZATION, "system.memory.state" => state).set(share);
+            }
+        }
+    }
+    if let Some(PagingReading { total, free }) = reading.paging {
+        let free = free.min(total);
+        for (state, bytes) in [("used", total - free), ("free", free)] {
+            metrics::gauge!(PAGING_USAGE, "system.paging.state" => state).set(as_value(bytes));
+        }
+    }
+    if let Some(seconds) = reading.uptime {
+        metrics::gauge!(UPTIME).set(as_value(seconds));
+    }
+    for fs in reading
+        .filesystems
+        .iter()
+        .filter(|fs| filters.filesystem(&fs.mountpoint, &fs.fs_type))
+    {
+        record_filesystem(fs);
+    }
+    for net in reading
+        .interfaces
+        .iter()
+        .filter(|net| filters.interface(&net.name))
+    {
+        record_interface(net);
+    }
+}
+
+fn record_filesystem(fs: &FilesystemReading) {
+    let used = fs.total.saturating_sub(fs.available);
+    let mode = if fs.read_only { "ro" } else { "rw" };
+    let usage = |state: &'static str, bytes: u64| {
+        metrics::gauge!(
+            FILESYSTEM_USAGE,
+            "system.device.name" => fs.device.clone(),
+            "system.filesystem.mode" => mode,
+            "system.filesystem.mountpoint" => fs.mountpoint.clone(),
+            "system.filesystem.state" => state,
+            "system.filesystem.type" => fs.fs_type.clone(),
+        )
+        .set(as_value(bytes));
+    };
+    usage("used", used);
+    usage("free", fs.available);
+    if let Some(share) = fraction(used, fs.total) {
+        metrics::gauge!(
+            FILESYSTEM_UTILIZATION,
+            "system.device.name" => fs.device.clone(),
+            "system.filesystem.mode" => mode,
+            "system.filesystem.mountpoint" => fs.mountpoint.clone(),
+            "system.filesystem.state" => "used",
+            "system.filesystem.type" => fs.fs_type.clone(),
+        )
+        .set(share);
+    }
+}
+
+fn record_interface(net: &InterfaceReading) {
+    for (direction, bytes, errors) in [
+        ("receive", net.received, net.receive_errors),
+        ("transmit", net.transmitted, net.transmit_errors),
+    ] {
+        metrics::counter!(
+            NETWORK_IO,
+            "network.interface.name" => net.name.clone(),
+            "network.io.direction" => direction,
+        )
+        .absolute(bytes);
+        metrics::counter!(
+            NETWORK_ERRORS,
+            "network.interface.name" => net.name.clone(),
+            "network.io.direction" => direction,
+        )
+        .absolute(errors);
+    }
+}
+
+/// Reads the host through sysinfo. CPU use is the change since the last read, so the first
+/// read after [`HostSampler::prime`] needs at least `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`.
+struct HostSampler {
+    system: System,
+    disks: Disks,
+    networks: Networks,
+}
+
+impl HostSampler {
+    fn new() -> Result<Self, sysinfo::Error> {
+        Ok(Self {
+            system: System::new()?,
+            disks: Disks::new()?,
+            networks: Networks::new()?,
+        })
+    }
+
+    /// Takes the CPU baseline the first utilization is taken from.
+    fn prime(&mut self) {
+        self.system
+            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+    }
+
+    fn read(&mut self) -> HostReading {
+        self.system
+            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+        self.system
+            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
+        self.disks
+            .refresh_specifics(true, DiskRefreshKind::nothing().with_storage());
+        self.networks.refresh(true);
+
+        let busy = f64::from(self.system.global_cpu_usage()) / 100.0;
+        let total = self.system.total_memory();
+        HostReading {
+            cpu_idle: busy.is_finite().then(|| 1.0 - busy.clamp(0.0, 1.0)),
+            memory: (total > 0).then(|| MemoryReading {
+                total,
+                available: self.system.available_memory().min(total),
+            }),
+            paging: (self.system.total_swap() > 0).then(|| PagingReading {
+                total: self.system.total_swap(),
+                free: self.system.free_swap(),
+            }),
+            uptime: System::uptime().ok(),
+            filesystems: self
+                .disks
+                .iter()
+                .map(|disk| FilesystemReading {
+                    device: disk.name().to_string_lossy().into_owned(),
+                    mountpoint: disk.mount_point().to_string_lossy().into_owned(),
+                    fs_type: disk.file_system().to_string_lossy().into_owned(),
+                    read_only: disk.is_read_only(),
+                    total: disk.total_space(),
+                    available: disk.available_space(),
+                })
+                .collect(),
+            interfaces: self
+                .networks
+                .iter()
+                .map(|(name, data)| InterfaceReading {
+                    name: name.to_string_lossy().into_owned(),
+                    received: data.total_received(),
+                    transmitted: data.total_transmitted(),
+                    receive_errors: data.total_errors_on_received(),
+                    transmit_errors: data.total_errors_on_transmitted(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A job on a separate thread, which has finished once it has returned or panicked.
+///
+/// The thread is a plain `std::thread` and never tokio's blocking pool, because a runtime waits
+/// for its blocking threads when it drops, and a read stuck on a dead mount would then hold the
+/// agent at stop. A thread still stuck at exit is left behind.
+struct Pass {
+    done: oneshot::Receiver<()>,
+}
+
+impl Pass {
+    fn spawn(work: impl FnOnce() + Send + 'static) -> Self {
+        let (finished, done) = oneshot::channel();
+        let thread = std::thread::Builder::new()
+            .name("host-metrics".to_owned())
+            .spawn(move || {
+                work();
+                let _ = finished.send(());
+            });
+        if let Err(e) = thread {
+            // The job and its sender are dropped, so the pass reads as finished.
+            tracing::warn!(error = %e, "host metrics skipped: no thread to read the host on");
+        }
+        Self { done }
+    }
+
+    /// True until the job has returned.
+    fn running(&mut self) -> bool {
+        matches!(
+            self.done.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        )
+    }
+
+    /// Waits for the job to return.
+    async fn finished(self) {
+        let _ = self.done.await;
+    }
+}
+
+/// The host half of the collector: the sampler, and the filters its readings pass.
+struct HostCollector {
+    sampler: Arc<Mutex<HostSampler>>,
+    filters: Arc<HostFilters>,
+}
+
+impl HostCollector {
+    /// None, with a warning, where the OS gives sysinfo nothing to read or a pattern is bad.
+    fn new(section: &HostMetricsSection) -> Option<Self> {
+        let filters = HostFilters::new(section)
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "host metrics off: a filter pattern is bad"),
+            )
+            .ok()?;
+        let sampler = HostSampler::new()
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "host metrics off: this host can't be read"),
+            )
+            .ok()?;
+        Some(Self {
+            sampler: Arc::new(Mutex::new(sampler)),
+            filters: Arc::new(filters),
+        })
+    }
+
+    /// Runs `work` on a separate thread, because a refresh can wait on a disk or a network
+    /// share.
+    fn spawn(&self, work: impl FnOnce(&mut HostSampler, &HostFilters) + Send + 'static) -> Pass {
+        let (sampler, filters) = (Arc::clone(&self.sampler), Arc::clone(&self.filters));
+        Pass::spawn(move || {
+            let mut sampler = sampler.lock().unwrap_or_else(PoisonError::into_inner);
+            work(&mut sampler, &filters);
+        })
+    }
+
+    /// Takes the CPU baseline.
+    fn prime(&self) -> Pass {
+        self.spawn(|sampler, _| sampler.prime())
+    }
+
+    /// Reads the host and records it.
+    fn pass(&self) -> Pass {
+        self.spawn(|sampler, filters| record_host(&sampler.read(), filters))
+    }
+}
+
+/// Records the agent's counts, as the heartbeat reads them.
+///
+/// `transport` is the sink's `type`. Counters are set to the agent's running totals, so a series
+/// is the agent's count and never a second one.
+pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
+    for source in stats.sources.running() {
+        metrics::counter!(RECORDS_RECEIVED, "source" => source.name.clone()).absolute(source.read);
+        metrics::counter!(RECORDS_FILTERED, "source" => source.name.clone())
+            .absolute(source.dropped);
+        metrics::counter!(SOURCE_ERRORS, "source" => source.name.clone()).absolute(source.errors);
+        metrics::counter!(SOURCE_GAPS, "source" => source.name.clone()).absolute(source.gaps);
+        metrics::gauge!(SOURCE_QUEUE_DEPTH, "source" => source.name).set(as_value(source.depth));
+    }
+    metrics::gauge!(HELD_DELETED).set(as_value(stats.sources.held_deleted_bytes()));
+    let counts = stats.snapshot();
+    metrics::counter!(RECORDS_DELIVERED, "transport" => transport).absolute(counts.delivered);
+    metrics::counter!(RECORDS_DLQ, "transport" => transport).absolute(counts.rejected);
+    metrics::counter!(SINK_FILTERED, "transport" => transport).absolute(counts.filtered);
+    metrics::counter!(PIPELINE_RETRIES, "stage" => "sink").absolute(counts.retries);
+    metrics::counter!(PIPELINE_RETRIES, "stage" => "source").absolute(counts.restarts);
+    metrics::counter!(MEMORY_PAUSES).absolute(counts.memory_pauses);
+    metrics::gauge!(MEMORY_PAUSED).set(f64::from(u8::from(counts.memory_paused)));
+
+    let now = OffsetDateTime::now_utc();
+    let waiting = stats
+        .oldest_unread()
+        .map_or(0.0, |at| (now - at).as_seconds_f64().max(0.0));
+    metrics::gauge!(OLDEST_UNREAD_AGE).set(waiting);
+    let last = stats
+        .last_delivered()
+        .and_then(|at| u64::try_from(at.unix_timestamp()).ok())
+        .unwrap_or(0);
+    metrics::gauge!(LAST_DELIVERY).set(as_value(last));
+}
+
+/// Records when the sink's client certificate stops being valid. A window before 1970 is left
+/// out, as no certificate has one.
+pub fn record_cert(window: &CertWindow) {
+    if let Ok(at) = u64::try_from(window.not_after.unix_timestamp()) {
+        metrics::gauge!(CERT_EXPIRY).set(as_value(at));
+    }
+}
+
+/// Records how long one delivery attempt to the sink took.
+pub fn record_send(transport: &'static str, elapsed: Duration) {
+    metrics::histogram!(SEND_DURATION, "transport" => transport).record(elapsed.as_secs_f64());
+}
+
+/// What one pipeline run tells the metrics about itself.
+pub struct Run<'a> {
+    /// The sampling config.
+    pub config: &'a MetricsSection,
+    /// The sink's `type`, which labels the delivery series.
+    pub transport: &'static str,
+    /// The OTLP connection metrics go over: the one `metrics.otlp` names, else the sink's when
+    /// the sink is OTLP. None when metrics are off.
+    pub otlp: Option<&'a OtlpConnection>,
+    /// The settings that connection was built from, as written down, to tell a reload that
+    /// changed them.
+    pub destination: Option<&'a serde_json::Value>,
+    /// Watches the sink's client certificate, whose expiry the agent series carry.
+    pub cert: Option<&'a Arc<CertWatch>>,
+}
+
+/// The metrics push of one agent process, over an OTLP connection.
+///
+/// The global recorder installs once per process, so the push is installed by the first run
+/// with an OTLP destination and ends for good at the first later run with none, or at exit. A
+/// reload that keeps a destination keeps the connection the push started with.
+#[derive(Default)]
+pub struct Export {
+    /// Holds the recorder and the meter provider the push exports from.
+    manager: Option<MetricsManager>,
+    /// The destination's settings when the push was installed.
+    destination: Option<serde_json::Value>,
+    /// The push has ended, so no later run can install it again.
+    ended: bool,
+    /// The last run's sink `type`, which labels the final counts.
+    transport: &'static str,
+}
+
+impl Export {
+    /// Starts sampling for one pipeline run, until `stop` is cancelled, and installs the push
+    /// first when this is the first run with an OTLP destination. A run with none samples
+    /// nothing, as nothing would send it. `None` when nothing is sampled.
+    pub async fn run(
+        &mut self,
+        run: &Run<'_>,
+        stats: &Arc<PipelineStats>,
+        stop: CancellationToken,
+    ) -> Option<JoinHandle<()>> {
+        self.transport = run.transport;
+        let Some(otlp) = run.otlp else {
+            if self.manager.is_some() {
+                tracing::info!(
+                    "metrics push ended: metrics are off or have no OTLP destination, and the push starts again at the next agent start"
+                );
+                self.end().await;
+            }
+            return None;
+        };
+        if self.manager.is_none() {
+            if self.ended {
+                tracing::warn!(
+                    "metrics stay off until the agent restarts: their push ended on an earlier reload"
+                );
+                return None;
+            }
+            self.manager = Some(install(run.config, otlp));
+            self.destination = run.destination.cloned();
+            describe_all();
+        } else if self.destination.as_ref() != run.destination {
+            tracing::warn!(
+                "the metrics destination changed, and the push keeps the connection the agent started with until it restarts"
+            );
+        }
+        let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
+        if let Some(host) = run
+            .config
+            .host
+            .enabled
+            .then(|| HostCollector::new(&run.config.host))
+            .flatten()
+        {
+            tokio::spawn(sample_host(period, host, stop.clone()));
+        }
+        Some(tokio::spawn(sample_agent(
+            period,
+            run.transport,
+            Arc::clone(stats),
+            run.cert.map(Arc::clone),
+            stop,
+        )))
+    }
+
+    /// Records the agent's last counts and flushes the push. Call it once the pipeline has
+    /// stopped, before the process exits.
+    pub async fn finish(&mut self, stats: &PipelineStats) {
+        if self.manager.is_some() {
+            record_agent(stats, self.transport);
+        }
+        self.end().await;
+    }
+
+    /// Flushes what is pending and stops the push. It waits on the collector for at most two
+    /// seconds, so it runs off the runtime's threads.
+    async fn end(&mut self) {
+        self.ended = true;
+        let Some(manager) = self.manager.take() else {
+            return;
+        };
+        if let Err(e) = tokio::task::spawn_blocking(scalo::metrics::shutdown_otel_export).await {
+            tracing::debug!(error = %e, "the metrics flush did not finish");
+        }
+        drop(manager);
+    }
+}
+
+/// Installs scalo's OTLP push through `otlp`: its connection, trust, proxy and headers, and
+/// the resource its logs name.
+fn install(config: &MetricsSection, otlp: &OtlpConnection) -> MetricsManager {
+    MetricsManager::with_otlp_transport(
+        metrics_config(config.interval_secs, &otlp.resource),
+        Arc::clone(&otlp.transport),
+    )
+}
+
+/// What scalo's push runs under. Names are bare. The process gauges are on and the container
+/// gauges are off, and one interval, `interval_secs` held to the minimum, drives the export and
+/// the refresh of the process gauges.
+fn metrics_config(interval_secs: u64, resource: &BTreeMap<String, String>) -> MetricsConfig {
+    let interval = interval_secs.max(MIN_METRICS_INTERVAL_SECS);
+    MetricsConfig {
+        enable_process_metrics: true,
+        enable_container_metrics: false,
+        update_interval: Duration::from_secs(interval),
+        otel: OtelMetricsConfig {
+            service_name: SERVICE_NAME.to_owned(),
+            resource_attributes: resource.clone().into_iter().collect(),
+            export_interval_secs: interval,
+            ..OtelMetricsConfig::default()
+        },
+        ..MetricsConfig::default()
+    }
+}
+
+/// Records the agent's counts every `period`. It never waits on the host's passes, so a disk or
+/// share that doesn't answer leaves the agent's series as they are.
+async fn sample_agent(
+    period: Duration,
+    transport: &'static str,
+    stats: Arc<PipelineStats>,
+    cert: Option<Arc<CertWatch>>,
+    shutdown: CancellationToken,
+) {
+    let mut tick = tokio::time::interval(period);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        record_agent(&stats, transport);
+        if let Some(window) = cert.as_ref().and_then(|watch| watch.window()) {
+            record_cert(&window);
+        }
+    }
+}
+
+/// Reads the host every `period`, as soon as the CPU has a baseline.
+async fn sample_host(period: Duration, host: HostCollector, shutdown: CancellationToken) {
+    tokio::select! {
+        () = shutdown.cancelled() => return,
+        () = host.prime().finished() => {}
+    }
+    tokio::select! {
+        () = shutdown.cancelled() => return,
+        () = tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL) => {}
+    }
+    run_passes(period, shutdown, || host.pass()).await;
+}
+
+/// Starts a pass through `start` every `period` until `shutdown`, unless the last pass has not
+/// finished. A pass stuck on a dead network or FUSE mount is waited for, not stacked behind, so
+/// threads don't pile up, and one warning says so. Shutdown never waits on a stuck pass.
+async fn run_passes(
+    period: Duration,
+    shutdown: CancellationToken,
+    mut start: impl FnMut() -> Pass,
+) {
+    let mut tick = tokio::time::interval(period);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut last: Option<Pass> = None;
+    let mut stalled = false;
+    loop {
+        tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        if last.as_mut().is_some_and(Pass::running) {
+            if !stalled {
+                stalled = true;
+                tracing::warn!(
+                    "host metrics skipped: the last pass is still reading, so a disk or a network share is not answering"
+                );
+            }
+            continue;
+        }
+        if std::mem::take(&mut stalled) {
+            tracing::info!("host metrics read again");
+        }
+        last = Some(start());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    use super::*;
+
+    /// Everything `work` records on this thread, after the series are described, one line a
+    /// series: `name{attribute=value,...} unit value`, sorted.
+    fn recorded(work: impl FnOnce()) -> Vec<String> {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            describe_all();
+            work();
+        });
+        let mut lines: Vec<String> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .map(|(key, unit, _, value)| {
+                let (_, key) = key.into_parts();
+                let labels: Vec<String> = key
+                    .labels()
+                    .map(|l| format!("{}={}", l.key(), l.value()))
+                    .collect();
+                let value = match value {
+                    DebugValue::Counter(n) => n.to_string(),
+                    DebugValue::Gauge(g) => g.into_inner().to_string(),
+                    DebugValue::Histogram(h) => format!("{} values", h.len()),
+                };
+                let unit = unit.map_or("", |u| u.as_str());
+                format!("{}{{{}}} {unit} {value}", key.name(), labels.join(","))
+            })
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    fn filters(section: &serde_json::Value) -> HostFilters {
+        HostFilters::new(&serde_json::from_value(section.clone()).unwrap()).unwrap()
+    }
+
+    fn reading() -> HostReading {
+        let fs = |device: &str, mountpoint: &str, fs_type: &str| FilesystemReading {
+            device: device.into(),
+            mountpoint: mountpoint.into(),
+            fs_type: fs_type.into(),
+            read_only: false,
+            total: 1000,
+            available: 250,
+        };
+        let net = |name: &str| InterfaceReading {
+            name: name.into(),
+            received: 5000,
+            transmitted: 3000,
+            receive_errors: 2,
+            transmit_errors: 1,
+        };
+        HostReading {
+            cpu_idle: Some(0.75),
+            memory: Some(MemoryReading {
+                total: 8000,
+                available: 2000,
+            }),
+            paging: Some(PagingReading {
+                total: 4000,
+                free: 3000,
+            }),
+            uptime: Some(90_061),
+            filesystems: vec![
+                fs("/dev/sda1", "/", "ext4"),
+                fs("tmpfs", "/run", "tmpfs"),
+                fs("/dev/sdb1", "/mnt/data", "xfs"),
+            ],
+            interfaces: vec![net("eth0"), net("lo"), net("Loopback Pseudo-Interface 1")],
+        }
+    }
+
+    #[test]
+    fn a_host_pass_records_the_system_series_with_their_names_units_and_attributes() {
+        let defaults = filters(&serde_json::json!({}));
+        let got = recorded(|| record_host(&reading(), &defaults));
+
+        let fs = |device: &str, mountpoint: &str, fs_type: &str, state: &str| {
+            format!(
+                "system.device.name={device},system.filesystem.mode=rw,\
+                 system.filesystem.mountpoint={mountpoint},system.filesystem.state={state},\
+                 system.filesystem.type={fs_type}"
+            )
+        };
+        let mut want = vec![
+            "system.cpu.utilization{cpu.mode=idle}  0.75".to_owned(),
+            "system.memory.usage{system.memory.state=used} bytes 6000".to_owned(),
+            "system.memory.usage{system.memory.state=available} bytes 2000".to_owned(),
+            "system.memory.utilization{system.memory.state=used}  0.75".to_owned(),
+            "system.memory.utilization{system.memory.state=available}  0.25".to_owned(),
+            "system.paging.usage{system.paging.state=used} bytes 1000".to_owned(),
+            "system.paging.usage{system.paging.state=free} bytes 3000".to_owned(),
+            "system.uptime{} seconds 90061".to_owned(),
+        ];
+        for (device, mountpoint, fs_type) in [
+            ("/dev/sda1", "/", "ext4"),
+            ("/dev/sdb1", "/mnt/data", "xfs"),
+        ] {
+            let at = |state| fs(device, mountpoint, fs_type, state);
+            want.push(format!(
+                "system.filesystem.usage{{{}}} bytes 750",
+                at("used")
+            ));
+            want.push(format!(
+                "system.filesystem.usage{{{}}} bytes 250",
+                at("free")
+            ));
+            want.push(format!(
+                "system.filesystem.utilization{{{}}}  0.75",
+                at("used")
+            ));
+        }
+        for (direction, bytes, errors) in [("receive", 5000, 2), ("transmit", 3000, 1)] {
+            let net = format!("network.interface.name=eth0,network.io.direction={direction}");
+            want.push(format!("system.network.io{{{net}}} bytes {bytes}"));
+            want.push(format!("system.network.errors{{{net}}}  {errors}"));
+        }
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn filters_leave_an_excluded_mount_and_interface_with_no_series() {
+        use serde_json::json;
+        // config, mount points reported, interfaces reported
+        let cases = [
+            (json!({}), vec!["/", "/mnt/data"], vec!["eth0"]),
+            (
+                json!({"filesystems": {"exclude_mountpoints": ["/mnt/*"]}}),
+                vec!["/"],
+                vec!["eth0"],
+            ),
+            (
+                json!({"filesystems": {"include_mountpoints": ["/mnt/*", "/run"]}}),
+                vec!["/mnt/data"],
+                vec!["eth0"],
+            ),
+            (
+                json!({"filesystems": {"include_types": ["EXT4"]}}),
+                vec!["/"],
+                vec!["eth0"],
+            ),
+            (
+                json!({"filesystems": {"exclude_types": []}}),
+                vec!["/", "/run", "/mnt/data"],
+                vec!["eth0"],
+            ),
+            (
+                json!({"interfaces": {"exclude": []}}),
+                vec!["/", "/mnt/data"],
+                vec!["eth0", "lo", "Loopback Pseudo-Interface 1"],
+            ),
+            (
+                json!({"interfaces": {"include": ["ETH*"]}}),
+                vec!["/", "/mnt/data"],
+                vec!["eth0"],
+            ),
+            (
+                json!({"interfaces": {"exclude": ["eth*"]}}),
+                vec!["/", "/mnt/data"],
+                vec!["lo", "Loopback Pseudo-Interface 1"],
+            ),
+        ];
+        for (section, mounts, interfaces) in cases {
+            let section_filters = filters(&json!({
+                "filesystems": section.get("filesystems").cloned().unwrap_or_else(|| json!({})),
+                "interfaces": section.get("interfaces").cloned().unwrap_or_else(|| json!({})),
+            }));
+            let got = recorded(|| record_host(&reading(), &section_filters));
+            let seen = |attribute: &str| -> BTreeSet<String> {
+                got.iter()
+                    .filter_map(|line| {
+                        let labels = &line[line.find('{')? + 1..line.find('}')?];
+                        labels
+                            .split(',')
+                            .find_map(|l| l.strip_prefix(attribute)?.strip_prefix('='))
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            };
+            let owned = |list: Vec<&str>| -> BTreeSet<String> {
+                list.into_iter().map(str::to_owned).collect()
+            };
+            assert_eq!(
+                seen("system.filesystem.mountpoint"),
+                owned(mounts),
+                "mount points under {section}"
+            );
+            assert_eq!(
+                seen("network.interface.name"),
+                owned(interfaces),
+                "interfaces under {section}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_filters_leave_out_pseudo_filesystems_transient_mounts_and_container_interfaces_on_every_os()
+     {
+        let defaults = filters(&serde_json::json!({}));
+        let filesystems = [
+            ("/", "ext4", true),
+            ("/run", "tmpfs", false),
+            ("/", "overlay", false),
+            ("/snap/core", "squashfs", false),
+            ("/sys", "sysfs", false),
+            ("/proc", "proc", false),
+            ("/sys/fs/cgroup", "cgroup2", false),
+            ("/dev", "devtmpfs", false),
+            ("/dev", "devfs", false),
+            ("/System/Volumes/Data", "apfs", true),
+            ("C:\\", "NTFS", true),
+            ("C:\\", "TMPFS", false),
+            // A real disk stays, and a pod, snap or removable mount goes, by its path.
+            ("/data", "ext4", true),
+            ("/mnt/data", "xfs", true),
+            ("/var/lib/kubelet", "ext4", true),
+            (
+                "/var/lib/kubelet/pods/6f1c2a/volumes/kubernetes.io~csi/pvc-1/mount",
+                "ext4",
+                false,
+            ),
+            (
+                "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/4/fs",
+                "ext4",
+                false,
+            ),
+            ("/snap/core22/1380", "ext4", false),
+            ("/media/derek/USB", "vfat", false),
+            ("/run/media/derek/Backup", "exfat", false),
+            ("/Volumes/Backup", "apfs", false),
+        ];
+        for (mountpoint, fs_type, want) in filesystems {
+            assert_eq!(
+                defaults.filesystem(mountpoint, fs_type),
+                want,
+                "{fs_type} at {mountpoint}"
+            );
+        }
+        let interfaces = [
+            ("eth0", true),
+            ("en0", true),
+            ("Ethernet 2", true),
+            ("lo", false),
+            ("lo0", false),
+            ("Loopback Pseudo-Interface 1", false),
+            ("veth3a1f2c9", false),
+            ("docker0", false),
+            ("br-5c2e9a1b7d40", false),
+            ("cni0", false),
+            ("flannel.1", false),
+            ("cali4f1e2d3c5b6", false),
+            ("cilium_host", false),
+            ("lxc8d2f1a", false),
+            ("vEthernet (Default Switch)", true),
+            ("bond0", true),
+        ];
+        for (name, want) in interfaces {
+            assert_eq!(defaults.interface(name), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_that_does_not_compile_is_an_error() {
+        let section: HostMetricsSection =
+            serde_json::from_value(serde_json::json!({"interfaces": {"include": ["[eth"]}}))
+                .unwrap();
+        assert!(HostFilters::new(&section).is_err());
+    }
+
+    #[test]
+    fn paging_is_used_and_free_and_a_host_with_no_swap_reports_none() {
+        // name, reading, series
+        let cases = [
+            ("no swap", None, vec![]),
+            (
+                "half used",
+                Some(PagingReading {
+                    total: 4000,
+                    free: 2000,
+                }),
+                vec![
+                    "system.paging.usage{system.paging.state=free} bytes 2000",
+                    "system.paging.usage{system.paging.state=used} bytes 2000",
+                ],
+            ),
+            (
+                "free over total is held to the total",
+                Some(PagingReading {
+                    total: 4000,
+                    free: 9000,
+                }),
+                vec![
+                    "system.paging.usage{system.paging.state=free} bytes 4000",
+                    "system.paging.usage{system.paging.state=used} bytes 0",
+                ],
+            ),
+        ];
+        let defaults = filters(&serde_json::json!({}));
+        for (name, paging, want) in cases {
+            let got = recorded(|| {
+                record_host(
+                    &HostReading {
+                        paging,
+                        ..HostReading::default()
+                    },
+                    &defaults,
+                );
+            });
+            assert_eq!(got, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_certificate_expiry_is_a_unix_time_and_a_date_before_1970_is_left_out() {
+        let at = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap();
+        // not_after, series
+        let cases = [
+            (
+                1_800_000_000,
+                vec!["tls_client_cert_expiry_timestamp_seconds{} seconds 1800000000"],
+            ),
+            (
+                0,
+                vec!["tls_client_cert_expiry_timestamp_seconds{} seconds 0"],
+            ),
+            (-1, vec![]),
+        ];
+        for (not_after, want) in cases {
+            let window = CertWindow {
+                not_before: at(1_700_000_000),
+                not_after: at(not_after),
+            };
+            assert_eq!(recorded(|| record_cert(&window)), want, "{not_after}");
+        }
+    }
+
+    #[test]
+    fn one_interval_drives_the_export_and_the_process_gauges() {
+        let resource = BTreeMap::from([("host.name".to_owned(), "web1".to_owned())]);
+        // interval_secs, the interval both run at
+        let cases = [(0, 10), (5, 10), (10, 10), (60, 60), (3600, 3600)];
+        for (interval_secs, want) in cases {
+            let config = metrics_config(interval_secs, &resource);
+            assert!(config.enable_process_metrics, "{interval_secs}");
+            assert!(!config.enable_container_metrics, "{interval_secs}");
+            assert_eq!(
+                config.update_interval,
+                Duration::from_secs(want),
+                "{interval_secs}"
+            );
+            assert_eq!(config.otel.export_interval_secs, want, "{interval_secs}");
+            assert_eq!(
+                config
+                    .otel
+                    .resource_attributes
+                    .get("host.name")
+                    .map(String::as_str),
+                Some("web1")
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_reading_records_nothing() {
+        let defaults = filters(&serde_json::json!({}));
+        let got = recorded(|| record_host(&HostReading::default(), &defaults));
+        assert_eq!(got, Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_agent_series_follow_the_pipeline_counts() {
+        let stats = PipelineStats::default();
+        let app = stats.sources.source("app");
+        for _ in 0..3 {
+            app.note_read();
+        }
+        app.note_dropped();
+        app.note_error("read failed");
+        app.note_gap();
+        app.note_gap();
+        app.set_held_deleted_bytes(4096);
+        stats.sources.source("idle");
+        stats.record_delivery(5);
+        stats.rejected.fetch_add(2, Ordering::Relaxed);
+        stats.retries.fetch_add(4, Ordering::Relaxed);
+        stats.restarts.fetch_add(1, Ordering::Relaxed);
+        stats.memory_pauses.fetch_add(6, Ordering::Relaxed);
+        stats.memory_paused.store(true, Ordering::Relaxed);
+        stats.note_filtered();
+
+        let mut got = recorded(|| record_agent(&stats, "http"));
+        let stamp = got
+            .iter()
+            .position(|l| l.starts_with("pipeline_last_delivery_timestamp_seconds"))
+            .expect("a last delivery series");
+        let at: f64 = got[stamp].rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(at > 1.7e9, "{}", got[stamp]);
+        got[stamp] = "pipeline_last_delivery_timestamp_seconds{} seconds".to_owned();
+        assert_eq!(
+            got,
+            [
+                "held_deleted_bytes{} bytes 4096",
+                "pipeline_last_delivery_timestamp_seconds{} seconds",
+                "pipeline_memory_paused{}  1",
+                "pipeline_memory_pauses_total{}  6",
+                "pipeline_oldest_unread_age_seconds{} seconds 0",
+                "pipeline_retries_total{stage=sink}  4",
+                "pipeline_retries_total{stage=source}  1",
+                "records_delivered_total{transport=http}  5",
+                "records_dlq_total{transport=http}  2",
+                "records_filtered_total{source=app}  1",
+                "records_filtered_total{source=idle}  0",
+                "records_received_total{source=app}  3",
+                "records_received_total{source=idle}  0",
+                "sink_filtered_total{transport=http}  1",
+                "source_errors_total{source=app}  1",
+                "source_errors_total{source=idle}  0",
+                "source_gaps_total{source=app}  2",
+                "source_gaps_total{source=idle}  0",
+                "source_queue_depth{source=app}  0",
+                "source_queue_depth{source=idle}  0",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_send_time_is_recorded_under_the_sinks_transport() {
+        let got = recorded(|| {
+            record_send("grpc", Duration::from_millis(40));
+            record_send("grpc", Duration::from_millis(60));
+        });
+        assert_eq!(
+            got,
+            ["transport_send_duration_seconds{transport=grpc} seconds 2 values"]
+        );
+    }
+
+    #[test]
+    fn every_recorded_series_has_a_descriptor_with_its_type_unit_and_attributes() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let stats = PipelineStats::default();
+        stats.sources.source("app");
+        let defaults = filters(&serde_json::json!({}));
+        metrics::with_local_recorder(&recorder, || {
+            describe_all();
+            record_host(&reading(), &defaults);
+            record_agent(&stats, "file");
+            record_send("file", Duration::from_millis(1));
+            let at = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap();
+            record_cert(&CertWindow {
+                not_before: at(1_700_000_000),
+                not_after: at(1_800_000_000),
+            });
+        });
+        let mut seen = BTreeSet::new();
+        for (key, unit, description, value) in snapshotter.snapshot().into_vec() {
+            let (_, key) = key.into_parts();
+            let name = key.name();
+            let d = DESCRIPTORS
+                .iter()
+                .find(|d| d.name == name)
+                .unwrap_or_else(|| panic!("{name} has no descriptor"));
+            let instrument = match value {
+                DebugValue::Counter(_) => Instrument::Counter,
+                DebugValue::Gauge(_) => Instrument::Gauge,
+                DebugValue::Histogram(_) => Instrument::Histogram,
+            };
+            let mut labels: Vec<&str> = key.labels().map(metrics::Label::key).collect();
+            labels.sort_unstable();
+            assert_eq!(instrument, d.instrument, "{name}");
+            assert_eq!(unit, d.unit, "{name}");
+            assert_eq!(description.as_deref(), Some(d.description), "{name}");
+            assert_eq!(labels, d.labels, "{name}");
+            seen.insert(name.to_owned());
+        }
+        let described: BTreeSet<String> = DESCRIPTORS.iter().map(|d| d.name.to_owned()).collect();
+        assert_eq!(seen, described, "a descriptor is never recorded");
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_sink_is_not_otlp_installs_nothing_and_samples_nothing() {
+        let mut export = Export::default();
+        let stats = Arc::new(PipelineStats::default());
+        let config = MetricsSection::default();
+        for transport in ["http", "grpc", "syslog", "file", "routes"] {
+            let run = Run {
+                config: &config,
+                transport,
+                otlp: None,
+                destination: None,
+                cert: None,
+            };
+            let sampling = export.run(&run, &stats, CancellationToken::new()).await;
+            assert!(sampling.is_none(), "{transport} samples nothing");
+        }
+        assert!(export.manager.is_none() && !export.ended);
+        export.finish(&stats).await;
+        assert!(export.ended);
+    }
+
+    #[test]
+    fn the_manifest_gives_an_annotated_description_as_its_unit() {
+        let manifest: serde_json::Value = serde_json::from_str(&manifest()).unwrap();
+        let metrics = manifest["metrics"].as_array().unwrap();
+        // name, unit, description
+        let cases = [
+            (
+                "system.network.errors",
+                "{error}",
+                "Receive and transmit errors on an interface since the host started",
+            ),
+            (
+                "system.memory.usage",
+                "bytes",
+                "Memory in bytes by state: available, and used as the total less available",
+            ),
+            (
+                "records_received_total",
+                "",
+                "Records read from each source, those it dropped and those read again after a reload included",
+            ),
+        ];
+        for (name, unit, description) in cases {
+            let found = metrics
+                .iter()
+                .find(|m| m["name"] == name)
+                .unwrap_or_else(|| panic!("no {name}"));
+            assert_eq!(
+                (found["unit"].as_str(), found["description"].as_str()),
+                (Some(unit), Some(description)),
+                "{name}"
+            );
+        }
+        for m in metrics {
+            assert!(
+                !m["description"].as_str().unwrap().starts_with('{'),
+                "{} keeps its annotation in the text",
+                m["name"]
+            );
+        }
+    }
+
+    /// Runs `run_passes` for `ticks` ticks of paused time and returns how many passes started.
+    /// With `hang_first` the first pass blocks until `release_before` names the tick it is freed
+    /// before, so a tick sees a stuck pass or a finished one, never a race between the two.
+    async fn passes_started(
+        hang_first: bool,
+        release_before: Option<usize>,
+        ticks: usize,
+    ) -> usize {
+        let period = Duration::from_secs(10);
+        let started = Arc::new(AtomicUsize::new(0));
+        let finished = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let stop = CancellationToken::new();
+        let task = {
+            let (started, finished, release) = (
+                Arc::clone(&started),
+                Arc::clone(&finished),
+                Arc::clone(&release),
+            );
+            tokio::spawn(run_passes(period, stop.clone(), move || {
+                let first = started.fetch_add(1, Ordering::SeqCst) == 0;
+                let (finished, release) = (Arc::clone(&finished), Arc::clone(&release));
+                Pass::spawn(move || {
+                    while hang_first && first && !release.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    finished.fetch_add(1, Ordering::SeqCst);
+                })
+            }))
+        };
+        // Lets the task run and every pass that is free to finish do so.
+        let settle = |stuck: usize| {
+            let (started, finished) = (Arc::clone(&started), Arc::clone(&finished));
+            async move {
+                for _ in 0..5000 {
+                    tokio::task::yield_now().await;
+                    if finished.load(Ordering::SeqCst) + stuck >= started.load(Ordering::SeqCst) {
+                        // A pass's handle reads finished a moment after its last line runs.
+                        std::thread::sleep(Duration::from_millis(20));
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                panic!("a pass that was free to finish did not");
+            }
+        };
+        // The first tick is immediate, so a pass starts before time moves.
+        while started.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for tick in 0..ticks {
+            if release_before == Some(tick) {
+                release.store(true, Ordering::SeqCst);
+                settle(0).await;
+            }
+            if tick > 0 {
+                tokio::time::advance(period).await;
+            }
+            settle(usize::from(hang_first && !release.load(Ordering::SeqCst))).await;
+        }
+        stop.cancel();
+        release.store(true, Ordering::SeqCst);
+        task.await.unwrap();
+        started.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_pass_that_is_stuck_is_waited_for_and_never_stacked() {
+        // name, first pass hangs, tick it is freed before, ticks, passes started
+        let cases = [
+            ("every pass finishes", false, None, 4, 4),
+            ("the first pass never finishes", true, None, 5, 1),
+            (
+                "the first pass is freed before the fourth tick",
+                true,
+                Some(3),
+                5,
+                3,
+            ),
+            (
+                "the first pass is freed before the second tick",
+                true,
+                Some(1),
+                4,
+                4,
+            ),
+        ];
+        for (name, hang_first, release_before, ticks, want) in cases {
+            assert_eq!(
+                passes_started(hang_first, release_before, ticks).await,
+                want,
+                "{name}"
+            );
+        }
+    }
+
+    /// What `#[tokio::main]` does at exit: the runtime drops once the agent has stopped.
+    #[test]
+    fn a_host_pass_that_never_returns_does_not_hold_the_runtime_at_shutdown() {
+        let (free, hold) = std::sync::mpsc::channel::<()>();
+        let hold = Arc::new(Mutex::new(hold));
+        let started = Arc::new(AtomicUsize::new(0));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let stop = CancellationToken::new();
+            let task = tokio::spawn(run_passes(Duration::from_millis(10), stop.clone(), {
+                let started = Arc::clone(&started);
+                move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let hold = Arc::clone(&hold);
+                    Pass::spawn(move || {
+                        let _ = hold.lock().unwrap().recv();
+                    })
+                }
+            }));
+            // Ten periods go by with the first pass stuck.
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            stop.cancel();
+            task.await.unwrap();
+        });
+        let (dropped, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(runtime);
+            let _ = dropped.send(());
+        });
+        let in_time = wait.recv_timeout(Duration::from_secs(5));
+        // Frees the stuck pass, so a failure here doesn't leave a thread behind.
+        let _ = free.send(());
+        assert!(in_time.is_ok(), "the runtime waited on the stuck pass");
+        assert_eq!(
+            started.load(Ordering::SeqCst),
+            1,
+            "a second pass started behind it"
+        );
+    }
+
+    #[test]
+    fn descriptor_labels_are_sorted_and_names_are_unique() {
+        let mut names = BTreeSet::new();
+        for d in DESCRIPTORS {
+            assert!(names.insert(d.name), "{} is described twice", d.name);
+            assert!(d.labels.is_sorted(), "{} labels are not sorted", d.name);
+        }
+    }
+
+    /// Readings from this host, held to what must be true anywhere and no more.
+    #[test]
+    fn a_read_of_this_host_stays_within_bounds() {
+        let mut sampler = HostSampler::new().expect("sysinfo reads this OS");
+        sampler.prime();
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        let reading = sampler.read();
+        let idle = reading.cpu_idle.expect("a CPU reading");
+        assert!((0.0..=1.0).contains(&idle), "idle {idle}");
+        let memory = reading.memory.expect("a memory reading");
+        assert!(memory.available <= memory.total);
+        assert!(reading.uptime.expect("an uptime") > 0);
+        // A host with no swap reports none, so only a reading is held to its bounds.
+        if let Some(paging) = reading.paging {
+            assert!(paging.free <= paging.total);
+        }
+        for fs in &reading.filesystems {
+            assert_ne!(fs.mountpoint, "");
+        }
+        let got = recorded(|| record_host(&reading, &filters(&serde_json::json!({}))));
+        assert!(got.iter().any(|l| l.starts_with("system.memory.usage")));
+        assert!(got.iter().any(|l| l.starts_with("system.uptime")));
+    }
+
+    /// `HYPERI_AGENT_WRITE_SCHEMA=1` rewrites the committed manifest from the descriptors.
+    #[test]
+    fn the_committed_metrics_manifest_matches_the_code() {
+        let text = manifest();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/metrics-manifest.json");
+        if std::env::var_os("HYPERI_AGENT_WRITE_SCHEMA").is_some() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        // A Windows checkout can turn the committed LF endings into CRLF.
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        let first_difference = committed
+            .lines()
+            .zip(text.lines())
+            .position(|(a, b)| a != b);
+        assert!(
+            committed == text,
+            "docs/metrics-manifest.json is stale from line {:?}: run this test with \
+             HYPERI_AGENT_WRITE_SCHEMA=1",
+            first_difference.map(|n| n + 1)
+        );
+    }
+}

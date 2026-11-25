@@ -1,0 +1,106 @@
+# Metrics
+
+Metrics are off until you turn them on. Set `metrics.enabled: true` and they go over the OTLP sink's connection, or name a collector in `metrics.otlp` and they go there, which turns them on by itself. An OTLP sink alone sends none. `enabled: true` with neither a collector nor an OTLP sink is a config error, because the metrics would have nowhere to go. `enabled: false` always wins, so a site can turn metrics off and keep the collector in the config.
+
+```yaml
+metrics:
+  enabled: true
+```
+
+Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
+
+## Where they go
+
+Metrics leave over OTLP, on one of two routes, whatever the sink is. `metrics.otlp` names a collector and takes the keys of `sink.type: otlp`, `filters` excepted: `endpoint`, `protocol`, `headers`, `tls`, `proxy`, `gzip` and `timeout_ms`. The metrics then use a separate connection. With `enabled: true` and no `metrics.otlp`, the OTLP sink's connection sends them, with the sink's endpoint, TLS, proxy and headers. A `routes` sink has no connection to share, so it needs `metrics.otlp`.
+
+```yaml
+sink:
+  type: http
+  endpoints: [{ url: https://intake.example.com/v1/events }]
+metrics:
+  otlp:
+    endpoint: https://collector.example.com:4317
+```
+
+Both routes name the same resource as the OTLP logs do: `service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`. Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload keeps the connection the metrics started with until the agent restarts, and warns when `metrics.otlp` or the OTLP sink changed. A reload that turns metrics off, or leaves them no destination, ends the push until the next start. The agent flushes the last interval when it stops. Group Policy and Jamf set `metrics.enabled`, `metrics.otlp.endpoint`, `protocol` and the `tls` keys, and reject `headers`, as they do for the OTLP sink.
+
+## The host
+
+`metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics, v1.45.0: <https://opentelemetry.io/docs/specs/semconv/system/system-metrics/>
+
+| Series | Type | Unit | Attributes |
+|---|---|---|---|
+| `system.cpu.utilization` | gauge | | `cpu.mode` |
+| `system.memory.usage` | gauge | bytes | `system.memory.state` |
+| `system.memory.utilization` | gauge | | `system.memory.state` |
+| `system.paging.usage` | gauge | bytes | `system.paging.state` |
+| `system.uptime` | gauge | seconds | |
+| `system.filesystem.usage` | gauge | bytes | `system.device.name`, `system.filesystem.mode`, `system.filesystem.mountpoint`, `system.filesystem.state`, `system.filesystem.type` |
+| `system.filesystem.utilization` | gauge | | the same five |
+| `system.network.io` | counter | bytes | `network.interface.name`, `network.io.direction` |
+| `system.network.errors` | counter | `{error}` | the same two |
+
+- CPU is the whole host, with no per-core series. sysinfo, the crate the agent reads the host with, reports total busy time and no split by mode, so `system.cpu.utilization` is published for `cpu.mode=idle`, a fraction from 0 to 1. Busy is 1 minus it.
+- Memory `used` is the total less `available`, so the two add up to the total.
+- Paging is swap, or the pagefile on Windows. A host with no swap reports none.
+- Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
+- The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are not reported, as sysinfo has no counter for them.
+- Linux, macOS and Windows report the same series.
+- The host is read on a separate thread, apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, with one warning for the stall. A read that never returns doesn't hold up a stop.
+
+The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
+
+```yaml
+metrics:
+  interval_secs: 60
+  host:
+    enabled: true
+    filesystems:
+      include_mountpoints: []
+      exclude_mountpoints: ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*"]
+      include_types: []
+      exclude_types: [tmpfs, overlay, squashfs, proc, sysfs, cgroup2]
+    interfaces:
+      include: []
+      exclude: [lo, lo0, "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"]
+```
+
+The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
+
+## The process
+
+The agent's own CPU time and memory come from scalo's process gauges, read for this process alone on every `metrics.interval_secs`. scalo describes them, so they are not in the manifest.
+
+| Series | Type | Unit | What it is |
+|---|---|---|---|
+| `process_cpu_seconds_total` | gauge | seconds | CPU time the agent has used |
+| `process_resident_memory_bytes` | gauge | bytes | Memory the agent holds in RAM |
+| `process_virtual_memory_bytes` | gauge | bytes | Address space the agent has mapped |
+| `process_start_time_seconds` | gauge | seconds | Unix time the agent started |
+| `process_open_fds` | gauge | | Open file descriptors, on Linux |
+| `process_open_handles` | gauge | | Open handles, on Windows |
+
+## The agent
+
+The agent's series come from the counts the heartbeat reports, so a series and the heartbeat never disagree. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
+
+| Series | Type | Unit | Attributes | What it counts |
+|---|---|---|---|---|
+| `records_received_total` | counter | | `source` | Records a source read, those it dropped and those read again after a reload included |
+| `records_filtered_total` | counter | | `source` | Records a source read and did not send: its include and exclude patterns, its filter rules, a line it could not use |
+| `records_delivered_total` | counter | | `transport` | Records the sink stored |
+| `records_dlq_total` | counter | | `transport` | Records the receiver refused for good, written to the reject file |
+| `sink_filtered_total` | counter | | `transport` | Records the sink's filter rules dropped |
+| `pipeline_retries_total` | counter | | `stage` | Source restarts (`source`) and delivery attempts answered with a retry or a hold (`sink`) |
+| `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, a failed or timed-out one included |
+| `source_queue_depth` | gauge | | `source` | Records a source has sent into the pipeline's channel that it has not taken out yet |
+| `pipeline_oldest_unread_age_seconds` | gauge | seconds | | Age of the oldest record read and not yet delivered or rejected |
+| `pipeline_last_delivery_timestamp_seconds` | gauge | seconds | | Unix time the sink last stored a batch, 0 before the first |
+| `pipeline_memory_paused` | gauge | | | 1 while reading is paused at `pipeline.memory_limit_mb` |
+| `pipeline_memory_pauses_total` | counter | | | Times reading paused at that limit |
+| `source_errors_total` | counter | | `source` | Errors a source has hit, as the heartbeat counts them |
+| `source_gaps_total` | counter | | `source` | Gap records a source has sent, each marking records it could not read |
+| `held_deleted_bytes` | gauge | bytes | | Bytes held in deleted files that running sources still have open |
+| `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | | Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none |
+
+Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.

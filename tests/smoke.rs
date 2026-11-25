@@ -141,7 +141,7 @@ fn validate_and_services_print_nothing_to_stderr_on_a_good_config() {
 }
 
 #[test]
-fn a_log_level_in_the_environment_restores_the_warning_on_validate() {
+fn the_agent_supplies_its_app_environment_so_validate_prints_no_notice_at_warn() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
@@ -154,7 +154,7 @@ fn a_log_level_in_the_environment_restores_the_warning_on_validate() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("none of APP_ENV"), "{stderr}");
+    assert!(!stderr.contains("none of APP_ENV"), "{stderr}");
 }
 
 #[test]
@@ -290,6 +290,74 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         assert!(
             !output.status.success() && stderr.contains("sink.gzipp"),
             "{config}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = write_config(dir.path(), &file_source(dir.path()));
+    let validate = |env: &[(&str, &str)]| {
+        Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--explain", "--config", &good])
+            .envs(env.iter().copied())
+            .output()
+            .unwrap()
+    };
+    let endpoint = "HYPERI_AGENT__METRICS__OTLP__ENDPOINT";
+
+    // A destination set from the environment is read, and --explain names its key.
+    let output = validate(&[(endpoint, "https://collector.example:4317")]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout.contains("config: metrics.otlp.endpoint from the environment"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // `enabled` is read as a boolean from the environment: false is taken with a destination
+    // set, and true with nowhere to send is refused.
+    let enabled = "HYPERI_AGENT__METRICS__ENABLED";
+    let output = validate(&[
+        (enabled, "false"),
+        (endpoint, "https://collector.example:4317"),
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("config: metrics.enabled from the environment"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = validate(&[(enabled, "true")]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("metrics.enabled"),
+        "{stderr}"
+    );
+
+    // A key an OTLP section lacks, and a destination its checks refuse, are errors.
+    let cases = [
+        (
+            vec![
+                (endpoint, "https://collector.example:4317"),
+                ("HYPERI_AGENT__METRICS__OTLP__PROTOCOLL", "http"),
+            ],
+            "metrics.otlp.protocoll",
+        ),
+        (
+            vec![(endpoint, "http://collector.example:4317")],
+            "metrics.otlp.endpoint",
+        ),
+        (vec![(endpoint, "not a url")], "metrics.otlp.endpoint"),
+    ];
+    for (env, needle) in cases {
+        let output = validate(&env);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains(needle),
+            "{env:?}: {stderr}"
         );
     }
 }

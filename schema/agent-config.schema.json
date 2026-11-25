@@ -46,6 +46,72 @@
         "level": "info"
       }
     },
+    "metrics": {
+      "description": "What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.",
+      "$ref": "#/$defs/MetricsSection",
+      "default": {
+        "enabled": null,
+        "host": {
+          "enabled": true,
+          "filesystems": {
+            "exclude_mountpoints": [
+              "/var/lib/kubelet/*",
+              "/var/lib/containerd/*",
+              "/snap/*",
+              "/media/*",
+              "/run/media/*",
+              "/Volumes/*"
+            ],
+            "exclude_types": [
+              "autofs",
+              "binfmt_misc",
+              "bpf",
+              "cgroup",
+              "cgroup2",
+              "configfs",
+              "debugfs",
+              "devfs",
+              "devpts",
+              "devtmpfs",
+              "efivarfs",
+              "fusectl",
+              "hugetlbfs",
+              "mqueue",
+              "nsfs",
+              "overlay",
+              "proc",
+              "pstore",
+              "ramfs",
+              "securityfs",
+              "squashfs",
+              "sysfs",
+              "tmpfs",
+              "tracefs"
+            ],
+            "include_mountpoints": [],
+            "include_types": []
+          },
+          "interfaces": {
+            "exclude": [
+              "lo",
+              "lo0",
+              "Loopback*",
+              "veth[0-9a-f][0-9a-f][0-9a-f]*",
+              "docker*",
+              "br-*",
+              "cni*",
+              "flannel*",
+              "cali*",
+              "cilium*",
+              "lxc*"
+            ],
+            "include": []
+          }
+        },
+        "interval_secs": 60,
+        "otlp": null
+      }
+    },
     "pipeline": {
       "description": "Batching and retry tuning.",
       "$ref": "#/$defs/PipelineSection",
@@ -472,6 +538,77 @@
         "url"
       ]
     },
+    "FilesystemMetricsSection": {
+      "description": "Which filesystems are reported: those that pass every list that is set.",
+      "type": "object",
+      "properties": {
+        "exclude_mountpoints": {
+          "description": "Mount point patterns to leave out. The default is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`, which have pod ids, user names and volume names in their paths. Setting it replaces that list.",
+          "type": "array",
+          "default": [
+            "/var/lib/kubelet/*",
+            "/var/lib/containerd/*",
+            "/snap/*",
+            "/media/*",
+            "/run/media/*",
+            "/Volumes/*"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude_types": {
+          "description": "Filesystem types to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs. Setting it replaces that list.",
+          "type": "array",
+          "default": [
+            "autofs",
+            "binfmt_misc",
+            "bpf",
+            "cgroup",
+            "cgroup2",
+            "configfs",
+            "debugfs",
+            "devfs",
+            "devpts",
+            "devtmpfs",
+            "efivarfs",
+            "fusectl",
+            "hugetlbfs",
+            "mqueue",
+            "nsfs",
+            "overlay",
+            "proc",
+            "pstore",
+            "ramfs",
+            "securityfs",
+            "squashfs",
+            "sysfs",
+            "tmpfs",
+            "tracefs"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_mountpoints": {
+          "description": "Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_types": {
+          "description": "Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "FilterActionSection": {
       "description": "What a matching filter rule does.",
       "oneOf": [
@@ -590,6 +727,80 @@
         }
       ]
     },
+    "HostMetricsSection": {
+      "description": "The host's CPU, memory, filesystems and network.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.",
+          "type": "boolean",
+          "default": true
+        },
+        "filesystems": {
+          "description": "Which filesystems are reported.",
+          "$ref": "#/$defs/FilesystemMetricsSection",
+          "default": {
+            "exclude_mountpoints": [
+              "/var/lib/kubelet/*",
+              "/var/lib/containerd/*",
+              "/snap/*",
+              "/media/*",
+              "/run/media/*",
+              "/Volumes/*"
+            ],
+            "exclude_types": [
+              "autofs",
+              "binfmt_misc",
+              "bpf",
+              "cgroup",
+              "cgroup2",
+              "configfs",
+              "debugfs",
+              "devfs",
+              "devpts",
+              "devtmpfs",
+              "efivarfs",
+              "fusectl",
+              "hugetlbfs",
+              "mqueue",
+              "nsfs",
+              "overlay",
+              "proc",
+              "pstore",
+              "ramfs",
+              "securityfs",
+              "squashfs",
+              "sysfs",
+              "tmpfs",
+              "tracefs"
+            ],
+            "include_mountpoints": [],
+            "include_types": []
+          }
+        },
+        "interfaces": {
+          "description": "Which network interfaces are reported.",
+          "$ref": "#/$defs/InterfaceMetricsSection",
+          "default": {
+            "exclude": [
+              "lo",
+              "lo0",
+              "Loopback*",
+              "veth[0-9a-f][0-9a-f][0-9a-f]*",
+              "docker*",
+              "br-*",
+              "cni*",
+              "flannel*",
+              "cali*",
+              "cilium*",
+              "lxc*"
+            ],
+            "include": []
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "IdentitySection": {
       "description": "File identity.",
       "oneOf": [
@@ -609,6 +820,41 @@
           "const": "fingerprint"
         }
       ]
+    },
+    "InterfaceMetricsSection": {
+      "description": "Which network interfaces are reported: those that pass both lists.",
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "description": "Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.",
+          "type": "array",
+          "default": [
+            "lo",
+            "lo0",
+            "Loopback*",
+            "veth[0-9a-f][0-9a-f][0-9a-f]*",
+            "docker*",
+            "br-*",
+            "cni*",
+            "flannel*",
+            "cali*",
+            "cilium*",
+            "lxc*"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include": {
+          "description": "Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "LevelSetting": {
       "description": "`auto`, or a pinned level.",
@@ -692,6 +938,101 @@
         }
       ]
     },
+    "MetricsSection": {
+      "description": "What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector, and `enabled: false` always turns it off.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "host": {
+          "description": "The host's CPU, memory, filesystems and network.",
+          "$ref": "#/$defs/HostMetricsSection",
+          "default": {
+            "enabled": true,
+            "filesystems": {
+              "exclude_mountpoints": [
+                "/var/lib/kubelet/*",
+                "/var/lib/containerd/*",
+                "/snap/*",
+                "/media/*",
+                "/run/media/*",
+                "/Volumes/*"
+              ],
+              "exclude_types": [
+                "autofs",
+                "binfmt_misc",
+                "bpf",
+                "cgroup",
+                "cgroup2",
+                "configfs",
+                "debugfs",
+                "devfs",
+                "devpts",
+                "devtmpfs",
+                "efivarfs",
+                "fusectl",
+                "hugetlbfs",
+                "mqueue",
+                "nsfs",
+                "overlay",
+                "proc",
+                "pstore",
+                "ramfs",
+                "securityfs",
+                "squashfs",
+                "sysfs",
+                "tmpfs",
+                "tracefs"
+              ],
+              "include_mountpoints": [],
+              "include_types": []
+            },
+            "interfaces": {
+              "exclude": [
+                "lo",
+                "lo0",
+                "Loopback*",
+                "veth[0-9a-f][0-9a-f][0-9a-f]*",
+                "docker*",
+                "br-*",
+                "cni*",
+                "flannel*",
+                "cali*",
+                "cilium*",
+                "lxc*"
+              ],
+              "include": []
+            }
+          }
+        },
+        "interval_secs": {
+          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 60,
+          "minimum": 10
+        },
+        "otlp": {
+          "description": "A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on, unless `enabled` is false. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
     "MultilineSection": {
       "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",
       "type": "object",
@@ -725,15 +1066,76 @@
       "description": "How an OTLP collector is reached.",
       "oneOf": [
         {
-          "description": "`LogsService/Export` over gRPC.",
+          "description": "OTLP over gRPC: `LogsService/Export` for logs, `MetricsService/Export` for metrics.",
           "type": "string",
           "const": "grpc"
         },
         {
-          "description": "`POST /v1/logs` with a protobuf body.",
+          "description": "OTLP over HTTP: `POST /v1/logs` and `POST /v1/metrics`, with a protobuf body.",
           "type": "string",
           "const": "http"
         }
+      ]
+    },
+    "OtlpSection": {
+      "description": "An OpenTelemetry collector, which takes OTLP over gRPC or HTTP/protobuf: the sink's logs, and the agent's metrics on the same connection unless `metrics.otlp` names another collector.",
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them\nis read as the base.",
+          "type": "string"
+        },
+        "filters": {
+          "description": "Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FilterSection"
+          }
+        },
+        "gzip": {
+          "description": "Compress requests with gzip. Off by default, because a collector that doesn't take gzip\nrefuses every request.",
+          "type": "boolean",
+          "default": false
+        },
+        "headers": {
+          "description": "Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed\npreferences reject header values, so set them in the config file.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "protocol": {
+          "description": "`grpc` or `http`.",
+          "$ref": "#/$defs/OtlpProtocolSection",
+          "default": "grpc"
+        },
+        "proxy": {
+          "description": "`none`, `system`, or a proxy URL.",
+          "type": "string",
+          "default": "none"
+        },
+        "timeout_ms": {
+          "description": "How long one export may take, connect and TLS handshake included. At least 100.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 10000,
+          "minimum": 100
+        },
+        "tls": {
+          "description": "Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.",
+          "$ref": "#/$defs/TlsSection",
+          "default": {
+            "client_identity": null,
+            "exclusive": false,
+            "extra_ca": []
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "endpoint"
       ]
     },
     "Overlay": {
@@ -1197,7 +1599,7 @@
           "type": "object",
           "properties": {
             "endpoint": {
-              "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` is added unless the URL already ends in it.",
+              "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them\nis read as the base.",
               "type": "string"
             },
             "filters": {
