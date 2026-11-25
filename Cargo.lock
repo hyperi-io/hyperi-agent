@@ -3244,7 +3244,7 @@ dependencies = [
 [[package]]
 name = "scalo"
 version = "0.0.0"
-source = "git+https://github.com/hyperi-io/scalo-rs?rev=c46f10cc4373de93e6e0d58ccf8431db03bc67a3#c46f10cc4373de93e6e0d58ccf8431db03bc67a3"
+source = "git+https://github.com/hyperi-io/scalo-rs?rev=dba1791b94c42c6efba5a0df600806d702efae27#dba1791b94c42c6efba5a0df600806d702efae27"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
