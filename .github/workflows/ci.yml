@@ -174,11 +174,6 @@ jobs:
           done
           echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"
 
-  # Outside hyperi-ci: the macOS tarballs, installed as a LaunchDaemon on a GitHub-hosted Mac.
-  macos:
-    if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/macos.yml
-
   # A run that released builds the tarballs from its tag, signs their SHA256SUMS with the update
   # key the Windows feed uses, and publishes them to R2.
   macos-release:
