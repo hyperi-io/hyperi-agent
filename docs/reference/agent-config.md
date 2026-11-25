@@ -79,6 +79,25 @@
       - [5.1.3.2. Property `AgentConfig > metrics > host > interfaces > include`](#metrics_host_interfaces_include)
         - [5.1.3.2.1. AgentConfig > metrics > host > interfaces > include > include items](#metrics_host_interfaces_include_items)
   - [5.2. Property `AgentConfig > metrics > interval_secs`](#metrics_interval_secs)
+  - [5.3. Property `AgentConfig > metrics > otlp`](#metrics_otlp)
+    - [5.3.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`](#metrics_otlp_anyOf_i0)
+      - [5.3.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`](#metrics_otlp_anyOf_i0_endpoint)
+      - [5.3.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`](#metrics_otlp_anyOf_i0_filters)
+        - [5.3.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection](#metrics_otlp_anyOf_i0_filters_items)
+      - [5.3.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`](#metrics_otlp_anyOf_i0_gzip)
+      - [5.3.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`](#metrics_otlp_anyOf_i0_headers)
+        - [5.3.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`](#metrics_otlp_anyOf_i0_headers_additionalProperties)
+      - [5.3.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`](#metrics_otlp_anyOf_i0_protocol)
+        - [5.3.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
+        - [5.3.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
+      - [5.3.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`](#metrics_otlp_anyOf_i0_proxy)
+      - [5.3.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`](#metrics_otlp_anyOf_i0_timeout_ms)
+      - [5.3.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`](#metrics_otlp_anyOf_i0_tls)
+        - [5.3.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+        - [5.3.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+        - [5.3.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+          - [5.3.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+    - [5.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
 - [6. Property `AgentConfig > pipeline`](#pipeline)
   - [6.1. Property `AgentConfig > pipeline > allow_complex_filters`](#pipeline_allow_complex_filters)
   - [6.2. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
@@ -120,10 +139,10 @@
       - [7.1.6.1. Property `AgentConfig > sink > oneOf > item 0 > headers > additionalProperties`](#sink_oneOf_i0_headers_additionalProperties)
     - [7.1.7. Property `AgentConfig > sink > oneOf > item 0 > proxy`](#sink_oneOf_i0_proxy)
     - [7.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`](#sink_oneOf_i0_tls)
-      - [7.1.8.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
-      - [7.1.8.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
-      - [7.1.8.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
-        - [7.1.8.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
+      - [7.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [7.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [7.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [7.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
     - [7.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
   - [7.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
     - [7.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
@@ -132,10 +151,10 @@
       - [7.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
     - [7.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
     - [7.2.5. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
-      - [7.2.5.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
-      - [7.2.5.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
-      - [7.2.5.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
-        - [7.2.5.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
+      - [7.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [7.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [7.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [7.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
     - [7.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
       - [7.2.6.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
       - [7.2.6.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
@@ -145,10 +164,10 @@
     - [7.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`](#sink_oneOf_i2_filters)
       - [7.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection](#sink_oneOf_i2_filters_items)
     - [7.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`](#sink_oneOf_i2_tls)
-      - [7.3.3.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
-      - [7.3.3.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
-      - [7.3.3.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
-        - [7.3.3.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
+      - [7.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [7.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [7.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [7.3.3.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
     - [7.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
     - [7.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
   - [7.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
@@ -159,15 +178,15 @@
     - [7.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`](#sink_oneOf_i3_headers)
       - [7.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`](#sink_oneOf_i3_headers_additionalProperties)
     - [7.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`](#sink_oneOf_i3_protocol)
-      - [7.4.5.1. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 0`](#sink_oneOf_i3_protocol_oneOf_i0)
-      - [7.4.5.2. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 1`](#sink_oneOf_i3_protocol_oneOf_i1)
+      - [7.4.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
+      - [7.4.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
     - [7.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`](#sink_oneOf_i3_proxy)
     - [7.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`](#sink_oneOf_i3_timeout_ms)
     - [7.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`](#sink_oneOf_i3_tls)
-      - [7.4.8.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`](#sink_oneOf_i0_tls_client_identity)
-      - [7.4.8.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`](#sink_oneOf_i0_tls_exclusive)
-      - [7.4.8.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`](#sink_oneOf_i0_tls_extra_ca)
-        - [7.4.8.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items](#sink_oneOf_i0_tls_extra_ca_items)
+      - [7.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [7.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [7.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [7.4.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
     - [7.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
   - [7.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
     - [7.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`](#sink_oneOf_i4_filters)
@@ -1150,20 +1169,21 @@ Specific value: `"trace"`
 
 ## <a name="metrics"></a>5. Property `AgentConfig > metrics`
 
-|                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **Required**              | No                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **Additional properties** | Not allowed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| **Default**               | `{"host": {"enabled": true, "filesystems": {"exclude_mountpoints": [], "exclude_types": ["autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc", "pstore", "ramfs", "securityfs", "squashfs", "sysfs", "tmpfs", "tracefs"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"], "include": []}}, "interval_secs": 60}` |
-| **Defined in**            | #/$defs/MetricsSection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+|                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Required**              | No                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| **Additional properties** | Not allowed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **Default**               | `{"host": {"enabled": true, "filesystems": {"exclude_mountpoints": [], "exclude_types": ["autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc", "pstore", "ramfs", "securityfs", "squashfs", "sysfs", "tmpfs", "tracefs"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"], "include": []}}, "interval_secs": 60, "otlp": null}` |
+| **Defined in**            | #/$defs/MetricsSection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 **Description:** What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
 
-| Property                                   | Pattern | Type    | Deprecated | Definition                    | Title/Description                                                                                                 |
-| ------------------------------------------ | ------- | ------- | ---------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| - [host](#metrics_host )                   | No      | object  | No         | In #/$defs/HostMetricsSection | The host's CPU, memory, filesystems and network.                                                                  |
-| - [interval_secs](#metrics_interval_secs ) | No      | integer | No         | -                             | Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10. |
+| Property                                   | Pattern | Type        | Deprecated | Definition                    | Title/Description                                                                                                                                                                                                                        |
+| ------------------------------------------ | ------- | ----------- | ---------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [host](#metrics_host )                   | No      | object      | No         | In #/$defs/HostMetricsSection | The host's CPU, memory, filesystems and network.                                                                                                                                                                                         |
+| - [interval_secs](#metrics_interval_secs ) | No      | integer     | No         | -                             | Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.                                                                                                                        |
+| - [otlp](#metrics_otlp )                   | No      | Combination | No         | -                             | A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of \`sink.type: otlp\`, \`filters\` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise. |
 
 ### <a name="metrics_host"></a>5.1. Property `AgentConfig > metrics > host`
 
@@ -1417,6 +1437,264 @@ Specific value: `"trace"`
 | Restrictions |         |
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
+
+### <a name="metrics_otlp"></a>5.3. Property `AgentConfig > metrics > otlp`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+| **Default**               | `null`           |
+
+**Description:** A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise.
+
+| Any of(Option)                        |
+| ------------------------------------- |
+| [OtlpSection](#metrics_otlp_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i1)      |
+
+#### <a name="metrics_otlp_anyOf_i0"></a>5.3.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`
+
+|                           |                     |
+| ------------------------- | ------------------- |
+| **Type**                  | `object`            |
+| **Required**              | No                  |
+| **Additional properties** | Not allowed         |
+| **Defined in**            | #/$defs/OtlpSection |
+
+**Description:** An OpenTelemetry collector, which takes OTLP over gRPC or HTTP/protobuf: the sink's logs, and the agent's metrics on the same connection unless `metrics.otlp` names another collector.
+
+| Property                                           | Pattern | Type    | Deprecated | Definition                     | Title/Description                                                                                                                                                                                                       |
+| -------------------------------------------------- | ------- | ------- | ---------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| + [endpoint](#metrics_otlp_anyOf_i0_endpoint )     | No      | string  | No         | -                              | The collector's base URL: \`https://\`, or \`http://\` to a loopback host. With \`protocol:<br />http\`, \`/v1/logs\` and \`/v1/metrics\` are added to it, and a URL that ends in one of them<br />is read as the base. |
+| - [filters](#metrics_otlp_anyOf_i0_filters )       | No      | array   | No         | -                              | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.                                                                                                     |
+| - [gzip](#metrics_otlp_anyOf_i0_gzip )             | No      | boolean | No         | -                              | Compress requests with gzip. Off by default, because a collector that doesn't take gzip<br />refuses every request.                                                                                                     |
+| - [headers](#metrics_otlp_anyOf_i0_headers )       | No      | object  | No         | -                              | Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed<br />preferences reject header values, so set them in the config file.                                                                |
+| - [protocol](#metrics_otlp_anyOf_i0_protocol )     | No      | object  | No         | In #/$defs/OtlpProtocolSection | \`grpc\` or \`http\`.                                                                                                                                                                                                   |
+| - [proxy](#metrics_otlp_anyOf_i0_proxy )           | No      | string  | No         | -                              | \`none\`, \`system\`, or a proxy URL.                                                                                                                                                                                   |
+| - [timeout_ms](#metrics_otlp_anyOf_i0_timeout_ms ) | No      | integer | No         | -                              | How long one export may take, connect and TLS handshake included. At least 100.                                                                                                                                         |
+| - [tls](#metrics_otlp_anyOf_i0_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                                                                                  |
+
+##### <a name="metrics_otlp_anyOf_i0_endpoint"></a>5.3.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
+http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
+is read as the base.
+
+##### <a name="metrics_otlp_anyOf_i0_filters"></a>5.3.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `array` |
+| **Required** | No      |
+| **Default**  | `[]`    |
+
+**Description:** Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                       | Description                                                                                    |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [FilterSection](#metrics_otlp_anyOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+
+###### <a name="metrics_otlp_anyOf_i0_filters_items"></a>5.3.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection
+
+|                           |                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                        |
+| **Required**              | No                                                                                                              |
+| **Additional properties** | Not allowed                                                                                                     |
+| **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
+
+**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
+
+##### <a name="metrics_otlp_anyOf_i0_gzip"></a>5.3.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Compress requests with gzip. Off by default, because a collector that doesn't take gzip
+refuses every request.
+
+##### <a name="metrics_otlp_anyOf_i0_headers"></a>5.3.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`
+
+|                           |                                                                                                            |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                   |
+| **Required**              | No                                                                                                         |
+| **Additional properties** | [Each additional property must conform to the schema](#metrics_otlp_anyOf_i0_headers_additionalProperties) |
+| **Default**               | `{}`                                                                                                       |
+
+**Description:** Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed
+preferences reject header values, so set them in the config file.
+
+| Property                                                   | Pattern | Type   | Deprecated | Definition | Title/Description |
+| ---------------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
+| - [](#metrics_otlp_anyOf_i0_headers_additionalProperties ) | No      | string | No         | -          | -                 |
+
+###### <a name="metrics_otlp_anyOf_i0_headers_additionalProperties"></a>5.3.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+##### <a name="metrics_otlp_anyOf_i0_protocol"></a>5.3.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`
+
+|                           |                             |
+| ------------------------- | --------------------------- |
+| **Type**                  | `combining`                 |
+| **Required**              | No                          |
+| **Additional properties** | Any type allowed            |
+| **Default**               | `"grpc"`                    |
+| **Defined in**            | #/$defs/OtlpProtocolSection |
+
+**Description:** `grpc` or `http`.
+
+| One of(Option)                                     |
+| -------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_protocol_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_protocol_oneOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>5.3.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** OTLP over gRPC: `LogsService/Export` for logs, `MetricsService/Export` for metrics.
+
+Specific value: `"grpc"`
+
+###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>5.3.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** OTLP over HTTP: `POST /v1/logs` and `POST /v1/metrics`, with a protobuf body.
+
+Specific value: `"http"`
+
+##### <a name="metrics_otlp_anyOf_i0_proxy"></a>5.3.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+| **Default**  | `"none"` |
+
+**Description:** `none`, `system`, or a proxy URL.
+
+##### <a name="metrics_otlp_anyOf_i0_timeout_ms"></a>5.3.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint64`  |
+| **Default**  | `10000`   |
+
+**Description:** How long one export may take, connect and TLS handshake included. At least 100.
+
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 100 |
+
+##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.3.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
+
+|                           |                                                                 |
+| ------------------------- | --------------------------------------------------------------- |
+| **Type**                  | `object`                                                        |
+| **Required**              | No                                                              |
+| **Additional properties** | Not allowed                                                     |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
+| **Defined in**            | #/$defs/TlsSection                                              |
+
+**Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
+
+| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.3.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+
+**Description:** Absolute path of a PEM file with a client certificate chain and key.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>5.3.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Trust only `extra_ca`, which then needs at least one file.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>5.3.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                             | Description |
+| ----------------------------------------------------------- | ----------- |
+| [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>5.3.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+#### <a name="metrics_otlp_anyOf_i1"></a>5.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
 
 ## <a name="pipeline"></a>6. Property `AgentConfig > pipeline`
 
@@ -1997,13 +2275,13 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Trust and identity.
 
-| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
-##### <a name="sink_oneOf_i0_tls_client_identity"></a>7.1.8.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2012,7 +2290,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="sink_oneOf_i0_tls_exclusive"></a>7.1.8.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>7.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -2022,7 +2300,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="sink_oneOf_i0_tls_extra_ca"></a>7.1.8.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>7.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2040,11 +2318,11 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                     | Description |
-| --------------------------------------------------- | ----------- |
-| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+| Each item of this array must be                             | Description |
+| ----------------------------------------------------------- | ----------- |
+| [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>7.1.8.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>7.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
@@ -2170,13 +2448,13 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Trust and identity, for `tls`.
 
-| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
-##### <a name="sink_oneOf_i0_tls_client_identity"></a>7.2.5.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2185,7 +2463,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="sink_oneOf_i0_tls_exclusive"></a>7.2.5.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>7.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -2195,7 +2473,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="sink_oneOf_i0_tls_extra_ca"></a>7.2.5.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>7.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2213,11 +2491,11 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                     | Description |
-| --------------------------------------------------- | ----------- |
-| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+| Each item of this array must be                             | Description |
+| ----------------------------------------------------------- | ----------- |
+| [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>7.2.5.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>7.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
@@ -2356,13 +2634,13 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Trust and identity, for an `https://` URL.
 
-| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
-##### <a name="sink_oneOf_i0_tls_client_identity"></a>7.3.3.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2371,7 +2649,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="sink_oneOf_i0_tls_exclusive"></a>7.3.3.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>7.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -2381,7 +2659,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="sink_oneOf_i0_tls_extra_ca"></a>7.3.3.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>7.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2399,11 +2677,11 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                     | Description |
-| --------------------------------------------------- | ----------- |
-| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+| Each item of this array must be                             | Description |
+| ----------------------------------------------------------- | ----------- |
+| [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>7.3.3.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>7.3.3.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
@@ -2439,17 +2717,17 @@ Specific value: `"grpc"`
 **Description:** OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an
 `https://` address or plain to a loopback collector.
 
-| Property                                   | Pattern | Type    | Deprecated | Definition                     | Title/Description                                                                                                                                                 |
-| ------------------------------------------ | ------- | ------- | ---------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| + [endpoint](#sink_oneOf_i3_endpoint )     | No      | string  | No         | -                              | The collector's base URL: \`https://\`, or \`http://\` to a loopback host. With \`protocol:<br />http\`, \`/v1/logs\` is added unless the URL already ends in it. |
-| - [filters](#sink_oneOf_i3_filters )       | No      | array   | No         | -                              | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.                                               |
-| - [gzip](#sink_oneOf_i3_gzip )             | No      | boolean | No         | -                              | Compress requests with gzip. Off by default, because a collector that doesn't take gzip<br />refuses every request.                                               |
-| - [headers](#sink_oneOf_i3_headers )       | No      | object  | No         | -                              | Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed<br />preferences reject header values, so set them in the config file.          |
-| - [protocol](#sink_oneOf_i3_protocol )     | No      | object  | No         | In #/$defs/OtlpProtocolSection | \`grpc\` or \`http\`.                                                                                                                                             |
-| - [proxy](#sink_oneOf_i3_proxy )           | No      | string  | No         | -                              | \`none\`, \`system\`, or a proxy URL.                                                                                                                             |
-| - [timeout_ms](#sink_oneOf_i3_timeout_ms ) | No      | integer | No         | -                              | How long one export may take, connect and TLS handshake included. At least 100.                                                                                   |
-| - [tls](#sink_oneOf_i3_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                            |
-| + [type](#sink_oneOf_i3_type )             | No      | const   | No         | -                              | -                                                                                                                                                                 |
+| Property                                   | Pattern | Type    | Deprecated | Definition                     | Title/Description                                                                                                                                                                                                       |
+| ------------------------------------------ | ------- | ------- | ---------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| + [endpoint](#sink_oneOf_i3_endpoint )     | No      | string  | No         | -                              | The collector's base URL: \`https://\`, or \`http://\` to a loopback host. With \`protocol:<br />http\`, \`/v1/logs\` and \`/v1/metrics\` are added to it, and a URL that ends in one of them<br />is read as the base. |
+| - [filters](#sink_oneOf_i3_filters )       | No      | array   | No         | -                              | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.                                                                                                     |
+| - [gzip](#sink_oneOf_i3_gzip )             | No      | boolean | No         | -                              | Compress requests with gzip. Off by default, because a collector that doesn't take gzip<br />refuses every request.                                                                                                     |
+| - [headers](#sink_oneOf_i3_headers )       | No      | object  | No         | -                              | Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed<br />preferences reject header values, so set them in the config file.                                                                |
+| - [protocol](#sink_oneOf_i3_protocol )     | No      | object  | No         | In #/$defs/OtlpProtocolSection | \`grpc\` or \`http\`.                                                                                                                                                                                                   |
+| - [proxy](#sink_oneOf_i3_proxy )           | No      | string  | No         | -                              | \`none\`, \`system\`, or a proxy URL.                                                                                                                                                                                   |
+| - [timeout_ms](#sink_oneOf_i3_timeout_ms ) | No      | integer | No         | -                              | How long one export may take, connect and TLS handshake included. At least 100.                                                                                                                                         |
+| - [tls](#sink_oneOf_i3_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                                                                                  |
+| + [type](#sink_oneOf_i3_type )             | No      | const   | No         | -                              | -                                                                                                                                                                                                                       |
 
 #### <a name="sink_oneOf_i3_endpoint"></a>7.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`
 
@@ -2459,7 +2737,8 @@ Specific value: `"grpc"`
 | **Required** | Yes      |
 
 **Description:** The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
-http`, `/v1/logs` is added unless the URL already ends in it.
+http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
+is read as the base.
 
 #### <a name="sink_oneOf_i3_filters"></a>7.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`
 
@@ -2545,30 +2824,30 @@ preferences reject header values, so set them in the config file.
 
 **Description:** `grpc` or `http`.
 
-| One of(Option)                             |
-| ------------------------------------------ |
-| [item 0](#sink_oneOf_i3_protocol_oneOf_i0) |
-| [item 1](#sink_oneOf_i3_protocol_oneOf_i1) |
+| One of(Option)                                     |
+| -------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_protocol_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_protocol_oneOf_i1) |
 
-##### <a name="sink_oneOf_i3_protocol_oneOf_i0"></a>7.4.5.1. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 0`
+##### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>7.4.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** `LogsService/Export` over gRPC.
+**Description:** OTLP over gRPC: `LogsService/Export` for logs, `MetricsService/Export` for metrics.
 
 Specific value: `"grpc"`
 
-##### <a name="sink_oneOf_i3_protocol_oneOf_i1"></a>7.4.5.2. Property `AgentConfig > sink > oneOf > item 3 > protocol > oneOf > item 1`
+##### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>7.4.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** `POST /v1/logs` with a protobuf body.
+**Description:** OTLP over HTTP: `POST /v1/logs` and `POST /v1/metrics`, with a protobuf body.
 
 Specific value: `"http"`
 
@@ -2609,13 +2888,13 @@ Specific value: `"http"`
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                 | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| -------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#sink_oneOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#sink_oneOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#sink_oneOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
 
-##### <a name="sink_oneOf_i0_tls_client_identity"></a>7.4.8.1. Property `AgentConfig > sink > oneOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2624,7 +2903,7 @@ Specific value: `"http"`
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="sink_oneOf_i0_tls_exclusive"></a>7.4.8.2. Property `AgentConfig > sink > oneOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>7.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -2634,7 +2913,7 @@ Specific value: `"http"`
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="sink_oneOf_i0_tls_extra_ca"></a>7.4.8.3. Property `AgentConfig > sink > oneOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>7.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2652,11 +2931,11 @@ Specific value: `"http"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                     | Description |
-| --------------------------------------------------- | ----------- |
-| [extra_ca items](#sink_oneOf_i0_tls_extra_ca_items) | -           |
+| Each item of this array must be                             | Description |
+| ----------------------------------------------------------- | ----------- |
+| [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="sink_oneOf_i0_tls_extra_ca_items"></a>7.4.8.3.1. AgentConfig > sink > oneOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>7.4.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |

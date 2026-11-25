@@ -87,10 +87,11 @@ impl fmt::Debug for OtlpSinkConfig {
 #[error("otlp sink: {0}")]
 pub struct OtlpSinkError(String);
 
-/// The connection an OTLP sink sends on, and the resource it names, which the metrics push shares.
+/// The connection to an OTLP collector, and the resource it names. An OTLP sink sends its logs on
+/// one, and the metrics push shares it unless `metrics.otlp` names another collector.
 #[derive(Clone)]
 pub struct OtlpConnection {
-    /// The transport, with the endpoint, trust, proxy and headers of the sink.
+    /// The transport, with the endpoint, trust, proxy and headers of the collector's config.
     pub transport: Arc<OtlpTransport>,
     /// The resource attributes the sink's logs have, so metrics name the same host and agent.
     pub resource: BTreeMap<String, String>,
@@ -125,17 +126,31 @@ impl OtlpSink {
         host: &Host,
         agent: &AgentInfo,
     ) -> Result<Self, OtlpSinkError> {
-        let settings = transport_config(config, host, agent)?;
-        let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
         Ok(Self {
-            connection: OtlpConnection {
-                transport: Arc::new(transport),
-                resource: settings.resource_attributes,
-            },
+            connection: connect(config, host, agent)?,
             endpoint: without_userinfo(&config.endpoint),
             host: host.clone(),
         })
     }
+}
+
+/// The connection to the collector `config` names, with `host` and `agent` on its resource. A
+/// gRPC connection is built inside a Tokio runtime.
+///
+/// # Errors
+///
+/// As [`OtlpSink::new`].
+pub fn connect(
+    config: &OtlpSinkConfig,
+    host: &Host,
+    agent: &AgentInfo,
+) -> Result<OtlpConnection, OtlpSinkError> {
+    let settings = transport_config(config, host, agent)?;
+    let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
+    Ok(OtlpConnection {
+        transport: Arc::new(transport),
+        resource: settings.resource_attributes,
+    })
 }
 
 /// The transport settings for `config`: the connection, trust and resource, with no log mapping.

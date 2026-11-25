@@ -251,6 +251,54 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     }
 }
 
+#[test]
+fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = write_config(dir.path(), &file_source(dir.path()));
+    let validate = |env: &[(&str, &str)]| {
+        Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--explain", "--config", &good])
+            .envs(env.iter().copied())
+            .output()
+            .unwrap()
+    };
+    let endpoint = "HYPERI_AGENT__METRICS__OTLP__ENDPOINT";
+
+    // A destination set from the environment is read, and --explain names its key.
+    let output = validate(&[(endpoint, "https://collector.example:4317")]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout.contains("config: metrics.otlp.endpoint from the environment"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // A key an OTLP section lacks, and a destination its checks refuse, are errors.
+    let cases = [
+        (
+            vec![
+                (endpoint, "https://collector.example:4317"),
+                ("HYPERI_AGENT__METRICS__OTLP__PROTOCOLL", "http"),
+            ],
+            "metrics.otlp.protocoll",
+        ),
+        (
+            vec![(endpoint, "http://collector.example:4317")],
+            "metrics.otlp.endpoint",
+        ),
+        (vec![(endpoint, "not a url")], "metrics.otlp.endpoint"),
+    ];
+    for (env, needle) in cases {
+        let output = validate(&env);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains(needle),
+            "{env:?}: {stderr}"
+        );
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn explain_says_why_each_listed_service_is_not_read() {

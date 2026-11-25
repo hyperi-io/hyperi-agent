@@ -71,6 +71,7 @@ CATEGORIES = {
     "Sources": "Sources",
     "Records": "Records",
     "Metrics": "Metrics",
+    "MetricsTls": "Metrics TLS",
     "Tap": "Live view",
 }
 
@@ -178,6 +179,34 @@ CHOICES = (
     Choice("pipeline.heartbeat_secs", "Records", "Heartbeat interval", "Seconds"),
     Choice("metrics.host.enabled", "Metrics", "Measure the host"),
     Choice("metrics.interval_secs", "Metrics", "Metrics interval", "Seconds"),
+    Choice(
+        "metrics.otlp.endpoint",
+        "Metrics",
+        "Metrics collector URL",
+        "URL",
+        example="https://collector.example.com:4317",
+        note="Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: Group Policy rejects them, so set them in the config file.",
+    ),
+    Choice("metrics.otlp.protocol", "Metrics", "Metrics collector protocol", "Protocol"),
+    Choice(
+        "metrics.otlp.tls.extra_ca",
+        "MetricsTls",
+        "Extra trusted CA file for metrics",
+        "CA file",
+        example="C:\\ProgramData\\HyperI\\Agent\\collector-ca.pem",
+        note="Takes at most one file.",
+    ),
+    Choice(
+        "metrics.otlp.tls.exclusive", "MetricsTls", "Trust only the metrics CA file"
+    ),
+    Choice(
+        "metrics.otlp.tls.client_identity",
+        "MetricsTls",
+        "Metrics client certificate file",
+        "PEM file",
+        example="C:\\ProgramData\\HyperI\\Agent\\metrics-client.pem",
+        note="The file holds a private key, so only the agent's service account may read it.",
+    ),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
 )
 
@@ -283,7 +312,8 @@ class Schema:
         return list(dict.fromkeys(out))
 
     def setting(self, choice: Choice) -> Setting:
-        if any(is_secret(segment) for segment in choice.path.split(".")):
+        segments = choice.path.split(".")
+        if any(is_secret(segment) for segment in segments) or "headers" in segments:
             raise SystemExit(f"{choice.path}: managed policy can't hold a secret")
         nodes, tags = self.lookup(choice.path)
         node = self.resolve(nodes[0])

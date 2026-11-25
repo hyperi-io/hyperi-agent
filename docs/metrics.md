@@ -2,7 +2,18 @@
 
 The agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
 
-With `sink.type: otlp` the values go to the collector over the sink's connection: the same endpoint, TLS, proxy and headers as the logs, under the same resource (`service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id`, `os.type`). Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload that changes the OTLP sink keeps the connection the metrics started with until the agent restarts, and the agent flushes the last interval when it stops. With any other sink, `routes` included, the agent samples nothing, as nothing would send it.
+Metrics leave over OTLP, on one of two routes, whatever the sink is. `metrics.otlp` names a collector and takes the keys of `sink.type: otlp`, `filters` excepted: `endpoint`, `protocol`, `headers`, `tls`, `proxy`, `gzip` and `timeout_ms`. The metrics then use a connection of their own. Without it, an OTLP sink's connection carries the metrics too, with the sink's endpoint, TLS, proxy and headers. With neither, such as an HTTP sink and no `metrics.otlp`, the agent samples nothing, as nothing would send it. A `routes` sink counts as neither, so it needs `metrics.otlp`.
+
+```yaml
+sink:
+  type: http
+  endpoints: [{ url: https://intake.example.com/v1/events }]
+metrics:
+  otlp:
+    endpoint: https://collector.example.com:4317
+```
+
+Both routes name the same resource as the OTLP logs do: `service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`. Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload keeps the connection the metrics started with until the agent restarts, and warns when `metrics.otlp` or the OTLP sink changed. A reload that leaves no destination ends the push until the next start. The agent flushes the last interval when it stops. Group Policy and Jamf set `metrics.otlp.endpoint`, `protocol` and the `tls` keys, and reject `headers`, as they do for the OTLP sink.
 
 `metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics, v1.45.0: https://opentelemetry.io/docs/specs/semconv/system/system-metrics/
 
@@ -39,7 +50,7 @@ metrics:
       exclude: [lo, lo0, "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"]
 ```
 
-The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
+The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs` too. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
 
 ## The agent
 

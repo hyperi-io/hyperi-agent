@@ -12,7 +12,7 @@
 //! apart from the exporter: [`Export`] installs scalo's OTLP push when the sink is OTLP, and
 //! with no recorder installed the facade discards each value. Host series follow
 //! the OpenTelemetry semantic conventions for system metrics (v1.45.0). The agent's series use
-//! scalo's `ServiceMetrics` names where scalo has one. [`DESCRIPTORS`] is the one list of
+//! scalo's `ServiceMetrics` names where scalo has one. `DESCRIPTORS` is the one list of
 //! names, units and attributes: [`describe_all`] hands it to the recorder and [`manifest`]
 //! writes it as `docs/metrics-manifest.json`.
 
@@ -680,23 +680,25 @@ pub struct Run<'a> {
     pub config: &'a MetricsSection,
     /// The sink's `type`, which labels the delivery series.
     pub transport: &'static str,
-    /// The OTLP connection of the run's sink, when it has one.
+    /// The OTLP connection metrics go over: the one `metrics.otlp` names, else the sink's when
+    /// the sink is OTLP, else none.
     pub otlp: Option<&'a OtlpConnection>,
-    /// The sink's settings as written down, to tell a reload that changed them.
-    pub sink: Option<&'a serde_json::Value>,
+    /// The settings that connection was built from, as written down, to tell a reload that
+    /// changed them.
+    pub destination: Option<&'a serde_json::Value>,
 }
 
-/// The metrics push of one agent process, over its OTLP sink's connection.
+/// The metrics push of one agent process, over an OTLP connection.
 ///
 /// The global recorder installs once per process, so the push is installed by the first run
-/// with an OTLP sink and ends for good at the first later run with another sink, or at exit. A
-/// reload that keeps the OTLP sink keeps the connection the push started with.
+/// with an OTLP destination and ends for good at the first later run with none, or at exit. A
+/// reload that keeps a destination keeps the connection the push started with.
 #[derive(Default)]
 pub struct Export {
     /// Holds the recorder and the meter provider the push exports from.
     manager: Option<MetricsManager>,
-    /// The sink's settings when the push was installed.
-    sink: Option<serde_json::Value>,
+    /// The destination's settings when the push was installed.
+    destination: Option<serde_json::Value>,
     /// The push has ended, so no later run can install it again.
     ended: bool,
     /// The last run's sink `type`, which labels the final counts.
@@ -705,7 +707,7 @@ pub struct Export {
 
 impl Export {
     /// Starts sampling for one pipeline run, until `stop` is cancelled, and installs the push
-    /// first when this is the first run with an OTLP sink. A run with any other sink samples
+    /// first when this is the first run with an OTLP destination. A run with none samples
     /// nothing, as nothing would send it. `None` when nothing is sampled.
     pub async fn run(
         &mut self,
@@ -717,7 +719,7 @@ impl Export {
         let Some(otlp) = run.otlp else {
             if self.manager.is_some() {
                 tracing::info!(
-                    "metrics push ended: the sink is not OTLP, and the push starts again at the next agent start"
+                    "metrics push ended: no OTLP destination is set, and the push starts again at the next agent start"
                 );
                 self.end().await;
             }
@@ -731,11 +733,11 @@ impl Export {
                 return None;
             }
             self.manager = Some(install(run.config, otlp));
-            self.sink = run.sink.cloned();
+            self.destination = run.destination.cloned();
             describe_all();
-        } else if self.sink.as_ref() != run.sink {
+        } else if self.destination.as_ref() != run.destination {
             tracing::warn!(
-                "the OTLP sink changed, and metrics keep the connection the agent started with until it restarts"
+                "the metrics destination changed, and the push keeps the connection the agent started with until it restarts"
             );
         }
         let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
@@ -1193,7 +1195,7 @@ mod tests {
                 config: &config,
                 transport,
                 otlp: None,
-                sink: None,
+                destination: None,
             };
             let sampling = export.run(&run, &stats, CancellationToken::new()).await;
             assert!(sampling.is_none(), "{transport} samples nothing");

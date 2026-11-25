@@ -100,7 +100,8 @@
             "include": []
           }
         },
-        "interval_secs": 60
+        "interval_secs": 60,
+        "otlp": null
       }
     },
     "pipeline": {
@@ -979,6 +980,18 @@
           "format": "uint64",
           "default": 60,
           "minimum": 10
+        },
+        "otlp": {
+          "description": "A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OtlpSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "additionalProperties": false
@@ -1016,15 +1029,76 @@
       "description": "How an OTLP collector is reached.",
       "oneOf": [
         {
-          "description": "`LogsService/Export` over gRPC.",
+          "description": "OTLP over gRPC: `LogsService/Export` for logs, `MetricsService/Export` for metrics.",
           "type": "string",
           "const": "grpc"
         },
         {
-          "description": "`POST /v1/logs` with a protobuf body.",
+          "description": "OTLP over HTTP: `POST /v1/logs` and `POST /v1/metrics`, with a protobuf body.",
           "type": "string",
           "const": "http"
         }
+      ]
+    },
+    "OtlpSection": {
+      "description": "An OpenTelemetry collector, which takes OTLP over gRPC or HTTP/protobuf: the sink's logs, and the agent's metrics on the same connection unless `metrics.otlp` names another collector.",
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them\nis read as the base.",
+          "type": "string"
+        },
+        "filters": {
+          "description": "Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FilterSection"
+          }
+        },
+        "gzip": {
+          "description": "Compress requests with gzip. Off by default, because a collector that doesn't take gzip\nrefuses every request.",
+          "type": "boolean",
+          "default": false
+        },
+        "headers": {
+          "description": "Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed\npreferences reject header values, so set them in the config file.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "protocol": {
+          "description": "`grpc` or `http`.",
+          "$ref": "#/$defs/OtlpProtocolSection",
+          "default": "grpc"
+        },
+        "proxy": {
+          "description": "`none`, `system`, or a proxy URL.",
+          "type": "string",
+          "default": "none"
+        },
+        "timeout_ms": {
+          "description": "How long one export may take, connect and TLS handshake included. At least 100.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 10000,
+          "minimum": 100
+        },
+        "tls": {
+          "description": "Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.",
+          "$ref": "#/$defs/TlsSection",
+          "default": {
+            "client_identity": null,
+            "exclusive": false,
+            "extra_ca": []
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "endpoint"
       ]
     },
     "Overlay": {
@@ -1488,7 +1562,7 @@
           "type": "object",
           "properties": {
             "endpoint": {
-              "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` is added unless the URL already ends in it.",
+              "description": "The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:\nhttp`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them\nis read as the base.",
               "type": "string"
             },
             "filters": {

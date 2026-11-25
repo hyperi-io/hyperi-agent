@@ -32,7 +32,7 @@ use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
 use agent_core::metrics::{Export, Run as MetricsRun};
-use agent_core::otlp_sink::{OtlpConnection, OtlpSink};
+use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
@@ -161,6 +161,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 &setup.host,
                 &setup.agent,
             )?;
+            metrics_destination(&setup)?;
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let services = platform.services(&setup.config.catalogue)?;
@@ -609,6 +610,8 @@ struct Built {
     cert: Option<Arc<CertWatch>>,
     /// Steps the default selection's level, when the config lists no sources.
     level: Option<Arc<LevelControl>>,
+    /// The connection `metrics.otlp` names, when the config sets one.
+    metrics_otlp: Option<OtlpConnection>,
 }
 
 /// Reads the config in `read` as the config at `path`, and builds its sources and sink. Filter
@@ -639,13 +642,29 @@ fn build(
         .client_identity()
         .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
+    let metrics_otlp = metrics_destination(&setup)?;
     Ok(Built {
         setup,
         sources,
         sink,
         cert,
         level,
+        metrics_otlp,
     })
+}
+
+/// The connection `metrics.otlp` names, when the config sets one.
+fn metrics_destination(setup: &Setup) -> Result<Option<OtlpConnection>> {
+    setup
+        .config
+        .metrics
+        .otlp
+        .as_ref()
+        .map(|otlp| {
+            connect(&otlp.to_sink_config(), &setup.host, &setup.agent)
+                .context("building the metrics.otlp destination")
+        })
+        .transpose()
 }
 
 /// What a pipeline start follows from.
@@ -667,9 +686,10 @@ struct Current {
     metrics: MetricsSection,
     /// The sink's `type`, which labels the agent's delivery series.
     transport: &'static str,
-    /// The sink's settings, to tell a reload that changed what the metrics push started with.
-    sink: Option<serde_json::Value>,
-    /// The sink's OTLP connection, which the metrics push shares. None for any other sink.
+    /// The settings of the OTLP destination metrics go to, to tell a reload that changed what the
+    /// push started with. None when there is no such destination.
+    destination: Option<serde_json::Value>,
+    /// The connection to that destination: `metrics.otlp`'s, else the sink's when it is OTLP.
     otlp: Option<OtlpConnection>,
 }
 
@@ -696,15 +716,26 @@ impl Current {
             log: setup.config.log.level,
             metrics: setup.config.metrics.clone(),
             transport: setup.config.sink.kind(),
-            sink: serde_json::to_value(&setup.config.sink).ok(),
+            destination: None,
             otlp: None,
         }
     }
 
-    /// What `built` runs under, its sink's OTLP connection included.
+    /// What `built` runs under, with the OTLP connection metrics go over: the one `metrics.otlp`
+    /// names, else the sink's.
     fn of_built(built: &Built) -> Self {
+        let config = &built.setup.config;
+        let (otlp, destination) = match (&built.metrics_otlp, built.sink.otlp_connection()) {
+            (Some(own), _) => (
+                Some(own.clone()),
+                serde_json::to_value(&config.metrics.otlp).ok(),
+            ),
+            (None, Some(shared)) => (Some(shared), serde_json::to_value(&config.sink).ok()),
+            (None, None) => (None, None),
+        };
         Self {
-            otlp: built.sink.otlp_connection(),
+            destination,
+            otlp,
             ..Self::of(&built.setup)
         }
     }
@@ -746,6 +777,7 @@ fn assemble(
         sink,
         cert,
         level,
+        ..
     } = built;
     let hashes = Hashes::of(&setup.config);
     if setup.config.pipeline.heartbeat_secs > 0 {
@@ -957,7 +989,7 @@ async fn run_pipelines(
                     config: &running.metrics,
                     transport: running.transport,
                     otlp: running.otlp.as_ref(),
-                    sink: running.sink.as_ref(),
+                    destination: running.destination.as_ref(),
                 },
                 counts,
                 stop.clone(),
@@ -1500,6 +1532,90 @@ mod tests {
 
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn metrics_go_over_metrics_otlp_before_the_sinks_connection() {
+        /// Which connection the metrics are to go over.
+        #[derive(Debug, PartialEq)]
+        enum Over {
+            Nothing,
+            TheSink,
+            MetricsOtlp,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("agent.yaml");
+        let platform = platform();
+        let counts = Arc::new(PipelineStats::default());
+        let file_sink = format!(
+            "{{ type: file, path: '{}/out.ndjson' }}",
+            dir.path().display()
+        );
+        let otlp_sink = "{ type: otlp, endpoint: 'http://127.0.0.1:4318', protocol: http }";
+        let metrics_otlp =
+            "metrics: { otlp: { endpoint: 'http://127.0.0.1:4319', protocol: http } }\n";
+        let cases = [
+            (
+                "a file sink and no destination",
+                file_sink.as_str(),
+                "",
+                Over::Nothing,
+            ),
+            (
+                "an OTLP sink shares its connection",
+                otlp_sink,
+                "",
+                Over::TheSink,
+            ),
+            (
+                "metrics.otlp with a file sink",
+                file_sink.as_str(),
+                metrics_otlp,
+                Over::MetricsOtlp,
+            ),
+            (
+                "metrics.otlp before the OTLP sink",
+                otlp_sink,
+                metrics_otlp,
+                Over::MetricsOtlp,
+            ),
+        ];
+        for (name, sink, metrics, want) in cases {
+            let text = format!(
+                "state_dir: '{d}/state'\nsources:\n  - {{ type: file, name: logs, paths: ['{d}/*.log'] }}\n{metrics}sink: {sink}\n",
+                d = dir.path().display()
+            );
+            std::fs::write(&config, text).unwrap();
+            let built = build(&platform, &config, &config, &counts).expect(name);
+            let current = Current::of_built(&built);
+            let shared = built.sink.otlp_connection();
+            let over = match &current.otlp {
+                None => Over::Nothing,
+                Some(c)
+                    if built
+                        .metrics_otlp
+                        .as_ref()
+                        .is_some_and(|m| Arc::ptr_eq(&m.transport, &c.transport)) =>
+                {
+                    Over::MetricsOtlp
+                }
+                Some(c)
+                    if shared
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(&s.transport, &c.transport)) =>
+                {
+                    Over::TheSink
+                }
+                Some(_) => panic!("{name}: the metrics have a connection that is neither"),
+            };
+            assert_eq!(over, want, "{name}");
+            assert_eq!(
+                current.destination.is_some(),
+                want != Over::Nothing,
+                "{name}"
+            );
+            assert_eq!(current.transport, built.setup.config.sink.kind(), "{name}");
         }
     }
 

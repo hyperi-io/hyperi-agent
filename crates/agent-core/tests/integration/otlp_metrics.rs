@@ -6,18 +6,20 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! A collector that takes the sink's logs takes the agent's metrics too, on the same address with
-//! the same headers, under the resource the logs name. The push installs the process's one global
-//! recorder, so each protocol is its own test and nextest gives each a process.
+//! A collector that takes an OTLP sink's logs takes the agent's metrics too, on the same address
+//! with the same headers, under the resource the logs name. With `metrics.otlp` the metrics go to
+//! their own collector while the logs go to another sink. The push installs the process's one
+//! global recorder, so each scenario and protocol is its own test and nextest gives each a
+//! process.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use agent_core::config::{HostMetricsSection, MetricsSection};
-use agent_core::http_sink::{ProxySetting, TlsSettings};
+use agent_core::http_sink::{Auth, Endpoint, HttpSink, HttpSinkConfig, ProxySetting, TlsSettings};
 use agent_core::metrics::{Export, Run, record_send};
-use agent_core::otlp_sink::{OtlpProtocol, OtlpSink, OtlpSinkConfig};
+use agent_core::otlp_sink::{OtlpConnection, OtlpProtocol, OtlpSink, OtlpSinkConfig, connect};
 use agent_core::pipeline::PipelineStats;
 use agent_core::record::{Labels, Record, SourceInfo};
 use agent_core::sink::{Delivery, Sink};
@@ -47,6 +49,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::{agent, eventually, host};
+use crate::receiver::Receiver;
 
 /// One metrics export the collector took, and the tenant header it came with.
 #[derive(Clone)]
@@ -216,31 +219,21 @@ fn record() -> Record {
     }
 }
 
-async fn metrics_arrive_on_the_sinks_connection(protocol: OtlpProtocol) {
-    let (url, seen) = collector(protocol).await;
-    let sink = OtlpSink::new(
-        &OtlpSinkConfig {
-            endpoint: url,
-            protocol,
-            headers: vec![("x-tenant".into(), "blue".into())],
-            gzip: false,
-            timeout: Duration::from_secs(5),
-            tls: TlsSettings::default(),
-            proxy: ProxySetting::None,
-        },
-        &host(),
-        &agent(),
-    )
-    .unwrap();
-    let connection = sink
-        .otlp_connection()
-        .expect("an OTLP sink has a connection to share");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    assert_eq!(
-        sink.deliver(&[record()], deadline).await,
-        Delivery::Delivered
-    );
+fn otlp_config(url: String, protocol: OtlpProtocol) -> OtlpSinkConfig {
+    OtlpSinkConfig {
+        endpoint: url,
+        protocol,
+        headers: vec![("x-tenant".into(), "blue".into())],
+        gzip: false,
+        timeout: Duration::from_secs(5),
+        tls: TlsSettings::default(),
+        proxy: ProxySetting::None,
+    }
+}
 
+/// Samples the agent's counts and one send time over `connection`, then flushes. `transport` is
+/// the type of the sink the logs go to.
+async fn export_metrics(connection: &OtlpConnection, transport: &'static str) {
     let stats = Arc::new(PipelineStats::default());
     let logs = stats.sources.source("logs");
     for _ in 0..4 {
@@ -260,28 +253,33 @@ async fn metrics_arrive_on_the_sinks_connection(protocol: OtlpProtocol) {
         .run(
             &Run {
                 config: &config,
-                transport: "otlp",
-                otlp: Some(&connection),
-                sink: None,
+                transport,
+                otlp: Some(connection),
+                destination: None,
             },
             &stats,
             stop.clone(),
         )
         .await;
-    assert!(sampling.is_some(), "an OTLP sink is sampled");
-    record_send("otlp", Duration::from_millis(30));
+    assert!(
+        sampling.is_some(),
+        "a run with an OTLP destination is sampled"
+    );
+    record_send(transport, Duration::from_millis(30));
     stop.cancel();
     export.finish(&stats).await;
+}
 
+/// What the collector took: the headers, the resource, the names, units and totals.
+async fn assert_metrics(seen: &Seen, transport: &str) {
     assert!(
         eventually(Duration::from_secs(10), || !seen.metrics().is_empty()).await,
-        "no metrics reached the collector the sink sends its logs to"
+        "no metrics reached the collector"
     );
-    assert_eq!(seen.logs.load(Ordering::Relaxed), 1, "the logs export");
     let exports = seen.metrics();
     assert!(
         exports.iter().all(|t| t.tenant.as_deref() == Some("blue")),
-        "the sink's headers go with every metrics export"
+        "the connection's headers go with every metrics export"
     );
     let resource = exports
         .last()
@@ -300,19 +298,71 @@ async fn metrics_arrive_on_the_sinks_connection(protocol: OtlpProtocol) {
         assert_eq!(text(attributes, name).as_deref(), Some(value), "{name}");
     }
 
-    let received = metric_named(&seen, "records_received_total").expect("records received");
+    let received = metric_named(seen, "records_received_total").expect("records received");
     assert_eq!(received.unit, "1");
     assert_eq!(sum_of(&received, ("source", "logs")), Some(4));
-    let delivered = metric_named(&seen, "records_delivered_total").expect("records delivered");
-    assert_eq!(sum_of(&delivered, ("transport", "otlp")), Some(3));
+    let delivered = metric_named(seen, "records_delivered_total").expect("records delivered");
+    assert_eq!(sum_of(&delivered, ("transport", transport)), Some(3));
     for name in [
         "transport_send_duration_seconds",
         "pipeline_oldest_unread_age_seconds",
         "pipeline_last_delivery_timestamp_seconds",
     ] {
-        let found = metric_named(&seen, name).unwrap_or_else(|| panic!("no {name}"));
+        let found = metric_named(seen, name).unwrap_or_else(|| panic!("no {name}"));
         assert_eq!(found.unit, "s", "{name}");
     }
+}
+
+/// The sink is OTLP, and the metrics share its connection.
+async fn metrics_arrive_on_the_sinks_connection(protocol: OtlpProtocol) {
+    let (url, seen) = collector(protocol).await;
+    let sink = OtlpSink::new(&otlp_config(url, protocol), &host(), &agent()).unwrap();
+    let connection = sink
+        .otlp_connection()
+        .expect("an OTLP sink has a connection to share");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(
+        sink.deliver(&[record()], deadline).await,
+        Delivery::Delivered
+    );
+    export_metrics(&connection, "otlp").await;
+    assert_metrics(&seen, "otlp").await;
+    assert_eq!(seen.logs.load(Ordering::Relaxed), 1, "the logs export");
+}
+
+/// The sink is HTTP, and `metrics.otlp` names a collector of its own.
+async fn metrics_go_to_their_own_collector(protocol: OtlpProtocol) {
+    let (url, seen) = collector(protocol).await;
+    let intake = Receiver::start().await;
+    let sink = HttpSink::new(HttpSinkConfig::new(vec![Endpoint {
+        url: intake.url.clone(),
+        auth: Auth::None,
+    }]))
+    .unwrap();
+    assert!(
+        sink.otlp_connection().is_none(),
+        "an HTTP sink has no OTLP connection to share"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(
+        sink.deliver(&[record()], deadline).await,
+        Delivery::Delivered
+    );
+    let connection = connect(&otlp_config(url, protocol), &host(), &agent()).unwrap();
+    export_metrics(&connection, "http").await;
+    assert_metrics(&seen, "http").await;
+
+    assert_eq!(
+        seen.logs.load(Ordering::Relaxed),
+        0,
+        "the logs went to the HTTP sink, not the metrics collector"
+    );
+    assert_eq!(
+        intake.requests().len(),
+        1,
+        "the HTTP sink took its log batch and no metrics"
+    );
+    assert_eq!(intake.stored().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -323,4 +373,14 @@ async fn metrics_arrive_on_a_grpc_sinks_connection() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn metrics_arrive_on_an_http_sinks_connection() {
     metrics_arrive_on_the_sinks_connection(OtlpProtocol::Http).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn metrics_otlp_over_grpc_leaves_the_http_sink_with_the_logs_alone() {
+    metrics_go_to_their_own_collector(OtlpProtocol::Grpc).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn metrics_otlp_over_http_leaves_the_http_sink_with_the_logs_alone() {
+    metrics_go_to_their_own_collector(OtlpProtocol::Http).await;
 }

@@ -155,6 +155,8 @@ pub struct MetricsSection {
     pub interval_secs: u64,
     /// The host's CPU, memory, filesystems and network.
     pub host: HostMetricsSection,
+    /// A collector to send metrics to over OTLP, whatever the sink is. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, metrics go over the sink's connection when the sink is OTLP, and nothing is sampled otherwise.
+    pub otlp: Option<OtlpSection>,
 }
 
 impl Default for MetricsSection {
@@ -162,6 +164,7 @@ impl Default for MetricsSection {
         Self {
             interval_secs: 60,
             host: HostMetricsSection::default(),
+            otlp: None,
         }
     }
 }
@@ -1159,19 +1162,20 @@ impl GrpcSection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OtlpProtocolSection {
-    /// `LogsService/Export` over gRPC.
+    /// OTLP over gRPC: `LogsService/Export` for logs, `MetricsService/Export` for metrics.
     #[default]
     Grpc,
-    /// `POST /v1/logs` with a protobuf body.
+    /// OTLP over HTTP: `POST /v1/logs` and `POST /v1/metrics`, with a protobuf body.
     Http,
 }
 
-/// An OpenTelemetry collector, which takes logs as OTLP over gRPC or HTTP/protobuf, and the agent's metrics on the same connection.
+/// An OpenTelemetry collector, which takes OTLP over gRPC or HTTP/protobuf: the sink's logs, and the agent's metrics on the same connection unless `metrics.otlp` names another collector.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct OtlpSection {
     /// The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
-    /// http`, `/v1/logs` is added unless the URL already ends in it.
+    /// http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
+    /// is read as the base.
     pub endpoint: String,
     /// `grpc` or `http`.
     #[serde(default)]
@@ -1750,7 +1754,12 @@ impl AgentConfig {
         // The strict read refuses unknown keys, which the cascade only logs.
         let loaded =
             scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
-        let mut unknown = loaded.unknown_keys;
+        // serde_ignored writes the step into an `Option` as `?`, which no key's name has.
+        let mut unknown: Vec<String> = loaded
+            .unknown_keys
+            .into_iter()
+            .map(|key| key.replace(".?", ""))
+            .collect();
         let raw = scalo::yaml::from_str_reporting::<serde_json::Value>(
             &text,
             &file,
@@ -1788,6 +1797,15 @@ impl AgentConfig {
                 set.entry("type").or_insert(kind);
             }
             let keys = unknown_sink_keys(&sink, "sink");
+            if !keys.is_empty() {
+                return Err(ConfigError::UnknownKeys { file, keys });
+            }
+        }
+        if overrides.contains("metrics") {
+            let metrics = overrides
+                .unmarshal_key::<serde_json::Value>("metrics")
+                .map_err(invalid)?;
+            let keys = unknown_metrics_otlp_keys(&metrics);
             if !keys.is_empty() {
                 return Err(ConfigError::UnknownKeys { file, keys });
             }
@@ -1830,10 +1848,16 @@ impl AgentConfig {
                 sections.insert(key.clone(), value);
             }
         }
-        let keys = sections
+        let mut keys = sections
             .get("sink")
             .map(|sink| unknown_sink_keys(sink, "sink"))
             .unwrap_or_default();
+        keys.extend(
+            sections
+                .get("metrics")
+                .map(unknown_metrics_otlp_keys)
+                .unwrap_or_default(),
+        );
         if !keys.is_empty() {
             return Err(ConfigError::UnknownKeys { file, keys });
         }
@@ -2212,6 +2236,15 @@ impl AgentConfig {
             m.interval_secs,
             MIN_METRICS_INTERVAL_SECS,
         )?;
+        if let Some(otlp) = &m.otlp {
+            Self::validate_otlp(check, "metrics.otlp", otlp)?;
+            if !otlp.filters.is_empty() {
+                return Err(check.invalid(
+                    "metrics.otlp.filters",
+                    "filter rules apply to records, and metrics are not records",
+                ));
+            }
+        }
         let (filesystems, interfaces) = (&m.host.filesystems, &m.host.interfaces);
         for (key, patterns) in [
             (
@@ -2347,7 +2380,7 @@ impl AgentConfig {
                 if o.tls.extra_ca.len() > 1 {
                     return Err(check.invalid(
                         format!("{sink}.tls.extra_ca"),
-                        "an otlp sink takes at most one CA file: put the roots in one PEM file",
+                        "an OTLP destination takes at most one CA file: put the roots in one PEM file",
                     ));
                 }
             }
@@ -2751,6 +2784,24 @@ fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
     unknown
 }
 
+/// The keys in a `metrics` section's `otlp` destination that an OTLP section doesn't take, as
+/// `metrics.otlp.<key>`. An OTLP section reads leniently, so a key from policy or the
+/// environment is checked here, as the sink's is.
+fn unknown_metrics_otlp_keys(metrics: &serde_json::Value) -> Vec<String> {
+    use serde::de::IntoDeserializer;
+    let Some(otlp) = metrics.get("otlp") else {
+        return Vec::new();
+    };
+    let mut unknown = Vec::new();
+    let mut note = |path: serde_ignored::Path<'_>| unknown.push(format!("metrics.otlp.{path}"));
+    // A section that doesn't parse is reported by the full read.
+    let _ = serde_ignored::deserialize::<_, _, OtlpSection>(
+        otlp.clone().into_deserializer(),
+        &mut note,
+    );
+    unknown
+}
+
 /// The cascade read with no config file: policy and the environment, with no standard paths
 /// or `.env`.
 fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::config::ConfigOptions {
@@ -3008,6 +3059,63 @@ sink:
         ] {
             let error = load(&otlp(&rest)).unwrap_err().to_string();
             assert!(error.contains(key), "{rest}: {error}");
+        }
+    }
+
+    #[test]
+    fn metrics_otlp_takes_an_otlp_sections_keys_and_is_held_to_its_checks() {
+        let with = |otlp: &str| {
+            GOOD.replace(
+                "state_dir:",
+                &format!("metrics: {{ otlp: {{ {otlp} }} }}\nstate_dir:"),
+            )
+        };
+        assert!(load(GOOD).unwrap().metrics.otlp.is_none(), "off unless set");
+        let config = load(&with(
+            "endpoint: 'http://127.0.0.1:4318', protocol: http, headers: { x-tenant: blue }, timeout_ms: 2000",
+        ))
+        .unwrap();
+        let sink = config.metrics.otlp.expect("a destination").to_sink_config();
+        assert_eq!(sink.endpoint, "http://127.0.0.1:4318");
+        assert_eq!(sink.protocol, OtlpProtocol::Http);
+        assert_eq!(sink.headers, [("x-tenant".to_owned(), "blue".to_owned())]);
+        assert_eq!(sink.timeout, Duration::from_secs(2));
+
+        let cases = [
+            ("endpoint: not a url", "metrics.otlp.endpoint"),
+            ("endpoint: 'ftp://c.example'", "metrics.otlp.endpoint"),
+            (
+                "endpoint: 'http://collector.example:4317'",
+                "metrics.otlp.endpoint: `http://collector.example:4317`: plain http:// is for a loopback address",
+            ),
+            (
+                "endpoint: 'https://c.example', timeout_ms: 10",
+                "metrics.otlp.timeout_ms: at least 100",
+            ),
+            (
+                "endpoint: 'http://127.0.0.1:4318', tls: { exclusive: true }",
+                "metrics.otlp.tls: applies only to an https:// endpoint",
+            ),
+            (
+                "endpoint: 'https://c.example', filters: [{ expression: 'true' }]",
+                "metrics.otlp.filters",
+            ),
+            (
+                "endpoint: 'https://c.example', url: 'https://c.example'",
+                "metrics.otlp.url",
+            ),
+            ("protocol: http", "endpoint"),
+            (
+                "endpoint: 'https://c.example', protocol: carrier-pigeon",
+                "carrier-pigeon",
+            ),
+        ];
+        for (otlp, needle) in cases {
+            let error = load(&with(otlp)).unwrap_err().to_string();
+            assert!(
+                error.contains(needle),
+                "{otlp}: wanted `{needle}` in {error}"
+            );
         }
     }
 
