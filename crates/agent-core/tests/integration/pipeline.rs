@@ -782,17 +782,17 @@ mod spool {
         let spool = stats.snapshot().spool.unwrap();
         assert!(spool.bytes <= 256 << 10, "{spool:?}");
 
+        // A write that outlives its deadline still lands, and the retry repeats the batch.
         open.store(true, Ordering::Relaxed);
-        assert!(
-            eventually(Duration::from_secs(30), || fixture.delivered().len()
-                >= written.len())
-            .await,
-            "{} of {} delivered",
-            fixture.delivered().len(),
-            written.len()
-        );
+        let all_in = eventually(Duration::from_secs(30), || {
+            let delivered: std::collections::HashSet<String> =
+                fixture.delivered().into_iter().collect();
+            written.iter().all(|w| delivered.contains(w))
+        })
+        .await;
         running.stop().await;
-        assert_eq!(fixture.delivered(), written, "nothing lost or reordered");
+        assert!(all_in, "not every line arrived within 30 s");
+        assert_at_least_once_in_order(&fixture.delivered(), &written);
         assert_eq!(
             stats.snapshot().spool,
             None,

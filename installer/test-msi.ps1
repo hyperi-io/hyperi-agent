@@ -56,7 +56,7 @@ function Get-AgentVersion {
                 Select-Object -First 1
             if ($entry) { return $entry.DisplayVersion }
             return ''
-        } catch [System.IO.IOException] {
+        } catch {
             if ($try -ge 10) { throw }
             Start-Sleep -Milliseconds 500
         }
