@@ -38,9 +38,6 @@ use crate::record::{AgentInfo, Host, Record};
 use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
-/// The resource attribute that names the deployment environment.
-const ENVIRONMENT: &str = "deployment.environment.name";
-
 /// The `service.name` on every request's resource, metrics included.
 pub const SERVICE_NAME: &str = "hyperi-agent";
 
@@ -150,12 +147,9 @@ pub fn connect(
 ) -> Result<OtlpConnection, OtlpSinkError> {
     let settings = transport_config(config, host, agent)?;
     let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
-    // scalo's metrics resource names the environment itself, from the same `get_app_env`.
-    let mut resource = settings.resource_attributes;
-    resource.remove(ENVIRONMENT);
     Ok(OtlpConnection {
         transport: Arc::new(transport),
-        resource,
+        resource: settings.resource_attributes,
     })
 }
 
@@ -178,8 +172,6 @@ pub fn transport_config(
     if let Some(id) = &host.id {
         resource_attributes.insert("host.id".to_owned(), id.clone());
     }
-    // scalo's logs resource lacks the environment, which its metrics resource has.
-    resource_attributes.insert(ENVIRONMENT.to_owned(), scalo::env::get_app_env());
     Ok(OtlpConfig {
         endpoint: config.endpoint.clone(),
         protocol: config.protocol,
@@ -681,17 +673,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(built.service_name.as_deref(), Some("hyperi-agent"));
-        // The environment is the host's to name, so it is checked on its own.
+        // scalo adds `deployment.environment.name` to the logs and metrics resources itself.
         let attributes: Vec<(&str, &str)> = built
             .resource_attributes
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
-            .filter(|(k, _)| *k != ENVIRONMENT)
             .collect();
-        assert_eq!(
-            built.resource_attributes.get(ENVIRONMENT),
-            Some(&scalo::env::get_app_env())
-        );
         assert_eq!(
             attributes,
             [
@@ -704,22 +691,6 @@ mod tests {
         );
         assert!(built.tls.is_none(), "plain http takes no TLS settings");
         assert_eq!(built.compression, Compression::new(Codec::Gzip));
-    }
-
-    #[tokio::test]
-    async fn a_connections_resource_leaves_the_environment_to_scalos_metrics() {
-        let agent = AgentInfo {
-            version: "1.2.3".into(),
-            id: "agent-9".into(),
-        };
-        let connection = connect(
-            &config("http://127.0.0.1:4318", OtlpProtocol::Http),
-            &own(),
-            &agent,
-        )
-        .unwrap();
-        assert!(!connection.resource.contains_key(ENVIRONMENT));
-        assert_eq!(connection.resource["host.name"], "web1");
     }
 
     #[test]
