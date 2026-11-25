@@ -873,6 +873,7 @@ fn assemble(
         .context("opening the cursor store")?;
     let mut pipeline_config = setup.config.pipeline_config();
     pipeline_config.tap.clone_from(&shared.tap);
+    pipeline_config.spool = setup.config.spool_config(&setup.state_dir);
     let sink_stats = Arc::clone(shared.stats);
     pipeline_config.sink_filter = RecordFilter::new(
         setup.config.sink.filters(),

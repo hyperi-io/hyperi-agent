@@ -47,6 +47,7 @@ pub mod secret;
 pub mod sink;
 pub mod source;
 pub mod source_stats;
+pub mod spool;
 pub mod syslog_sink;
 pub mod tap;
 mod throttle;

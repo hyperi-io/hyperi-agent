@@ -143,8 +143,18 @@
         "$ref": "#/$defs/SourceSection"
       }
     },
+    "spool": {
+      "description": "A queue on disk that holds batches while the sink fails, so the sources keep reading.",
+      "$ref": "#/$defs/SpoolSection",
+      "default": {
+        "enabled": false,
+        "max_mb": 1024,
+        "sync_interval_ms": 500,
+        "when_full": "block"
+      }
+    },
     "state_dir": {
-      "description": "Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.",
+      "description": "Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.",
       "type": [
         "string",
         "null"
@@ -1988,6 +1998,37 @@
         }
       ]
     },
+    "SpoolSection": {
+      "description": "A queue on disk that holds batches while the sink fails, so the sources keep reading. Off, a failing sink stops the sources, and a log rotated away meanwhile loses the lines not yet read.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Turns the queue on. It lives in `spool` under `state_dir`, and a healthy sink never writes to it.",
+          "type": "boolean",
+          "default": false
+        },
+        "max_mb": {
+          "description": "Most MiB the queue's files take on disk. At least 64.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 1024,
+          "minimum": 64
+        },
+        "sync_interval_ms": {
+          "description": "Milliseconds between syncs of the queue to disk. A queued batch's position in its log is stored once a sync covers it, so a power cut loses none of it. At least 10.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 500,
+          "minimum": 10
+        },
+        "when_full": {
+          "description": "What a full queue does.",
+          "$ref": "#/$defs/WhenFullSection",
+          "default": "block"
+        }
+      },
+      "additionalProperties": false
+    },
     "StartSection": {
       "description": "Where a stream with no stored cursor starts.",
       "oneOf": [
@@ -2056,6 +2097,16 @@
         }
       },
       "additionalProperties": false
+    },
+    "WhenFullSection": {
+      "description": "What a full spool does.",
+      "oneOf": [
+        {
+          "description": "The sources stop until the sink takes some of the queue. Nothing is dropped.",
+          "type": "string",
+          "const": "block"
+        }
+      ]
     }
   }
 }

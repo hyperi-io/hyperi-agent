@@ -36,6 +36,9 @@
     <category name="Tap" displayName="$(string.Category_Tap)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Spool" displayName="$(string.Category_Spool)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
   </categories>
   <policies>
     <policy name="SinkType" class="Machine" displayName="$(string.SinkType)" explainText="$(string.SinkType_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkType)">
@@ -254,6 +257,19 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <enabledValue><string>true</string></enabledValue>
       <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="SpoolEnabled" class="Machine" displayName="$(string.SpoolEnabled)" explainText="$(string.SpoolEnabled_Help)" key="Software\Policies\HyperI\Agent\spool" valueName="enabled">
+      <parentCategory ref="Spool" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="SpoolMaxMb" class="Machine" displayName="$(string.SpoolMaxMb)" explainText="$(string.SpoolMaxMb_Help)" key="Software\Policies\HyperI\Agent\spool" presentation="$(presentation.SpoolMaxMb)">
+      <parentCategory ref="Spool" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <decimal id="SpoolMaxMb" valueName="max_mb" required="true" minValue="64" maxValue="4294967295" />
+      </elements>
     </policy>
   </policies>
 </policyDefinitions>
