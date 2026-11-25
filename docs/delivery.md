@@ -20,6 +20,18 @@ A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
+## Disk queue
+
+Without the queue, a failing sink holds the cursors and the sources stop reading. That's safe while the lines wait in their log, but a log rotated away meanwhile takes its unread lines with it. `spool.enabled: true` keeps the sources reading: while the sink fails, batches go to a queue in `spool` under `state_dir`, and drain to the sink oldest first once it answers. A healthy sink never writes to it.
+
+- A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed, and a batch read again after one may be sent twice.
+- Batches leave the queue in the order they entered it, and new ones wait behind it, so each stream stays in order.
+- At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped.
+- A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
+- A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes first after every start, before anything from the queue.
+- A queue that won't open, such as one whose folder can't be created, leaves the agent running without it: cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
+- The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
+
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.

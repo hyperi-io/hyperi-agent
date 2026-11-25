@@ -305,9 +305,14 @@
       - [8.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`](#sources_items_oneOf_i2_type)
       - [8.1.3.6. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
         - [8.1.3.6.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
-- [9. Property `AgentConfig > state_dir`](#state_dir)
-- [10. Property `AgentConfig > tap`](#tap)
-  - [10.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
+- [9. Property `AgentConfig > spool`](#spool)
+  - [9.1. Property `AgentConfig > spool > enabled`](#spool_enabled)
+  - [9.2. Property `AgentConfig > spool > max_mb`](#spool_max_mb)
+  - [9.3. Property `AgentConfig > spool > sync_interval_ms`](#spool_sync_interval_ms)
+  - [9.4. Property `AgentConfig > spool > when_full`](#spool_when_full)
+- [10. Property `AgentConfig > state_dir`](#state_dir)
+- [11. Property `AgentConfig > tap`](#tap)
+  - [11.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
 
 **Title:** AgentConfig
 
@@ -319,18 +324,19 @@
 
 **Description:** The whole config file.
 
-| Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                                                                                                                                                                  |
-| ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                                                                                                                                                                             |
-| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                  |
-| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                         |
-| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                               |
-| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection    | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                        |
-| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                                                                                                                                                                         |
-| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                                                                                                                                                                  |
-| - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                   |
-| - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
-| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                         |
+| Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                                                                                                                                                                                        |
+| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                             |
+| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                                    |
+| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                                          |
+| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection    | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                                   |
+| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                                                                                                                                                                                    |
+| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                                                                                                                                                                             |
+| - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                              |
+| - [spool](#spool )           | No      | object         | No         | In #/$defs/SpoolSection      | A queue on disk that holds batches while the sink fails, so the sources keep reading.                                                                                                                                                                         |
+| - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
+| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                                    |
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
@@ -4642,7 +4648,79 @@ service: `sshd` is `sshd.service`.
 | **Type**     | `string` |
 | **Required** | No       |
 
-## <a name="state_dir"></a>9. Property `AgentConfig > state_dir`
+## <a name="spool"></a>9. Property `AgentConfig > spool`
+
+|                           |                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                            |
+| **Required**              | No                                                                                  |
+| **Additional properties** | Not allowed                                                                         |
+| **Default**               | `{"enabled": false, "max_mb": 1024, "sync_interval_ms": 500, "when_full": "block"}` |
+| **Defined in**            | #/$defs/SpoolSection                                                                |
+
+**Description:** A queue on disk that holds batches while the sink fails, so the sources keep reading.
+
+| Property                                       | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                                                                    |
+| ---------------------------------------------- | ------- | ------- | ---------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [enabled](#spool_enabled )                   | No      | boolean | No         | -                          | Turns the queue on. It lives in \`spool\` under \`state_dir\`, and a healthy sink never writes to it.                                                                |
+| - [max_mb](#spool_max_mb )                     | No      | integer | No         | -                          | Most MiB the queue's files take on disk. At least 64.                                                                                                                |
+| - [sync_interval_ms](#spool_sync_interval_ms ) | No      | integer | No         | -                          | Milliseconds between syncs of the queue to disk. A queued batch's position in its log is stored once a sync covers it, so a power cut loses none of it. At least 10. |
+| - [when_full](#spool_when_full )               | No      | const   | No         | In #/$defs/WhenFullSection | What a full queue does.                                                                                                                                              |
+
+### <a name="spool_enabled"></a>9.1. Property `AgentConfig > spool > enabled`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Turns the queue on. It lives in `spool` under `state_dir`, and a healthy sink never writes to it.
+
+### <a name="spool_max_mb"></a>9.2. Property `AgentConfig > spool > max_mb`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint64`  |
+| **Default**  | `1024`    |
+
+**Description:** Most MiB the queue's files take on disk. At least 64.
+
+| Restrictions |         |
+| ------------ | ------- |
+| **Minimum**  | &ge; 64 |
+
+### <a name="spool_sync_interval_ms"></a>9.3. Property `AgentConfig > spool > sync_interval_ms`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint64`  |
+| **Default**  | `500`     |
+
+**Description:** Milliseconds between syncs of the queue to disk. A queued batch's position in its log is stored once a sync covers it, so a power cut loses none of it. At least 10.
+
+| Restrictions |         |
+| ------------ | ------- |
+| **Minimum**  | &ge; 10 |
+
+### <a name="spool_when_full"></a>9.4. Property `AgentConfig > spool > when_full`
+
+|                |                         |
+| -------------- | ----------------------- |
+| **Type**       | `const`                 |
+| **Required**   | No                      |
+| **Default**    | `"block"`               |
+| **Defined in** | #/$defs/WhenFullSection |
+
+**Description:** What a full queue does.
+
+Specific value: `"block"`
+
+## <a name="state_dir"></a>10. Property `AgentConfig > state_dir`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -4650,9 +4728,9 @@ service: `sshd` is `sshd.service`.
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
+**Description:** Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
 
-## <a name="tap"></a>10. Property `AgentConfig > tap`
+## <a name="tap"></a>11. Property `AgentConfig > tap`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -4668,7 +4746,7 @@ service: `sshd` is `sshd.service`.
 | -------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [enabled](#tap_enabled ) | No      | boolean | No         | -          | Lets an administrator watch records live with \`hyperi-agent tap\`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. |
 
-### <a name="tap_enabled"></a>10.1. Property `AgentConfig > tap > enabled`
+### <a name="tap_enabled"></a>11.1. Property `AgentConfig > tap > enabled`
 
 |              |           |
 | ------------ | --------- |

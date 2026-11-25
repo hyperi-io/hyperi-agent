@@ -43,6 +43,7 @@ use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Labels};
 use crate::route::{self, RoutesSection};
 use crate::secret::{Readers, SecretFileError, read_secret_file, read_trusted_file};
+use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
 
 /// Fewest events a batch may hold.
@@ -79,6 +80,10 @@ const MIN_MESSAGE_BYTES: usize = 480;
 /// Highest syslog facility.
 const MAX_FACILITY: u8 = 23;
 const MAX_CPU_CAP_PERCENT: u8 = 100;
+/// Smallest spool, in MiB: four segments, one of them kept for records read and not yet freed.
+const MIN_SPOOL_MB: u64 = 4 * (SEGMENT_BYTES >> 20);
+/// Shortest wait between spool syncs, in milliseconds.
+const MIN_SPOOL_SYNC_MS: u64 = 10;
 
 /// The whole config file.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -87,12 +92,15 @@ pub struct AgentConfig {
     /// How the agent names itself in records.
     #[serde(default)]
     pub agent: AgentSection,
-    /// Cursors, the reject file, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
+    /// Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
     #[serde(default)]
     pub state_dir: Option<PathBuf>,
     /// Batching and retry tuning.
     #[serde(default)]
     pub pipeline: PipelineSection,
+    /// A queue on disk that holds batches while the sink fails, so the sources keep reading.
+    #[serde(default)]
+    pub spool: SpoolSection,
     /// The agent's own log.
     #[serde(default)]
     pub log: LogSection,
@@ -401,6 +409,42 @@ impl Default for PipelineSection {
             allow_complex_filters: false,
         }
     }
+}
+
+/// A queue on disk that holds batches while the sink fails, so the sources keep reading. Off, a failing sink stops the sources, and a log rotated away meanwhile loses the lines not yet read.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpoolSection {
+    /// Turns the queue on. It lives in `spool` under `state_dir`, and a healthy sink never writes to it.
+    pub enabled: bool,
+    /// Most MiB the queue's files take on disk. At least 64.
+    #[schemars(range(min = MIN_SPOOL_MB))]
+    pub max_mb: u64,
+    /// Milliseconds between syncs of the queue to disk. A queued batch's position in its log is stored once a sync covers it, so a power cut loses none of it. At least 10.
+    #[schemars(range(min = MIN_SPOOL_SYNC_MS))]
+    pub sync_interval_ms: u64,
+    /// What a full queue does.
+    pub when_full: WhenFullSection,
+}
+
+impl Default for SpoolSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_mb: 1024,
+            sync_interval_ms: 500,
+            when_full: WhenFullSection::Block,
+        }
+    }
+}
+
+/// What a full spool does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenFullSection {
+    /// The sources stop until the sink takes some of the queue. Nothing is dropped.
+    #[default]
+    Block,
 }
 
 /// One source.
@@ -1972,6 +2016,12 @@ impl AgentConfig {
             check.absolute("state_dir", dir)?;
         }
         self.validate_pipeline(&check)?;
+        check.at_least("spool.max_mb", self.spool.max_mb, MIN_SPOOL_MB)?;
+        check.at_least(
+            "spool.sync_interval_ms",
+            self.spool.sync_interval_ms,
+            MIN_SPOOL_SYNC_MS,
+        )?;
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
         self.validate_metrics(&check)?;
@@ -2586,6 +2636,18 @@ impl AgentConfig {
     pub fn cursor_dir(state_dir: &Path) -> PathBuf {
         state_dir.join("cursors")
     }
+
+    /// The spool under `state_dir`, when it is on.
+    #[must_use]
+    pub fn spool_config(&self, state_dir: &Path) -> Option<SpoolConfig> {
+        let spool = &self.spool;
+        spool.enabled.then(|| SpoolConfig {
+            dir: state_dir.join("spool"),
+            max_bytes: spool.max_mb.max(MIN_SPOOL_MB).saturating_mul(1 << 20),
+            sync_interval: Duration::from_millis(spool.sync_interval_ms.max(MIN_SPOOL_SYNC_MS)),
+            segment_bytes: SEGMENT_BYTES,
+        })
+    }
 }
 
 impl FileSection {
@@ -3192,6 +3254,13 @@ sink:
             config.pipeline.cpu_cap_percent, 25,
             "the cap is on by default"
         );
+        let state = Path::new("/var/lib/hyperi-agent");
+        assert!(config.spool_config(state).is_none(), "off by default");
+        let on = load(&GOOD.replace("state_dir:", "spool: { enabled: true }\nstate_dir:")).unwrap();
+        let spool = on.spool_config(state).unwrap();
+        assert_eq!(spool.dir, state.join("spool"));
+        assert_eq!(spool.max_bytes, 1024 << 20);
+        assert_eq!(spool.sync_interval, Duration::from_millis(500));
         for (set, want) in [("0", 0), ("60", 60), ("100", 100)] {
             let text = GOOD.replace(
                 "state_dir:",
@@ -3354,6 +3423,18 @@ sink:
             (
                 &GOOD.replace("state_dir:", "pipeline: { cpu_cap_percent: 101 }\nstate_dir:"),
                 "pipeline.cpu_cap_percent: 101 is not a percentage: 0 to 100",
+            ),
+            (
+                &GOOD.replace("state_dir:", "spool: { enabled: true, max_mb: 16 }\nstate_dir:"),
+                "spool.max_mb: 16 is below the minimum, 64",
+            ),
+            (
+                &GOOD.replace("state_dir:", "spool: { sync_interval_ms: 0 }\nstate_dir:"),
+                "spool.sync_interval_ms: 0 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("state_dir:", "spool: { when_full: drop_newest }\nstate_dir:"),
+                "drop_newest",
             ),
             (
                 &GOOD.replace(

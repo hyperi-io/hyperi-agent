@@ -588,3 +588,297 @@ async fn filtered_records_are_not_sent_and_a_restart_does_not_read_them_again() 
         "only kept lines are sent, and a restart reads none again"
     );
 }
+
+/// The disk-backed queue: sources read on while the sink fails, and a cursor passes a batch
+/// only once the spool has synced it or the sink has it.
+mod spool {
+    use std::fmt::Write;
+    use std::fs;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+    use agent_core::pipeline::{PipelineConfig, PipelineStats};
+    use agent_core::record::Record;
+    use agent_core::sink::{Delivery, DeliveryFuture, Sink};
+    use agent_core::source::Source;
+    use agent_core::spool::SpoolConfig;
+    use tokio::time::Instant;
+
+    use super::assert_at_least_once_in_order;
+    use crate::common::{Fixture, append, eventually, lines, pipeline_config};
+
+    /// A file sink that answers Retry, the start record included, until `open`, and then
+    /// refuses any record whose message is "bad".
+    struct Gated {
+        inner: FileSink,
+        open: Arc<AtomicBool>,
+    }
+
+    impl Sink for Gated {
+        fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+            if !self.open.load(Ordering::Relaxed) {
+                return Box::pin(async {
+                    Delivery::Retry {
+                        after: None,
+                        reason: "closed".into(),
+                    }
+                });
+            }
+            if batch.iter().any(|r| r.event["message"] == "bad") {
+                return Box::pin(async {
+                    Delivery::Reject {
+                        reason: "refused".into(),
+                    }
+                });
+            }
+            self.inner.deliver(batch, deadline)
+        }
+    }
+
+    fn gated(fixture: &Fixture, open: &Arc<AtomicBool>) -> Arc<dyn Sink> {
+        Arc::new(Gated {
+            inner: FileSink::new(NdjsonFile::new(
+                fixture.out(),
+                Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            )),
+            open: Arc::clone(open),
+        })
+    }
+
+    /// A spool of `max_kib` in 64 KiB segments, synced every 20 ms.
+    fn spooled(fixture: &Fixture, max_kib: u64) -> PipelineConfig {
+        PipelineConfig {
+            attempt_timeout: Duration::from_secs(1),
+            spool: Some(SpoolConfig {
+                dir: fixture.dir.path().join("state").join("spool"),
+                max_bytes: max_kib << 10,
+                sync_interval: Duration::from_millis(20),
+                segment_bytes: 64 << 10,
+            }),
+            ..pipeline_config()
+        }
+    }
+
+    fn start(
+        fixture: &Fixture,
+        open: &Arc<AtomicBool>,
+        config: PipelineConfig,
+        stats: &Arc<PipelineStats>,
+    ) -> crate::common::Running {
+        let source: Arc<dyn Source> = Arc::new(agent_core::file_tail::FileTailSource::new(
+            fixture.tail_config("*.log"),
+        ));
+        fixture.start_counting(
+            vec![source],
+            gated(fixture, open),
+            config,
+            Arc::clone(stats),
+        )
+    }
+
+    /// `n` lines of 200 hex characters that do not compress, each led by its prefix and number.
+    fn noisy(prefix: &str, n: usize) -> Vec<String> {
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        (0..n)
+            .map(|i| {
+                let mut line = format!("{prefix}-{i:05}-");
+                for _ in 0..25 {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    write!(line, "{:08x}", state >> 32).unwrap();
+                }
+                line
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn kills_mid_spill_lose_nothing_a_cursor_passed_even_once_the_log_is_gone() {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let mut written = Vec::new();
+
+        for round in 0..4 {
+            let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+            let batch = lines(&format!("r{round}"), 0..150);
+            for chunk in batch.chunks(25) {
+                append(&log, chunk);
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            written.extend(batch);
+            running.kill().await;
+        }
+
+        // Read to the end with the sink down: the spool holds every line, and the cursor
+        // stands past them.
+        let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+        let end = fs::metadata(&log).unwrap().len();
+        assert!(
+            eventually(Duration::from_secs(20), || fixture.stored_offsets()
+                == [end])
+            .await,
+            "the cursor never passed the spooled lines: {:?} of {end}",
+            fixture.stored_offsets()
+        );
+        running.kill().await;
+        assert!(fixture.delivered().is_empty(), "the sink was down");
+
+        // Rotated away: only the spool still has the lines.
+        fs::remove_file(&log).unwrap();
+        open.store(true, Ordering::Relaxed);
+        let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+        let all_in = eventually(Duration::from_secs(20), || {
+            let delivered: std::collections::HashSet<String> =
+                fixture.delivered().into_iter().collect();
+            written.iter().all(|w| delivered.contains(w))
+        })
+        .await;
+        running.stop().await;
+        assert!(all_in, "not every spooled line arrived within 20 s");
+        assert_at_least_once_in_order(&fixture.delivered(), &written);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_full_spool_holds_the_sources_and_loses_nothing() {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let written = noisy("n", 3000);
+        append(&log, &written);
+        let end = fs::metadata(&log).unwrap().len();
+
+        let running = start(&fixture, &open, spooled(&fixture, 256), &stats);
+        let held = || {
+            stats
+                .snapshot()
+                .spool
+                .is_some_and(|s| s.records > 0 && s.bytes > 0)
+        };
+        assert!(
+            eventually(Duration::from_secs(20), held).await,
+            "nothing was spooled"
+        );
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let stalled = fixture.stored_offsets();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            fixture.stored_offsets(),
+            stalled,
+            "the cursor moved past a full spool"
+        );
+        assert!(
+            stalled.iter().all(|at| *at < end),
+            "a full spool still took the whole log: {stalled:?} of {end}"
+        );
+        let spool = stats.snapshot().spool.unwrap();
+        assert!(spool.bytes <= 256 << 10, "{spool:?}");
+
+        open.store(true, Ordering::Relaxed);
+        assert!(
+            eventually(Duration::from_secs(30), || fixture.delivered().len()
+                >= written.len())
+            .await,
+            "{} of {} delivered",
+            fixture.delivered().len(),
+            written.len()
+        );
+        running.stop().await;
+        assert_eq!(fixture.delivered(), written, "nothing lost or reordered");
+        assert_eq!(
+            stats.snapshot().spool,
+            None,
+            "a stopped pipeline has no spool"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_spool_that_will_not_open_leaves_the_cursors_held_and_says_so() {
+        #[cfg(target_os = "linux")]
+        crate::common::logs::capture();
+        let fixture = Fixture::new();
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let config = spooled(&fixture, 4096);
+        let dir = &config.spool.as_ref().unwrap().dir;
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        fs::write(dir, b"a file where the spool's folder goes").unwrap();
+        let written = lines("u", 0..20);
+        append(&fixture.log("app.log"), &written);
+
+        let running = start(&fixture, &open, config, &stats);
+        assert!(
+            eventually(Duration::from_secs(10), || {
+                stats.snapshot().spool.is_some_and(|s| !s.available)
+            })
+            .await,
+            "the heartbeat never said the spool is unavailable"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            fixture.stored_offsets().iter().all(|at| *at == 0),
+            "a cursor moved with the sink down and no spool: {:?}",
+            fixture.stored_offsets()
+        );
+
+        open.store(true, Ordering::Relaxed);
+        assert!(
+            eventually(Duration::from_secs(10), || fixture.delivered() == written).await,
+            "{:?}",
+            fixture.delivered()
+        );
+        running.stop().await;
+        assert_eq!(
+            stats.snapshot().spool,
+            None,
+            "a stopped pipeline has no spool"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let marker = fixture.dir.path().display().to_string();
+            let said = crate::common::logs::matching(&marker, "the spool could not be opened");
+            assert_eq!(said.len(), 1, "{said:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_record_refused_on_the_drain_goes_to_the_reject_file() {
+        let fixture = Fixture::new();
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let mut written = lines("x", 0..5);
+        written.push("bad".into());
+        written.extend(lines("y", 0..5));
+        append(&fixture.log("app.log"), &written);
+
+        let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+        assert!(
+            eventually(Duration::from_secs(10), || {
+                stats.snapshot().spool.is_some_and(|s| s.records >= 11)
+            })
+            .await,
+            "the lines were not spooled"
+        );
+        open.store(true, Ordering::Relaxed);
+        let expected: Vec<String> = written.iter().filter(|m| *m != "bad").cloned().collect();
+        assert!(
+            eventually(Duration::from_secs(10), || fixture.delivered() == expected).await,
+            "{:?}",
+            fixture.delivered()
+        );
+        running.stop().await;
+        let rejected = fs::read_to_string(fixture.rejects()).unwrap();
+        assert_eq!(rejected.lines().count(), 1, "{rejected}");
+        assert!(rejected.contains("bad"));
+        let counts = stats.snapshot();
+        assert_eq!((counts.delivered, counts.rejected), (10, 1), "{counts:?}");
+    }
+}

@@ -1036,6 +1036,32 @@
           }
         }
       }
+    },
+    "spool": {
+      "title": "Spool",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "title": "Queue records on disk while the sink fails",
+          "description": "Turns the queue on. It lives in spool under state_dir, and a healthy sink never writes to it. Default: false",
+          "property_order": 27,
+          "type": "boolean",
+          "options": {
+            "infoText": "Config key: spool.enabled"
+          }
+        },
+        "max_mb": {
+          "title": "Disk queue size",
+          "description": "Most MiB the queue's files take on disk. At least 64. Default: 1024",
+          "property_order": 28,
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 4294967295,
+          "options": {
+            "infoText": "Config key: spool.max_mb"
+          }
+        }
+      }
     }
   }
 }

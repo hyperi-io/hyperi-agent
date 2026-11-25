@@ -15,6 +15,7 @@
       <string id="Category_Metrics">Metrics</string>
       <string id="Category_MetricsTls">Metrics TLS</string>
       <string id="Category_Tap">Live view</string>
+      <string id="Category_Spool">Disk queue</string>
       <string id="SinkType">Sink type</string>
       <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
 
@@ -291,6 +292,22 @@ Default: true
 Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\tap, value enabled (REG_SZ). Config key: tap.enabled.</string>
+      <string id="SpoolEnabled">Queue records on disk while the sink fails</string>
+      <string id="SpoolEnabled_Help">Turns the queue on. It lives in spool under state_dir, and a healthy sink never writes to it.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\spool, value enabled (REG_SZ). Config key: spool.enabled.</string>
+      <string id="SpoolMaxMb">Disk queue size</string>
+      <string id="SpoolMaxMb_Help">Most MiB the queue's files take on disk. At least 64.
+
+Default: 1024
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\spool, value max_mb (REG_DWORD). Config key: spool.max_mb.</string>
     </stringTable>
     <presentationTable>
       <presentation id="SinkType">
@@ -355,6 +372,9 @@ Registry: HKLM\Software\Policies\HyperI\Agent\tap, value enabled (REG_SZ). Confi
       </presentation>
       <presentation id="MetricsOtlpTlsClientIdentity">
         <textBox refId="MetricsOtlpTlsClientIdentity"><label>PEM file</label></textBox>
+      </presentation>
+      <presentation id="SpoolMaxMb">
+        <decimalTextBox refId="SpoolMaxMb" defaultValue="1024">MiB</decimalTextBox>
       </presentation>
     </presentationTable>
   </resources>
