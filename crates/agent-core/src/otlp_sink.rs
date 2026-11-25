@@ -164,6 +164,10 @@ pub fn transport_config(
     agent: &AgentInfo,
 ) -> Result<OtlpConfig, OtlpSinkError> {
     let mut resource_attributes = BTreeMap::from([
+        (
+            "deployment.environment.name".to_owned(),
+            deployment_environment(|name| std::env::var(name).ok()),
+        ),
         ("service.version".to_owned(), agent.version.clone()),
         ("service.instance.id".to_owned(), agent.id.clone()),
         ("host.name".to_owned(), host.name.clone()),
@@ -242,6 +246,20 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
         client_key_path: tls.client_identity.clone(),
         ..ClientTlsConfig::default()
     }))
+}
+
+/// The deployment environment the resource names: the first of `APP_ENV`, `ENVIRONMENT` and `ENV`
+/// that `var` gives a value, as scalo reads them, else `production`. An agent is installed on a
+/// host that rarely sets any of them.
+fn deployment_environment(var: impl Fn(&str) -> Option<String>) -> String {
+    ["APP_ENV", "ENVIRONMENT", "ENV"]
+        .into_iter()
+        .find_map(|name| {
+            let value = var(name)?;
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        })
+        .unwrap_or_else(|| "production".to_owned())
 }
 
 /// OpenTelemetry's `os.type` for the agent's `os`.
@@ -673,11 +691,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(built.service_name.as_deref(), Some("hyperi-agent"));
+        // The environment is the host's to name, so what it gives is left to its own test.
         let attributes: Vec<(&str, &str)> = built
             .resource_attributes
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
+            .filter(|(k, _)| *k != "deployment.environment.name")
             .collect();
+        assert!(
+            built
+                .resource_attributes
+                .contains_key("deployment.environment.name")
+        );
         assert_eq!(
             attributes,
             [
@@ -690,6 +715,27 @@ mod tests {
         );
         assert!(built.tls.is_none(), "plain http takes no TLS settings");
         assert_eq!(built.compression, Compression::new(Codec::Gzip));
+    }
+
+    #[test]
+    fn the_deployment_environment_is_the_hosts_or_production() {
+        // variables set, environment named
+        let cases: [(&[(&str, &str)], &str); 6] = [
+            (&[], "production"),
+            (&[("APP_ENV", "staging")], "staging"),
+            (&[("ENVIRONMENT", "qa"), ("ENV", "other")], "qa"),
+            (&[("ENV", "dev")], "dev"),
+            (&[("APP_ENV", "  "), ("ENV", " dev ")], "dev"),
+            (&[("APP_ENV", ""), ("ENVIRONMENT", "\t")], "production"),
+        ];
+        for (set, want) in cases {
+            let named = deployment_environment(|name| {
+                set.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| (*v).to_owned())
+            });
+            assert_eq!(named, want, "{set:?}");
+        }
     }
 
     #[test]
