@@ -8,13 +8,14 @@
   License:   Apache-2.0
   Copyright: (c) 2026 HYPERI PTY LIMITED
 
-  Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext
+  Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext
          -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -d FeedUrl=<feed URL>
          -d UpdateKey=<base64 public keys, or none> -d Channel=<release channel>
          -o hyperi-agent.msi installer\hyperi-agent.wxs
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <?define ServiceName = "HyperIAgent" ?>
   <!-- NT SERVICE\HyperIAgent: S-1-5-80 then the SHA-1 of the upper-cased name as five words. -->
   <?define ServiceSid = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915" ?>
@@ -29,8 +30,10 @@
            UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
            InstallerVersion="500">
     <!-- An older MSI replaces a newer agent only with ALLOWDOWNGRADE=1, which the update task's
-         rollback passes. A mistaken push of an old release is refused. -->
-    <MajorUpgrade AllowDowngrades="yes" />
+         rollback passes. A mistaken push of an old release is refused. The old product is
+         removed after the new files, service and actions are in, so an install that fails
+         rolls back to the old agent still installed. -->
+    <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallExecute" />
     <Upgrade Id="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC">
       <UpgradeVersion Minimum="$(Version)" IncludeMinimum="no" OnlyDetect="yes" Property="NEWERAGENTFOUND" />
     </Upgrade>
@@ -42,6 +45,15 @@
     <!-- Shown in Add or Remove Programs, from graphics.hyperi.io/hyperi-hound/light. -->
     <Icon Id="HyperIHound.ico" SourceFile="installer\assets\hyperi-hound.ico" />
     <Property Id="ARPPRODUCTICON" Value="HyperIHound.ico" />
+
+    <!-- WixUI_Minimal is the interactive wizard: the licence and an Install button, with no folder
+         page because the program and state folders carry fixed ACLs. /qn shows none of it. The
+         bitmaps are graphics.hyperi.io/render/wix/banner__hyperi-hound__white.bmp and
+         dialog__hyperi-vertical__white.bmp, and licence.rtf is LICENSE with a paragraph a line. -->
+    <WixVariable Id="WixUIBannerBmp" Value="installer\assets\wix-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="installer\assets\wix-dialog.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="installer\assets\licence.rtf" />
+    <ui:WixUI Id="WixUI_Minimal" />
 
     <!-- The config is the site's, placed by its deployment tool, or written once from ENDPOINT
          and TOKENFILE when there is none. The MSI never replaces or removes it, and starts the
@@ -182,10 +194,12 @@
 
     <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
          is not. An upgrade finds the account a member already, which Add-LocalGroupMember
-         reports as MemberExists. A domain controller has no local groups, and a service account
-         cannot join an AD group, so there the join is skipped. -->
+         reports as MemberExists. powershell -Command exits 1 after that caught error unless the
+         command exits itself, so every path ends in an explicit exit. A domain controller has no
+         local groups, and a service account cannot join an AD group, so there the join is
+         skipped. -->
     <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if (Get-LocalGroup -SID $(EventLogReaders) -ErrorAction SilentlyContinue) { try { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists,*') { throw } } }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if (Get-LocalGroup -SID $(EventLogReaders) -ErrorAction SilentlyContinue) { try { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists,*') { Write-Host $_.Exception.Message; exit 1 } } }; exit 0&quot;" />
     <CustomAction Id="JoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="LeaveEventLogReaders" Sequence="execute" Before="LeaveEventLogReaders"

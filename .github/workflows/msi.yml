@@ -97,6 +97,7 @@ jobs:
         run: |
           dotnet tool install --global wix --version 7.0.1
           wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
+          wix extension add -acceptEula wix7 --global WixToolset.UI.wixext/7.0.1
 
       # The same binary twice, the second a patch version on, to test a major upgrade. The feed
       # the update task defaults to follows the release channel, as hyperi-ci's R2 paths do.
@@ -113,7 +114,7 @@ jobs:
           # The public key the update task checks feed.json against. `none` until one is committed.
           $updateKey = if (Test-Path installer\update-key.txt) { (Get-Content -Raw installer\update-key.txt).Trim() } else { 'none' }
           foreach ($version in $v, $next) {
-            wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext `
+            wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext `
               -d Version=$version -d BinDir=target\release `
               -d FeedUrl="https://downloads.hyperi.io/$prefix/latest" -d UpdateKey="$updateKey" -d Channel="$channel" `
               -o "hyperi-agent-$version.msi" installer\hyperi-agent.wxs

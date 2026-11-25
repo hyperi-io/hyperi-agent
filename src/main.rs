@@ -21,7 +21,7 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = hyperi_agent::Args::parse();
-    if let Err(e) = hyperi_agent::logging::init() {
+    if let Err(e) = hyperi_agent::logging::init(args.command.default_log_filter()) {
         eprintln!("logger: {e:#}");
     }
     match hyperi_agent::dispatch(args).await {

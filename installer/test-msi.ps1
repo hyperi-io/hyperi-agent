@@ -47,6 +47,14 @@ function WaitFor([scriptblock] $done, [int] $seconds, [string] $what) {
     throw "FAILED: $what within $seconds s"
 }
 
+function Get-AgentVersion {
+    $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
+        Select-Object -First 1
+    if ($entry) { return $entry.DisplayVersion }
+    return ''
+}
+
 function RuleFor([string] $path, [string] $sid) {
     (Get-Acl $path).Access | Where-Object {
         $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid
@@ -69,10 +77,14 @@ function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityD
 $OriginalAccess = @{}
 foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 
+# A member server's Event Log Readers can hold the account before the install, from an earlier
+# install or a site's own grant. The install and every upgrade after it find it a member.
+Add-LocalGroupMember -SID $EventLogReaders -Member $ServiceSid -ErrorAction Stop
+
 $BeforeInstall = Get-Date
 Msiexec 'i' $First 'install.log'
 $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
-Check ($selection -eq 4) "the install placed the three levels and the dc overlay (found $selection)"
+Check ($selection -eq 6) "the install placed the three levels and the three overlays (found $selection)"
 foreach ($name in $Channels) {
     Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
 }
@@ -159,7 +171,9 @@ $gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
 & net.exe user $gapUser $password /add | Out-Null
 & net.exe user $gapUser /delete | Out-Null
 
+Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the account is already in Event Log Readers before the upgrade'
 Msiexec 'i' $Second 'upgrade.log'
+Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the upgrade kept the account in Event Log Readers'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
 Check (Test-Path $Cursors) 'the upgrade kept the cursors'
@@ -181,6 +195,26 @@ Check (Select-String -Path 'downgrade-refused.log' -SimpleMatch -Pattern 'A newe
 Msiexec 'i' $First 'downgrade.log' @('ALLOWDOWNGRADE=1')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a downgrade with ALLOWDOWNGRADE=1'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the downgrade kept the config'
+
+# An upgrade that fails after the new files and service are in leaves the installed agent as it
+# was. With the config gone, ENDPOINT makes the install write one, and a plain http endpoint
+# fails that write.
+$FirstVersion = [regex]::Match((Split-Path $First -Leaf), '\d+\.\d+\.\d+').Value
+$ConfigKeep = Join-Path $env:SystemDrive 'hyperi-agent-config.keep'
+Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $ConfigKeep
+Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
+$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails.log', 'ENDPOINT=http://intake.example/ingest') -Wait -PassThru
+Check ($p.ExitCode -eq 1603) "an upgrade that fails part way exits 1603 (exit $($p.ExitCode))"
+Check ((Get-AgentVersion) -eq $FirstVersion) "the failed upgrade left $FirstVersion installed (found $(Get-AgentVersion))"
+Check (Test-Path $Bin) 'the failed upgrade left the binary'
+Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the failed upgrade left the service and its account'
+Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the failed upgrade left the account in Event Log Readers'
+Check (Test-Path $Cursors) 'the failed upgrade left the state'
+Check (-not (Test-Path (Join-Path $Data 'agent.yaml'))) 'the failed upgrade wrote no config'
+Copy-Item -LiteralPath $ConfigKeep (Join-Path $Data 'agent.yaml')
+Remove-Item -LiteralPath $ConfigKeep
+Start-Service $Service -ErrorAction SilentlyContinue
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs once the config is back'
 
 Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
@@ -263,23 +297,23 @@ function Set-UpdateSetting([string] $name, $value) {
     $current | ConvertTo-Json | Set-Content -Encoding utf8 $SettingsFile
 }
 
-function Get-AgentVersion {
-    $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
-        Select-Object -First 1
-    if ($entry) { return $entry.DisplayVersion }
-    return ''
-}
-
 function Start-UpdateTask {
     $before = (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastRunTime
     Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
     return $before
 }
 
+# Task Scheduler on Windows Server 2022 drops a start made soon after the last run, so a task that
+# has not run in 90 s is started again.
 function Wait-UpdateTask($before) {
+    $script:restart = (Get-Date).AddSeconds(90)
     WaitFor {
         $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
+        if ($info.LastRunTime -eq $before -and (Get-Date) -gt $script:restart) {
+            Write-Host 'retry: starting the task again'
+            Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+            $script:restart = (Get-Date).AddSeconds(90)
+        }
         $info.LastRunTime -ne $before -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
     } 900 'the update task ran'
     return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult

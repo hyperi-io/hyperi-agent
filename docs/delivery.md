@@ -11,6 +11,7 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 | `http` | JSON batches over HTTPS, gzipped, as `{"events":[...]}` unless `gzip` or `body` says otherwise. 200, 201 and 204 mean stored by default |
 | `syslog` | RFC 5424 messages with octet framing (RFC 6587), over TCP or TLS, the record as the JSON message body |
 | `grpc` | Each batch as one Vector `PushEvents` call, over TLS at an `https://` address, or plain at a loopback `http://` one |
+| `otlp` | OTLP logs to an OpenTelemetry collector, one export per batch, over gRPC or HTTP/protobuf |
 | `file` | NDJSON at a local path, for tests and air gaps |
 
 A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
@@ -22,6 +23,27 @@ The start record goes alone first after every start, so a receiver that rejects 
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
+
+## OTLP
+
+`sink.type: otlp` sends each batch as one OTLP logs export. `protocol: grpc` (the default) calls `LogsService/Export`, and `protocol: http` posts protobuf to `/v1/logs`. `endpoint` is `https://`, or `http://` to a loopback host. `headers` go on every request, as gRPC metadata or HTTP headers. Group Policy and managed preferences reject header values, so set them in the config file. `gzip` is off until asked for, because a collector that doesn't take gzip refuses every request.
+
+| Agent record | OTLP |
+|---|---|
+| `event.message`, or `event.MESSAGE` from the journal, else the event as JSON | body |
+| `event.level`, the journal's `PRIORITY`, or a Windows event's `system.level` | severity number and text |
+| `time`, else `collected` | time, to the millisecond |
+| `id` | `log.record.uid` |
+| `source.type`, `source.name` | `hyperi.source.type`, `hyperi.source.name` |
+| `stream`, `seq` | `hyperi.stream`, `hyperi.seq` |
+| `tags` | `hyperi.tags`, comma separated |
+| `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, nested objects as dotted names |
+| `host` of a forwarded event | `host.name`, `host.id`, `os.type`, `hyperi.host.via` |
+| the agent's own host and identity | resource: `service.name` hyperi-agent, `service.version`, `service.instance.id`, `host.name`, `host.id`, `os.type` |
+
+The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is narrowed until the refused records are alone in the reject file. The records the collector did take in that batch arrive twice. 429, 502, 503 and 504 retry, as do gRPC `UNAVAILABLE` and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. A 401, 403 or 404, or gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` or `UNIMPLEMENTED`, holds the batch. Every other status rejects it, as the OTLP specification has it.
+
+`tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. HTTP trusts through the OS verifier and gRPC through the OS root store.
 
 ## Routes and DNS
 
