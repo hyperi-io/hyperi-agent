@@ -154,7 +154,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: RECORDS_RECEIVED,
         instrument: Instrument::Counter,
         unit: None,
-        description: "Records read from each source, those it dropped included",
+        description: "Records read from each source, those it dropped and those read again after a reload included",
         labels: &["source"],
         group: "platform",
     },

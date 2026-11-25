@@ -47,7 +47,7 @@ The agent's series come from the counts the heartbeat reports, so a series and t
 
 | Series | Type | Unit | Attributes | What it counts |
 |---|---|---|---|---|
-| `records_received_total` | counter | | `source` | Records a source read, those it dropped included |
+| `records_received_total` | counter | | `source` | Records a source read, those it dropped and those read again after a reload included |
 | `records_filtered_total` | counter | | `source` | Records a source read and did not send: its include and exclude patterns, its filter rules, a line it could not use |
 | `records_delivered_total` | counter | | `transport` | Records the sink stored |
 | `records_dlq_total` | counter | | `transport` | Records the receiver refused for good, written to the reject file |

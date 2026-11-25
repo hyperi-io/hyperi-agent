@@ -89,7 +89,7 @@
     {
       "name": "records_received_total",
       "type": "counter",
-      "description": "Records read from each source, those it dropped included",
+      "description": "Records read from each source, those it dropped and those read again after a reload included",
       "unit": "",
       "labels": [
         "source"
