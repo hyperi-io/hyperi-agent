@@ -1,0 +1,32 @@
+# Configuring hyperi-agent
+
+The agent reads one YAML file, and a key it doesn't know is an error naming the file and the key. Every key, with its type and default, is in [reference/agent-config.md](reference/agent-config.md), generated from [the schema](../schema/agent-config.schema.json). This page covers the keys most sites touch.
+
+## Collection and delivery
+
+- `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`, or with neither, the journal's auth and authpriv entries. On Windows it reads the Event Log selection the MSI installs for the `collection` level, `medium` by default, plus the overlays for the host's roles, such as `dc` on a domain controller. macOS needs it listed.
+- `collection.budget.eps`: events per second the default selection may send. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on Linux and macOS the budget only reports. Off by default.
+- A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
+- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
+- `sink.tls.extra_ca`: CAs added to the ones the host trusts.
+- `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. [delivery.md](delivery.md) has the detail.
+- `state_dir`: where positions are kept. Defaults per OS.
+
+On Unix the config, CA bundles, client key, `password_file` and `token_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. A group named like the agent's user, with the agent a member, counts as that user. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's account. [security.md](security.md) has the detail.
+
+## Reporting
+
+- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth, the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary (the start record has both hashes). 0 turns it off.
+- On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
+- `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
+- `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
+- `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems and the loopback are left out. The series are in [metrics.md](metrics.md).
+- `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
+
+## Resources and reloads
+
+`pipeline.cpu_cap_percent` is the share of the host's CPU the Windows service may use. It defaults to 25, and 0 turns the cap off. The service also runs at below-normal priority with low I/O priority. On Linux the service runs at nice 10 with the lowest I/O priority, and systemd caps it at one core.
+
+A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. At start it falls back to the last config that started.
+
+`log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.
