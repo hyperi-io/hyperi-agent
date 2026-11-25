@@ -2,7 +2,7 @@
 
 The agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
 
-Metrics leave over OTLP, on one of two routes, whatever the sink is. `metrics.otlp` names a collector and takes the keys of `sink.type: otlp`, `filters` excepted: `endpoint`, `protocol`, `headers`, `tls`, `proxy`, `gzip` and `timeout_ms`. The metrics then use a connection of their own. Without it, an OTLP sink's connection sends the metrics as well, with the sink's endpoint, TLS, proxy and headers. With neither, such as an HTTP sink and no `metrics.otlp`, the agent samples nothing, as nothing would send it. A `routes` sink counts as neither, so it needs `metrics.otlp`.
+Metrics leave over OTLP, on one of two routes, whatever the sink is. `metrics.otlp` names a collector and takes the keys of `sink.type: otlp`, `filters` excepted: `endpoint`, `protocol`, `headers`, `tls`, `proxy`, `gzip` and `timeout_ms`. The metrics then use a separate connection. Without it, an OTLP sink's connection sends the metrics as well, with the sink's endpoint, TLS, proxy and headers. With neither, such as an HTTP sink and no `metrics.otlp`, the agent samples nothing, as nothing would send it. A `routes` sink counts as neither, so it needs `metrics.otlp`.
 
 ```yaml
 sink:
@@ -34,7 +34,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 - Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
 - The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are not reported, as sysinfo has no counter for them.
 - Linux, macOS and Windows report the same series.
-- The host is read apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, one warning is logged for the stall, and the agent series carry on.
+- The host is read apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, one warning is logged for the stall, and the agent series carry on. Each pass runs on a separate thread, so a read that never returns doesn't hold up a stop.
 
 The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
 

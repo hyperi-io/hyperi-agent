@@ -25,6 +25,7 @@ use scalo::metrics::{MetricsConfig, MetricsManager, OtelMetricsConfig};
 use serde::Serialize;
 use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
 use time::OffsetDateTime;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
@@ -604,6 +605,45 @@ impl HostSampler {
     }
 }
 
+/// A job on a separate thread, which has finished once it has returned or panicked.
+///
+/// The thread is a plain `std::thread` and never tokio's blocking pool, because a runtime waits
+/// for its blocking threads when it drops, and a read stuck on a dead mount would then hold the
+/// agent at stop. A thread still stuck at exit is left behind.
+struct Pass {
+    done: oneshot::Receiver<()>,
+}
+
+impl Pass {
+    fn spawn(work: impl FnOnce() + Send + 'static) -> Self {
+        let (finished, done) = oneshot::channel();
+        let thread = std::thread::Builder::new()
+            .name("host-metrics".to_owned())
+            .spawn(move || {
+                work();
+                let _ = finished.send(());
+            });
+        if let Err(e) = thread {
+            // The job and its sender are dropped, so the pass reads as finished.
+            tracing::warn!(error = %e, "host metrics skipped: no thread to read the host on");
+        }
+        Self { done }
+    }
+
+    /// True until the job has returned.
+    fn running(&mut self) -> bool {
+        matches!(
+            self.done.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        )
+    }
+
+    /// Waits for the job to return.
+    async fn finished(self) {
+        let _ = self.done.await;
+    }
+}
+
 /// The host half of the collector: the sampler, and the filters its readings pass.
 struct HostCollector {
     sampler: Arc<Mutex<HostSampler>>,
@@ -629,25 +669,23 @@ impl HostCollector {
         })
     }
 
-    /// Runs `work` on a blocking thread, because a refresh can wait on a disk or a network share.
-    fn spawn<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&mut HostSampler, &HostFilters) -> T + Send + 'static,
-    ) -> JoinHandle<T> {
+    /// Runs `work` on a separate thread, because a refresh can wait on a disk or a network
+    /// share.
+    fn spawn(&self, work: impl FnOnce(&mut HostSampler, &HostFilters) + Send + 'static) -> Pass {
         let (sampler, filters) = (Arc::clone(&self.sampler), Arc::clone(&self.filters));
-        tokio::task::spawn_blocking(move || {
+        Pass::spawn(move || {
             let mut sampler = sampler.lock().unwrap_or_else(PoisonError::into_inner);
-            work(&mut sampler, &filters)
+            work(&mut sampler, &filters);
         })
     }
 
     /// Takes the CPU baseline.
-    fn prime(&self) -> JoinHandle<()> {
+    fn prime(&self) -> Pass {
         self.spawn(|sampler, _| sampler.prime())
     }
 
     /// Reads the host and records it.
-    fn pass(&self) -> JoinHandle<()> {
+    fn pass(&self) -> Pass {
         self.spawn(|sampler, filters| record_host(&sampler.read(), filters))
     }
 }
@@ -838,10 +876,9 @@ async fn sample_agent(
 
 /// Reads the host every `period`, as soon as the CPU has a baseline.
 async fn sample_host(period: Duration, host: HostCollector, shutdown: CancellationToken) {
-    let primed = host.prime();
     tokio::select! {
         () = shutdown.cancelled() => return,
-        _ = primed => {}
+        () = host.prime().finished() => {}
     }
     tokio::select! {
         () = shutdown.cancelled() => return,
@@ -852,15 +889,15 @@ async fn sample_host(period: Duration, host: HostCollector, shutdown: Cancellati
 
 /// Starts a pass through `start` every `period` until `shutdown`, unless the last pass has not
 /// finished. A pass stuck on a dead network or FUSE mount is waited for, not stacked behind, so
-/// threads don't pile up, and one warning says so.
+/// threads don't pile up, and one warning says so. Shutdown never waits on a stuck pass.
 async fn run_passes(
     period: Duration,
     shutdown: CancellationToken,
-    mut start: impl FnMut() -> JoinHandle<()>,
+    mut start: impl FnMut() -> Pass,
 ) {
     let mut tick = tokio::time::interval(period);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut last: Option<JoinHandle<()>> = None;
+    let mut last: Option<Pass> = None;
     let mut stalled = false;
     loop {
         tokio::select! {
@@ -868,7 +905,7 @@ async fn run_passes(
             () = shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
-        if last.as_ref().is_some_and(|pass| !pass.is_finished()) {
+        if last.as_mut().is_some_and(Pass::running) {
             if !stalled {
                 stalled = true;
                 tracing::warn!(
@@ -1344,7 +1381,7 @@ mod tests {
             tokio::spawn(run_passes(period, stop.clone(), move || {
                 let first = started.fetch_add(1, Ordering::SeqCst) == 0;
                 let (finished, release) = (Arc::clone(&finished), Arc::clone(&release));
-                tokio::task::spawn_blocking(move || {
+                Pass::spawn(move || {
                     while hang_first && first && !release.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(1));
                     }
@@ -1384,7 +1421,6 @@ mod tests {
             settle(usize::from(hang_first && !release.load(Ordering::SeqCst))).await;
         }
         stop.cancel();
-        // The runtime waits for blocking threads when the test ends.
         release.store(true, Ordering::SeqCst);
         task.await.unwrap();
         started.load(Ordering::SeqCst)
@@ -1418,6 +1454,50 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// What `#[tokio::main]` does at exit: the runtime drops once the agent has stopped.
+    #[test]
+    fn a_host_pass_that_never_returns_does_not_hold_the_runtime_at_shutdown() {
+        let (free, hold) = std::sync::mpsc::channel::<()>();
+        let hold = Arc::new(Mutex::new(hold));
+        let started = Arc::new(AtomicUsize::new(0));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let stop = CancellationToken::new();
+            let task = tokio::spawn(run_passes(Duration::from_millis(10), stop.clone(), {
+                let started = Arc::clone(&started);
+                move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let hold = Arc::clone(&hold);
+                    Pass::spawn(move || {
+                        let _ = hold.lock().unwrap().recv();
+                    })
+                }
+            }));
+            // Ten periods go by with the first pass stuck.
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            stop.cancel();
+            task.await.unwrap();
+        });
+        let (dropped, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(runtime);
+            let _ = dropped.send(());
+        });
+        let in_time = wait.recv_timeout(Duration::from_secs(5));
+        // Frees the stuck pass, so a failure here doesn't leave a thread behind.
+        let _ = free.send(());
+        assert!(in_time.is_ok(), "the runtime waited on the stuck pass");
+        assert_eq!(
+            started.load(Ordering::SeqCst),
+            1,
+            "a second pass started behind it"
+        );
     }
 
     #[test]
