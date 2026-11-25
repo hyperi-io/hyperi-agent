@@ -36,8 +36,8 @@ use windows_service::{define_windows_service, service_dispatcher};
 pub const SERVICE_NAME: &str = "HyperIAgent";
 
 /// How long a stop may take: the pipeline gives the batch in hand and then its sources a
-/// `stop_grace` (5 s) each.
-const STOP_WAIT: Duration = Duration::from_secs(20);
+/// `STOP_GRACE` each, and the runtime then gives blocking threads `EXIT_GRACE`.
+const STOP_WAIT: Duration = agent_core::pipeline::STOP_LIMIT;
 
 /// The agent, run until the token is cancelled.
 ///
