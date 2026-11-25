@@ -27,6 +27,8 @@ pub mod file_identity;
 #[doc(hidden)]
 pub mod fuzz;
 #[cfg(windows)]
+pub mod host;
+#[cfg(windows)]
 pub mod links;
 #[cfg(windows)]
 pub mod net;
@@ -150,6 +152,16 @@ impl Platform for WindowsPlatform {
     #[cfg(windows)]
     fn net(&self) -> Arc<dyn agent_core::route::Net> {
         Arc::new(net::WindowsNet)
+    }
+
+    #[cfg(windows)]
+    fn cpu_times(&self) -> Option<agent_core::platform::CpuTimes> {
+        host::cpu_times()
+    }
+
+    #[cfg(windows)]
+    fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
+        host::interface_drops()
     }
 }
 

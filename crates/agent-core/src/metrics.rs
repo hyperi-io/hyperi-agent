@@ -24,7 +24,7 @@ use glob::{MatchOptions, Pattern, PatternError};
 use metrics::Unit;
 use scalo::metrics::{MetricsConfig, MetricsManager, OtelMetricsConfig};
 use serde::Serialize;
-use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
+use sysinfo::{DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
 use time::OffsetDateTime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -35,6 +35,7 @@ use crate::cert_health::{CertWatch, CertWindow};
 use crate::config::{HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection};
 use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
 use crate::pipeline::PipelineStats;
+use crate::platform::{CpuMode, CpuTimes, InterfaceDrops, Platform};
 
 const CPU_UTILIZATION: &str = "system.cpu.utilization";
 const MEMORY_USAGE: &str = "system.memory.usage";
@@ -43,6 +44,7 @@ const FILESYSTEM_USAGE: &str = "system.filesystem.usage";
 const FILESYSTEM_UTILIZATION: &str = "system.filesystem.utilization";
 const NETWORK_IO: &str = "system.network.io";
 const NETWORK_ERRORS: &str = "system.network.errors";
+const NETWORK_DROPPED: &str = "system.network.packet.dropped";
 const UPTIME: &str = "system.uptime";
 const PAGING_USAGE: &str = "system.paging.usage";
 
@@ -107,7 +109,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: CPU_UTILIZATION,
         instrument: Instrument::Gauge,
         unit: None,
-        description: "Fraction of the host's CPU time spent idle over the last interval, 0 to 1. Busy is 1 minus it",
+        description: "Fraction of the host's CPU time spent in each mode over the last interval, 0 to 1. The modes the OS reports add up to 1",
         labels: &["cpu.mode"],
         group: "host",
     },
@@ -156,6 +158,14 @@ const DESCRIPTORS: &[Descriptor] = &[
         instrument: Instrument::Counter,
         unit: None,
         description: "{error} Receive and transmit errors on an interface since the host started",
+        labels: NETWORK_LABELS,
+        group: "host",
+    },
+    Descriptor {
+        name: NETWORK_DROPPED,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "{packet} Packets an interface dropped with no error since the host started. macOS has no transmit count",
         labels: NETWORK_LABELS,
         group: "host",
     },
@@ -472,8 +482,8 @@ impl HostFilters {
 /// What one pass read from the host, before any filter.
 #[derive(Debug, Default)]
 struct HostReading {
-    /// Fraction of CPU time idle, 0 to 1.
-    cpu_idle: Option<f64>,
+    /// Share of CPU time in each mode, 0 to 1. Empty until two reads are an interval apart.
+    cpu: Vec<(CpuMode, f64)>,
     memory: Option<MemoryReading>,
     /// Swap, or the pagefile. None when the host has none.
     paging: Option<PagingReading>,
@@ -481,6 +491,7 @@ struct HostReading {
     uptime: Option<u64>,
     filesystems: Vec<FilesystemReading>,
     interfaces: Vec<InterfaceReading>,
+    drops: Vec<InterfaceDrops>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -527,8 +538,8 @@ fn fraction(part: u64, whole: u64) -> Option<f64> {
 
 /// Records one pass of the host's values, those `filters` leave out excepted.
 fn record_host(reading: &HostReading, filters: &HostFilters) {
-    if let Some(idle) = reading.cpu_idle {
-        metrics::gauge!(CPU_UTILIZATION, "cpu.mode" => "idle").set(idle);
+    for &(mode, share) in &reading.cpu {
+        metrics::gauge!(CPU_UTILIZATION, "cpu.mode" => mode.as_str()).set(share);
     }
     if let Some(MemoryReading { total, available }) = reading.memory {
         let used = total.saturating_sub(available);
@@ -562,6 +573,13 @@ fn record_host(reading: &HostReading, filters: &HostFilters) {
     {
         record_interface(net);
     }
+    for drops in reading
+        .drops
+        .iter()
+        .filter(|drops| filters.interface(&drops.name))
+    {
+        record_drops(drops);
+    }
 }
 
 fn record_filesystem(fs: &FilesystemReading) {
@@ -593,6 +611,22 @@ fn record_filesystem(fs: &FilesystemReading) {
     }
 }
 
+fn record_drops(drops: &InterfaceDrops) {
+    for (direction, count) in [
+        ("receive", Some(drops.received)),
+        ("transmit", drops.transmitted),
+    ] {
+        if let Some(count) = count {
+            metrics::counter!(
+                NETWORK_DROPPED,
+                "network.interface.name" => drops.name.clone(),
+                "network.io.direction" => direction,
+            )
+            .absolute(count);
+        }
+    }
+}
+
 fn record_interface(net: &InterfaceReading) {
     for (direction, bytes, errors) in [
         ("receive", net.received, net.receive_errors),
@@ -613,42 +647,71 @@ fn record_interface(net: &InterfaceReading) {
     }
 }
 
-/// Reads the host through sysinfo. CPU use is the change since the last read, so the first
-/// read after [`HostSampler::prime`] needs at least `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`.
+/// Each mode's share of the CPU time between two reads, 0 to 1. Empty when no time passed, or
+/// when a counter went backwards, which is a reset and has no interval to measure.
+fn cpu_shares(before: &CpuTimes, now: &CpuTimes) -> Vec<(CpuMode, f64)> {
+    let mut deltas = Vec::new();
+    for (mode, time) in now.iter() {
+        match before.get(mode) {
+            Some(was) if time >= was => deltas.push((mode, time - was)),
+            Some(_) => return Vec::new(),
+            None => {}
+        }
+    }
+    let total: u64 = deltas.iter().map(|&(_, d)| d).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    deltas
+        .into_iter()
+        .map(|(mode, d)| (mode, as_value(d) / as_value(total)))
+        .collect()
+}
+
+/// Reads the host: memory, filesystems and interfaces through sysinfo, and CPU time and dropped
+/// packets through the OS crate's [`Platform`]. CPU use is the change since the last read, so
+/// the first read after [`HostSampler::prime`] needs an interval.
 struct HostSampler {
     system: System,
     disks: Disks,
     networks: Networks,
+    platform: Option<Arc<dyn Platform>>,
+    /// CPU time at the last read.
+    cpu: Option<CpuTimes>,
 }
 
 impl HostSampler {
-    fn new() -> Result<Self, sysinfo::Error> {
+    fn new(platform: Option<Arc<dyn Platform>>) -> Result<Self, sysinfo::Error> {
         Ok(Self {
             system: System::new()?,
             disks: Disks::new()?,
             networks: Networks::new()?,
+            platform,
+            cpu: None,
         })
     }
 
     /// Takes the CPU baseline the first utilization is taken from.
     fn prime(&mut self) {
-        self.system
-            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+        self.cpu = self.platform.as_ref().and_then(|p| p.cpu_times());
     }
 
     fn read(&mut self) -> HostReading {
-        self.system
-            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+        let times = self.platform.as_ref().and_then(|p| p.cpu_times());
+        let cpu = match (&self.cpu, &times) {
+            (Some(before), Some(now)) => cpu_shares(before, now),
+            _ => Vec::new(),
+        };
+        self.cpu = times;
         self.system
             .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
         self.disks
             .refresh_specifics(true, DiskRefreshKind::nothing().with_storage());
         self.networks.refresh(true);
 
-        let busy = f64::from(self.system.global_cpu_usage()) / 100.0;
         let total = self.system.total_memory();
         HostReading {
-            cpu_idle: busy.is_finite().then(|| 1.0 - busy.clamp(0.0, 1.0)),
+            cpu,
             memory: (total > 0).then(|| MemoryReading {
                 total,
                 available: self.system.available_memory().min(total),
@@ -681,6 +744,11 @@ impl HostSampler {
                     transmit_errors: data.total_errors_on_transmitted(),
                 })
                 .collect(),
+            drops: self
+                .platform
+                .as_ref()
+                .map(|p| p.interface_drops())
+                .unwrap_or_default(),
         }
     }
 }
@@ -732,13 +800,13 @@ struct HostCollector {
 
 impl HostCollector {
     /// None, with a warning, where the OS gives sysinfo nothing to read or a pattern is bad.
-    fn new(section: &HostMetricsSection) -> Option<Self> {
+    fn new(section: &HostMetricsSection, platform: Option<Arc<dyn Platform>>) -> Option<Self> {
         let filters = HostFilters::new(section)
             .inspect_err(
                 |e| tracing::warn!(error = %e, "host metrics off: a filter pattern is bad"),
             )
             .ok()?;
-        let sampler = HostSampler::new()
+        let sampler = HostSampler::new(platform)
             .inspect_err(
                 |e| tracing::warn!(error = %e, "host metrics off: this host can't be read"),
             )
@@ -832,6 +900,9 @@ pub struct Run<'a> {
     pub destination: Option<&'a serde_json::Value>,
     /// Watches the sink's client certificate, whose expiry the agent series carry.
     pub cert: Option<&'a Arc<CertWatch>>,
+    /// The OS crate, which reads CPU time by mode and dropped packets. None leaves those
+    /// series out.
+    pub platform: Option<&'a Arc<dyn Platform>>,
 }
 
 /// The metrics push of one agent process, over an OTLP connection.
@@ -891,7 +962,7 @@ impl Export {
             .config
             .host
             .enabled
-            .then(|| HostCollector::new(&run.config.host))
+            .then(|| HostCollector::new(&run.config.host, run.platform.map(Arc::clone)))
             .flatten()
         {
             tokio::spawn(sample_host(period, host, stop.clone()));
@@ -1089,8 +1160,17 @@ mod tests {
             receive_errors: 2,
             transmit_errors: 1,
         };
+        let drops = |name: &str, received, transmitted| InterfaceDrops {
+            name: name.into(),
+            received,
+            transmitted,
+        };
         HostReading {
-            cpu_idle: Some(0.75),
+            cpu: vec![
+                (CpuMode::User, 0.125),
+                (CpuMode::System, 0.125),
+                (CpuMode::Idle, 0.75),
+            ],
             memory: Some(MemoryReading {
                 total: 8000,
                 available: 2000,
@@ -1106,6 +1186,7 @@ mod tests {
                 fs("/dev/sdb1", "/mnt/data", "xfs"),
             ],
             interfaces: vec![net("eth0"), net("lo"), net("Loopback Pseudo-Interface 1")],
+            drops: vec![drops("eth0", 7, Some(4)), drops("lo", 1, Some(1))],
         }
     }
 
@@ -1122,6 +1203,8 @@ mod tests {
             )
         };
         let mut want = vec![
+            "system.cpu.utilization{cpu.mode=user}  0.125".to_owned(),
+            "system.cpu.utilization{cpu.mode=system}  0.125".to_owned(),
             "system.cpu.utilization{cpu.mode=idle}  0.75".to_owned(),
             "system.memory.usage{system.memory.state=used} bytes 6000".to_owned(),
             "system.memory.usage{system.memory.state=available} bytes 2000".to_owned(),
@@ -1154,8 +1237,84 @@ mod tests {
             want.push(format!("system.network.io{{{net}}} bytes {bytes}"));
             want.push(format!("system.network.errors{{{net}}}  {errors}"));
         }
+        for (name, direction, count) in [("eth0", "receive", 7), ("eth0", "transmit", 4)] {
+            let net = format!("network.interface.name={name},network.io.direction={direction}");
+            want.push(format!("system.network.packet.dropped{{{net}}}  {count}"));
+        }
         want.sort();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn an_interface_with_no_transmit_drop_count_records_receive_only() {
+        let got = recorded(|| {
+            record_drops(&InterfaceDrops {
+                name: "en0".into(),
+                received: 9,
+                transmitted: None,
+            });
+        });
+        assert_eq!(
+            got,
+            [
+                "system.network.packet.dropped{network.interface.name=en0,network.io.direction=receive}  9"
+            ]
+        );
+    }
+
+    #[test]
+    fn cpu_shares_are_each_modes_part_of_the_time_between_two_reads() {
+        type Ticks<'a> = &'a [(CpuMode, u64)];
+        type Shares<'a> = &'a [(CpuMode, f64)];
+        use CpuMode::{Idle, Interrupt, Iowait, Nice, System, User};
+        let times = |modes: &[(CpuMode, u64)]| {
+            let mut times = CpuTimes::default();
+            for &(mode, time) in modes {
+                times.add(mode, time);
+            }
+            times
+        };
+        // before, now, shares
+        let cases: [(Ticks, Ticks, Shares); 7] = [
+            (
+                &[(User, 100), (System, 50), (Idle, 850)],
+                &[(User, 150), (System, 100), (Idle, 1750)],
+                &[(User, 0.05), (System, 0.05), (Idle, 0.9)],
+            ),
+            (
+                &[(User, 0), (Nice, 0), (Iowait, 0)],
+                &[(User, 10), (Nice, 0), (Iowait, 30)],
+                &[(User, 0.25), (Nice, 0.0), (Iowait, 0.75)],
+            ),
+            // No time passed.
+            (&[(User, 5), (Idle, 5)], &[(User, 5), (Idle, 5)], &[]),
+            // A counter went backwards: a reset has no interval to measure.
+            (&[(User, 500), (Idle, 500)], &[(User, 10), (Idle, 900)], &[]),
+            // A mode with no earlier figure is left out until there is one.
+            (
+                &[(User, 0), (Idle, 0)],
+                &[(User, 1), (Idle, 3), (Interrupt, 9)],
+                &[(User, 0.25), (Idle, 0.75)],
+            ),
+            (&[], &[(User, 1), (Idle, 1)], &[]),
+            (&[(User, 1)], &[], &[]),
+        ];
+        for (before, now, want) in cases {
+            assert_eq!(
+                cpu_shares(&times(before), &times(now)),
+                want,
+                "{before:?} {now:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_counters_of_one_mode_are_one_figure() {
+        let mut times = CpuTimes::default();
+        times.add(CpuMode::Interrupt, 4);
+        times.add(CpuMode::Interrupt, 6);
+        assert_eq!(times.get(CpuMode::Interrupt), Some(10));
+        assert_eq!(times.get(CpuMode::Steal), None);
     }
 
     #[test]
@@ -1530,6 +1689,7 @@ mod tests {
                 otlp: None,
                 destination: None,
                 cert: None,
+                platform: None,
             };
             let sampling = export.run(&run, &stats, CancellationToken::new()).await;
             assert!(sampling.is_none(), "{transport} samples nothing");
@@ -1734,12 +1894,14 @@ mod tests {
     /// Readings from this host, held to what must be true anywhere and no more.
     #[test]
     fn a_read_of_this_host_stays_within_bounds() {
-        let mut sampler = HostSampler::new().expect("sysinfo reads this OS");
+        let mut sampler = HostSampler::new(None).expect("sysinfo reads this OS");
         sampler.prime();
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         let reading = sampler.read();
-        let idle = reading.cpu_idle.expect("a CPU reading");
-        assert!((0.0..=1.0).contains(&idle), "idle {idle}");
+        assert!(
+            reading.cpu.is_empty() && reading.drops.is_empty(),
+            "no platform, no native reads"
+        );
         let memory = reading.memory.expect("a memory reading");
         assert!(memory.available <= memory.total);
         assert!(reading.uptime.expect("an uptime") > 0);

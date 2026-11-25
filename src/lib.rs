@@ -1049,6 +1049,7 @@ async fn run_pipelines(
                     otlp: running.otlp.as_ref(),
                     destination: running.destination.as_ref(),
                     cert: running.cert.as_ref(),
+                    platform: Some(platform),
                 },
                 counts,
                 stop.clone(),

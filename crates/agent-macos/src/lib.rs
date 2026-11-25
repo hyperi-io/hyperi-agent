@@ -9,6 +9,8 @@
 //! macOS host facts, default paths and network signals.
 
 #[cfg(target_os = "macos")]
+mod host;
+#[cfg(target_os = "macos")]
 mod net;
 #[cfg(target_os = "macos")]
 pub mod service_log;
@@ -50,6 +52,16 @@ impl Platform for MacosPlatform {
     #[cfg(target_os = "macos")]
     fn net(&self) -> Arc<dyn agent_core::route::Net> {
         Arc::new(net::MacosNet::default())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn cpu_times(&self) -> Option<agent_core::platform::CpuTimes> {
+        host::cpu_times()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
+        host::interface_drops()
     }
 
     fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
