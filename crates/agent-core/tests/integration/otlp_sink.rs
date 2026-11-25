@@ -325,12 +325,18 @@ async fn a_batch_arrives_as_one_export_with_body_severity_attributes_and_resourc
         assert!(seen[0].gzip, "{protocol:?}: compressed");
 
         let resource = seen[0].request.resource_logs[0].resource.as_ref().unwrap();
+        // OpenTelemetry names macOS `darwin`, where Rust says `macos`.
+        let os_type = if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            std::env::consts::OS
+        };
         for (name, want) in [
             ("service.name", "hyperi-agent"),
             ("service.version", agent_core::VERSION),
             ("service.instance.id", "test"),
             ("host.name", "test-host"),
-            ("os.type", std::env::consts::OS),
+            ("os.type", os_type),
         ] {
             assert_eq!(
                 attribute(&resource.attributes, name),
