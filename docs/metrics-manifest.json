@@ -87,6 +87,24 @@
       "group": "host"
     },
     {
+      "name": "system.uptime",
+      "type": "gauge",
+      "description": "Seconds the host has been running",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.paging.usage",
+      "type": "gauge",
+      "description": "Swap, or the pagefile on Windows, in bytes by state: free, and used as the total less free",
+      "unit": "bytes",
+      "labels": [
+        "system.paging.state"
+      ],
+      "group": "host"
+    },
+    {
       "name": "records_received_total",
       "type": "counter",
       "description": "Records read from each source, those it dropped and those read again after a reload included",
@@ -195,6 +213,42 @@
       "type": "counter",
       "description": "Times reading paused because process memory reached its limit",
       "unit": "",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "source_errors_total",
+      "type": "counter",
+      "description": "Errors a source has hit since the agent started, as the heartbeat counts them",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "app"
+    },
+    {
+      "name": "source_gaps_total",
+      "type": "counter",
+      "description": "Gap records a source has sent, each marking records it could not read",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "app"
+    },
+    {
+      "name": "held_deleted_bytes",
+      "type": "gauge",
+      "description": "Bytes held in deleted files that running sources still have open, which the disk can't free",
+      "unit": "bytes",
+      "labels": [],
+      "group": "app"
+    },
+    {
+      "name": "tls_client_cert_expiry_timestamp_seconds",
+      "type": "gauge",
+      "description": "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
+      "unit": "seconds",
       "labels": [],
       "group": "app"
     }

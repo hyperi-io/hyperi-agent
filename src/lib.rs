@@ -692,6 +692,8 @@ struct Current {
     /// The connection to that destination: `metrics.otlp`'s, else the sink's when it is OTLP.
     /// None when metrics are off.
     otlp: Option<OtlpConnection>,
+    /// Watches the sink's client certificate, whose expiry the metrics report.
+    cert: Option<Arc<CertWatch>>,
 }
 
 impl Current {
@@ -719,6 +721,7 @@ impl Current {
             transport: setup.config.sink.kind(),
             destination: None,
             otlp: None,
+            cert: None,
         }
     }
 
@@ -742,6 +745,7 @@ impl Current {
         Self {
             destination,
             otlp,
+            cert: built.cert.clone(),
             ..Self::of(&built.setup)
         }
     }
@@ -996,6 +1000,7 @@ async fn run_pipelines(
                     transport: running.transport,
                     otlp: running.otlp.as_ref(),
                     destination: running.destination.as_ref(),
+                    cert: running.cert.as_ref(),
                 },
                 counts,
                 stop.clone(),

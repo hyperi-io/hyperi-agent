@@ -30,6 +30,7 @@ use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
+use crate::cert_health::{CertWatch, CertWindow};
 use crate::config::{HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection};
 use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
 use crate::pipeline::PipelineStats;
@@ -41,6 +42,8 @@ const FILESYSTEM_USAGE: &str = "system.filesystem.usage";
 const FILESYSTEM_UTILIZATION: &str = "system.filesystem.utilization";
 const NETWORK_IO: &str = "system.network.io";
 const NETWORK_ERRORS: &str = "system.network.errors";
+const UPTIME: &str = "system.uptime";
+const PAGING_USAGE: &str = "system.paging.usage";
 
 const RECORDS_RECEIVED: &str = "records_received_total";
 const RECORDS_FILTERED: &str = "records_filtered_total";
@@ -54,6 +57,10 @@ const OLDEST_UNREAD_AGE: &str = "pipeline_oldest_unread_age_seconds";
 const LAST_DELIVERY: &str = "pipeline_last_delivery_timestamp_seconds";
 const MEMORY_PAUSED: &str = "pipeline_memory_paused";
 const MEMORY_PAUSES: &str = "pipeline_memory_pauses_total";
+const SOURCE_ERRORS: &str = "source_errors_total";
+const SOURCE_GAPS: &str = "source_gaps_total";
+const HELD_DELETED: &str = "held_deleted_bytes";
+const CERT_EXPIRY: &str = "tls_client_cert_expiry_timestamp_seconds";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Instrument {
@@ -152,6 +159,22 @@ const DESCRIPTORS: &[Descriptor] = &[
         group: "host",
     },
     Descriptor {
+        name: UPTIME,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Seconds),
+        description: "Seconds the host has been running",
+        labels: &[],
+        group: "host",
+    },
+    Descriptor {
+        name: PAGING_USAGE,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Bytes),
+        description: "Swap, or the pagefile on Windows, in bytes by state: free, and used as the total less free",
+        labels: &["system.paging.state"],
+        group: "host",
+    },
+    Descriptor {
         name: RECORDS_RECEIVED,
         instrument: Instrument::Counter,
         unit: None,
@@ -244,6 +267,38 @@ const DESCRIPTORS: &[Descriptor] = &[
         instrument: Instrument::Counter,
         unit: None,
         description: "Times reading paused because process memory reached its limit",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: SOURCE_ERRORS,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Errors a source has hit since the agent started, as the heartbeat counts them",
+        labels: &["source"],
+        group: "app",
+    },
+    Descriptor {
+        name: SOURCE_GAPS,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Gap records a source has sent, each marking records it could not read",
+        labels: &["source"],
+        group: "app",
+    },
+    Descriptor {
+        name: HELD_DELETED,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Bytes),
+        description: "Bytes held in deleted files that running sources still have open, which the disk can't free",
+        labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: CERT_EXPIRY,
+        instrument: Instrument::Gauge,
+        unit: Some(Unit::Seconds),
+        description: "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
         labels: &[],
         group: "app",
     },
@@ -419,6 +474,10 @@ struct HostReading {
     /// Fraction of CPU time idle, 0 to 1.
     cpu_idle: Option<f64>,
     memory: Option<MemoryReading>,
+    /// Swap, or the pagefile. None when the host has none.
+    paging: Option<PagingReading>,
+    /// Seconds since the host started.
+    uptime: Option<u64>,
     filesystems: Vec<FilesystemReading>,
     interfaces: Vec<InterfaceReading>,
 }
@@ -427,6 +486,12 @@ struct HostReading {
 struct MemoryReading {
     total: u64,
     available: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PagingReading {
+    total: u64,
+    free: u64,
 }
 
 #[derive(Debug)]
@@ -472,6 +537,15 @@ fn record_host(reading: &HostReading, filters: &HostFilters) {
                 metrics::gauge!(MEMORY_UTILIZATION, "system.memory.state" => state).set(share);
             }
         }
+    }
+    if let Some(PagingReading { total, free }) = reading.paging {
+        let free = free.min(total);
+        for (state, bytes) in [("used", total - free), ("free", free)] {
+            metrics::gauge!(PAGING_USAGE, "system.paging.state" => state).set(as_value(bytes));
+        }
+    }
+    if let Some(seconds) = reading.uptime {
+        metrics::gauge!(UPTIME).set(as_value(seconds));
     }
     for fs in reading
         .filesystems
@@ -565,7 +639,7 @@ impl HostSampler {
         self.system
             .refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         self.system
-            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
         self.disks
             .refresh_specifics(true, DiskRefreshKind::nothing().with_storage());
         self.networks.refresh(true);
@@ -578,6 +652,11 @@ impl HostSampler {
                 total,
                 available: self.system.available_memory().min(total),
             }),
+            paging: (self.system.total_swap() > 0).then(|| PagingReading {
+                total: self.system.total_swap(),
+                free: self.system.free_swap(),
+            }),
+            uptime: System::uptime().ok(),
             filesystems: self
                 .disks
                 .iter()
@@ -699,8 +778,11 @@ pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
         metrics::counter!(RECORDS_RECEIVED, "source" => source.name.clone()).absolute(source.read);
         metrics::counter!(RECORDS_FILTERED, "source" => source.name.clone())
             .absolute(source.dropped);
+        metrics::counter!(SOURCE_ERRORS, "source" => source.name.clone()).absolute(source.errors);
+        metrics::counter!(SOURCE_GAPS, "source" => source.name.clone()).absolute(source.gaps);
         metrics::gauge!(SOURCE_QUEUE_DEPTH, "source" => source.name).set(as_value(source.depth));
     }
+    metrics::gauge!(HELD_DELETED).set(as_value(stats.sources.held_deleted_bytes()));
     let counts = stats.snapshot();
     metrics::counter!(RECORDS_DELIVERED, "transport" => transport).absolute(counts.delivered);
     metrics::counter!(RECORDS_DLQ, "transport" => transport).absolute(counts.rejected);
@@ -722,6 +804,14 @@ pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
     metrics::gauge!(LAST_DELIVERY).set(as_value(last));
 }
 
+/// Records when the sink's client certificate stops being valid. A window before 1970 is left
+/// out, as no certificate has one.
+pub fn record_cert(window: &CertWindow) {
+    if let Ok(at) = u64::try_from(window.not_after.unix_timestamp()) {
+        metrics::gauge!(CERT_EXPIRY).set(as_value(at));
+    }
+}
+
 /// Records how long one delivery attempt to the sink took.
 pub fn record_send(transport: &'static str, elapsed: Duration) {
     metrics::histogram!(SEND_DURATION, "transport" => transport).record(elapsed.as_secs_f64());
@@ -739,6 +829,8 @@ pub struct Run<'a> {
     /// The settings that connection was built from, as written down, to tell a reload that
     /// changed them.
     pub destination: Option<&'a serde_json::Value>,
+    /// Watches the sink's client certificate, whose expiry the agent series carry.
+    pub cert: Option<&'a Arc<CertWatch>>,
 }
 
 /// The metrics push of one agent process, over an OTLP connection.
@@ -807,6 +899,7 @@ impl Export {
             period,
             run.transport,
             Arc::clone(stats),
+            run.cert.map(Arc::clone),
             stop,
         )))
     }
@@ -860,6 +953,7 @@ async fn sample_agent(
     period: Duration,
     transport: &'static str,
     stats: Arc<PipelineStats>,
+    cert: Option<Arc<CertWatch>>,
     shutdown: CancellationToken,
 ) {
     let mut tick = tokio::time::interval(period);
@@ -871,6 +965,9 @@ async fn sample_agent(
             _ = tick.tick() => {}
         }
         record_agent(&stats, transport);
+        if let Some(window) = cert.as_ref().and_then(|watch| watch.window()) {
+            record_cert(&window);
+        }
     }
 }
 
@@ -989,6 +1086,11 @@ mod tests {
                 total: 8000,
                 available: 2000,
             }),
+            paging: Some(PagingReading {
+                total: 4000,
+                free: 3000,
+            }),
+            uptime: Some(90_061),
             filesystems: vec![
                 fs("/dev/sda1", "/", "ext4"),
                 fs("tmpfs", "/run", "tmpfs"),
@@ -1016,6 +1118,9 @@ mod tests {
             "system.memory.usage{system.memory.state=available} bytes 2000".to_owned(),
             "system.memory.utilization{system.memory.state=used}  0.75".to_owned(),
             "system.memory.utilization{system.memory.state=available}  0.25".to_owned(),
+            "system.paging.usage{system.paging.state=used} bytes 1000".to_owned(),
+            "system.paging.usage{system.paging.state=free} bytes 3000".to_owned(),
+            "system.uptime{} seconds 90061".to_owned(),
         ];
         for (device, mountpoint, fs_type) in [
             ("/dev/sda1", "/", "ext4"),
@@ -1194,6 +1299,73 @@ mod tests {
     }
 
     #[test]
+    fn paging_is_used_and_free_and_a_host_with_no_swap_reports_none() {
+        // name, reading, series
+        let cases = [
+            ("no swap", None, vec![]),
+            (
+                "half used",
+                Some(PagingReading {
+                    total: 4000,
+                    free: 2000,
+                }),
+                vec![
+                    "system.paging.usage{system.paging.state=free} bytes 2000",
+                    "system.paging.usage{system.paging.state=used} bytes 2000",
+                ],
+            ),
+            (
+                "free over total is held to the total",
+                Some(PagingReading {
+                    total: 4000,
+                    free: 9000,
+                }),
+                vec![
+                    "system.paging.usage{system.paging.state=free} bytes 4000",
+                    "system.paging.usage{system.paging.state=used} bytes 0",
+                ],
+            ),
+        ];
+        let defaults = filters(&serde_json::json!({}));
+        for (name, paging, want) in cases {
+            let got = recorded(|| {
+                record_host(
+                    &HostReading {
+                        paging,
+                        ..HostReading::default()
+                    },
+                    &defaults,
+                );
+            });
+            assert_eq!(got, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_certificate_expiry_is_a_unix_time_and_a_date_before_1970_is_left_out() {
+        let at = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap();
+        // not_after, series
+        let cases = [
+            (
+                1_800_000_000,
+                vec!["tls_client_cert_expiry_timestamp_seconds{} seconds 1800000000"],
+            ),
+            (
+                0,
+                vec!["tls_client_cert_expiry_timestamp_seconds{} seconds 0"],
+            ),
+            (-1, vec![]),
+        ];
+        for (not_after, want) in cases {
+            let window = CertWindow {
+                not_before: at(1_700_000_000),
+                not_after: at(not_after),
+            };
+            assert_eq!(recorded(|| record_cert(&window)), want, "{not_after}");
+        }
+    }
+
+    #[test]
     fn an_empty_reading_records_nothing() {
         let defaults = filters(&serde_json::json!({}));
         let got = recorded(|| record_host(&HostReading::default(), &defaults));
@@ -1208,6 +1380,10 @@ mod tests {
             app.note_read();
         }
         app.note_dropped();
+        app.note_error("read failed");
+        app.note_gap();
+        app.note_gap();
+        app.set_held_deleted_bytes(4096);
         stats.sources.source("idle");
         stats.record_delivery(5);
         stats.rejected.fetch_add(2, Ordering::Relaxed);
@@ -1228,6 +1404,7 @@ mod tests {
         assert_eq!(
             got,
             [
+                "held_deleted_bytes{} bytes 4096",
                 "pipeline_last_delivery_timestamp_seconds{} seconds",
                 "pipeline_memory_paused{}  1",
                 "pipeline_memory_pauses_total{}  6",
@@ -1241,6 +1418,10 @@ mod tests {
                 "records_received_total{source=app}  3",
                 "records_received_total{source=idle}  0",
                 "sink_filtered_total{transport=http}  1",
+                "source_errors_total{source=app}  1",
+                "source_errors_total{source=idle}  0",
+                "source_gaps_total{source=app}  2",
+                "source_gaps_total{source=idle}  0",
                 "source_queue_depth{source=app}  0",
                 "source_queue_depth{source=idle}  0",
             ]
@@ -1271,6 +1452,11 @@ mod tests {
             record_host(&reading(), &defaults);
             record_agent(&stats, "file");
             record_send("file", Duration::from_millis(1));
+            let at = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap();
+            record_cert(&CertWindow {
+                not_before: at(1_700_000_000),
+                not_after: at(1_800_000_000),
+            });
         });
         let mut seen = BTreeSet::new();
         for (key, unit, description, value) in snapshotter.snapshot().into_vec() {
@@ -1308,6 +1494,7 @@ mod tests {
                 transport,
                 otlp: None,
                 destination: None,
+                cert: None,
             };
             let sampling = export.run(&run, &stats, CancellationToken::new()).await;
             assert!(sampling.is_none(), "{transport} samples nothing");
@@ -1520,11 +1707,17 @@ mod tests {
         assert!((0.0..=1.0).contains(&idle), "idle {idle}");
         let memory = reading.memory.expect("a memory reading");
         assert!(memory.available <= memory.total);
+        assert!(reading.uptime.expect("an uptime") > 0);
+        // A host with no swap reports none, so only a reading is held to its bounds.
+        if let Some(paging) = reading.paging {
+            assert!(paging.free <= paging.total);
+        }
         for fs in &reading.filesystems {
             assert_ne!(fs.mountpoint, "");
         }
         let got = recorded(|| record_host(&reading, &filters(&serde_json::json!({}))));
         assert!(got.iter().any(|l| l.starts_with("system.memory.usage")));
+        assert!(got.iter().any(|l| l.starts_with("system.uptime")));
     }
 
     /// `HYPERI_AGENT_WRITE_SCHEMA=1` rewrites the committed manifest from the descriptors.

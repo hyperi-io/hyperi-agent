@@ -33,6 +33,8 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 | `system.cpu.utilization` | gauge | | `cpu.mode` |
 | `system.memory.usage` | gauge | bytes | `system.memory.state` |
 | `system.memory.utilization` | gauge | | `system.memory.state` |
+| `system.paging.usage` | gauge | bytes | `system.paging.state` |
+| `system.uptime` | gauge | seconds | |
 | `system.filesystem.usage` | gauge | bytes | `system.device.name`, `system.filesystem.mode`, `system.filesystem.mountpoint`, `system.filesystem.state`, `system.filesystem.type` |
 | `system.filesystem.utilization` | gauge | | the same five |
 | `system.network.io` | counter | bytes | `network.interface.name`, `network.io.direction` |
@@ -40,10 +42,11 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 
 - CPU is the whole host, with no per-core series. sysinfo, the crate the agent reads the host with, reports total busy time and no split by mode, so `system.cpu.utilization` is published for `cpu.mode=idle`, a fraction from 0 to 1. Busy is 1 minus it.
 - Memory `used` is the total less `available`, so the two add up to the total.
+- Paging is swap, or the pagefile on Windows. A host with no swap reports none.
 - Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
 - The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are not reported, as sysinfo has no counter for them.
 - Linux, macOS and Windows report the same series.
-- The host is read apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, one warning is logged for the stall, and the agent series carry on. Each pass runs on a separate thread, so a read that never returns doesn't hold up a stop.
+- The host is read on a separate thread, apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, with one warning for the stall. A read that never returns doesn't hold up a stop.
 
 The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
 
@@ -82,5 +85,9 @@ The agent's series come from the counts the heartbeat reports, so a series and t
 | `pipeline_last_delivery_timestamp_seconds` | gauge | seconds | | Unix time the sink last stored a batch, 0 before the first |
 | `pipeline_memory_paused` | gauge | | | 1 while reading is paused at `pipeline.memory_limit_mb` |
 | `pipeline_memory_pauses_total` | counter | | | Times reading paused at that limit |
+| `source_errors_total` | counter | | `source` | Errors a source has hit, as the heartbeat counts them |
+| `source_gaps_total` | counter | | `source` | Gap records a source has sent, each marking records it could not read |
+| `held_deleted_bytes` | gauge | bytes | | Bytes held in deleted files that running sources still have open |
+| `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | | Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none |
 
-Counters hold the agent's running totals since it started. A config reload keeps them.
+Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.
