@@ -31,7 +31,8 @@ use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
 use agent_core::http_sink::HttpSink;
 use agent_core::level::{BuildLevel, LevelControl, LeveledSource, Selection};
-use agent_core::otlp_sink::OtlpSink;
+use agent_core::metrics::{Export, Run as MetricsRun};
+use agent_core::otlp_sink::{OtlpConnection, OtlpSink};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
@@ -666,6 +667,10 @@ struct Current {
     metrics: MetricsSection,
     /// The sink's `type`, which labels the agent's delivery series.
     transport: &'static str,
+    /// The sink's settings, to tell a reload that changed what the metrics push started with.
+    sink: Option<serde_json::Value>,
+    /// The sink's OTLP connection, which the metrics push shares. None for any other sink.
+    otlp: Option<OtlpConnection>,
 }
 
 impl Current {
@@ -691,6 +696,16 @@ impl Current {
             log: setup.config.log.level,
             metrics: setup.config.metrics.clone(),
             transport: setup.config.sink.kind(),
+            sink: serde_json::to_value(&setup.config.sink).ok(),
+            otlp: None,
+        }
+    }
+
+    /// What `built` runs under, its sink's OTLP connection included.
+    fn of_built(built: &Built) -> Self {
+        Self {
+            otlp: built.sink.otlp_connection(),
+            ..Self::of(&built.setup)
         }
     }
 
@@ -841,7 +856,7 @@ fn reload_config(
             "tap.enabled changed; it takes effect at the next restart"
         );
     }
-    let next = Current::of(&built.setup);
+    let next = Current::of_built(&built);
     if running.only_the_log_differs(&next) {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
         logging::apply(next.log);
@@ -867,13 +882,38 @@ async fn run(
     service: bool,
     reload: ReloadRequest,
 ) -> Result<()> {
+    let counts = Arc::new(PipelineStats::default());
+    let mut export = Export::default();
+    let stopped = run_pipelines(
+        platform,
+        path,
+        shutdown,
+        service,
+        reload,
+        &counts,
+        &mut export,
+    )
+    .await;
+    export.finish(&counts).await;
+    stopped
+}
+
+/// Runs the pipeline, and a new one after each reload that changes it, until the agent stops.
+async fn run_pipelines(
+    platform: &Arc<dyn Platform>,
+    path: Option<PathBuf>,
+    shutdown: tokio_util::sync::CancellationToken,
+    service: bool,
+    reload: ReloadRequest,
+    counts: &Arc<PipelineStats>,
+    export: &mut Export,
+) -> Result<()> {
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
     let path = path.unwrap_or_else(|| platform.paths().config);
     let state_dir = platform.paths().state;
-    let counts = Arc::new(PipelineStats::default());
     let (built, refused) = with_last_good(&state_dir, &path, |read| {
-        build(platform, &path, read, &counts)
+        build(platform, &path, read, counts)
     })?;
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
@@ -891,13 +931,13 @@ async fn run(
         .flatten();
     let shared = Shared {
         platform,
-        stats: &counts,
+        stats: counts,
         started: Instant::now(),
         limits: limits.as_deref(),
         tap,
         tap_enabled,
     };
-    let mut running = Current::of(&built.setup);
+    let mut running = Current::of_built(&built);
     logging::apply(running.log);
     let config = built.setup.path.display().to_string();
     let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
@@ -911,12 +951,18 @@ async fn run(
         if let Some(level) = &level {
             level.spawn(stop.clone());
         }
-        agent_core::metrics::start(
-            &running.metrics,
-            running.transport,
-            Arc::clone(&counts),
-            stop.clone(),
-        );
+        export
+            .run(
+                &MetricsRun {
+                    config: &running.metrics,
+                    transport: running.transport,
+                    otlp: running.otlp.as_ref(),
+                    sink: running.sink.as_ref(),
+                },
+                counts,
+                stop.clone(),
+            )
+            .await;
         let mut current = pin!(pipeline.run(stop.clone()));
         let (next, next_running) = loop {
             tokio::select! {

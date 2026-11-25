@@ -214,7 +214,7 @@ Enabled sets it true and Disabled sets it false. Not configured leaves the confi
 
 Registry: HKLM\Software\Policies\HyperI\Agent\metrics\host, value enabled (REG_SZ). Config key: metrics.host.enabled.</string>
       <string id="MetricsIntervalSecs">Metrics interval</string>
-      <string id="MetricsIntervalSecs_Help">Seconds between samples, of the host and of the agent's counts. At least 10.
+      <string id="MetricsIntervalSecs_Help">Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
 
 Default: 60
 

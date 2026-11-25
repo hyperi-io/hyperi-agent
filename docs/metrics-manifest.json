@@ -78,7 +78,7 @@
     {
       "name": "system.network.errors",
       "type": "counter",
-      "description": "Receive and transmit errors on an interface since the host started",
+      "description": "{error} Receive and transmit errors on an interface since the host started",
       "unit": "",
       "labels": [
         "network.interface.name",

@@ -35,7 +35,7 @@ reqwest.workspace = true
 rustls-platform-verifier.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "expression", "logger", "memory", "transport-grpc-vector-compat", "transport-otlp", "yaml"] }
+scalo = { workspace = true, features = ["config", "expression", "logger", "memory", "otel-metrics", "transport-grpc-vector-compat", "transport-otlp", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_ignored.workspace = true

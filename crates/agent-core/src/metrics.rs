@@ -8,8 +8,9 @@
 
 //! Host and agent measurements, recorded through the `metrics` facade.
 //!
-//! Every value goes through `metrics::gauge!`, `counter!` and `histogram!`, so collection needs
-//! no exporter: with no recorder installed the facade discards each value. Host series follow
+//! Every value goes through `metrics::gauge!`, `counter!` and `histogram!`, so collection is
+//! apart from the exporter: [`Export`] installs scalo's OTLP push when the sink is OTLP, and
+//! with no recorder installed the facade discards each value. Host series follow
 //! the OpenTelemetry semantic conventions for system metrics (v1.45.0). The agent's series use
 //! scalo's `ServiceMetrics` names where scalo has one. [`DESCRIPTORS`] is the one list of
 //! names, units and attributes: [`describe_all`] hands it to the recorder and [`manifest`]
@@ -20,6 +21,7 @@ use std::time::Duration;
 
 use glob::{MatchOptions, Pattern, PatternError};
 use metrics::Unit;
+use scalo::metrics::{MetricsConfig, MetricsManager, OtelMetricsConfig};
 use serde::Serialize;
 use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
 use time::OffsetDateTime;
@@ -28,6 +30,7 @@ use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection};
+use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
 use crate::pipeline::PipelineStats;
 
 const CPU_UTILIZATION: &str = "system.cpu.utilization";
@@ -143,7 +146,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: NETWORK_ERRORS,
         instrument: Instrument::Counter,
         unit: None,
-        description: "Receive and transmit errors on an interface since the host started",
+        description: "{error} Receive and transmit errors on an interface since the host started",
         labels: NETWORK_LABELS,
         group: "host",
     },
@@ -671,24 +674,127 @@ pub fn record_send(transport: &'static str, elapsed: Duration) {
     metrics::histogram!(SEND_DURATION, "transport" => transport).record(elapsed.as_secs_f64());
 }
 
-/// Starts sampling every `config.interval_secs` until `shutdown` is cancelled.
+/// What one pipeline run tells the metrics about itself.
+pub struct Run<'a> {
+    /// The sampling config.
+    pub config: &'a MetricsSection,
+    /// The sink's `type`, which labels the delivery series.
+    pub transport: &'static str,
+    /// The OTLP connection of the run's sink, when it has one.
+    pub otlp: Option<&'a OtlpConnection>,
+    /// The sink's settings as written down, to tell a reload that changed them.
+    pub sink: Option<&'a serde_json::Value>,
+}
+
+/// The metrics push of one agent process, over its OTLP sink's connection.
 ///
-/// The agent's counts are always sampled, and the host's when `config.host.enabled`. The
-/// first sample comes as soon as the CPU has a baseline.
-pub fn start(
-    config: &MetricsSection,
+/// The global recorder installs once per process, so the push is installed by the first run
+/// with an OTLP sink and ends for good at the first later run with another sink, or at exit. A
+/// reload that keeps the OTLP sink keeps the connection the push started with.
+#[derive(Default)]
+pub struct Export {
+    /// Holds the recorder and the meter provider the push exports from.
+    manager: Option<MetricsManager>,
+    /// The sink's settings when the push was installed.
+    sink: Option<serde_json::Value>,
+    /// The push has ended, so no later run can install it again.
+    ended: bool,
+    /// The last run's sink `type`, which labels the final counts.
     transport: &'static str,
-    stats: Arc<PipelineStats>,
-    shutdown: CancellationToken,
-) -> JoinHandle<()> {
-    describe_all();
-    let period = Duration::from_secs(config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
-    let host = config
-        .host
-        .enabled
-        .then(|| HostCollector::new(&config.host))
-        .flatten();
-    tokio::spawn(sample(period, transport, stats, host, shutdown))
+}
+
+impl Export {
+    /// Starts sampling for one pipeline run, until `stop` is cancelled, and installs the push
+    /// first when this is the first run with an OTLP sink. A run with any other sink samples
+    /// nothing, as nothing would send it. `None` when nothing is sampled.
+    pub async fn run(
+        &mut self,
+        run: &Run<'_>,
+        stats: &Arc<PipelineStats>,
+        stop: CancellationToken,
+    ) -> Option<JoinHandle<()>> {
+        self.transport = run.transport;
+        let Some(otlp) = run.otlp else {
+            if self.manager.is_some() {
+                tracing::info!(
+                    "metrics push ended: the sink is not OTLP, and the push starts again at the next agent start"
+                );
+                self.end().await;
+            }
+            return None;
+        };
+        if self.manager.is_none() {
+            if self.ended {
+                tracing::warn!(
+                    "metrics stay off until the agent restarts: their push ended on an earlier reload"
+                );
+                return None;
+            }
+            self.manager = Some(install(run.config, otlp));
+            self.sink = run.sink.cloned();
+            describe_all();
+        } else if self.sink.as_ref() != run.sink {
+            tracing::warn!(
+                "the OTLP sink changed, and metrics keep the connection the agent started with until it restarts"
+            );
+        }
+        let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
+        let host = run
+            .config
+            .host
+            .enabled
+            .then(|| HostCollector::new(&run.config.host))
+            .flatten();
+        Some(tokio::spawn(sample(
+            period,
+            run.transport,
+            Arc::clone(stats),
+            host,
+            stop,
+        )))
+    }
+
+    /// Records the agent's last counts and flushes the push. Call it once the pipeline has
+    /// stopped, before the process exits.
+    pub async fn finish(&mut self, stats: &PipelineStats) {
+        if self.manager.is_some() {
+            record_agent(stats, self.transport);
+        }
+        self.end().await;
+    }
+
+    /// Flushes what is pending and stops the push. It waits on the collector for at most two
+    /// seconds, so it runs off the runtime's threads.
+    async fn end(&mut self) {
+        self.ended = true;
+        let Some(manager) = self.manager.take() else {
+            return;
+        };
+        if let Err(e) = tokio::task::spawn_blocking(scalo::metrics::shutdown_otel_export).await {
+            tracing::debug!(error = %e, "the metrics flush did not finish");
+        }
+        drop(manager);
+    }
+}
+
+/// Installs scalo's OTLP push through `otlp`: its connection, trust, proxy and headers, and
+/// the resource its logs name. Names are bare, and the process and container gauges are off.
+fn install(config: &MetricsSection, otlp: &OtlpConnection) -> MetricsManager {
+    let otel = OtelMetricsConfig {
+        service_name: SERVICE_NAME.to_owned(),
+        resource_attributes: otlp.resource.clone().into_iter().collect(),
+        export_interval_secs: config.interval_secs.max(MIN_METRICS_INTERVAL_SECS),
+        ..OtelMetricsConfig::default()
+    };
+    MetricsManager::with_otlp_transport(
+        MetricsConfig {
+            enable_process_metrics: false,
+            enable_container_metrics: false,
+            otel,
+            ..MetricsConfig::default()
+        },
+        Arc::clone(&otlp.transport),
+    )
 }
 
 async fn sample(
@@ -1065,6 +1171,26 @@ mod tests {
         }
         let described: BTreeSet<String> = DESCRIPTORS.iter().map(|d| d.name.to_owned()).collect();
         assert_eq!(seen, described, "a descriptor is never recorded");
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_sink_is_not_otlp_installs_nothing_and_samples_nothing() {
+        let mut export = Export::default();
+        let stats = Arc::new(PipelineStats::default());
+        let config = MetricsSection::default();
+        for transport in ["http", "grpc", "syslog", "file", "routes"] {
+            let run = Run {
+                config: &config,
+                transport,
+                otlp: None,
+                sink: None,
+            };
+            let sampling = export.run(&run, &stats, CancellationToken::new()).await;
+            assert!(sampling.is_none(), "{transport} samples nothing");
+        }
+        assert!(export.manager.is_none() && !export.ended);
+        export.finish(&stats).await;
+        assert!(export.ended);
     }
 
     #[test]

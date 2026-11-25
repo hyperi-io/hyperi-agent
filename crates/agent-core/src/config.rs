@@ -108,7 +108,7 @@ pub struct AgentConfig {
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
-    /// What the agent measures about the host and about itself.
+    /// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
     #[serde(default)]
     pub metrics: MetricsSection,
     /// Where to send it.
@@ -146,11 +146,11 @@ impl Default for TapSection {
     }
 }
 
-/// What the agent measures about the host and about itself.
+/// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsSection {
-    /// Seconds between samples, of the host and of the agent's counts. At least 10.
+    /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
     #[schemars(range(min = MIN_METRICS_INTERVAL_SECS))]
     pub interval_secs: u64,
     /// The host's CPU, memory, filesystems and network.
@@ -1154,7 +1154,7 @@ pub enum OtlpProtocolSection {
     Http,
 }
 
-/// An OpenTelemetry collector, which takes logs as OTLP over gRPC or HTTP/protobuf.
+/// An OpenTelemetry collector, which takes logs as OTLP over gRPC or HTTP/protobuf, and the agent's metrics on the same connection.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct OtlpSection {

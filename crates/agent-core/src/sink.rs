@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::otlp_sink::OtlpConnection;
 use crate::record::Record;
 
 /// A sink's answer for one batch.
@@ -73,6 +74,12 @@ pub trait Sink: Send + Sync + 'static {
 
     /// What the heartbeat reports of the sink, if anything.
     fn state(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// The OTLP connection the sink sends on, which the metrics push shares. `None` for every
+    /// other sink, and for routes, which have no one connection.
+    fn otlp_connection(&self) -> Option<OtlpConnection> {
         None
     }
 }

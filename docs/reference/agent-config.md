@@ -305,7 +305,7 @@
 | - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                  |
 | - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                         |
 | - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                               |
-| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection    | What the agent measures about the host and about itself.                                                                                                                                                                                           |
+| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection    | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                        |
 | - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                                                                                                                                                                         |
 | + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                                                                                                                                                                  |
 | - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                   |
@@ -1158,12 +1158,12 @@ Specific value: `"trace"`
 | **Default**               | `{"host": {"enabled": true, "filesystems": {"exclude_mountpoints": [], "exclude_types": ["autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc", "pstore", "ramfs", "securityfs", "squashfs", "sysfs", "tmpfs", "tracefs"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*"], "include": []}}, "interval_secs": 60}` |
 | **Defined in**            | #/$defs/MetricsSection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-**Description:** What the agent measures about the host and about itself.
+**Description:** What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
 
-| Property                                   | Pattern | Type    | Deprecated | Definition                    | Title/Description                                                            |
-| ------------------------------------------ | ------- | ------- | ---------- | ----------------------------- | ---------------------------------------------------------------------------- |
-| - [host](#metrics_host )                   | No      | object  | No         | In #/$defs/HostMetricsSection | The host's CPU, memory, filesystems and network.                             |
-| - [interval_secs](#metrics_interval_secs ) | No      | integer | No         | -                             | Seconds between samples, of the host and of the agent's counts. At least 10. |
+| Property                                   | Pattern | Type    | Deprecated | Definition                    | Title/Description                                                                                                 |
+| ------------------------------------------ | ------- | ------- | ---------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| - [host](#metrics_host )                   | No      | object  | No         | In #/$defs/HostMetricsSection | The host's CPU, memory, filesystems and network.                                                                  |
+| - [interval_secs](#metrics_interval_secs ) | No      | integer | No         | -                             | Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10. |
 
 ### <a name="metrics_host"></a>5.1. Property `AgentConfig > metrics > host`
 
@@ -1412,7 +1412,7 @@ Specific value: `"trace"`
 | **Format**   | `uint64`  |
 | **Default**  | `60`      |
 
-**Description:** Seconds between samples, of the host and of the agent's counts. At least 10.
+**Description:** Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
 
 | Restrictions |         |
 | ------------ | ------- |

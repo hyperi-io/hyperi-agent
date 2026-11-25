@@ -256,6 +256,10 @@ impl Sink for ExplainTls {
     fn state(&self) -> Option<serde_json::Value> {
         self.inner.state()
     }
+
+    fn otlp_connection(&self) -> Option<crate::otlp_sink::OtlpConnection> {
+        self.inner.otlp_connection()
+    }
 }
 
 /// How far the system clock moved past the monotonic clock between two looks, when it is more

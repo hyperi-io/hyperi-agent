@@ -934,7 +934,7 @@
         },
         "interval_secs": {
           "title": "Metrics interval",
-          "description": "Seconds between samples, of the host and of the agent's counts. At least 10. Default: 60",
+          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10. Default: 60",
           "property_order": 19,
           "type": "integer",
           "minimum": 10,

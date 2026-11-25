@@ -2,6 +2,8 @@
 
 The agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
 
+With `sink.type: otlp` the values go to the collector over the sink's connection: the same endpoint, TLS, proxy and headers as the logs, under the same resource (`service.name`, `service.version`, `service.instance.id`, `host.name`, `host.id`, `os.type`). Units are UCUM, `By`, `s` and `1`, and `system.network.errors` is `{error}`. A reload that changes the OTLP sink keeps the connection the metrics started with until the agent restarts, and the agent flushes the last interval when it stops. With any other sink, `routes` included, the agent samples nothing, as nothing would send it.
+
 `metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics, v1.45.0: https://opentelemetry.io/docs/specs/semconv/system/system-metrics/
 
 | Series | Type | Unit | Attributes |

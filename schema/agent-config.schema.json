@@ -47,7 +47,7 @@
       }
     },
     "metrics": {
-      "description": "What the agent measures about the host and about itself.",
+      "description": "What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.",
       "$ref": "#/$defs/MetricsSection",
       "default": {
         "host": {
@@ -892,7 +892,7 @@
       ]
     },
     "MetricsSection": {
-      "description": "What the agent measures about the host and about itself.",
+      "description": "What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.",
       "type": "object",
       "properties": {
         "host": {
@@ -942,7 +942,7 @@
           }
         },
         "interval_secs": {
-          "description": "Seconds between samples, of the host and of the agent's counts. At least 10.",
+          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.",
           "type": "integer",
           "format": "uint64",
           "default": 60,
