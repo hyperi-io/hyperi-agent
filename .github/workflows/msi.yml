@@ -28,6 +28,11 @@ name: MSI
         required: false
         description: "SignPath's CI user token. Held by the signpath job alone, which runs only when vars.SIGNPATH_ORGANIZATION_ID is set."
   workflow_dispatch:
+    inputs:
+      runner:
+        type: string
+        default: ""
+        description: "A Windows runner label to build and test on, such as a new self-hosted runner. Empty uses GH_RUNNER_WINDOWS, else windows-2025."
 
 permissions:
   contents: read
@@ -35,7 +40,7 @@ permissions:
 jobs:
   # Builds and tests with no secrets. The jobs below hold the signing key and the R2 keys.
   msi:
-    runs-on: ${{ vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
+    runs-on: ${{ inputs.runner || vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
     timeout-minutes: 40
     outputs:
       version: ${{ steps.build.outputs.version }}
@@ -77,22 +82,36 @@ jobs:
       - name: Build the agent
         run: cargo build --release --locked
 
-      # The runner has the Visual C++ runtime, and a clean server does not.
+      # The runner has the Visual C++ runtime, and a clean server does not. -products * finds Build
+      # Tools as well as Visual Studio, as a self-hosted runner may carry only Build Tools.
       - name: Check the agent needs no Visual C++ runtime
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'vswhere found no Visual Studio or Build Tools with the C++ tools' }
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
           $imports = & $dumpbin.FullName /dependents target\release\hyperi-agent.exe
           $imports | Where-Object { $_ -match '\.dll' } | ForEach-Object { Write-Host "imports $($_.Trim())" }
           if ($imports -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw 'hyperi-agent.exe needs the Visual C++ runtime' }
 
+      # A self-hosted runner may have no NuGet source and no .dotnet\tools on the PATH, which the
+      # tool install, the extension downloads and the later wix steps need.
       - name: Install WiX
+        shell: pwsh
         run: |
+          if (-not (dotnet nuget list source | Select-String -SimpleMatch 'api.nuget.org')) {
+            dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org
+          }
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $env:PATH = "$tools;$env:PATH"
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
           dotnet tool install --global wix --version 7.0.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           wix extension add -acceptEula wix7 --global WixToolset.UI.wixext/7.0.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # The same binary twice, the second a patch version on, to test a major upgrade. The feed
       # the update task defaults to follows the release channel, as hyperi-ci's R2 paths do.
