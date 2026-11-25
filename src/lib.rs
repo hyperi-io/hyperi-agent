@@ -49,6 +49,33 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 
 pub mod logging;
 
+/// A multi-thread runtime with every driver on, as `#[tokio::main]` builds.
+///
+/// # Errors
+///
+/// Returns the OS error when the runtime's threads or drivers don't start.
+pub fn new_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+}
+
+/// Runs `future` to its end on `runtime`, then ends the runtime, waiting `grace` at most for
+/// blocking threads.
+///
+/// Dropping a runtime waits for its blocking threads for as long as they take, so a read stuck
+/// on a dead mount would hold the process at stop. A thread still running after `grace` is left
+/// behind, and the process exit ends it.
+pub fn run_to_exit<F: std::future::Future>(
+    runtime: tokio::runtime::Runtime,
+    grace: Duration,
+    future: F,
+) -> F::Output {
+    let output = runtime.block_on(future);
+    runtime.shutdown_timeout(grace);
+    output
+}
+
 /// Command-line arguments.
 #[derive(Debug, Parser)]
 #[command(name = "hyperi-agent", version = agent_core::VERSION, about)]
@@ -558,13 +585,13 @@ fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()>
     agent_windows::service::run_as_service(
         log,
         Box::new(move |shutdown, reload| {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())?;
-            runtime
-                .block_on(run(&platform, path, shutdown, true, reload))
-                .map_err(|e| format!("{e:#}"))
+            let runtime = new_runtime().map_err(|e| e.to_string())?;
+            run_to_exit(
+                runtime,
+                agent_core::pipeline::EXIT_GRACE,
+                run(&platform, path, shutdown, true, reload),
+            )
+            .map_err(|e| format!("{e:#}"))
         }),
     )
     .map_err(anyhow::Error::msg)
@@ -1206,9 +1233,64 @@ fn start_record(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use agent_core::config::FileSection;
 
     use super::*;
+
+    /// Runs a runtime to its end as `main` does, with one blocking task that runs `work`.
+    /// Gives how long the end took and whether the task had finished, or None when the end
+    /// took longer than `limit`.
+    fn exit_with_blocking(
+        grace: Duration,
+        limit: Duration,
+        work: impl FnOnce() + Send + 'static,
+    ) -> Option<(Duration, bool)> {
+        let finished = Arc::new(AtomicBool::new(false));
+        let task_finished = Arc::clone(&finished);
+        let (took, took_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = new_runtime().unwrap();
+            let begun = std::time::Instant::now();
+            run_to_exit(runtime, grace, async move {
+                let (running, is_running) = tokio::sync::oneshot::channel();
+                tokio::task::spawn_blocking(move || {
+                    let _ = running.send(());
+                    work();
+                    task_finished.store(true, Ordering::SeqCst);
+                });
+                is_running.await.unwrap();
+            });
+            let _ = took.send(begun.elapsed());
+        });
+        let elapsed = took_rx.recv_timeout(limit).ok()?;
+        Some((elapsed, finished.load(Ordering::SeqCst)))
+    }
+
+    #[test]
+    fn the_exit_waits_for_a_blocking_task_only_as_long_as_its_grace() {
+        let limit = Duration::from_secs(5);
+
+        // A read that never returns is left behind once the grace has passed.
+        let (free, hold) = std::sync::mpsc::channel::<()>();
+        let stuck = exit_with_blocking(Duration::from_millis(200), limit, move || {
+            let _ = hold.recv();
+        });
+        // Frees the stuck thread, so a failure here doesn't leave one behind.
+        let _ = free.send(());
+        let (took, finished) = stuck.expect("the exit waited on a task that never returns");
+        assert!(!finished);
+        assert!(took >= Duration::from_millis(200), "left after {took:?}");
+
+        // A task that ends inside the grace is waited for, and the exit doesn't wait out the rest.
+        let (took, finished) = exit_with_blocking(Duration::from_secs(60), limit, || {
+            std::thread::sleep(Duration::from_millis(300));
+        })
+        .expect("the exit waited out a grace the task didn't need");
+        assert!(finished, "the task was cut short");
+        assert!(took < limit, "{took:?}");
+    }
 
     #[test]
     fn the_install_id_is_kept_on_its_host_and_minted_again_on_a_clone() {

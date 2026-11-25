@@ -23,17 +23,25 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let args = hyperi_agent::Args::parse();
-    if let Err(e) = hyperi_agent::logging::init(args.command.default_log_filter()) {
-        eprintln!("logger: {e:#}");
-    }
-    match hyperi_agent::dispatch(args).await {
-        Ok(()) => ExitCode::SUCCESS,
+fn main() -> ExitCode {
+    let runtime = match hyperi_agent::new_runtime() {
+        Ok(runtime) => runtime,
         Err(e) => {
-            eprintln!("hyperi-agent: {e:#}");
-            ExitCode::FAILURE
+            eprintln!("hyperi-agent: the runtime didn't start: {e}");
+            return ExitCode::FAILURE;
         }
-    }
+    };
+    hyperi_agent::run_to_exit(runtime, agent_core::pipeline::EXIT_GRACE, async {
+        let args = hyperi_agent::Args::parse();
+        if let Err(e) = hyperi_agent::logging::init(args.command.default_log_filter()) {
+            eprintln!("logger: {e:#}");
+        }
+        match hyperi_agent::dispatch(args).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("hyperi-agent: {e:#}");
+                ExitCode::FAILURE
+            }
+        }
+    })
 }
