@@ -115,6 +115,49 @@ fn services_lists_the_catalogue_and_shows_a_site_definition_that_replaces_a_buil
 }
 
 #[test]
+fn validate_and_services_print_nothing_to_stderr_on_a_good_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    for args in [
+        vec!["validate", "--config", config.as_str()],
+        vec!["validate", "--explain", "--config", config.as_str()],
+        vec!["services", "list", "--config", config.as_str()],
+    ] {
+        // The log settings are removed, so the run reads the same on every host: no APP_ENV,
+        // and no level set by the operator.
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(&args)
+            .env_remove("LOG_LEVEL")
+            .env_remove("RUST_LOG")
+            .env_remove("APP_ENV")
+            .env_remove("ENVIRONMENT")
+            .env_remove("ENV")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        assert!(stderr.is_empty(), "{args:?} wrote to stderr: {stderr}");
+    }
+}
+
+#[test]
+fn a_log_level_in_the_environment_restores_the_warning_on_validate() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["validate", "--config", config.as_str()])
+        .env("LOG_LEVEL", "warn")
+        .env_remove("APP_ENV")
+        .env_remove("ENVIRONMENT")
+        .env_remove("ENV")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("none of APP_ENV"), "{stderr}");
+}
+
+#[test]
 fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     let dir = tempfile::tempdir().unwrap();
     let good = write_config(dir.path(), &file_source(dir.path()));

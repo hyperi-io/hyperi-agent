@@ -1863,7 +1863,7 @@ impl AgentConfig {
             scalo::config::Config::new(policy_options(Some(managed_source()))).map_err(invalid)?;
         // scalo's own readers take the global cascade, which a load from a file sets up. A
         // reload keeps the first one.
-        let _ = scalo::config::setup(policy_options(Some(managed_source())));
+        let _ = setup_policy_cascade();
         if !cascade.contains("sink") {
             return Ok(None);
         }
@@ -2859,6 +2859,16 @@ fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::confi
         managed,
         ..scalo::config::ConfigOptions::default()
     }
+}
+
+/// Sets up scalo's global config cascade from policy and the environment, for a command that
+/// reads no config file. A load from a file sets it up first, and a second call is refused.
+///
+/// # Errors
+///
+/// Returns the cascade error when the policy or the environment does not build.
+pub fn setup_policy_cascade() -> Result<(), Box<scalo::config::ConfigError>> {
+    scalo::config::setup(policy_options(Some(managed_source()))).map_err(Box::new)
 }
 
 /// Each scalar or list in `value` into `out`, under its dotted path.
