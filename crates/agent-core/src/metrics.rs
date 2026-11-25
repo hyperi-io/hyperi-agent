@@ -1055,6 +1055,16 @@ mod tests {
             ("lo", false),
             ("lo0", false),
             ("Loopback Pseudo-Interface 1", false),
+            ("veth3a1f2c9", false),
+            ("docker0", false),
+            ("br-5c2e9a1b7d40", false),
+            ("cni0", false),
+            ("flannel.1", false),
+            ("cali4f1e2d3c5b6", false),
+            ("cilium_host", false),
+            ("lxc8d2f1a", false),
+            ("vEthernet (Default Switch)", true),
+            ("bond0", true),
         ];
         for (name, want) in interfaces {
             assert_eq!(defaults.interface(name), want, "{name}");

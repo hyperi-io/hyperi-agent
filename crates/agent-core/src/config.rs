@@ -216,8 +216,20 @@ pub const PSEUDO_FILESYSTEMS: &[&str] = &[
     "tracefs",
 ];
 
-/// Interface names of the loopback on Linux, macOS and Windows.
-pub const LOOPBACK_INTERFACES: &[&str] = &["lo", "lo0", "Loopback*"];
+/// The loopback on Linux, macOS and Windows, and the per-container interfaces Docker and Kubernetes CNIs create and remove with each container, which would otherwise add new series without bound. `veth` takes hex after it, so Hyper-V's `vEthernet` stays in.
+pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
+    "lo",
+    "lo0",
+    "Loopback*",
+    "veth[0-9a-f][0-9a-f][0-9a-f]*",
+    "docker*",
+    "br-*",
+    "cni*",
+    "flannel*",
+    "cali*",
+    "cilium*",
+    "lxc*",
+];
 
 /// Which filesystems are reported: those that pass every list that is set.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -258,7 +270,7 @@ impl Default for InterfaceMetricsSection {
     fn default() -> Self {
         Self {
             include: Vec::new(),
-            exclude: LOOPBACK_INTERFACES
+            exclude: DEFAULT_EXCLUDED_INTERFACES
                 .iter()
                 .map(|n| (*n).to_owned())
                 .collect(),

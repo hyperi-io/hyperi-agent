@@ -87,7 +87,15 @@
             "exclude": [
               "lo",
               "lo0",
-              "Loopback*"
+              "Loopback*",
+              "veth[0-9a-f][0-9a-f][0-9a-f]*",
+              "docker*",
+              "br-*",
+              "cni*",
+              "flannel*",
+              "cali*",
+              "cilium*",
+              "lxc*"
             ],
             "include": []
           }
@@ -754,7 +762,15 @@
             "exclude": [
               "lo",
               "lo0",
-              "Loopback*"
+              "Loopback*",
+              "veth[0-9a-f][0-9a-f][0-9a-f]*",
+              "docker*",
+              "br-*",
+              "cni*",
+              "flannel*",
+              "cali*",
+              "cilium*",
+              "lxc*"
             ],
             "include": []
           }
@@ -792,7 +808,15 @@
           "default": [
             "lo",
             "lo0",
-            "Loopback*"
+            "Loopback*",
+            "veth[0-9a-f][0-9a-f][0-9a-f]*",
+            "docker*",
+            "br-*",
+            "cni*",
+            "flannel*",
+            "cali*",
+            "cilium*",
+            "lxc*"
           ],
           "items": {
             "type": "string"
@@ -935,7 +959,15 @@
               "exclude": [
                 "lo",
                 "lo0",
-                "Loopback*"
+                "Loopback*",
+                "veth[0-9a-f][0-9a-f][0-9a-f]*",
+                "docker*",
+                "br-*",
+                "cni*",
+                "flannel*",
+                "cali*",
+                "cilium*",
+                "lxc*"
               ],
               "include": []
             }

@@ -22,7 +22,7 @@ With `sink.type: otlp` the values go to the collector over the sink's connection
 - The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are not reported, as sysinfo has no counter for them.
 - Linux, macOS and Windows report the same series.
 
-The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters. Types and interface names ignore case. Setting `exclude_types` or `interfaces.exclude` replaces the default list.
+The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_types` or `interfaces.exclude` replaces the default list.
 
 ```yaml
 metrics:
@@ -36,10 +36,10 @@ metrics:
       exclude_types: [tmpfs, overlay, squashfs, proc, sysfs, cgroup2]
     interfaces:
       include: []
-      exclude: [lo, lo0, "Loopback*"]
+      exclude: [lo, lo0, "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"]
 ```
 
-The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
+The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
 
 ## The agent
 
