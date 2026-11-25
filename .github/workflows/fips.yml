@@ -74,10 +74,16 @@ jobs:
           test -n "$dll"
           cygpath -w "$(dirname "$dll")" >> "$GITHUB_PATH"
 
-      # The test asserts the provider is in FIPS mode and has no ChaCha20 suite.
+      # The test asserts the provider is in FIPS mode and has no ChaCha20 suite. Its build can make
+      # its own copy of the FIPS module DLL, so on Windows every copy goes on the PATH before it runs.
       - name: Test the provider
         shell: bash
-        run: cargo test --locked -p agent-core --features fips --lib fips
+        run: |
+          cargo test --release --locked -p agent-core --features fips --lib --no-run
+          if [ "$RUNNER_OS" = Windows ]; then
+            while read -r dir; do PATH="$dir:$PATH"; done < <(find "$PWD/target/release" -name 'aws_lc_fips_*_crypto.dll' -printf '%h\n' | sort -u)
+          fi
+          cargo test --release --locked -p agent-core --features fips --lib fips
 
       # The agent reads a file and writes it back out for a few seconds, and logs which module it runs on.
       - name: Check the start line
