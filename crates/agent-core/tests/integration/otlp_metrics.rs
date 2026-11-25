@@ -287,12 +287,18 @@ async fn assert_metrics(seen: &Seen, transport: &str) {
         .and_then(|r| r.resource.as_ref())
         .expect("a resource");
     let attributes = &resource.attributes;
+    // OpenTelemetry names macOS darwin, which the sink's resource and scalo's detector both send.
+    let os_type = if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        std::env::consts::OS
+    };
     let want = [
         ("service.name", "hyperi-agent"),
         ("service.version", agent_core::VERSION),
         ("service.instance.id", "test"),
         ("host.name", "test-host"),
-        ("os.type", std::env::consts::OS),
+        ("os.type", os_type),
     ];
     for (name, value) in want {
         assert_eq!(text(attributes, name).as_deref(), Some(value), "{name}");
