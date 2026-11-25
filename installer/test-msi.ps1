@@ -48,11 +48,19 @@ function WaitFor([scriptblock] $done, [int] $seconds, [string] $what) {
 }
 
 function Get-AgentVersion {
-    $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
-        Select-Object -First 1
-    if ($entry) { return $entry.DisplayVersion }
-    return ''
+    # An install or rollback still finishing can delete an Uninstall key mid-read, so that read is retried.
+    for ($try = 1; ; $try++) {
+        try {
+            $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+                Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
+                Select-Object -First 1
+            if ($entry) { return $entry.DisplayVersion }
+            return ''
+        } catch [System.IO.IOException] {
+            if ($try -ge 10) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 
 function RuleFor([string] $path, [string] $sid) {
