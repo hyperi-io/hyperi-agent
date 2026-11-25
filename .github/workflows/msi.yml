@@ -95,11 +95,23 @@ jobs:
           $imports | Where-Object { $_ -match '\.dll' } | ForEach-Object { Write-Host "imports $($_.Trim())" }
           if ($imports -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw 'hyperi-agent.exe needs the Visual C++ runtime' }
 
+      # A self-hosted runner may have no NuGet source and no .dotnet\tools on the PATH, which the
+      # tool install, the extension downloads and the later wix steps need.
       - name: Install WiX
+        shell: pwsh
         run: |
+          if (-not (dotnet nuget list source | Select-String -SimpleMatch 'api.nuget.org')) {
+            dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org
+          }
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $env:PATH = "$tools;$env:PATH"
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
           dotnet tool install --global wix --version 7.0.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           wix extension add -acceptEula wix7 --global WixToolset.UI.wixext/7.0.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # The same binary twice, the second a patch version on, to test a major upgrade. The feed
       # the update task defaults to follows the release channel, as hyperi-ci's R2 paths do.
