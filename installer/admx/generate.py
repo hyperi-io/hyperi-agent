@@ -75,6 +75,7 @@ CATEGORIES = {
     "Tap": "Live view",
     "Spool": "Disk queue",
     "Tls": "TLS profiles",
+    "Scrub": "Secrets and personal data",
 }
 
 
@@ -232,6 +233,16 @@ CHOICES = (
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
     Choice("spool.enabled", "Spool", "Queue records on disk while the sink fails"),
     Choice("spool.max_mb", "Spool", "Disk queue size", "MiB"),
+    Choice("scrub.mode", "Scrub", "Scrub mode", "Mode"),
+    Choice("scrub.redaction", "Scrub", "Scrub redaction", "Redaction"),
+    Choice(
+        "scrub.hash_key_file",
+        "Scrub",
+        "Scrub hash key file",
+        "Key file",
+        example="C:\\ProgramData\\HyperI\\Agent\\scrub.key",
+        note="The file holds the key, so only the agent's service account may read it.",
+    ),
 )
 
 # Text read as a list or section, so its explanation says how to write one.

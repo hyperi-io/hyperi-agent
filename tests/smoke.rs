@@ -431,7 +431,13 @@ fn a_journald_source_is_built_on_linux_and_refused_by_name_elsewhere() {
 #[test]
 fn run_ships_a_tailed_line_to_the_sink() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("app.log"), "hello from the smoke test\n").unwrap();
+    // Split so secret scanners of this repo pass it over.
+    let token = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
+    fs::write(
+        dir.path().join("app.log"),
+        format!("hello from the smoke test, pushed with {token}\n"),
+    )
+    .unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let log = dir.path().join("agent.stderr");
     let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
@@ -443,17 +449,19 @@ fn run_ships_a_tailed_line_to_the_sink() {
 
     let out = dir.path().join("out.ndjson");
     let until = Instant::now() + Duration::from_secs(15);
-    let mut shipped = false;
-    while Instant::now() < until && !shipped {
-        shipped = fs::read_to_string(&out)
-            .unwrap_or_default()
-            .contains("hello from the smoke test");
+    let mut shipped = String::new();
+    while Instant::now() < until && !shipped.contains("hello from the smoke test") {
+        shipped = fs::read_to_string(&out).unwrap_or_default();
         std::thread::sleep(Duration::from_millis(50));
     }
     let listening = listening_sockets(child.id());
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(shipped, "the line never reached the sink");
+    assert!(
+        shipped.contains("hello from the smoke test, pushed with [GITHUB_PAT_REDACTED]"),
+        "the line never reached the sink scrubbed: {shipped}"
+    );
+    assert!(!shipped.contains(token), "the token was sent: {shipped}");
     assert!(
         listening.is_empty(),
         "a running agent opened a listening socket: {listening:?}"

@@ -461,11 +461,16 @@
           "description": "The record keeps only `fields` under `event`, and goes on.",
           "type": "string",
           "const": "keep"
+        },
+        {
+          "description": "The record is scrubbed in `mode`, and goes on.",
+          "type": "string",
+          "const": "scrub"
         }
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep rules run last, on a record\nthat is sent. A rule that fails on a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep rules run on a record that is\nsent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails\non a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {
@@ -490,6 +495,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "mode": {
+          "description": "With `scrub`: `enforce`, the default, `observe` or `off`, in place of `scrub.mode`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScrubModeSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pattern": {
           "description": "With `mask`: a regular expression, each match of which in the field is replaced.",
@@ -1206,6 +1222,26 @@
         {
           "description": "Text.",
           "type": "string"
+        }
+      ]
+    },
+    "ScrubModeSection": {
+      "description": "What a scrub does.",
+      "oneOf": [
+        {
+          "description": "What is found is replaced with a token.",
+          "type": "string",
+          "const": "enforce"
+        },
+        {
+          "description": "What is found is counted, and the record is sent as it is.",
+          "type": "string",
+          "const": "observe"
+        },
+        {
+          "description": "Nothing is looked for.",
+          "type": "string",
+          "const": "off"
         }
       ]
     },

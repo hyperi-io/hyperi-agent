@@ -25,6 +25,8 @@ bytes.workspace = true
 file-id.workspace = true
 flate2.workspace = true
 glob.workspace = true
+# A branch until grippo's first release, which scalo then re-exports. Cargo.lock pins the commit.
+grippo = { git = "https://github.com/hyperi-io/grippo-rs", branch = "grippo/core", version = ">=0.1.0, <0.2", default-features = false, features = ["scrub", "scrub-json"] }
 hickory-proto.workspace = true
 hostname.workspace = true
 ipnet.workspace = true

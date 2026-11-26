@@ -410,7 +410,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -437,6 +437,13 @@
                           "enum": [
                             "keep"
                           ]
+                        },
+                        {
+                          "description": "The record is scrubbed in mode, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "scrub"
+                          ]
                         }
                       ]
                     },
@@ -454,6 +461,38 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "mode": {
+                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
+                      "anyOf": [
+                        {
+                          "description": "What a scrub does.",
+                          "anyOf": [
+                            {
+                              "description": "What is found is replaced with a token.",
+                              "type": "string",
+                              "enum": [
+                                "enforce"
+                              ]
+                            },
+                            {
+                              "description": "What is found is counted, and the record is sent as it is.",
+                              "type": "string",
+                              "enum": [
+                                "observe"
+                              ]
+                            },
+                            {
+                              "description": "Nothing is looked for.",
+                              "type": "string",
+                              "enum": [
+                                "off"
+                              ]
+                            }
+                          ]
+                        },
+                        {}
+                      ]
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",
@@ -716,7 +755,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -743,6 +782,13 @@
                           "enum": [
                             "keep"
                           ]
+                        },
+                        {
+                          "description": "The record is scrubbed in mode, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "scrub"
+                          ]
                         }
                       ]
                     },
@@ -760,6 +806,38 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "mode": {
+                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
+                      "anyOf": [
+                        {
+                          "description": "What a scrub does.",
+                          "anyOf": [
+                            {
+                              "description": "What is found is replaced with a token.",
+                              "type": "string",
+                              "enum": [
+                                "enforce"
+                              ]
+                            },
+                            {
+                              "description": "What is found is counted, and the record is sent as it is.",
+                              "type": "string",
+                              "enum": [
+                                "observe"
+                              ]
+                            },
+                            {
+                              "description": "Nothing is looked for.",
+                              "type": "string",
+                              "enum": [
+                                "off"
+                              ]
+                            }
+                          ]
+                        },
+                        {}
+                      ]
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",
@@ -829,7 +907,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -856,6 +934,13 @@
                           "enum": [
                             "keep"
                           ]
+                        },
+                        {
+                          "description": "The record is scrubbed in mode, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "scrub"
+                          ]
                         }
                       ]
                     },
@@ -873,6 +958,38 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "mode": {
+                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
+                      "anyOf": [
+                        {
+                          "description": "What a scrub does.",
+                          "anyOf": [
+                            {
+                              "description": "What is found is replaced with a token.",
+                              "type": "string",
+                              "enum": [
+                                "enforce"
+                              ]
+                            },
+                            {
+                              "description": "What is found is counted, and the record is sent as it is.",
+                              "type": "string",
+                              "enum": [
+                                "observe"
+                              ]
+                            },
+                            {
+                              "description": "Nothing is looked for.",
+                              "type": "string",
+                              "enum": [
+                                "off"
+                              ]
+                            }
+                          ]
+                        },
+                        {}
+                      ]
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",
@@ -1337,6 +1454,57 @@
           "maximum": 4294967295,
           "options": {
             "infoText": "Config key: spool.max_mb"
+          }
+        }
+      }
+    },
+    "scrub": {
+      "title": "Scrub",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "title": "Scrub mode",
+          "description": "What a scrub does to a record no scrub rule matches. enforce: What is found is replaced with a token. observe: What is found is counted, and the record is sent as it is. off: Nothing is looked for. Default: enforce",
+          "property_order": 33,
+          "type": "string",
+          "enum": [
+            "enforce",
+            "observe",
+            "off"
+          ],
+          "options": {
+            "infoText": "Config key: scrub.mode",
+            "enum_titles": [
+              "enforce",
+              "observe",
+              "off"
+            ]
+          }
+        },
+        "redaction": {
+          "title": "Scrub redaction",
+          "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<16 hex>], from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same. Default: mask",
+          "property_order": 34,
+          "type": "string",
+          "enum": [
+            "mask",
+            "hash"
+          ],
+          "options": {
+            "infoText": "Config key: scrub.redaction",
+            "enum_titles": [
+              "mask",
+              "hash"
+            ]
+          }
+        },
+        "hash_key_file": {
+          "title": "Scrub hash key file",
+          "description": "With redaction: hash: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
+          "property_order": 35,
+          "type": "string",
+          "options": {
+            "infoText": "Config key: scrub.hash_key_file"
           }
         }
       }

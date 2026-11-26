@@ -17,6 +17,7 @@
       <string id="Category_Tap">Live view</string>
       <string id="Category_Spool">Disk queue</string>
       <string id="Category_Tls">TLS profiles</string>
+      <string id="Category_Scrub">Secrets and personal data</string>
       <string id="SinkType">Sink type</string>
       <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
 
@@ -355,6 +356,44 @@ Default: 1024
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\spool, value max_mb (REG_DWORD). Config key: spool.max_mb.</string>
+      <string id="ScrubMode">Scrub mode</string>
+      <string id="ScrubMode_Help">What a scrub does to a record no scrub rule matches.
+
+enforce: What is found is replaced with a token.
+observe: What is found is counted, and the record is sent as it is.
+off: Nothing is looked for.
+
+Default: enforce
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value mode (REG_SZ). Config key: scrub.mode.</string>
+      <string id="ScrubMode_enforce">enforce</string>
+      <string id="ScrubMode_observe">observe</string>
+      <string id="ScrubMode_off">off</string>
+      <string id="ScrubRedaction">Scrub redaction</string>
+      <string id="ScrubRedaction_Help">What replaces what is found.
+
+mask: [&lt;RULE&gt;_REDACTED], such as [EMAIL_REDACTED].
+hash: [&lt;RULE&gt;_&lt;16 hex&gt;], from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+
+Default: mask
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value redaction (REG_SZ). Config key: scrub.redaction.</string>
+      <string id="ScrubRedaction_mask">mask</string>
+      <string id="ScrubRedaction_hash">hash</string>
+      <string id="ScrubHashKeyFile">Scrub hash key file</string>
+      <string id="ScrubHashKeyFile_Help">With redaction: hash: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir.
+
+The file holds the key, so only the agent's service account may read it.
+
+Example: C:\ProgramData\HyperI\Agent\scrub.key
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value hash_key_file (REG_SZ). Config key: scrub.hash_key_file.</string>
     </stringTable>
     <presentationTable>
       <presentation id="SinkType">
@@ -428,6 +467,15 @@ Registry: HKLM\Software\Policies\HyperI\Agent\spool, value max_mb (REG_DWORD). C
       </presentation>
       <presentation id="SpoolMaxMb">
         <decimalTextBox refId="SpoolMaxMb" defaultValue="1024">MiB</decimalTextBox>
+      </presentation>
+      <presentation id="ScrubMode">
+        <dropdownList refId="ScrubMode" noSort="true" defaultItem="0">Mode</dropdownList>
+      </presentation>
+      <presentation id="ScrubRedaction">
+        <dropdownList refId="ScrubRedaction" noSort="true" defaultItem="0">Redaction</dropdownList>
+      </presentation>
+      <presentation id="ScrubHashKeyFile">
+        <textBox refId="ScrubHashKeyFile"><label>Key file</label></textBox>
       </presentation>
     </presentationTable>
   </resources>

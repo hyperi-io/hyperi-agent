@@ -42,6 +42,9 @@
     <category name="Tls" displayName="$(string.Category_Tls)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Scrub" displayName="$(string.Category_Scrub)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
   </categories>
   <policies>
     <policy name="SinkType" class="Machine" displayName="$(string.SinkType)" explainText="$(string.SinkType_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkType)">
@@ -318,6 +321,44 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <decimal id="SpoolMaxMb" valueName="max_mb" required="true" minValue="64" maxValue="4294967295" />
+      </elements>
+    </policy>
+    <policy name="ScrubMode" class="Machine" displayName="$(string.ScrubMode)" explainText="$(string.ScrubMode_Help)" key="Software\Policies\HyperI\Agent\scrub" presentation="$(presentation.ScrubMode)">
+      <parentCategory ref="Scrub" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <enum id="ScrubMode" valueName="mode" required="true">
+          <item displayName="$(string.ScrubMode_enforce)">
+            <value><string>enforce</string></value>
+          </item>
+          <item displayName="$(string.ScrubMode_observe)">
+            <value><string>observe</string></value>
+          </item>
+          <item displayName="$(string.ScrubMode_off)">
+            <value><string>off</string></value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="ScrubRedaction" class="Machine" displayName="$(string.ScrubRedaction)" explainText="$(string.ScrubRedaction_Help)" key="Software\Policies\HyperI\Agent\scrub" presentation="$(presentation.ScrubRedaction)">
+      <parentCategory ref="Scrub" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <enum id="ScrubRedaction" valueName="redaction" required="true">
+          <item displayName="$(string.ScrubRedaction_mask)">
+            <value><string>mask</string></value>
+          </item>
+          <item displayName="$(string.ScrubRedaction_hash)">
+            <value><string>hash</string></value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="ScrubHashKeyFile" class="Machine" displayName="$(string.ScrubHashKeyFile)" explainText="$(string.ScrubHashKeyFile_Help)" key="Software\Policies\HyperI\Agent\scrub" presentation="$(presentation.ScrubHashKeyFile)">
+      <parentCategory ref="Scrub" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="ScrubHashKeyFile" valueName="hash_key_file" required="true" maxLength="4096" />
       </elements>
     </policy>
   </policies>

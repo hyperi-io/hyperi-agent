@@ -16,7 +16,7 @@ sink:
     - expression: 'source.name == "app" && event.level == "debug"'
 ```
 
-A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask` or `keep`.
+A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask`, `keep` or `scrub`.
 
 A rule reads `source.type`, `source.name` and everything under `event`. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`. Journal entries keep journald's field names, such as `event.MESSAGE` and `event._SYSTEMD_UNIT`.
 
@@ -42,3 +42,38 @@ Mask rules run first, in order, so a drop rule sees the masked text. `field` mus
 A `keep` rule cuts a record the drops let through to the `fields` it lists, each a path under `event`, and removes everything else under `event`. It runs last, so drop rules still read the whole record. A missing field compares as null, so `event.dns.type != ""` is true where `dns` is absent: test for the values you expect instead.
 
 The Windows default selection masks passwords and tokens in process command lines (Security 4688, and Sysmon 1 in both `CommandLine` and `ParentCommandLine`), PowerShell script blocks (4104), pipeline output (4103), and the Windows PowerShell log's 400, 403, 600 and 800, whose unnamed `data` holds the host's command line and the pipeline's: the value after a flag such as `-Password`, `-pw` or `/token:`, after `password=` as `sc.exe` takes it, after `net user <name>`, after the share or `/user:<name>` of `net use`, after `ConvertTo-SecureString`, the password in a URL's `user:password@`, in a script a `$...password = ` assignment, and in 4103 and 800 a parameter named like a password. Short flags such as `-p` and `-u` mean too many other things to mask. The same masks cover each of these events' rendered `message`, which repeats the command line or script, 4103's `ContextInfo`, which holds its host's command line, and the raw `xml` of an event that did not parse. `collection.keep_credentials: true` sends them as written. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text: it shows records after the source's rules and before the sink's.
+
+## Scrubbing
+
+Every record a source reads is scrubbed before it's sent, by scalo's scrubber. It finds credentials by gitleaks' rules, under a field name such as `db_password`, and after `password=` or `Authorization:` in free text, and personal data each confirmed by its own check, such as a Luhn-valid card number or an IBAN. What it finds becomes a token such as `[GITHUB_PAT_REDACTED]` or `[EMAIL_REDACTED]`. It's best effort: what no rule knows goes as written. The rules are in [scrub.md](https://github.com/hyperi-io/grippo-rs/blob/main/docs/scrub.md).
+
+```yaml
+scrub:
+  mode: enforce        # observe counts and changes nothing, off scrubs nothing
+  secrets: true
+  pii: true
+  redaction: mask      # hash writes [<RULE>_<16 hex>], one token for one value
+  exclude_rules: [generic-api-key]
+  allow_values:
+    - stopwords: [example]
+      rules: [aws-access-token]
+```
+
+`observe` is the safe first step on a new source: the counts show what `enforce` would replace. `secrets: false` or `pii: false` turns one family off.
+
+A `scrub` rule decides for the records it matches, the first that matches deciding, with `mode` `enforce` (the default), `observe` or `off`. In a source's filters it takes the place of `scrub.mode` for that source:
+
+```yaml
+filters:
+  - expression: 'true'
+    action: scrub
+    mode: off
+```
+
+The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is refused. The agent's own records, such as the heartbeat, see only the sink's rules.
+
+`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it: with no `rules`, a secret or personal data, and with `rules`, what those gitleaks rules find. `exclude_rules` takes gitleaks rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run. Policy and the environment set these as they set any key.
+
+`redaction: hash` writes a keyed HMAC-SHA256 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
+
+The heartbeat's `scrub` totals what was found, and `scrub_findings_total` in [metrics.md](metrics.md) has it by rule, layer and kind. A rule that can't run on log text, such as one gated on a file path, counts as `skipped_rule`.

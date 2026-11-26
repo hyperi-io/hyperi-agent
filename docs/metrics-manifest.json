@@ -262,6 +262,18 @@
       "unit": "seconds",
       "labels": [],
       "group": "app"
+    },
+    {
+      "name": "scrub_findings_total",
+      "type": "counter",
+      "description": "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field or low_entropy. A rule the running config's scrubber left out counts 1 as skipped_rule",
+      "unit": "",
+      "labels": [
+        "kind",
+        "layer",
+        "rule"
+      ],
+      "group": "app"
     }
   ]
 }

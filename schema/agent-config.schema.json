@@ -128,6 +128,41 @@
         "sink_failing_secs": 300
       }
     },
+    "scrub": {
+      "description": "Secrets and personal data replaced in each record a source reads, before it is sent.",
+      "$ref": "#/$defs/ScrubSection",
+      "default": {
+        "allow_values": [],
+        "except_fields": [
+          "event.system.user_id",
+          "event.system.provider_guid",
+          "event.system.activity_id",
+          "event.system.related_activity_id",
+          "event.event_data.SubjectUserSid",
+          "event.event_data.TargetUserSid",
+          "event.event_data.SubjectLogonId",
+          "event.event_data.TargetLogonId",
+          "event.event_data.TargetLinkedLogonId",
+          "event.event_data.LogonId",
+          "event.event_data.LogonGuid",
+          "event.event_data.TargetLogonGuid",
+          "event.event_data.ProcessGuid",
+          "event.event_data.ParentProcessGuid",
+          "event.event_data.SourceProcessGuid",
+          "event.event_data.TargetProcessGuid",
+          "event.event_data.SourceProcessGUID",
+          "event.event_data.TargetProcessGUID",
+          "event.event_data.Hashes",
+          "event.event_data.Hash"
+        ],
+        "exclude_rules": [],
+        "hash_key_file": null,
+        "mode": "enforce",
+        "pii": true,
+        "redaction": "mask",
+        "secrets": true
+      }
+    },
     "sink": {
       "description": "Where to send it.",
       "$ref": "#/$defs/SinkSection"
@@ -204,6 +239,37 @@
         },
         "tags": {
           "description": "Stamped on every record as `tags`, such as a site or a role.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AllowValuesSection": {
+      "description": "Values left alone: those a regex matches or a stopword is in.",
+      "type": "object",
+      "properties": {
+        "regexes": {
+          "description": "Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "description": "The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "stopwords": {
+          "description": "Words that leave a value alone when it holds one, in any case.",
           "type": "array",
           "default": [],
           "items": {
@@ -647,11 +713,16 @@
           "description": "The record keeps only `fields` under `event`, and goes on.",
           "type": "string",
           "const": "keep"
+        },
+        {
+          "description": "The record is scrubbed in `mode`, and goes on.",
+          "type": "string",
+          "const": "scrub"
         }
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep rules run last, on a record\nthat is sent. A rule that fails on a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep rules run on a record that is\nsent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails\non a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {
@@ -676,6 +747,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "mode": {
+          "description": "With `scrub`: `enforce`, the default, `observe` or `off`, in place of `scrub.mode`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScrubModeSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pattern": {
           "description": "With `mask`: a regular expression, each match of which in the field is replaced.",
@@ -1328,6 +1410,21 @@
         }
       ]
     },
+    "RedactionSection": {
+      "description": "What replaces a secret or piece of personal data.",
+      "oneOf": [
+        {
+          "description": "`[<RULE>_REDACTED]`, such as `[EMAIL_REDACTED]`.",
+          "type": "string",
+          "const": "mask"
+        },
+        {
+          "description": "`[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.",
+          "type": "string",
+          "const": "hash"
+        }
+      ]
+    },
     "RouteSection": {
       "description": "One way to reach the destination, and how it is proven.",
       "type": "object",
@@ -1392,6 +1489,106 @@
         "name",
         "sink"
       ]
+    },
+    "ScrubModeSection": {
+      "description": "What a scrub does.",
+      "oneOf": [
+        {
+          "description": "What is found is replaced with a token.",
+          "type": "string",
+          "const": "enforce"
+        },
+        {
+          "description": "What is found is counted, and the record is sent as it is.",
+          "type": "string",
+          "const": "observe"
+        },
+        {
+          "description": "Nothing is looked for.",
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
+    "ScrubSection": {
+      "description": "Secrets and personal data replaced in each record a source reads, by scalo's scrubber.\n\nIt runs at each source, after the source's filter rules, unless one of its `scrub` rules\nmatches the record and says otherwise.",
+      "type": "object",
+      "properties": {
+        "allow_values": {
+          "description": "Values a scrub leaves alone, each counted as allowlisted: secrets, and with no `rules`, personal data too.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AllowValuesSection"
+          }
+        },
+        "except_fields": {
+          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.",
+          "type": "array",
+          "default": [
+            "event.system.user_id",
+            "event.system.provider_guid",
+            "event.system.activity_id",
+            "event.system.related_activity_id",
+            "event.event_data.SubjectUserSid",
+            "event.event_data.TargetUserSid",
+            "event.event_data.SubjectLogonId",
+            "event.event_data.TargetLogonId",
+            "event.event_data.TargetLinkedLogonId",
+            "event.event_data.LogonId",
+            "event.event_data.LogonGuid",
+            "event.event_data.TargetLogonGuid",
+            "event.event_data.ProcessGuid",
+            "event.event_data.ParentProcessGuid",
+            "event.event_data.SourceProcessGuid",
+            "event.event_data.TargetProcessGuid",
+            "event.event_data.SourceProcessGUID",
+            "event.event_data.TargetProcessGUID",
+            "event.event_data.Hashes",
+            "event.event_data.Hash"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude_rules": {
+          "description": "Rules never run, by id: a gitleaks rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hash_key_file": {
+          "description": "With `redaction: hash`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "mode": {
+          "description": "What a scrub does to a record no `scrub` rule matches.",
+          "$ref": "#/$defs/ScrubModeSection",
+          "default": "enforce"
+        },
+        "pii": {
+          "description": "Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.",
+          "type": "boolean",
+          "default": true
+        },
+        "redaction": {
+          "description": "What replaces what is found.",
+          "$ref": "#/$defs/RedactionSection",
+          "default": "mask"
+        },
+        "secrets": {
+          "description": "Finds credentials: by gitleaks' rules, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
     },
     "SelectionKeyword": {
       "description": "`none` or `all`.",

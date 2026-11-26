@@ -14,7 +14,7 @@
 
 use std::borrow::Cow;
 use std::slice;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::Regex;
 use scalo::transport::filter::{
@@ -24,9 +24,10 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::config::{FilterActionSection, FilterSection};
+use crate::config::{FilterActionSection, FilterSection, ScrubModeSection};
 use crate::cursor::StreamId;
 use crate::record::Record;
+use crate::scrub::{Scrubbers, Work};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// Called once for each record the rules drop.
@@ -37,7 +38,42 @@ pub struct RecordFilter {
     masks: Vec<Mask>,
     drops: Option<TransportFilterEngine>,
     keeps: Vec<Keep>,
+    scrubs: Vec<ScrubRule>,
     on_drop: OnDrop,
+    scrubbing: Option<Scrubbing>,
+    work: Mutex<Work>,
+}
+
+/// What a filter scrubs with.
+#[derive(Debug, Clone)]
+pub struct Scrubbing {
+    /// The scrubbers the config built.
+    pub scrubbers: Arc<Scrubbers>,
+    /// The mode for a record no scrub rule matches: `scrub.mode` at a source, none before the
+    /// sink.
+    pub fallback: Option<ScrubModeSection>,
+}
+
+impl Scrubbing {
+    /// Whether a record no rule decides is scrubbed.
+    fn by_default(&self) -> bool {
+        self.fallback
+            .is_some_and(|mode| self.scrubbers.scrubs(mode))
+    }
+}
+
+/// A scrub rule: when its expression matches, the record is scrubbed in `mode`.
+struct ScrubRule {
+    when: TransportFilterEngine,
+    mode: ScrubModeSection,
+}
+
+/// What the rules made of a record.
+enum Verdict {
+    /// A drop rule matched.
+    Dropped,
+    /// It is sent, scrubbed in the mode of the first scrub rule that matched, if one did.
+    Sent(Option<ScrubModeSection>),
 }
 
 /// A keep rule: when its expression matches, the record's event is cut to these paths.
@@ -256,29 +292,53 @@ pub fn credential_masks() -> Vec<FilterSection> {
 
 impl RecordFilter {
     /// `rules` compiled, calling `on_drop` for each drop, or `None` when there are no rules.
+    /// Scrub rules compile and scrub nothing, as [`RecordFilter::with_scrubbing`] gives them
+    /// the scrubbers.
     ///
     /// # Errors
     ///
-    /// A rule that does not parse, exceeds the budget, or needs the complex tier without
-    /// `allow_complex`, a mask rule missing its field or pattern, or a drop rule with them.
+    /// As [`RecordFilter::with_scrubbing`].
     pub fn new(
         rules: &[FilterSection],
         allow_complex: bool,
         on_drop: OnDrop,
     ) -> Result<Option<Arc<Self>>, String> {
-        if rules.is_empty() {
+        Self::with_scrubbing(rules, allow_complex, on_drop, None)
+    }
+
+    /// `rules` compiled, calling `on_drop` for each drop and scrubbing with `scrubbing`, or
+    /// `None` when there are no rules and nothing is scrubbed by default.
+    ///
+    /// # Errors
+    ///
+    /// A rule that does not parse, exceeds the budget, or needs the complex tier without
+    /// `allow_complex`, a mask rule missing its field or pattern, a rule of another action
+    /// with them, or `mode` on a rule that does not scrub.
+    pub fn with_scrubbing(
+        rules: &[FilterSection],
+        allow_complex: bool,
+        on_drop: OnDrop,
+        scrubbing: Option<Scrubbing>,
+    ) -> Result<Option<Arc<Self>>, String> {
+        if rules.is_empty() && !scrubbing.as_ref().is_some_and(Scrubbing::by_default) {
             return Ok(None);
         }
         let mut masks = Vec::new();
         let mut drops = Vec::new();
         let mut keeps = Vec::new();
+        let mut scrubs = Vec::new();
         for rule in rules {
             if rule.action != FilterActionSection::Keep && !rule.fields.is_empty() {
                 return Err("`fields` goes with `action: keep`".to_owned());
             }
+            if rule.action != FilterActionSection::Scrub && rule.mode.is_some() {
+                return Err("`mode` goes with `action: scrub`".to_owned());
+            }
             match rule.action {
                 FilterActionSection::Mask => masks.push(mask(rule, allow_complex)?),
-                FilterActionSection::Drop | FilterActionSection::Keep
+                FilterActionSection::Drop
+                | FilterActionSection::Keep
+                | FilterActionSection::Scrub
                     if rule.field.is_some() || rule.pattern.is_some() || rule.replace.is_some() =>
                 {
                     return Err(
@@ -287,6 +347,10 @@ impl RecordFilter {
                 }
                 FilterActionSection::Keep => keeps.push(keep(rule, allow_complex)?),
                 FilterActionSection::Drop => drops.push(rule),
+                FilterActionSection::Scrub => scrubs.push(ScrubRule {
+                    when: engine(&[rule], allow_complex)?,
+                    mode: rule.mode.unwrap_or_default(),
+                }),
             }
         }
         let drops = if drops.is_empty() {
@@ -298,7 +362,10 @@ impl RecordFilter {
             masks,
             drops,
             keeps,
+            scrubs,
             on_drop,
+            scrubbing,
+            work: Mutex::default(),
         })))
     }
 
@@ -314,19 +381,46 @@ impl RecordFilter {
         Ok(())
     }
 
-    /// Masks `record`, says whether it is sent, and cuts a sent one to the fields its keep
-    /// rules name. A record that cannot be serialised is sent
-    /// as it is.
+    /// Masks `record`, says whether it is sent, cuts a sent one to the fields its keep rules
+    /// name, and scrubs it. The rules pass a record that cannot be serialised as it is, and
+    /// the default scrub still runs on it.
     pub fn apply(&self, record: &mut Record) -> bool {
+        let decided = if self.has_rules() {
+            match self.judge(record) {
+                Verdict::Dropped => return false,
+                Verdict::Sent(mode) => mode,
+            }
+        } else {
+            None
+        };
+        if let Some(scrubbing) = &self.scrubbing
+            && let Some(mode) = decided.or(scrubbing.fallback)
+        {
+            let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+            scrubbing
+                .scrubbers
+                .scrub(mode, &mut record.event, &mut work);
+        }
+        true
+    }
+
+    const fn has_rules(&self) -> bool {
+        !self.masks.is_empty()
+            || self.drops.is_some()
+            || !self.keeps.is_empty()
+            || !self.scrubs.is_empty()
+    }
+
+    fn judge(&self, record: &mut Record) -> Verdict {
         let Ok(mut json) = serde_json::to_vec(&*record) else {
-            return true;
+            return Verdict::Sent(None);
         };
         for mask in &self.masks {
             if matches!(mask.when.apply_inbound(&json), FilterDisposition::Drop)
                 && mask.rewrite(&mut record.event)
             {
                 let Ok(masked) = serde_json::to_vec(&*record) else {
-                    return true;
+                    return Verdict::Sent(None);
                 };
                 json = masked;
             }
@@ -335,14 +429,30 @@ impl RecordFilter {
             self.drops.as_ref().map(|drops| drops.apply_inbound(&json))
         {
             (self.on_drop)();
-            return false;
+            return Verdict::Dropped;
         }
+        let mut cut = false;
         for keep in &self.keeps {
             if matches!(keep.when.apply_inbound(&json), FilterDisposition::Drop) {
                 record.event = keep.project(&record.event);
+                cut = true;
             }
         }
-        true
+        if self.scrubs.is_empty() {
+            return Verdict::Sent(None);
+        }
+        if cut {
+            let Ok(kept) = serde_json::to_vec(&*record) else {
+                return Verdict::Sent(None);
+            };
+            json = kept;
+        }
+        Verdict::Sent(
+            self.scrubs
+                .iter()
+                .find(|rule| matches!(rule.when.apply_inbound(&json), FilterDisposition::Drop))
+                .map(|rule| rule.mode),
+        )
     }
 }
 
@@ -1112,6 +1222,21 @@ mod tests {
                 },
                 Some("go with `action: mask`"),
             ),
+            (scrub_rule("true", Some(ScrubModeSection::Off)), None),
+            (
+                FilterSection {
+                    pattern: Some("x".into()),
+                    ..scrub_rule("true", None)
+                },
+                Some("go with `action: mask`"),
+            ),
+            (
+                FilterSection {
+                    mode: Some(ScrubModeSection::Observe),
+                    ..rule("true")
+                },
+                Some("`mode` goes with `action: scrub`"),
+            ),
         ];
         for (rule, refused) in cases {
             let got = RecordFilter::check(std::slice::from_ref(&rule), false).err();
@@ -1147,6 +1272,225 @@ mod tests {
             RecordFilter::new(&[], false, Arc::new(|| {}))
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    fn scrub_rule(expression: &str, mode: Option<ScrubModeSection>) -> FilterSection {
+        FilterSection {
+            action: FilterActionSection::Scrub,
+            mode,
+            ..FilterSection::drop(expression)
+        }
+    }
+
+    // Test tokens are split so secret scanners of this repo pass them over.
+    const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
+    const AWS_KEY: &str = concat!("AKIA", "Z7Q3VN4L2XK6PW5M");
+    const CARD: &str = "4111 1111 1111 1111";
+
+    #[test]
+    fn a_scrub_rule_or_else_the_default_says_how_a_record_is_scrubbed() {
+        use crate::config::{AllowValuesSection, DEFAULT_SCRUB_EXCEPTIONS, ScrubSection};
+        use crate::scrub::{Scrubbers, Tally};
+
+        let shipped_tally = Arc::new(Tally::default());
+        let shipped = Arc::new(
+            Scrubbers::new(&ScrubSection::default(), None, Arc::clone(&shipped_tally)).unwrap(),
+        );
+        let site_tally = Arc::new(Tally::default());
+        let site = ScrubSection {
+            except_fields: DEFAULT_SCRUB_EXCEPTIONS
+                .iter()
+                .map(|p| (*p).to_owned())
+                .chain(["event.app.trace".to_owned()])
+                .collect(),
+            allow_values: vec![
+                AllowValuesSection {
+                    stopwords: vec!["r2b9kq7".into()],
+                    rules: vec!["github-pat".into()],
+                    ..AllowValuesSection::default()
+                },
+                AllowValuesSection {
+                    stopwords: vec!["example.org".into()],
+                    ..AllowValuesSection::default()
+                },
+            ],
+            exclude_rules: vec!["aws-access-token".into(), "credit-card".into()],
+            ..ScrubSection::default()
+        };
+        let site = Arc::new(Scrubbers::new(&site, None, Arc::clone(&site_tally)).unwrap());
+        let message = |text: &str| json!({ "message": text });
+        let plain = format!("login ok, pushed with {PAT}, paid by card {CARD}");
+        let scrubbed =
+            "login ok, pushed with [GITHUB_PAT_REDACTED], paid by card [CREDIT_CARD_REDACTED]";
+        let aws: &str = &format!("signed with {AWS_KEY} today");
+        let enforce = Some(ScrubModeSection::Enforce);
+        let on_app = r#"source.name == "app""#;
+        // (scrubbers, rules, fallback, event, event after, kind, how many more of it)
+        let cases = [
+            (
+                &shipped,
+                vec![],
+                enforce,
+                json!({ "user": { "password": "hunter2" }, "note": format!("pushed with {PAT} by card {CARD}") }),
+                json!({ "user": { "password": "[CREDENTIAL_FIELD_REDACTED]" },
+                    "note": "pushed with [GITHUB_PAT_REDACTED] by card [CREDIT_CARD_REDACTED]" }),
+                "redacted",
+                3,
+            ),
+            (
+                &shipped,
+                vec![],
+                enforce,
+                message(&plain),
+                message(scrubbed),
+                "redacted",
+                2,
+            ),
+            (
+                &shipped,
+                vec![],
+                enforce,
+                message(aws),
+                message("signed with [AWS_ACCESS_TOKEN_REDACTED] today"),
+                "redacted",
+                1,
+            ),
+            (
+                &shipped,
+                vec![scrub_rule("true", Some(ScrubModeSection::Observe))],
+                enforce,
+                message(&plain),
+                message(&plain),
+                "observed",
+                2,
+            ),
+            (
+                &shipped,
+                vec![scrub_rule(on_app, Some(ScrubModeSection::Off))],
+                enforce,
+                message(&plain),
+                message(&plain),
+                "redacted",
+                0,
+            ),
+            (
+                &shipped,
+                vec![scrub_rule(
+                    r#"source.name == "other""#,
+                    Some(ScrubModeSection::Off),
+                )],
+                enforce,
+                message(&plain),
+                message(scrubbed),
+                "redacted",
+                2,
+            ),
+            (
+                &shipped,
+                vec![scrub_rule(on_app, None)],
+                None,
+                message(&plain),
+                message(scrubbed),
+                "redacted",
+                2,
+            ),
+            (
+                &shipped,
+                vec![scrub_rule(r#"source.name == "other""#, None)],
+                None,
+                message(&plain),
+                message(&plain),
+                "redacted",
+                0,
+            ),
+            (
+                &shipped,
+                vec![],
+                enforce,
+                json!({ "event_data": { "SubjectLogonId": "0x3e7", "Hashes": format!("SHA256={PAT}"),
+                    "CommandLine": format!("git push {PAT}") } }),
+                json!({ "event_data": { "SubjectLogonId": "0x3e7", "Hashes": format!("SHA256={PAT}"),
+                    "CommandLine": "git push [GITHUB_PAT_REDACTED]" } }),
+                "excepted_field",
+                1,
+            ),
+            (
+                &site,
+                vec![],
+                enforce,
+                json!({ "app": { "trace": "mail bob@corp.test" } }),
+                json!({ "app": { "trace": "mail bob@corp.test" } }),
+                "excepted_field",
+                1,
+            ),
+            (
+                &site,
+                vec![],
+                enforce,
+                message("mail alice@example.org"),
+                message("mail alice@example.org"),
+                "allowlisted_value",
+                1,
+            ),
+            (
+                &site,
+                vec![],
+                enforce,
+                message(&format!("paid by card {CARD}")),
+                message(&format!("paid by card {CARD}")),
+                "redacted",
+                0,
+            ),
+            (
+                &site,
+                vec![],
+                enforce,
+                message(&format!("pushed with {PAT}")),
+                message(&format!("pushed with {PAT}")),
+                "allowlisted_value",
+                1,
+            ),
+            (
+                &site,
+                vec![],
+                enforce,
+                message(aws),
+                message(aws),
+                "redacted",
+                0,
+            ),
+        ];
+        for (scrubbers, rules, fallback, event, after, kind, more) in cases {
+            let tally = if Arc::ptr_eq(scrubbers, &shipped) {
+                &shipped_tally
+            } else {
+                &site_tally
+            };
+            let before = tally.summary()[kind].as_u64().unwrap();
+            let scrubbing = Scrubbing {
+                scrubbers: Arc::clone(scrubbers),
+                fallback,
+            };
+            let filter =
+                RecordFilter::with_scrubbing(&rules, false, Arc::new(|| {}), Some(scrubbing))
+                    .unwrap()
+                    .unwrap();
+            let mut record = record("app", &event);
+            assert!(filter.apply(&mut record), "{event}");
+            assert_eq!(record.event, after, "{rules:?} on {event}");
+            let counted = tally.summary()[kind].as_u64().unwrap() - before;
+            assert_eq!(counted, more, "{kind} for {rules:?} on {event}");
+        }
+        let off = Scrubbing {
+            scrubbers: shipped,
+            fallback: Some(ScrubModeSection::Off),
+        };
+        assert!(
+            RecordFilter::with_scrubbing(&[], false, Arc::new(|| {}), Some(off))
+                .unwrap()
+                .is_none(),
+            "nothing to do builds no filter"
         );
     }
 

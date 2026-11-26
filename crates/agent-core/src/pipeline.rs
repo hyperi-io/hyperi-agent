@@ -44,6 +44,7 @@ use crate::filter::RecordFilter;
 use crate::memory::MemoryGate;
 use crate::own_events::Kind;
 use crate::record::{Labels, Record, Sequence};
+use crate::scrub::Tally;
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
 use crate::source_stats::{SourceRegistry, SourceStats};
@@ -163,6 +164,8 @@ pub struct PipelineStats {
     pub memory_paused: AtomicBool,
     /// What each source has read, dropped and failed on, by configured name.
     pub sources: Arc<SourceRegistry>,
+    /// What scrubbing has found, by rule, layer and kind.
+    pub scrub: Arc<Tally>,
     /// When the sink last stored a batch, in Unix nanoseconds. 0 until it has.
     last_delivered_nanos: AtomicI64,
     /// When the oldest record read and not yet delivered or rejected was collected, in Unix

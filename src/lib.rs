@@ -20,12 +20,14 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
-use agent_core::config::{AgentConfig, LogLevel, MetricsSection, SinkSection, SourceSection};
+use agent_core::config::{
+    AgentConfig, FilterActionSection, LogLevel, MetricsSection, SinkSection, SourceSection,
+};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
-use agent_core::filter::{FilteredSource, RecordFilter};
+use agent_core::filter::{FilteredSource, RecordFilter, Scrubbing};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
@@ -39,6 +41,7 @@ use agent_core::platform::{Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
+use agent_core::scrub::Scrubbers;
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
@@ -189,8 +192,10 @@ pub async fn dispatch(args: Args) -> Result<()> {
     match args.command {
         Command::Validate { config, explain } => {
             let setup = Setup::load(platform.as_ref(), config)?;
+            let stats = Arc::<PipelineStats>::default();
             let filtering = Filtering {
-                stats: Arc::default(),
+                scrubbers: setup.scrubbers(&stats, None)?,
+                stats,
                 allow_complex: setup.config.pipeline.allow_complex_filters,
             };
             let sources = setup.sources(&platform, &filtering)?;
@@ -297,16 +302,17 @@ pub async fn dispatch(args: Args) -> Result<()> {
     }
 }
 
-/// What a source's filter rules need: where they count their drops, and whether complex
-/// rules are allowed.
+/// What a source's filter rules need: where they count their drops, whether complex rules
+/// are allowed, and the scrubbers.
 #[derive(Clone)]
 struct Filtering {
     stats: Arc<PipelineStats>,
     allow_complex: bool,
+    scrubbers: Arc<Scrubbers>,
 }
 
 /// Builds the source for one section: the core's own types, or this OS's, behind its
-/// filter rules when it has any.
+/// filter rules and the default scrub.
 fn build_source(
     platform: &dyn Platform,
     section: &SourceSection,
@@ -332,8 +338,17 @@ fn build_source(
             stats.note_dropped();
         }
     });
+    let scrubbing = Scrubbing {
+        scrubbers: Arc::clone(&filtering.scrubbers),
+        fallback: Some(filtering.scrubbers.mode()),
+    };
     Ok(
-        match RecordFilter::new(section.filters(), filtering.allow_complex, on_drop)? {
+        match RecordFilter::with_scrubbing(
+            section.filters(),
+            filtering.allow_complex,
+            on_drop,
+            Some(scrubbing),
+        )? {
             Some(filter) => Arc::new(FilteredSource::new(source, filter)),
             None => source,
         },
@@ -406,6 +421,28 @@ impl Setup {
             agent,
             chosen,
         })
+    }
+
+    /// The scrubbers the config describes, counting into `stats`, with an install's own hash
+    /// key kept in `key_dir`. Each mode a scrub rule in the config names is built now.
+    fn scrubbers(&self, stats: &PipelineStats, key_dir: Option<&Path>) -> Result<Arc<Scrubbers>> {
+        let scrubbers = Scrubbers::new(&self.config.scrub, key_dir, Arc::clone(&stats.scrub))
+            .map_err(anyhow::Error::msg)
+            .context("building the scrubber")?;
+        let overrides = self.config.discover.overrides.values();
+        let rules = self
+            .chosen
+            .iter()
+            .flat_map(|(section, _)| section.filters())
+            .chain(self.config.sink.filters())
+            .chain(overrides.flat_map(|o| o.filters.iter().flatten()));
+        for rule in rules.filter(|r| r.action == FilterActionSection::Scrub) {
+            scrubbers
+                .prime(rule.mode.unwrap_or_default())
+                .map_err(anyhow::Error::msg)
+                .context("building the scrubber")?;
+        }
+        Ok(Arc::new(scrubbers))
     }
 
     fn sources(
@@ -659,10 +696,12 @@ struct Built {
     level: Option<Arc<LevelControl>>,
     /// The connection `metrics.otlp` names, when the config sets one.
     metrics_otlp: Option<OtlpConnection>,
+    /// What the sources and the sink's scrub rules scrub with.
+    scrubbers: Arc<Scrubbers>,
 }
 
 /// Reads the config in `read` as the config at `path`, and builds its sources and sink. Filter
-/// drops count in `stats`.
+/// drops and scrub finds count in `stats`.
 fn build(
     platform: &Arc<dyn Platform>,
     path: &Path,
@@ -673,6 +712,7 @@ fn build(
     let filtering = Filtering {
         stats: Arc::clone(stats),
         allow_complex: setup.config.pipeline.allow_complex_filters,
+        scrubbers: setup.scrubbers(stats, Some(&setup.state_dir))?,
     };
     let mut sources = setup.sources(platform, &filtering)?;
     let level = setup.leveled(platform, &mut sources, &filtering);
@@ -697,6 +737,7 @@ fn build(
         cert,
         level,
         metrics_otlp,
+        scrubbers: filtering.scrubbers,
     })
 }
 
@@ -835,6 +876,7 @@ fn assemble(
         sink,
         cert,
         level,
+        scrubbers,
         ..
     } = built;
     let hashes = Hashes::of(&setup.config);
@@ -876,10 +918,14 @@ fn assemble(
     pipeline_config.tap.clone_from(&shared.tap);
     pipeline_config.spool = setup.config.spool_config(&setup.state_dir);
     let sink_stats = Arc::clone(shared.stats);
-    pipeline_config.sink_filter = RecordFilter::new(
+    pipeline_config.sink_filter = RecordFilter::with_scrubbing(
         setup.config.sink.filters(),
         setup.config.pipeline.allow_complex_filters,
         Arc::new(move || sink_stats.note_filtered()),
+        Some(Scrubbing {
+            scrubbers,
+            fallback: None,
+        }),
     )
     .map_err(anyhow::Error::msg)?;
     let pipeline = Pipeline::new(
