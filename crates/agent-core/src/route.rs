@@ -22,7 +22,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -36,16 +36,17 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
-use tokio_rustls::rustls::RootCertStore;
-use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 use crate::config::{Checker, ConfigError, SinkSection, SyslogTransport, TlsSection};
 use crate::dns::{self, Doh};
 use crate::http_sink::TlsSettings;
 use crate::pipeline::jittered;
 use crate::record::Record;
+use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, ReadyFuture, Sink};
-use crate::syslog_sink::client_config;
 
 /// Ordered routes to one destination.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -241,6 +242,14 @@ impl Proven {
 
     fn set(&self, address: Option<SocketAddr>) {
         *self.address.lock().unwrap_or_else(PoisonError::into_inner) = address;
+    }
+}
+
+/// Answers the proven host with the proven address, and every other name with none.
+impl scalo::transport::ConnectResolver for Proven {
+    fn resolve(&self, host: &str) -> Option<SocketAddr> {
+        self.address()
+            .filter(|_| host.eq_ignore_ascii_case(&self.host))
     }
 }
 
@@ -481,12 +490,8 @@ impl RoutedSink {
             let pin = if pins.is_empty() {
                 None
             } else {
-                let settings = TlsSettings {
-                    extra_ca: pins,
-                    exclusive: true,
-                    client_identity: end.tls.and_then(|t| t.client_identity),
-                };
-                let config = client_config(&settings).map_err(|e| fail(e.to_string()))?;
+                let identity = end.tls.and_then(|t| t.client_identity);
+                let config = pin_config(&pins, identity.as_deref()).map_err(fail)?;
                 Some(TlsConnector::from(Arc::new(config)))
             };
             let checked = route
@@ -1340,6 +1345,39 @@ fn pins(route: &RouteSection, end: &Endpoint) -> Vec<PathBuf> {
         Some(tls) if route.pin.is_empty() && tls.exclusive => tls.extra_ca.clone(),
         _ => route.pin.clone(),
     }
+}
+
+/// A TLS client trusting `pins` alone, with the sink's client identity if it has one.
+fn pin_config(pins: &[PathBuf], identity: Option<&Path>) -> Result<ClientConfig, String> {
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let mut roots = RootCertStore::empty();
+    for path in pins {
+        let pem = read_trusted_file(path, Readers::Anyone).map_err(|e| e.to_string())?;
+        for cert in certs_in(&pem, path)? {
+            roots
+                .add(cert)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    let builder = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS versions: {e}"))?
+        .with_root_certificates(roots);
+    let Some(path) = identity else {
+        return Ok(builder.with_no_client_auth());
+    };
+    let pem = read_trusted_file(path, Readers::OwnerOnly).map_err(|e| e.to_string())?;
+    let key =
+        PrivateKeyDer::from_pem_slice(&pem).map_err(|e| format!("{}: {e}", path.display()))?;
+    builder
+        .with_client_auth_cert(certs_in(&pem, path)?, key)
+        .map_err(|e| format!("client_identity: {e}"))
+}
+
+fn certs_in(pem: &[u8], path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
+    CertificateDer::pem_slice_iter(pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl Checked {

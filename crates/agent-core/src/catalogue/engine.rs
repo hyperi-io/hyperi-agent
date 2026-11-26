@@ -212,7 +212,7 @@ impl DefinedService {
                     .as_ref()
                     .and_then(|read| read.var(var).map(str::to_owned))
                 else {
-                    let refused = read.map(|read| read.refused).unwrap_or_default();
+                    let refused = read.map_or_default(|read| read.refused);
                     return Step::Missed(with_refused(
                         format!("unit {unit} sets no {var}"),
                         &refused,
@@ -683,8 +683,7 @@ impl Scope<'_> {
             Selector::Value(name) => {
                 return Ok(self
                     .value(name)?
-                    .map(|read| vec![(usize::MAX, read)])
-                    .unwrap_or_default());
+                    .map_or_default(|read| vec![(usize::MAX, read)]));
             }
         };
         if raw.is_empty()

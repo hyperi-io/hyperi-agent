@@ -889,8 +889,7 @@ impl<'a> Apache<'a> {
             "include" | "includeoptional" => Item::Include {
                 patterns: args
                     .first()
-                    .map(|pattern| self.include_candidates(pattern))
-                    .unwrap_or_default(),
+                    .map_or_default(|pattern| self.include_candidates(pattern)),
                 required: name.eq_ignore_ascii_case("include"),
             },
             lower => {

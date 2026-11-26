@@ -325,7 +325,7 @@ fn event_data(node: Node<'_, '_>, body: &mut Map<String, Value>) {
 fn element(node: Node<'_, '_>) -> Value {
     let children: Vec<Node<'_, '_>> = node.children().filter(Node::is_element).collect();
     if children.is_empty() && node.attributes().next().is_none() {
-        return Value::from(node.text().map(str::trim).unwrap_or_default());
+        return Value::from(node.text().map_or_default(str::trim));
     }
     let mut map = Map::new();
     for a in node.attributes() {

@@ -1,28 +1,35 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/http_sink.rs
-// Purpose:   Posts batches to an HTTP intake and classifies the answer
+// Purpose:   Posts batches to an HTTP intake through scalo's HTTP transport
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Posts batches to an HTTP intake and classifies the answer.
+//! Posts batches to an HTTP intake through scalo's HTTP transport.
 //!
 //! Endpoints are tried in order within one attempt. They are one destination: a receiver
 //! that drops repeats by record id sees the same ids from every endpoint.
 
+use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::fmt;
-use std::io::{self, Write};
+use std::future::Future as _;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use reqwest::header::{
-    CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
+use reqwest::header::{HeaderMap, RETRY_AFTER};
+use scalo::compression::{Codec, Compression};
+use scalo::crypto::CryptoProfile;
+use scalo::framing::FramingConfig;
+use scalo::sensitive::SensitiveString;
+use scalo::tls::{ClientTlsConfig, TrustChoice};
+use scalo::transport::{
+    HttpAuth, HttpEndpoint, HttpTransport, HttpTransportConfig, PayloadFormat, ProxyConfig,
+    Record as WireRecord, RecordMeta, SendResult, TransportSender as _,
 };
-use reqwest::{Certificate, Client, Identity, Proxy, StatusCode};
 use tokio::time::Instant;
 
 use crate::record::Record;
@@ -69,6 +76,21 @@ impl fmt::Debug for Auth {
     }
 }
 
+impl Auth {
+    fn to_scalo(&self) -> HttpAuth {
+        match self {
+            Self::None => HttpAuth::None,
+            Self::Basic { user, password } => HttpAuth::Basic {
+                username: user.clone(),
+                password: SensitiveString::new(password.as_str()),
+            },
+            Self::Bearer(token) => HttpAuth::Bearer {
+                token: SensitiveString::new(token.as_str()),
+            },
+        }
+    }
+}
+
 /// One intake address.
 #[derive(Clone)]
 pub struct Endpoint {
@@ -108,6 +130,16 @@ impl fmt::Debug for ProxySetting {
     }
 }
 
+impl ProxySetting {
+    pub(crate) fn to_scalo(&self) -> ProxyConfig {
+        match self {
+            Self::None => ProxyConfig::None,
+            Self::System => ProxyConfig::System,
+            Self::Url(url) => ProxyConfig::Url(SensitiveString::new(url.as_str())),
+        }
+    }
+}
+
 /// `url` with any `user:password@` left out of its authority.
 pub(crate) fn without_userinfo(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
@@ -128,6 +160,32 @@ pub struct TlsSettings {
     pub exclusive: bool,
     /// PEM file holding a client certificate chain and its private key.
     pub client_identity: Option<PathBuf>,
+}
+
+impl TlsSettings {
+    /// scalo's client TLS for these settings, once every named file passes the trust check.
+    /// Without `exclusive`, `shared` trusts the OS with `extra_ca` added. TLS 1.2 stays on,
+    /// as some receivers the agent ships to offer no TLS 1.3.
+    pub(crate) fn to_scalo(&self, shared: TrustChoice) -> Result<ClientTlsConfig, SecretFileError> {
+        for path in &self.extra_ca {
+            read_trusted_file(path, Readers::Anyone)?;
+        }
+        if let Some(identity) = &self.client_identity {
+            read_trusted_file(identity, Readers::OwnerOnly)?;
+        }
+        Ok(ClientTlsConfig {
+            profile: CryptoProfile::Commercial,
+            trust: if self.exclusive {
+                TrustChoice::Bundle
+            } else {
+                shared
+            },
+            ca_paths: self.extra_ca.clone(),
+            client_cert_path: self.client_identity.clone(),
+            client_key_path: self.client_identity.clone(),
+            ..ClientTlsConfig::default()
+        })
+    }
 }
 
 /// HTTP sink settings.
@@ -182,6 +240,54 @@ impl HttpSinkConfig {
             proxy: ProxySetting::None,
         }
     }
+
+    fn to_scalo(&self) -> Result<HttpTransportConfig, HttpSinkError> {
+        let mut endpoints = self.endpoints.iter();
+        let first = endpoints
+            .next()
+            .ok_or_else(|| HttpSinkError::Invalid("no endpoint".into()))?;
+        let (framing_type, key) = match self.body {
+            Body::EventsObject => ("json_wrapped", "events"),
+            Body::Array => ("json_array", "records"),
+            Body::Ndjson => ("ndjson", "records"),
+        };
+        Ok(HttpTransportConfig {
+            endpoint: Some(first.url.clone()),
+            auth: first.auth.to_scalo(),
+            failover: endpoints
+                .map(|e| HttpEndpoint {
+                    url: e.url.clone(),
+                    auth: Some(e.auth.to_scalo()),
+                })
+                .collect(),
+            headers: self
+                .headers
+                .iter()
+                .map(|(name, value)| (name.clone(), SensitiveString::new(value.as_str())))
+                .collect::<BTreeMap<_, _>>(),
+            user_agent: Some(concat!("hyperi-agent/", env!("CARGO_PKG_VERSION")).into()),
+            framing: FramingConfig {
+                framing_type: framing_type.into(),
+                key: key.into(),
+            },
+            compression: if self.gzip {
+                Compression::new(Codec::Gzip).with_level(1)
+            } else {
+                Compression::NONE
+            },
+            success_status: self.delivered_status.clone(),
+            proxy: self.proxy.to_scalo(),
+            follow_redirects: false,
+            // The pipeline caps every wait at its longest backoff, an hour at most.
+            max_retry_after_ms: 3_600_000,
+            connect_timeout_ms: 10_000,
+            tls: self
+                .tls
+                .to_scalo(TrustChoice::Platform)
+                .map_err(HttpSinkError::Read)?,
+            ..HttpTransportConfig::default()
+        })
+    }
 }
 
 /// Errors building the sink.
@@ -197,9 +303,10 @@ pub enum HttpSinkError {
 
 /// Posts batches to an HTTP intake.
 pub struct HttpSink {
-    client: Client,
+    transport: HttpTransport,
     config: HttpSinkConfig,
-    delivered: Vec<StatusCode>,
+    /// Every endpoint's URL without credentials, for a retry's reason.
+    shown: String,
 }
 
 impl fmt::Debug for HttpSink {
@@ -211,7 +318,7 @@ impl fmt::Debug for HttpSink {
 }
 
 impl HttpSink {
-    /// Builds the client: OS trust plus `extra_ca`, the identity and the proxy.
+    /// Builds the transport: OS trust plus `extra_ca`, the identity and the proxy.
     ///
     /// # Errors
     ///
@@ -231,138 +338,47 @@ impl HttpSink {
     }
 
     fn build(config: HttpSinkConfig, proven: Option<Proven>) -> Result<Self, HttpSinkError> {
-        let invalid = |e: reqwest::Error| HttpSinkError::Invalid(e.to_string());
-        let read = |path: &PathBuf, readers: Readers| {
-            read_trusted_file(path, readers).map_err(HttpSinkError::Read)
-        };
-
-        let mut headers = HeaderMap::new();
-        for (name, value) in &config.headers {
-            let name = HeaderName::try_from(name.as_str())
-                .map_err(|e| HttpSinkError::Invalid(format!("header {name}: {e}")))?;
-            let value = HeaderValue::try_from(value.as_str())
-                .map_err(|e| HttpSinkError::Invalid(format!("header value: {e}")))?;
-            headers.insert(name, value);
-        }
-
-        // HTTP/2 is built in for DNS over HTTPS, and intakes stay on the HTTP/1.1 they expect.
-        let mut builder = Client::builder()
-            .user_agent(concat!("hyperi-agent/", env!("CARGO_PKG_VERSION")))
-            .default_headers(headers)
-            .redirect(reqwest::redirect::Policy::none())
-            .http1_only()
-            .connect_timeout(Duration::from_secs(10));
-
-        let mut roots = Vec::new();
-        for path in &config.tls.extra_ca {
-            roots.extend(
-                Certificate::from_pem_bundle(&read(path, Readers::Anyone)?).map_err(invalid)?,
-            );
-        }
-        if config.tls.exclusive {
-            builder = builder.tls_certs_only(roots);
-        } else if !roots.is_empty() {
-            builder = builder.tls_certs_merge(roots);
-        }
-        if let Some(path) = &config.tls.client_identity {
-            builder = builder
-                .identity(Identity::from_pem(&read(path, Readers::OwnerOnly)?).map_err(invalid)?);
-        }
-        builder = match &config.proxy {
-            ProxySetting::None => builder.no_proxy(),
-            ProxySetting::System => builder,
-            ProxySetting::Url(url) => builder.proxy(Proxy::all(url.as_str()).map_err(invalid)?),
-        };
+        let settings = config.to_scalo()?;
+        let mut builder = HttpTransport::builder(&settings);
         if let Some(proven) = proven {
-            builder = builder
-                .dns_resolver(ProvenResolver(proven))
-                .pool_max_idle_per_host(0);
+            builder = builder.resolver(Arc::new(proven));
         }
-
-        let client = builder.build().map_err(invalid)?;
-        let delivered = config
-            .delivered_status
+        // A send-only transport starts without waiting on anything, so one poll finishes it.
+        let start = std::pin::pin!(builder.start());
+        let Poll::Ready(started) = start.poll(&mut Context::from_waker(Waker::noop())) else {
+            return Err(HttpSinkError::Invalid(
+                "the HTTP transport did not start".into(),
+            ));
+        };
+        let transport = started.map_err(|e| HttpSinkError::Invalid(e.to_string()))?;
+        let shown = config
+            .endpoints
             .iter()
-            .filter_map(|s| StatusCode::from_u16(*s).ok())
-            .collect();
+            .map(|e| without_userinfo(&e.url))
+            .collect::<Vec<_>>()
+            .join(", ");
         Ok(Self {
-            client,
+            transport,
             config,
-            delivered,
+            shown,
         })
     }
 
-    fn encode(&self, batch: &[Record]) -> io::Result<Vec<u8>> {
-        let json = match self.config.body {
-            Body::EventsObject => serde_json::to_vec(&serde_json::json!({ "events": batch })),
-            Body::Array => serde_json::to_vec(batch),
-            Body::Ndjson => {
-                let mut out = Vec::new();
-                for record in batch {
-                    serde_json::to_writer(&mut out, record).map_err(io::Error::other)?;
-                    out.push(b'\n');
-                }
-                Ok(out)
-            }
-        }
-        .map_err(io::Error::other)?;
-        if !self.config.gzip {
-            return Ok(json);
-        }
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-        encoder.write_all(&json)?;
-        encoder.finish()
-    }
-
-    async fn post(&self, endpoint: &Endpoint, body: Vec<u8>, deadline: Instant) -> Delivery {
-        let content_type = if self.config.body == Body::Ndjson {
-            "application/x-ndjson"
-        } else {
-            "application/json"
-        };
-        let mut request = self
-            .client
-            .post(&endpoint.url)
-            .timeout(deadline.saturating_duration_since(Instant::now()))
-            .header(CONTENT_TYPE, content_type)
-            .body(body);
-        if self.config.gzip {
-            request = request.header(CONTENT_ENCODING, "gzip");
-        }
-        request = match &endpoint.auth {
-            Auth::None => request,
-            Auth::Basic { user, password } => request.basic_auth(user, Some(password)),
-            Auth::Bearer(token) => request.bearer_auth(token),
-        };
-        match request.send().await {
-            Ok(response) => classify(
-                response.status(),
-                &self.delivered,
-                retry_after(response.headers()),
-            ),
-            Err(e) => Delivery::Retry {
-                after: None,
-                reason: describe(e),
-            },
-        }
-    }
-}
-
-/// Answers the proven host with the proven address, and every other name with an error.
-struct ProvenResolver(Proven);
-
-impl reqwest::dns::Resolve for ProvenResolver {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let host = name.as_str().to_owned();
-        let found = self
-            .0
-            .address()
-            .filter(|_| host.eq_ignore_ascii_case(self.0.host()));
-        Box::pin(async move {
-            let address = found.ok_or_else(|| format!("{host} has no proven address"))?;
-            let addrs: reqwest::dns::Addrs = Box::new(std::iter::once(address));
-            Ok(addrs)
-        })
+    fn encode(batch: &[Record]) -> Result<Vec<WireRecord>, serde_json::Error> {
+        batch
+            .iter()
+            .map(|record| {
+                Ok(WireRecord {
+                    payload: serde_json::to_vec(record)?.into(),
+                    key: None,
+                    headers: Vec::new(),
+                    metadata: RecordMeta {
+                        timestamp_ms: None,
+                        format: PayloadFormat::Json,
+                    },
+                })
+            })
+            .collect()
     }
 }
 
@@ -382,57 +398,37 @@ pub(crate) fn describe(error: reqwest::Error) -> String {
 impl Sink for HttpSink {
     fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
         Box::pin(async move {
-            let body = match self.encode(batch) {
-                Ok(body) => body,
+            let records = match Self::encode(batch) {
+                Ok(records) => records,
                 Err(e) => {
                     return Delivery::Reject {
                         reason: format!("encoding the batch: {e}"),
                     };
                 }
             };
-            let mut longest_wait = None;
-            let mut retried = false;
-            let mut reasons = Vec::new();
-            let total = self.config.endpoints.len();
-            for (index, endpoint) in self.config.endpoints.iter().enumerate() {
-                let left = u32::try_from(total - index).unwrap_or(u32::MAX);
-                let now = Instant::now();
-                let share = now + deadline.saturating_duration_since(now) / left;
-                let reason = match self.post(endpoint, body.clone(), share).await {
-                    Delivery::Retry { after, reason } => {
-                        retried = true;
-                        longest_wait = longest_wait.max(after);
-                        reason
-                    }
-                    Delivery::Hold { reason } => reason,
-                    answer => return answer,
-                };
-                reasons.push(format!("{}: {reason}", without_userinfo(&endpoint.url)));
-            }
-            let reason = reasons.join("; ");
-            if retried || reasons.is_empty() {
-                Delivery::Retry {
-                    after: longest_wait,
-                    reason,
-                }
-            } else {
-                Delivery::Hold { reason }
+            let retry = |after| Delivery::Retry {
+                after,
+                reason: format!("not stored by {}", self.shown),
+            };
+            match self
+                .transport
+                .send_batch_by(&records, deadline.into_std())
+                .await
+            {
+                SendResult::Ok => Delivery::Delivered,
+                SendResult::Backpressured => retry(None),
+                SendResult::RetryAfter(after) => retry(Some(after)),
+                SendResult::Reject(e) => Delivery::Reject {
+                    reason: e.to_string(),
+                },
+                SendResult::FilteredDlq => Delivery::Reject {
+                    reason: "the batch is over the HTTP body limit".into(),
+                },
+                SendResult::Fatal(e) => Delivery::Hold {
+                    reason: e.to_string(),
+                },
             }
         })
-    }
-}
-
-/// What a status means for the batch that drew it.
-fn classify(status: StatusCode, delivered: &[StatusCode], after: Option<Duration>) -> Delivery {
-    if delivered.contains(&status) {
-        return Delivery::Delivered;
-    }
-    let reason = format!("HTTP {status}");
-    match status.as_u16() {
-        400 | 413 | 422 => Delivery::Reject { reason },
-        408 | 429 | 500..=599 => Delivery::Retry { after, reason },
-        300..=499 => Delivery::Hold { reason },
-        _ => Delivery::Retry { after, reason },
     }
 }
 
@@ -449,50 +445,9 @@ pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use reqwest::header::HeaderValue;
 
-    #[test]
-    fn answers_map_to_deliveries() {
-        let delivered = [StatusCode::OK, StatusCode::CREATED, StatusCode::NO_CONTENT];
-        let wait = Some(Duration::from_secs(7));
-        let cases: &[(u16, &str)] = &[
-            (200, "delivered"),
-            (201, "delivered"),
-            (204, "delivered"),
-            (202, "retry"),
-            (408, "retry"),
-            (429, "retry"),
-            (500, "retry"),
-            (503, "retry"),
-            (301, "hold"),
-            (303, "hold"),
-            (307, "hold"),
-            (308, "hold"),
-            (401, "hold"),
-            (403, "hold"),
-            (404, "hold"),
-            (405, "hold"),
-            (407, "hold"),
-            (409, "hold"),
-            (418, "hold"),
-            (400, "reject"),
-            (413, "reject"),
-            (422, "reject"),
-        ];
-        for (code, want) in cases {
-            let got = classify(StatusCode::from_u16(*code).unwrap(), &delivered, wait);
-            let kind = match &got {
-                Delivery::Delivered => "delivered",
-                Delivery::Retry { after, .. } => {
-                    assert_eq!(*after, wait, "HTTP {code} dropped Retry-After");
-                    "retry"
-                }
-                Delivery::Hold { .. } => "hold",
-                Delivery::Reject { .. } => "reject",
-            };
-            assert_eq!(kind, *want, "HTTP {code}");
-        }
-    }
+    use super::*;
 
     #[test]
     fn retry_after_reads_seconds_and_ignores_dates() {
@@ -506,11 +461,15 @@ mod tests {
         assert_eq!(retry_after(&headers), None);
     }
 
-    #[test]
-    fn secrets_never_reach_debug_output() {
+    #[tokio::test]
+    async fn secrets_never_reach_debug_output() {
         let mut config = HttpSinkConfig::new(vec![
             Endpoint {
                 url: "https://svc:hunter2@hub.example/ingest?x=1".into(),
+                auth: Auth::None,
+            },
+            Endpoint {
+                url: "https://hub.example/ingest".into(),
                 auth: Auth::Basic {
                     user: "u".into(),
                     password: "pw-basic".into(),
