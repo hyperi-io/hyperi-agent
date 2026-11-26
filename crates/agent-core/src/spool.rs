@@ -425,8 +425,8 @@ impl Spool {
 }
 
 /// Whether `error` says another open holds the spool.
-fn is_locked(error: &TieredSinkError) -> bool {
-    matches!(error, TieredSinkError::SpoolOpen { message, .. } if message.contains("locked by a live owner"))
+const fn is_locked(error: &TieredSinkError) -> bool {
+    matches!(error, TieredSinkError::SpoolLocked { .. })
 }
 
 /// Copies the spool's counts into `stats` until stopped. It holds the spool weakly, so a
@@ -669,6 +669,37 @@ mod tests {
         let (_, lost) = unsettled.piece(cursor("a", 3), HashMap::new());
         drop(lost);
         assert_eq!(unsettled.settle().failed, Some(DeliveryStatus::Errored));
+    }
+
+    #[test]
+    fn only_a_spool_held_by_a_live_owner_is_tried_again() {
+        let path = || "/spool".to_owned();
+        for (error, retried) in [
+            (
+                TieredSinkError::SpoolLocked {
+                    path: path(),
+                    pid: Some(7),
+                },
+                true,
+            ),
+            (
+                TieredSinkError::SpoolLocked {
+                    path: path(),
+                    pid: None,
+                },
+                true,
+            ),
+            (
+                TieredSinkError::SpoolOpen {
+                    path: path(),
+                    message: "locked by an owner from 0.6".into(),
+                },
+                false,
+            ),
+            (TieredSinkError::Spool("io".into()), false),
+        ] {
+            assert_eq!(is_locked(&error), retried, "{error}");
+        }
     }
 
     #[test]

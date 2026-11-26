@@ -46,7 +46,7 @@ use agent_core::tap::{Request, Stage};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::time::Instant;
-use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing::Level;
 
 pub mod logging;
 
@@ -132,15 +132,13 @@ pub enum Command {
 }
 
 impl Command {
-    /// The filter the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
+    /// The level the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
     /// logs at info and the other commands at warn.
     #[must_use]
-    pub fn default_log_filter(&self) -> Targets {
+    pub const fn default_log_level(&self) -> Level {
         match self {
-            Self::Run { .. } => Targets::new().with_default(LevelFilter::INFO),
-            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => {
-                Targets::new().with_default(LevelFilter::WARN)
-            }
+            Self::Run { .. } => Level::INFO,
+            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Level::WARN,
         }
     }
 }

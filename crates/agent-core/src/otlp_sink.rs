@@ -202,7 +202,7 @@ pub fn transport_config(
 ///
 /// With no CA file, an HTTP exporter trusts through the OS verifier, as the HTTPS sink does, and
 /// a gRPC exporter through the OS root store, as the gRPC sink does, because tonic has no OS
-/// verifier. The transport takes one CA file and one file for the client certificate and key.
+/// verifier. The sink takes one CA file and one file for the client certificate and key.
 fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSinkError> {
     let endpoint = Url::parse(&config.endpoint)
         .map_err(|e| OtlpSinkError(format!("`{}`: {e}", without_userinfo(&config.endpoint))))?;
@@ -237,7 +237,7 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
     };
     Ok(Some(ClientTlsConfig {
         trust,
-        ca_path: ca.cloned(),
+        ca_paths: ca.cloned().into_iter().collect(),
         client_cert_path: tls.client_identity.clone(),
         client_key_path: tls.client_identity.clone(),
         ..ClientTlsConfig::default()
@@ -722,7 +722,7 @@ mod tests {
         let trust = |protocol, tls: TlsSettings| {
             let mut c = config("https://c.example:4317", protocol);
             c.tls = tls;
-            tls_config(&c).map(|t| t.map(|t| (t.trust, t.ca_path.is_some())))
+            tls_config(&c).map(|t| t.map(|t| (t.trust, !t.ca_paths.is_empty())))
         };
         let got =
             |r: Result<Option<(TrustChoice, bool)>, OtlpSinkError>| r.map_err(|e| e.to_string());
