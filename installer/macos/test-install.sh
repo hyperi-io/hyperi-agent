@@ -138,6 +138,40 @@ echo "while the agent was down" >>"${log}"
 wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${pid} ]" "launchd restarts a killed agent"
 wait_for "grep -q 'while the agent was down' ${out}" "the restarted agent ships what was written while it was down"
 
+# A configuration profile lands its payload here, and the agent reads the file directly.
+managed="/Library/Managed Preferences/io.hyperi.agent.plist"
+mkdir -p "$(dirname "${managed}")"
+cat >"${managed}" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>pipeline</key>
+	<dict>
+		<key>heartbeat_secs</key>
+		<integer>7</integer>
+	</dict>
+</dict>
+</plist>
+PLIST
+plutil -lint "${managed}" >/dev/null || fail "the managed preferences plist does not parse"
+explained=$(/usr/local/bin/hyperi-agent validate --config "${config}" --explain 2>&1)
+echo "${explained}" | grep -qF 'config: pipeline.heartbeat_secs from managed preferences (io.hyperi.agent)' ||
+	fail "validate --explain does not name managed preferences as the source: ${explained}"
+echo "${explained}" | grep -qF 'plus a heartbeat every 7s' || fail "the managed preference does not override the file: ${explained}"
+echo "ok: validate --explain names managed preferences, and their value beats the file"
+pid=$(agent_pid)
+kill -HUP "${pid}"
+sleep 3
+[ "$(agent_pid)" = "${pid}" ] || fail "a reload under managed preferences replaced the agent"
+echo "under managed preferences" >>"${log}"
+wait_for "grep -q 'under managed preferences' ${out}" "the agent keeps reading after a reload under managed preferences"
+rm -f "${managed}"
+explained=$(/usr/local/bin/hyperi-agent validate --config "${config}" --explain 2>&1)
+echo "${explained}" | grep -qF 'plus a heartbeat every 1s' || fail "removing the profile did not return the file's value: ${explained}"
+echo "${explained}" | grep -q 'managed preferences' && fail "a removed profile is still named: ${explained}"
+echo "ok: removing the managed preferences returns the file's value"
+
 sh "${installer}" --uninstall
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
 [ ! -e /usr/local/bin/hyperi-agent ] || fail "the removal left the binary"
