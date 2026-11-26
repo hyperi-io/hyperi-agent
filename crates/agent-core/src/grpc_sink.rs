@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::Url;
-use scalo::transport::vector_compat::{VectorCompatClient, VectorCompatTls};
+use scalo::tls::{ClientTlsConfig, TrustChoice};
+use scalo::transport::vector_compat::VectorCompatClient;
 use tokio::time::Instant;
 
 use crate::http_sink::{TlsSettings, without_userinfo};
@@ -113,13 +114,17 @@ fn client(
             read_trusted_file(identity, Readers::OwnerOnly).map_err(|e| failed(&e))?;
         }
         // One PEM file holds the identity: the certificate and the key are each read from it.
-        let settings = VectorCompatTls {
-            native_roots: !tls.exclusive,
-            extra_roots: tls.extra_ca.clone(),
-            exclusive: tls.exclusive,
-            domain: at.map(|(_, host)| host.to_owned()),
-            client_cert: tls.client_identity.clone(),
-            client_key: tls.client_identity.clone(),
+        let settings = ClientTlsConfig {
+            trust: if tls.exclusive {
+                TrustChoice::Bundle
+            } else {
+                TrustChoice::Native
+            },
+            ca_paths: tls.extra_ca.clone(),
+            server_name: at.map(|(_, host)| host.to_owned()),
+            client_cert_path: tls.client_identity.clone(),
+            client_key_path: tls.client_identity.clone(),
+            ..ClientTlsConfig::default()
         };
         VectorCompatClient::connect_lazy_tls(&url, dial_ms, &settings)
     } else {

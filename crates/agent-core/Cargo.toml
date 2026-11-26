@@ -69,6 +69,7 @@ regex.workspace = true
 tempfile.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["test-util", "net"] }
+tonic = { workspace = true, features = ["tls-aws-lc"] }
 
 [lints]
 workspace = true
