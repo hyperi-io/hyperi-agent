@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#
+# Project:   hyperi-agent
+# File:      scripts/windows-check.sh
+# Purpose:   Lints and tests the working tree on a Windows host over ssh, as the Windows CI leg does
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Usage: scripts/windows-check.sh <user@host> [work dir on the host, default C:\work]
+# It copies tracked files with their uncommitted edits, so `git add` a new file first.
+# The host needs OpenSSH, tar, and a Rust toolchain with cargo-nextest.
+
+set -euo pipefail
+
+default_work='C:\work'
+host="${1:?usage: scripts/windows-check.sh <user@host> [work dir]}"
+work="${2:-${default_work}}"
+run="hyperi-agent-$(date +%Y%m%d-%H%M%S)"
+ref="$(git stash create)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+
+git archive --format=tar -o "${tmp}/${run}.tar" "${ref:-HEAD}"
+cp "$(dirname "${BASH_SOURCE[0]}")/windows-check.ps1" "${tmp}/${run}.ps1"
+scp -q "${tmp}/${run}.tar" "${tmp}/${run}.ps1" "${host}:"
+ssh "${host}" powershell -NoProfile -ExecutionPolicy Bypass -File "${run}.ps1" -Work "${work}" -Run "${run}"
