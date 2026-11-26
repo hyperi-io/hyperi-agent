@@ -2307,9 +2307,9 @@ Specific value: `"ymd"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be            | Description                                                                                    |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#logs_items_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be            | Description                                                                                                                             |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#logs_items_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="logs_items_filters_items"></a>9.1.8.1. Definition > logs > logs items > filters > FilterSection
 
@@ -2320,21 +2320,21 @@ Specific value: `"ymd"`
 | **Additional properties** | Not allowed           |
 | **Defined in**            | #/$defs/FilterSection |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
 in order, and the first that matches drops the record. Keep rules run last, on a record
 that is sent. A rule that fails on a record lets it through unchanged.
 
-| Property                                              | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                          |
-| ----------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| - [action](#logs_items_filters_items_action )         | No      | object          | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                         |
-| + [expression](#logs_items_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression.                                                                                                        |
-| - [field](#logs_items_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.         |
-| - [fields](#logs_items_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed. |
-| - [pattern](#logs_items_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                         |
-| - [replace](#logs_items_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                   |
+| Property                                              | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                                                          |
+| ----------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [action](#logs_items_filters_items_action )         | No      | object          | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                                                         |
+| + [expression](#logs_items_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)<br />lists its operators and functions. |
+| - [field](#logs_items_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.                                         |
+| - [fields](#logs_items_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed.                                 |
+| - [pattern](#logs_items_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                                                         |
+| - [replace](#logs_items_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                                                   |
 
 ###### <a name="logs_items_filters_items_action"></a>9.1.8.1.1. Property `Definition > logs > logs items > filters > filters items > action`
 
@@ -2394,7 +2394,8 @@ Specific value: `"keep"`
 | **Type**     | `string` |
 | **Required** | Yes      |
 
-**Description:** The CEL expression.
+**Description:** The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
+lists its operators and functions.
 
 ###### <a name="logs_items_filters_items_field"></a>9.1.8.1.3. Property `Definition > logs > logs items > filters > filters items > field`
 
@@ -2616,9 +2617,9 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                                  | Description                                                                                    |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#logs_items_profiles_additionalProperties_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be                                  | Description                                                                                                                             |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#logs_items_profiles_additionalProperties_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="logs_items_profiles_additionalProperties_items"></a>9.1.13.1.1. Definition > logs > logs items > profiles > additionalProperties > FilterSection
 
@@ -2629,7 +2630,7 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
 | **Additional properties** | Not allowed                                           |
 | **Same definition as**    | [logs_items_filters_items](#logs_items_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run

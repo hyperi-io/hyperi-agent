@@ -1,6 +1,6 @@
 # Filters
 
-Drop records at the host, before they cost bandwidth or ingest. A filter is a CEL expression, and a record it matches is dropped.
+Drop records at the host, before they cost bandwidth or ingest. A filter is a [CEL](https://cel.dev/overview/cel-overview) expression, and a record it matches is dropped. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.
 
 ```yaml
 sources:

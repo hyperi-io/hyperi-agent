@@ -1024,7 +1024,7 @@ pub enum IdentitySection {
     Fingerprint,
 }
 
-/// One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+/// One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
 /// Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -1033,7 +1033,8 @@ pub enum IdentitySection {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSection {
-    /// The CEL expression.
+    /// The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
+    /// lists its operators and functions.
     pub expression: String,
     /// What a match does.
     #[serde(default)]
