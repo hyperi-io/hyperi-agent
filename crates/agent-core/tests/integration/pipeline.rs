@@ -766,8 +766,21 @@ mod spool {
                 .is_some_and(|s| s.records > 0 && s.bytes > 0)
         };
         assert!(eventually(WAIT, held).await, "nothing was spooled");
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        let stalled = fixture.stored_offsets();
+        // The spool fills at the runner's pace, so wait for the cursor to stop rather than a set time.
+        let give_up = Instant::now() + WAIT;
+        let mut stalled = fixture.stored_offsets();
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let now = fixture.stored_offsets();
+            if now == stalled {
+                break;
+            }
+            assert!(
+                Instant::now() < give_up,
+                "the cursor never stopped: {now:?}"
+            );
+            stalled = now;
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(
             fixture.stored_offsets(),
