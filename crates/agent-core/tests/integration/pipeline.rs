@@ -36,6 +36,12 @@ fn assert_at_least_once_in_order(delivered: &[String], written: &[String]) {
     );
 }
 
+/// Every expected line is in what the sink received, repeats allowed.
+fn every_line_in(delivered: Vec<String>, expected: &[String]) -> bool {
+    let delivered: HashSet<String> = delivered.into_iter().collect();
+    expected.iter().all(|e| delivered.contains(e))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_line_survives_kills_before_and_after_the_first_delivery() {
     let fixture = Fixture::new();
@@ -63,8 +69,7 @@ async fn every_line_survives_kills_before_and_after_the_first_delivery() {
     // A last start, stopped only once everything has arrived.
     let running = fixture.start(fixture.tail_config("*.log"));
     let all_in = eventually(Duration::from_secs(20), || {
-        let delivered: HashSet<String> = fixture.delivered().into_iter().collect();
-        written.iter().all(|w| delivered.contains(w))
+        every_line_in(fixture.delivered(), &written)
     })
     .await;
     running.stop().await;
@@ -606,7 +611,7 @@ mod spool {
     use agent_core::spool::SpoolConfig;
     use tokio::time::Instant;
 
-    use super::assert_at_least_once_in_order;
+    use super::{assert_at_least_once_in_order, every_line_in};
     use crate::common::{Fixture, append, eventually, lines, pipeline_config};
 
     /// A file sink that answers Retry, the start record included, until `open`, and then
@@ -736,9 +741,7 @@ mod spool {
         open.store(true, Ordering::Relaxed);
         let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
         let all_in = eventually(Duration::from_secs(20), || {
-            let delivered: std::collections::HashSet<String> =
-                fixture.delivered().into_iter().collect();
-            written.iter().all(|w| delivered.contains(w))
+            every_line_in(fixture.delivered(), &written)
         })
         .await;
         running.stop().await;
@@ -785,9 +788,7 @@ mod spool {
         // A write that outlives its deadline still lands, and the retry repeats the batch.
         open.store(true, Ordering::Relaxed);
         let all_in = eventually(Duration::from_secs(30), || {
-            let delivered: std::collections::HashSet<String> =
-                fixture.delivered().into_iter().collect();
-            written.iter().all(|w| delivered.contains(w))
+            every_line_in(fixture.delivered(), &written)
         })
         .await;
         running.stop().await;
@@ -831,11 +832,15 @@ mod spool {
 
         open.store(true, Ordering::Relaxed);
         assert!(
-            eventually(Duration::from_secs(10), || fixture.delivered() == written).await,
+            eventually(Duration::from_secs(10), || {
+                every_line_in(fixture.delivered(), &written)
+            })
+            .await,
             "{:?}",
             fixture.delivered()
         );
         running.stop().await;
+        assert_at_least_once_in_order(&fixture.delivered(), &written);
         assert_eq!(
             stats.snapshot().spool,
             None,
@@ -867,18 +872,26 @@ mod spool {
             .await,
             "the lines were not spooled"
         );
+        // A write that outlives the drain's deadline still lands, and the whole batch is sent
+        // again, the reject included.
         open.store(true, Ordering::Relaxed);
         let expected: Vec<String> = written.iter().filter(|m| *m != "bad").cloned().collect();
         assert!(
-            eventually(Duration::from_secs(10), || fixture.delivered() == expected).await,
+            eventually(Duration::from_secs(10), || {
+                every_line_in(fixture.delivered(), &expected)
+            })
+            .await,
             "{:?}",
             fixture.delivered()
         );
         running.stop().await;
+        assert_at_least_once_in_order(&fixture.delivered(), &expected);
+        assert!(!fixture.delivered().iter().any(|m| m == "bad"));
         let rejected = fs::read_to_string(fixture.rejects()).unwrap();
-        assert_eq!(rejected.lines().count(), 1, "{rejected}");
-        assert!(rejected.contains("bad"));
-        let counts = stats.snapshot();
-        assert_eq!((counts.delivered, counts.rejected), (10, 1), "{counts:?}");
+        assert!(
+            rejected.lines().count() >= 1 && rejected.lines().all(|l| l.contains("\"bad\"")),
+            "{rejected}"
+        );
+        assert!(stats.snapshot().rejected >= 1, "{:?}", stats.snapshot());
     }
 }
