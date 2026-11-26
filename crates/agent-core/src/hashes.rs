@@ -242,7 +242,8 @@ mod tests {
             format!(
                 "log: {{ level: {log} }}\nsources:\n  - {{ type: file, name: logs, paths: ['/x/*.log'] }}\n\
                  sink:\n  type: http\n  headers: {{ X-Api-Key: '{secret}' }}\n  endpoints:\n    \
-                 - url: '{url}'\n      auth: {{ type: bearer, token: '{secret}' }}\n"
+                 - url: '{url}'\n    - url: 'https://hub.example/b'\n      \
+                 auth: {{ type: bearer, token: '{secret}' }}\n"
             )
         };
         let base = hash(&config("https://u:one@hub.example/in", "tok-one", "info"));

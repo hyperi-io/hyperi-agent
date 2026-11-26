@@ -474,22 +474,21 @@ async fn a_checked_route_matches_the_gateway_and_subnet_and_needs_an_accepted_co
 
 #[tokio::test]
 async fn records_go_to_the_proven_address_never_a_later_dns_answer() {
-    let sinks = [
-        (
-            "syslog",
-            json!({ "type": "syslog", "address": "collector.test:514", "transport": "tcp" }),
-        ),
-        (
-            "http",
-            json!({ "type": "http", "endpoints": [{ "url": "http://collector.test/ingest" }] }),
-        ),
-        (
-            "grpc",
-            json!({ "type": "grpc", "url": "http://collector.test" }),
-        ),
-    ];
-    for (kind, sink) in sinks {
+    for kind in ["syslog", "http", "grpc"] {
         let ((a, at_a), (b, at_b)) = (receiver(kind).await, receiver(kind).await);
+        // A syslog address names its port, and the sink dials it there. The test's DNS
+        // ignores the port, so the address names A's.
+        let sink = match kind {
+            "syslog" => json!({
+                "type": "syslog",
+                "address": format!("collector.test:{}", a.port()),
+                "transport": "tcp",
+            }),
+            "http" => {
+                json!({ "type": "http", "endpoints": [{ "url": "http://collector.test/ingest" }] })
+            }
+            _ => json!({ "type": "grpc", "url": "http://collector.test" }),
+        };
         let section: RoutesSection = serde_json::from_value(json!({ "routes": [{
             "name": "office",
             "checked": { "gateway_mac": ["00:11:22:33:44:55"], "subnets": ["127.0.0.0/8"] },
@@ -533,7 +532,7 @@ async fn a_proven_address_that_stops_accepting_drops_the_route_and_it_holds() {
         "dns": { "fallback": [] },
         "sink": {
             "type": "syslog",
-            "address": "collector.test:6514",
+            "address": format!("collector.test:{}", genuine.address.port()),
             "tls": { "extra_ca": [dir.path().join("genuine.pem")], "exclusive": true },
         },
     }]}))

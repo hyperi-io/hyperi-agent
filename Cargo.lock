@@ -401,6 +401,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "backon"
+version = "1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef"
+dependencies = [
+ "fastrand",
+ "gloo-timers",
+ "tokio",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1288,6 +1299,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
+name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "granit-parser"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1691,6 +1714,16 @@ name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+
+[[package]]
+name = "ipnet-trie"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cb57916213e04ad56f36e59f27cf13a874615dcf7e6f0a7a5708581cc84080d"
+dependencies = [
+ "ipnet",
+ "prefix-trie",
+]
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -2604,6 +2637,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prefix-trie"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb5f930995ba4986bd239ba8d8fded67cad82d1db329c4f316f312847cba16aa"
+dependencies = [
+ "ipnet",
+ "num-traits",
+]
+
+[[package]]
 name = "prettyplease"
 version = "0.2.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2809,7 +2852,7 @@ dependencies = [
  "cfg_aliases",
  "pin-project-lite",
  "quinn-proto",
- "quinn-udp",
+ "quinn-udp 0.5.16",
  "rustc-hash",
  "rustls",
  "socket2",
@@ -2853,6 +2896,18 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "quinn-udp"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47091c86514c2e11452cb228dee77037334b99d92a23e4c69aa5982261f39247"
+dependencies = [
+ "cfg_aliases",
+ "libc",
+ "socket2",
  "windows-sys 0.61.2",
 ]
 
@@ -3348,11 +3403,12 @@ dependencies = [
 
 [[package]]
 name = "scalo"
-version = "2.14.40"
+version = "2.14.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd6763cc608af431f837dd50b5acff9444af641f1dbe3cd2391b221fd17da218"
+checksum = "334c8441f64078868ceedab8fc2c57fbe107c973c4048d6611f2d066d2d0b13b"
 dependencies = [
  "arc-swap",
+ "backon",
  "base64 0.23.1",
  "bytes",
  "cel",
@@ -3365,6 +3421,8 @@ dependencies = [
  "futures-util",
  "http",
  "hyper-util",
+ "ipnet",
+ "ipnet-trie",
  "jiff",
  "libc",
  "lz4_flex",
@@ -3383,6 +3441,7 @@ dependencies = [
  "prost",
  "prost-build",
  "prost-types",
+ "quinn-udp 0.6.3",
  "regex",
  "reqwest",
  "rmpv",
@@ -3396,6 +3455,7 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "sha2",
+ "socket2",
  "sonic-rs",
  "sysinfo",
  "system-configuration",

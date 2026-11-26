@@ -31,9 +31,7 @@ pub fn cpu_times() -> Option<CpuTimes> {
 
 /// Dropped packets per interface since boot. Empty when `/proc/net/dev` can't be read.
 pub fn interface_drops() -> Vec<InterfaceDrops> {
-    std::fs::read_to_string("/proc/net/dev")
-        .map(|text| parse_net_dev(&text))
-        .unwrap_or_default()
+    std::fs::read_to_string("/proc/net/dev").map_or_default(|text| parse_net_dev(&text))
 }
 
 /// The summed `cpu` line of `/proc/stat`. A kernel with fewer columns gives fewer modes, and a

@@ -100,7 +100,7 @@ pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
                     "query {query_id}: a select names no channel"
                 )));
             };
-            let xpath = part.text().map(str::trim).unwrap_or_default();
+            let xpath = part.text().map_or_default(str::trim);
             if xpath.is_empty() {
                 return Err(QueryError(format!(
                     "query {query_id}: the select for {channel} has no XPath"

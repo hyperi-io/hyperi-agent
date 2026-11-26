@@ -16,7 +16,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,7 +34,6 @@ use tokio::time::Instant;
 
 use crate::http_sink::{ProxySetting, TlsSettings, without_userinfo};
 use crate::record::{AgentInfo, Host, Record};
-use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// The `service.name` on every request's resource, metrics included.
@@ -215,33 +213,18 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
             "takes at most one `extra_ca` file: put the roots in one PEM file".into(),
         ));
     }
-    let ca = tls.extra_ca.first();
-    if tls.exclusive && ca.is_none() {
+    if tls.exclusive && tls.extra_ca.is_empty() {
         return Err(OtlpSinkError(
             "`exclusive` trusts nothing without an `extra_ca` file".into(),
         ));
     }
-    let read = |path: &PathBuf, readers| {
-        read_trusted_file(path, readers).map_err(|e| OtlpSinkError(e.to_string()))
+    let shared = match config.protocol {
+        OtlpProtocol::Http => TrustChoice::Platform,
+        OtlpProtocol::Grpc => TrustChoice::Native,
     };
-    if let Some(ca) = ca {
-        read(ca, Readers::Anyone)?;
-    }
-    if let Some(identity) = &tls.client_identity {
-        read(identity, Readers::OwnerOnly)?;
-    }
-    let trust = match (tls.exclusive, config.protocol) {
-        (true, _) => TrustChoice::Bundle,
-        (false, OtlpProtocol::Http) => TrustChoice::Platform,
-        (false, OtlpProtocol::Grpc) => TrustChoice::Native,
-    };
-    Ok(Some(ClientTlsConfig {
-        trust,
-        ca_paths: ca.cloned().into_iter().collect(),
-        client_cert_path: tls.client_identity.clone(),
-        client_key_path: tls.client_identity.clone(),
-        ..ClientTlsConfig::default()
-    }))
+    tls.to_scalo(shared)
+        .map(Some)
+        .map_err(|e| OtlpSinkError(e.to_string()))
 }
 
 /// OpenTelemetry's `os.type` for the agent's `os`.
@@ -420,7 +403,7 @@ fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<(String, Vec<u
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use scalo::transport::TransportError;
     use serde_json::json;

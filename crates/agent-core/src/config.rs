@@ -1929,13 +1929,11 @@ impl AgentConfig {
         }
         let mut keys = sections
             .get("sink")
-            .map(|sink| unknown_sink_keys(sink, "sink"))
-            .unwrap_or_default();
+            .map_or_default(|sink| unknown_sink_keys(sink, "sink"));
         keys.extend(
             sections
                 .get("metrics")
-                .map(unknown_metrics_otlp_keys)
-                .unwrap_or_default(),
+                .map_or_default(unknown_metrics_otlp_keys),
         );
         if !keys.is_empty() {
             return Err(ConfigError::UnknownKeys { file, keys });
@@ -2397,6 +2395,14 @@ impl AgentConfig {
                 _ => {
                     return Err(check.invalid(key, format!("`{shown}` is not an http(s) URL")));
                 }
+            }
+            let url_credentials = Url::parse(&e.url)
+                .is_ok_and(|url| !url.username().is_empty() || url.password().is_some());
+            if url_credentials && !matches!(e.auth, AuthSection::None) {
+                return Err(check.invalid(
+                    key,
+                    format!("`{shown}` has credentials in its URL and an `auth` as well: use one"),
+                ));
             }
             let file = match &e.auth {
                 AuthSection::Basic {
@@ -3514,6 +3520,10 @@ sink:
                 "sink.endpoints[0].url: `http://hub.example/ingest` sends the credentials in clear",
             ),
             (
+                &GOOD.replace("https://hub.example", "https://u:p@hub.example"),
+                "sink.endpoints[0].url: `https://hub.example/ingest` has credentials in its URL and an `auth` as well: use one",
+            ),
+            (
                 &GOOD.replace("token: abc", "token: abc, token_file: /x"),
                 "exactly one of `token` and `token_file`",
             ),
@@ -3915,7 +3925,10 @@ sink:
     #[test]
     fn credentials_never_reach_debug_output() {
         let text = GOOD
-            .replace("https://hub.example/ingest", "https://hubuser:hubpass@hub.example/ingest")
+            .replace(
+                "https://backup.example/ingest",
+                "https://hubuser:hubpass@backup.example/ingest",
+            )
             .replace(
                 "  endpoints:\n",
                 "  headers: { X-Api-Key: headerval }\n  proxy: 'http://pxuser:pxpass@proxy.example:3128'\n  endpoints:\n",

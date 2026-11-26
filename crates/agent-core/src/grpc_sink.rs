@@ -22,7 +22,6 @@ use tokio::time::Instant;
 use crate::http_sink::{TlsSettings, without_userinfo};
 use crate::record::Record;
 use crate::route::Proven;
-use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// Where and how to reach the receiver.
@@ -109,22 +108,13 @@ fn client(
     // Url lowercases the scheme, as validation read it.
     let over_tls = Url::parse(&url).map_err(|e| failed(&e))?.scheme() == "https";
     let client = if over_tls {
-        let tls = &config.tls;
-        if let Some(identity) = &tls.client_identity {
-            read_trusted_file(identity, Readers::OwnerOnly).map_err(|e| failed(&e))?;
-        }
-        // One PEM file holds the identity: the certificate and the key are each read from it.
+        // tonic has no OS verifier, so shared trust reads the OS root store.
         let settings = ClientTlsConfig {
-            trust: if tls.exclusive {
-                TrustChoice::Bundle
-            } else {
-                TrustChoice::Native
-            },
-            ca_paths: tls.extra_ca.clone(),
             server_name: at.map(|(_, host)| host.to_owned()),
-            client_cert_path: tls.client_identity.clone(),
-            client_key_path: tls.client_identity.clone(),
-            ..ClientTlsConfig::default()
+            ..config
+                .tls
+                .to_scalo(TrustChoice::Native)
+                .map_err(|e| failed(&e))?
         };
         VectorCompatClient::connect_lazy_tls(&url, dial_ms, &settings)
     } else {
