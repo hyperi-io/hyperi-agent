@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::Url;
-use scalo::tls::{ClientTlsConfig, TrustChoice};
+use scalo::tls::ClientTlsConfig;
 use scalo::transport::vector_compat::VectorCompatClient;
 use tokio::time::Instant;
 
@@ -108,13 +108,9 @@ fn client(
     // Url lowercases the scheme, as validation read it.
     let over_tls = Url::parse(&url).map_err(|e| failed(&e))?.scheme() == "https";
     let client = if over_tls {
-        // tonic has no OS verifier, so shared trust reads the OS root store.
         let settings = ClientTlsConfig {
             server_name: at.map(|(_, host)| host.to_owned()),
-            ..config
-                .tls
-                .to_scalo(TrustChoice::Native)
-                .map_err(|e| failed(&e))?
+            ..config.tls.to_scalo().map_err(|e| failed(&e))?
         };
         VectorCompatClient::connect_lazy_tls(&url, dial_ms, &settings)
     } else {

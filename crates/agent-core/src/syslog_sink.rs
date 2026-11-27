@@ -16,7 +16,6 @@
 
 use std::sync::Arc;
 
-use scalo::tls::TrustChoice;
 use scalo::transport::syslog::{Facility, SyslogProtocol};
 use scalo::transport::{
     PayloadFormat, Record as WireRecord, RecordMeta, SendResult, SyslogConfig, SyslogTransport,
@@ -86,7 +85,7 @@ impl SyslogSinkConfig {
         let tls = self
             .tls
             .as_ref()
-            .map(|tls| tls.to_scalo(TrustChoice::Platform))
+            .map(TlsSettings::to_scalo)
             .transpose()
             .map_err(|e| SyslogSinkError(e.to_string()))?;
         Ok(SyslogConfig {
