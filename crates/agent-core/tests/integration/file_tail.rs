@@ -630,6 +630,133 @@ async fn a_cursor_stored_by_an_older_agent_resumes_at_its_offset_in_each_shape_i
     }
 }
 
+/// A reboot that renumbers the file's volume, as APFS does, leaves its stored cursor under a
+/// device number that no longer exists. Each case stores cursors as such a boot finds them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
+    use agent_core::cursor::{Cursor, CursorStore, StreamId};
+    use bytes::Bytes;
+
+    /// A stored stream: the device number moved on by `device`, the inode by `inode`, with
+    /// the cursor after three or five lines, its head check broken when `other_head`.
+    struct Stored {
+        device: u64,
+        inode: u128,
+        after: usize,
+        other_head: bool,
+    }
+    struct Case {
+        name: &'static str,
+        before: Vec<Stored>,
+        /// Whether the file reads on from line 5 rather than from its start.
+        reads_on: bool,
+        /// The streams stored afterwards, moved on as in `Stored`.
+        after: Vec<(u64, u128)>,
+    }
+    let stored = |device, inode, after, other_head| Stored {
+        device,
+        inode,
+        after,
+        other_head,
+    };
+    let cases = [
+        Case {
+            name: "moved",
+            before: vec![stored(1, 0, 5, false)],
+            reads_on: true,
+            after: vec![(0, 0)],
+        },
+        Case {
+            name: "one per boot, as an older agent left them",
+            before: vec![
+                stored(0, 0, 3, false),
+                stored(1, 0, 5, false),
+                stored(2, 0, 3, false),
+            ],
+            reads_on: true,
+            after: vec![(0, 0)],
+        },
+        Case {
+            name: "another file's head",
+            before: vec![stored(1, 0, 5, true)],
+            reads_on: false,
+            after: vec![(0, 0), (1, 0)],
+        },
+        Case {
+            name: "another inode",
+            before: vec![stored(1, 1, 5, false)],
+            reads_on: false,
+            after: vec![(0, 0), (1, 1)],
+        },
+    ];
+    for Case {
+        name,
+        before,
+        reads_on,
+        after,
+    } in cases
+    {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        let tail = fixture.tail_config("*.log");
+        let mut cursors = Vec::new();
+        for (range, total) in [(0..3, 3), (3..5, 5)] {
+            append(&log, &lines("line", range));
+            let running = fixture.start(tail.clone());
+            assert!(
+                eventually(Duration::from_secs(10), || fixture.delivered().len()
+                    >= total)
+                .await
+            );
+            running.stop().await;
+            let store =
+                CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
+            cursors.push(store.load().unwrap().into_iter().next().unwrap());
+        }
+        let (own, _) = cursors[1].clone();
+        let (device, inode) = own.0["file:logs:".len()..].split_once('-').unwrap();
+        let (device, inode): (u64, u128) = (device.parse().unwrap(), inode.parse().unwrap());
+        let key = |(d, i): (u64, u128)| format!("file:logs:{}-{}", device + d, inode + i);
+
+        let store = CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
+        store.remove(&own).unwrap();
+        for s in &before {
+            let mut cursor = cursors[usize::from(s.after == 5)].1.0.to_vec();
+            if s.other_head {
+                cursor[10] ^= 0xFF;
+            }
+            store
+                .save(
+                    &StreamId(key((s.device, s.inode))),
+                    &Cursor(Bytes::from(cursor)),
+                )
+                .unwrap();
+        }
+
+        append(&log, &lines("line", 5..6));
+        let want: Vec<String> = if reads_on {
+            lines("line", 0..6)
+        } else {
+            [lines("line", 0..5), lines("line", 0..6)].concat()
+        };
+        let running = fixture.start(tail);
+        assert!(
+            eventually(Duration::from_secs(10), || fixture.delivered().len()
+                >= want.len())
+            .await,
+            "{name}"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        running.stop().await;
+        assert_eq!(fixture.delivered(), want, "{name}");
+        let mut left = fixture.stored_streams();
+        left.sort();
+        let mut want_left: Vec<String> = after.into_iter().map(key).collect();
+        want_left.sort();
+        assert_eq!(left, want_left, "{name}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_empty_when_found_takes_its_encoding_from_the_byte_order_mark_that_arrives() {
     let fixture = Fixture::new();
