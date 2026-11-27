@@ -3404,9 +3404,9 @@ dependencies = [
 
 [[package]]
 name = "scalo"
-version = "2.14.42"
+version = "2.14.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd85d19dbd14c88471b3fc43accc96ad76588a7e09338a394bd07b7129911ca9"
+checksum = "27db67aa005659b2383170ca6253b855d48414db5f95c740c2d50dc369bc1245"
 dependencies = [
  "arc-swap",
  "backon",
