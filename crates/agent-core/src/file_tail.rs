@@ -744,6 +744,12 @@ impl Drop for Tail {
     }
 }
 
+/// A file a scan opened, with its index as the scan read it.
+struct Opened {
+    file: File,
+    index: Option<String>,
+}
+
 /// A file's size and modified time, to tell whether a closed file has changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
@@ -845,18 +851,18 @@ impl Tail {
                 Identity::Fingerprint => true,
                 Identity::Auto => cfg!(windows) || network.covers(&path),
             };
-            let Some((stream, file)) = self.identify(&path, &real, fingerprint) else {
+            let Some((stream, opened)) = self.identify(&path, &real, fingerprint) else {
                 continue;
             };
             seen.insert(stream.clone());
             if let Some(tracked) = self.tracked.get_mut(&stream) {
                 tracked.set_path(path, &self.config.format);
-            } else if let Some(file) = file {
-                if self.closed.get(&stream) == Some(&Stamp::of(&file)) {
+            } else if let Some(opened) = opened {
+                if self.closed.get(&stream) == Some(&Stamp::of(&opened.file)) {
                     continue;
                 }
                 self.closed.remove(&stream);
-                self.track(stream, path, file, first)?;
+                self.track(stream, path, opened, first)?;
             }
         }
         self.closed.retain(|stream, _| seen.contains(stream));
@@ -1030,21 +1036,24 @@ impl Tail {
 
     /// The stream a file belongs to, with the file opened when that took opening it. On Unix a
     /// native identity is read from the open file, so it cannot name a different file than the
-    /// one read. Windows reads it by path.
+    /// one read. Windows reads it by path, before and after the open, and a path that named
+    /// another file in between is left to the next scan: a file deleted and made again under
+    /// its name would otherwise be read from its start, under the new file's stream.
     fn identify(
         &mut self,
         path: &Path,
         real: &Path,
         fingerprint: bool,
-    ) -> Option<(StreamId, Option<File>)> {
-        if !fingerprint {
+    ) -> Option<(StreamId, Option<Opened>)> {
+        let before = if fingerprint && cfg!(unix) {
+            None
+        } else {
+            path_id(path)
+        };
+        if !fingerprint && let Some(id) = &before {
             // A tracked file is recognised from its path alone, which costs no open.
-            let by_path = file_id::get_file_id(path)
-                .ok()
-                .map(|id| StreamId(format!("{}{}", self.prefix, format_file_id(id))));
-            if let Some(stream) = by_path
-                && self.tracked.contains_key(&stream)
-            {
+            let stream = StreamId(format!("{}{id}", self.prefix));
+            if self.tracked.contains_key(&stream) {
                 return Some((stream, None));
             }
         }
@@ -1066,9 +1075,14 @@ impl Tail {
                 return None;
             }
         };
+        let index = native_id(&file, path);
+        if cfg!(not(unix)) && index != before {
+            tracing::debug!(path = %path.display(), "the path named another file during the open; reading it at the next scan");
+            return None;
+        }
         if !fingerprint {
-            let stream = StreamId(format!("{}{}", self.prefix, native_id(&file, path)?));
-            return Some((stream, Some(file)));
+            let stream = StreamId(format!("{}{}", self.prefix, index.as_deref()?));
+            return Some((stream, Some(Opened { file, index })));
         }
         let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
         if head.len() < FINGERPRINT_BYTES {
@@ -1077,20 +1091,23 @@ impl Tail {
         }
         let hash = derive_id(&[&head]);
         let shared = StreamId(format!("{}fp-{hash}", self.prefix));
-        let Some(index) = native_id(&file, path) else {
-            return Some((shared, Some(file)));
+        let Some(id) = index.as_deref() else {
+            return Some((shared, Some(Opened { file, index })));
         };
         // A second file with the same head is keyed by its own index too, so both are read.
-        let own = StreamId(format!("{}fp-{hash}-{index}", self.prefix));
+        let own = StreamId(format!("{}fp-{hash}-{id}", self.prefix));
         if self.tracked.contains_key(&own) || self.ctx.cursors.contains_key(&own) {
-            return Some((own, Some(file)));
+            return Some((own, Some(Opened { file, index })));
         }
         let taken = self
             .tracked
             .get(&shared)
             .and_then(|t| t.index.as_deref())
-            .is_some_and(|other| other != index);
-        Some((if taken { own } else { shared }, Some(file)))
+            .is_some_and(|other| other != id);
+        Some((
+            if taken { own } else { shared },
+            Some(Opened { file, index }),
+        ))
     }
 
     fn is_fingerprinted(&self, stream: &StreamId) -> bool {
@@ -1104,9 +1121,10 @@ impl Tail {
         &mut self,
         stream: StreamId,
         path: PathBuf,
-        mut file: File,
+        opened: Opened,
         first_scan: bool,
     ) -> Result<(), Closed> {
+        let Opened { mut file, index } = opened;
         let Ok(meta) = file.metadata() else {
             return Ok(());
         };
@@ -1199,7 +1217,6 @@ impl Tail {
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
-        let index = native_id(&file, &path);
         let mut tracked = Tracked {
             index,
             path: PathBuf::new(),
@@ -2221,6 +2238,11 @@ fn native_id(file: &File, _path: &Path) -> Option<String> {
 /// The identity of the file at `path`, read by path and not from the open handle.
 #[cfg(not(unix))]
 fn native_id(_file: &File, path: &Path) -> Option<String> {
+    path_id(path)
+}
+
+/// The identity of the file `path` names now, as `device-inode` or `volume-index`.
+fn path_id(path: &Path) -> Option<String> {
     file_id::get_file_id(path).ok().map(format_file_id)
 }
 
