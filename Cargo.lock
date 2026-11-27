@@ -33,6 +33,7 @@ dependencies = [
  "regex",
  "reqwest",
  "roxmltree",
+ "rustix",
  "rustls-platform-verifier",
  "scalo",
  "schemars",
