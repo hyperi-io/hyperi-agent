@@ -701,6 +701,7 @@ mod tests {
             extra_ca: extra_ca.into_iter().map(Path::to_path_buf).collect(),
             exclusive,
             client_identity: None,
+            ..TlsSettings::default()
         };
         let trust = |protocol, tls: TlsSettings| {
             let mut c = config("https://c.example:4317", protocol);

@@ -22,7 +22,6 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use scalo::compression::{Codec, Compression};
-use scalo::crypto::CryptoProfile;
 use scalo::framing::FramingConfig;
 use scalo::sensitive::SensitiveString;
 use scalo::tls::{ClientTlsConfig, TrustChoice};
@@ -32,6 +31,7 @@ use scalo::transport::{
 };
 use tokio::time::Instant;
 
+use crate::config::TlsProfile;
 use crate::record::Record;
 use crate::route::Proven;
 use crate::secret::{Readers, SecretFileError, read_trusted_file};
@@ -160,12 +160,13 @@ pub struct TlsSettings {
     pub exclusive: bool,
     /// PEM file holding a client certificate chain and its private key.
     pub client_identity: Option<PathBuf>,
+    /// The TLS profile.
+    pub profile: TlsProfile,
 }
 
 impl TlsSettings {
     /// scalo's client TLS for these settings, once every named file passes the trust check.
-    /// Without `exclusive`, `shared` trusts the OS with `extra_ca` added. TLS 1.2 stays on,
-    /// as some receivers the agent ships to offer no TLS 1.3.
+    /// Without `exclusive`, `shared` trusts the OS with `extra_ca` added.
     pub(crate) fn to_scalo(&self, shared: TrustChoice) -> Result<ClientTlsConfig, SecretFileError> {
         for path in &self.extra_ca {
             read_trusted_file(path, Readers::Anyone)?;
@@ -174,7 +175,7 @@ impl TlsSettings {
             read_trusted_file(identity, Readers::OwnerOnly)?;
         }
         Ok(ClientTlsConfig {
-            profile: CryptoProfile::Commercial,
+            profile: self.profile.to_scalo(),
             trust: if self.exclusive {
                 TrustChoice::Bundle
             } else {

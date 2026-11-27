@@ -39,6 +39,9 @@
     <category name="Spool" displayName="$(string.Category_Spool)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Tls" displayName="$(string.Category_Tls)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
   </categories>
   <policies>
     <policy name="SinkType" class="Machine" displayName="$(string.SinkType)" explainText="$(string.SinkType_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkType)">
@@ -150,6 +153,35 @@
         <text id="SinkTlsClientIdentity" valueName="client_identity" required="true" maxLength="4096" />
       </elements>
     </policy>
+    <policy name="SinkTlsProfile" class="Machine" displayName="$(string.SinkTlsProfile)" explainText="$(string.SinkTlsProfile_Help)" key="Software\Policies\HyperI\Agent\sink\tls" presentation="$(presentation.SinkTlsProfile)">
+      <parentCategory ref="SinkTls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <enum id="SinkTlsProfile" valueName="profile" required="true">
+          <item displayName="$(string.SinkTlsProfile_strong)">
+            <value><string>strong</string></value>
+          </item>
+          <item displayName="$(string.SinkTlsProfile_commercial)">
+            <value><string>commercial</string></value>
+          </item>
+          <item displayName="$(string.SinkTlsProfile_cnsa2)">
+            <value><string>cnsa2</string></value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="TlsProfilesStrongAllowTls12" class="Machine" displayName="$(string.TlsProfilesStrongAllowTls12)" explainText="$(string.TlsProfilesStrongAllowTls12_Help)" key="Software\Policies\HyperI\Agent\tls\profiles\strong" valueName="allow_tls12">
+      <parentCategory ref="Tls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="TlsProfilesCommercialAllowTls12" class="Machine" displayName="$(string.TlsProfilesCommercialAllowTls12)" explainText="$(string.TlsProfilesCommercialAllowTls12_Help)" key="Software\Policies\HyperI\Agent\tls\profiles\commercial" valueName="allow_tls12">
+      <parentCategory ref="Tls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
     <policy name="DiscoverServices" class="Machine" displayName="$(string.DiscoverServices)" explainText="$(string.DiscoverServices_Help)" key="Software\Policies\HyperI\Agent\discover" presentation="$(presentation.DiscoverServices)">
       <parentCategory ref="Discovery" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />
@@ -250,6 +282,23 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <text id="MetricsOtlpTlsClientIdentity" valueName="client_identity" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="MetricsOtlpTlsProfile" class="Machine" displayName="$(string.MetricsOtlpTlsProfile)" explainText="$(string.MetricsOtlpTlsProfile_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp\tls" presentation="$(presentation.MetricsOtlpTlsProfile)">
+      <parentCategory ref="MetricsTls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <enum id="MetricsOtlpTlsProfile" valueName="profile" required="true">
+          <item displayName="$(string.MetricsOtlpTlsProfile_strong)">
+            <value><string>strong</string></value>
+          </item>
+          <item displayName="$(string.MetricsOtlpTlsProfile_commercial)">
+            <value><string>commercial</string></value>
+          </item>
+          <item displayName="$(string.MetricsOtlpTlsProfile_cnsa2)">
+            <value><string>cnsa2</string></value>
+          </item>
+        </enum>
       </elements>
     </policy>
     <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">

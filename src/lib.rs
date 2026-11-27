@@ -367,6 +367,7 @@ impl Setup {
     fn load_reading(platform: &dyn Platform, path: PathBuf, read: &Path) -> Result<Self> {
         let defaults = platform.paths();
         let config = AgentConfig::load_as(read, &path)?;
+        agent_core::config::set_tls_defaults(&config.tls);
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
