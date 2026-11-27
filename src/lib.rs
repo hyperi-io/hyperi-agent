@@ -279,14 +279,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
         } => {
             let reload = ReloadRequest::default();
             reload_on_sighup(&reload);
-            run(
-                &platform,
-                config,
-                scalo::shutdown::install_signal_handler(),
-                false,
-                reload,
-            )
-            .await
+            run(&platform, config, signal_handler(), false, reload).await
         }
         Command::Run {
             config,
@@ -533,12 +526,25 @@ fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
         .collect()
 }
 
-/// Prints the catalogue, or one definition's YAML.
-fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
-    // Nothing loads a config here, and the catalogue checks read scalo's cascade.
+/// Sets up scalo's global cascade from policy and the environment. A config load sets it up
+/// the same way and keeps the first.
+fn setup_cascade() {
     if let Err(e) = agent_core::config::setup_policy_cascade() {
         tracing::error!(error = %e, "the config from policy and the environment did not build");
     }
+}
+
+/// scalo's signal handler reads its `shutdown` section from the cascade, which the config load
+/// would set up too late.
+fn signal_handler() -> tokio_util::sync::CancellationToken {
+    setup_cascade();
+    scalo::shutdown::install_signal_handler()
+}
+
+/// Prints the catalogue, or one definition's YAML.
+fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
+    // Nothing loads a config here, and the catalogue checks read scalo's cascade.
+    setup_cascade();
     let (config, id) = match action {
         ServicesAction::List { config } => (config, None),
         ServicesAction::Show { id, config } => (config, Some(id)),
@@ -614,14 +620,7 @@ async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Resu
         .ok();
     let reload = ReloadRequest::default();
     reload_on_sighup(&reload);
-    let result = run(
-        &platform,
-        path,
-        scalo::shutdown::install_signal_handler(),
-        true,
-        reload,
-    )
-    .await;
+    let result = run(&platform, path, signal_handler(), true, reload).await;
     if let Err(e) = &result {
         tracing::error!(error = %format!("{e:#}"), "the agent stopped with an error");
     }
