@@ -195,6 +195,7 @@ async fn extra_ca_adds_to_the_host_roots_and_exclusive_trusts_only_the_listed_on
                     .collect(),
                 exclusive,
                 client_identity: None,
+                ..agent_core::http_sink::TlsSettings::default()
             },
         })
         .unwrap()

@@ -32,7 +32,11 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 - A queue that won't open, such as one whose folder can't be created, leaves the agent running without it: cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 
+## TLS
+
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
+
+`tls.profile` picks the TLS profile, `strong` by default: TLS 1.3 with post-quantum key exchange first, and TLS 1.2 on AES-256-GCM suites only, for receivers such as EdgeStream Hub's intakes that offer no 1.3. `commercial` takes every TLS 1.2 ECDHE suite and `cnsa2` takes TLS 1.3 alone. `tls.profiles.strong.allow_tls12: false` turns TLS 1.2 off at the next start. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`. The profiles are scalo's: https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
