@@ -59,7 +59,7 @@ Trust comes from the OS certificate store, so an enterprise's roots and intermed
 
 The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is narrowed until the refused records are alone in the reject file. The records the collector did take in that batch arrive twice. 429, 502, 503 and 504 retry, as do gRPC `UNAVAILABLE` and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. A 401, 403 or 404, or gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` or `UNIMPLEMENTED`, holds the batch. Every other status rejects it, as the OTLP specification has it.
 
-`tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. HTTP trusts through the OS verifier and gRPC through the OS root store.
+`tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. Both protocols trust through the OS verifier.
 
 ## Routes and DNS
 

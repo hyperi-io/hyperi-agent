@@ -23,7 +23,7 @@ use bytes::Bytes;
 use reqwest::Url;
 use scalo::compression::{Codec, Compression};
 use scalo::sensitive::SensitiveString;
-use scalo::tls::{ClientTlsConfig, TrustChoice};
+use scalo::tls::ClientTlsConfig;
 pub use scalo::transport::OtlpProtocol;
 use scalo::transport::{
     OtlpConfig, OtlpTransport, PayloadFormat, ProxyConfig, Record as LogEntry, RecordMeta,
@@ -198,9 +198,8 @@ pub fn transport_config(
 
 /// The client TLS for an `https://` endpoint, and none for any other.
 ///
-/// With no CA file, an HTTP exporter trusts through the OS verifier, as the HTTPS sink does, and
-/// a gRPC exporter through the OS root store, as the gRPC sink does, because tonic has no OS
-/// verifier. The sink takes one CA file and one file for the client certificate and key.
+/// With no CA file, it trusts through the OS verifier, as every sink does. The sink takes one CA
+/// file and one file for the client certificate and key.
 fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSinkError> {
     let endpoint = Url::parse(&config.endpoint)
         .map_err(|e| OtlpSinkError(format!("`{}`: {e}", without_userinfo(&config.endpoint))))?;
@@ -218,11 +217,7 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
             "`exclusive` trusts nothing without an `extra_ca` file".into(),
         ));
     }
-    let shared = match config.protocol {
-        OtlpProtocol::Http => TrustChoice::Platform,
-        OtlpProtocol::Grpc => TrustChoice::Native,
-    };
-    tls.to_scalo(shared)
+    tls.to_scalo()
         .map(Some)
         .map_err(|e| OtlpSinkError(e.to_string()))
 }
@@ -405,6 +400,7 @@ fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<(String, Vec<u
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use scalo::tls::TrustChoice;
     use scalo::transport::TransportError;
     use serde_json::json;
     use time::OffsetDateTime;
@@ -712,7 +708,7 @@ mod tests {
             |r: Result<Option<(TrustChoice, bool)>, OtlpSinkError>| r.map_err(|e| e.to_string());
         assert_eq!(
             got(trust(OtlpProtocol::Grpc, tls(vec![], false))),
-            Ok(Some((TrustChoice::Native, false)))
+            Ok(Some((TrustChoice::Platform, false)))
         );
         assert_eq!(
             got(trust(OtlpProtocol::Http, tls(vec![], false))),
@@ -720,7 +716,7 @@ mod tests {
         );
         assert_eq!(
             got(trust(OtlpProtocol::Grpc, tls(vec![&ca], false))),
-            Ok(Some((TrustChoice::Native, true)))
+            Ok(Some((TrustChoice::Platform, true)))
         );
         assert_eq!(
             got(trust(OtlpProtocol::Http, tls(vec![&ca], true))),

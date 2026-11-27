@@ -166,8 +166,9 @@ pub struct TlsSettings {
 
 impl TlsSettings {
     /// scalo's client TLS for these settings, once every named file passes the trust check.
-    /// Without `exclusive`, `shared` trusts the OS with `extra_ca` added.
-    pub(crate) fn to_scalo(&self, shared: TrustChoice) -> Result<ClientTlsConfig, SecretFileError> {
+    /// Without `exclusive`, the OS verifier applies its own policy, and on Windows and macOS
+    /// fetches a root the store lacks, with `extra_ca` added.
+    pub(crate) fn to_scalo(&self) -> Result<ClientTlsConfig, SecretFileError> {
         for path in &self.extra_ca {
             read_trusted_file(path, Readers::Anyone)?;
         }
@@ -179,7 +180,7 @@ impl TlsSettings {
             trust: if self.exclusive {
                 TrustChoice::Bundle
             } else {
-                shared
+                TrustChoice::Platform
             },
             ca_paths: self.extra_ca.clone(),
             client_cert_path: self.client_identity.clone(),
@@ -282,10 +283,7 @@ impl HttpSinkConfig {
             // The pipeline caps every wait at its longest backoff, an hour at most.
             max_retry_after_ms: 3_600_000,
             connect_timeout_ms: 10_000,
-            tls: self
-                .tls
-                .to_scalo(TrustChoice::Platform)
-                .map_err(HttpSinkError::Read)?,
+            tls: self.tls.to_scalo().map_err(HttpSinkError::Read)?,
             ..HttpTransportConfig::default()
         })
     }
