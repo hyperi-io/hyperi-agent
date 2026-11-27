@@ -16,7 +16,8 @@ $env:CARGO_TARGET_DIR = Join-Path $Work 'hyperi-agent\target'
 $src = Join-Path $Work $Run
 $tar = Join-Path $HOME "$Run.tar"
 New-Item -ItemType Directory -Force $src | Out-Null
-tar -xf $tar -C $src
+# -m: extraction time as mtime, so the shared target never reuses a newer build of older sources.
+tar -xmf $tar -C $src
 Remove-Item -LiteralPath $tar, $PSCommandPath -Force
 Set-Location $src
 
