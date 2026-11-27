@@ -433,10 +433,11 @@ fn run_ships_a_tailed_line_to_the_sink() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.log"), "hello from the smoke test\n").unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
+    let log = dir.path().join("agent.stderr");
     let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
         .args(["run", "--config", &config])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap())
         .spawn()
         .unwrap();
 
@@ -456,6 +457,11 @@ fn run_ships_a_tailed_line_to_the_sink() {
     assert!(
         listening.is_empty(),
         "a running agent opened a listening socket: {listening:?}"
+    );
+    let stderr = fs::read_to_string(&log).unwrap();
+    assert!(
+        !stderr.contains("config cascade not initialised"),
+        "{stderr}"
     );
 }
 
