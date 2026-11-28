@@ -4,11 +4,29 @@ With no `sources` in the config, the agent picks what to read from the host. Ser
 
 | OS | Reads |
 |---|---|
-| Linux | `auth.log` or `secure`, else the journal's auth and authpriv entries through `journalctl` |
+| Linux | The auth log and auditd's log at every level, then the rest of the system log and the package manager logs from `medium` |
 | Windows | The Event Log selection for the `collection` level, plus an overlay per detected role |
 | macOS | Nothing. The config lists the files to read, as there is no unified log source |
 
 A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
+
+On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
+
+| Level | Source | Reads |
+|---|---|---|
+| `low` | `auth` | `auth.log` or `secure`, else the journal's auth and authpriv entries |
+| `low` | `audit` | `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs |
+| `medium` | `system` | The journal at notice and above, else `/var/log/syslog` or `/var/log/messages` |
+| `medium` | `packages` | `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has |
+| `high` | `system` | The journal down to info |
+
+The defaults drop what another source already sends or nobody reads:
+
+- `system` leaves out the auth and authpriv facilities, which `auth` reads, and the agent's lines.
+- Where auditd's log is read, `system` leaves out the journal's copy of the kernel's audit records.
+- `auth` leaves out cron's PAM session lines for root, a pair for every root cron job.
+
+On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
 
 ## Windows levels, overlays and the load budget
 
@@ -20,7 +38,7 @@ File tail keys Windows files by a hash of their first 1024 bytes, so a file unde
 
 `collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level (`collection.level: low`, `medium` or `high`) never steps.
 
-Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped, and the two hold times damp a catch-up that goes back over budget. Linux and macOS read the same sources at every level, so there the budget only reports.
+Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped, and the two hold times damp a catch-up that goes back over budget. macOS reads the same sources at every level, so there the budget only reports.
 
 The heartbeat's `collection` field has the level, whether it's pinned, the budget, the measured rate, the 10 busiest streams and the last step.
 
