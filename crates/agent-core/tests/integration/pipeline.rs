@@ -767,6 +767,11 @@ mod spool {
         };
         assert!(eventually(WAIT, held).await, "nothing was spooled");
         // The spool fills at the runner's pace, so wait for the cursor to stop rather than a set time.
+        // A cursor not yet stored would read as stopped.
+        assert!(
+            eventually(WAIT, || !fixture.stored_offsets().is_empty()).await,
+            "no cursor was stored"
+        );
         let give_up = Instant::now() + WAIT;
         let mut stalled = fixture.stored_offsets();
         loop {
