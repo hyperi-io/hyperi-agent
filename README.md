@@ -1,6 +1,12 @@
 # hyperi-agent
 
-Collects a host's logs and ships them over HTTPS
+An open source log and metrics agent for Windows, Linux and macOS that ships to any receiver speaking an open protocol.
+
+- Windows 10 and Server 2016 or later: the Event Log, IIS, SQL Server, DNS, DHCP, NPS, Exchange, AD CS and AD FS. Installed by MSI, set by Group Policy.
+- Linux, x86_64 and arm64: the journal, nginx, Apache, PostgreSQL, MySQL, BIND, Postfix and more, plus Docker hosts and Kubernetes nodes. Installed from signed deb, rpm and apk repos.
+- macOS: the log files you list, under a LaunchDaemon. Set by Jamf or a managed profile.
+
+The agents from the big log platforms have all gone back to steering your data into their backends. This one hasn't, and an Apache-2.0 release stays open for good. It finds the services on a host, reads their logs from each service's config, holds batches on disk through an outage, and delivers at least once over HTTPS, syslog, gRPC or OTLP. It opens no listening port and never changes what the host logs. Point it where you like, and move it when you change your mind.
 
 > **Agents are a last resort.** Nobody running IT infrastructure wants yet another agent on every host. So we collect in this order, and drop to the next only where the one before cannot reach:
 >
@@ -13,23 +19,31 @@ Collects a host's logs and ships them over HTTPS
 ## What it does
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
-- Delivers at least once over HTTPS: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
-- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`, which dfe-receiver takes). It also sends OTLP logs to an OpenTelemetry collector over gRPC or HTTP/protobuf. TLS trusts the host's certificate store plus any CAs you add, or with `tls.exclusive` your CAs alone.
+- Delivers at least once: a stream's position moves only past records the receiver answered with a `delivered_status` code, or that went to the reject file. Syslog has no acknowledgement, so there a batch counts as delivered once written and flushed.
+- Posts JSON batches to an HTTPS intake, sends syslog over TLS or TCP, or pushes over gRPC with TLS, or plain to a receiver on the same machine (Vector's `PushEvents`). It also sends OTLP logs to an OpenTelemetry collector over gRPC or HTTP/protobuf.
+- Holds batches in a disk spool of the size you set while the receiver is down, and holds back the sources once it is full.
+- Drops, masks or trims records at the host with [CEL](https://cel.dev/overview/cel-overview) rules, per source or before the sink.
+- Sends host and agent metrics over OTLP once you turn them on: CPU time by mode, memory, disks, network and the agent's pipeline.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
-- Opens no network port. It never changes what the host logs.
-- Shows records live as they pass with `hyperi-agent tap`, to root or the agent's account on Linux and macOS, and to SYSTEM, an elevated administrator or the agent's account on Windows.
+- Shows records live as they pass with `hyperi-agent tap`, to an administrator or the agent's account.
 
-## Platforms
+## What we do differently
 
-On Windows it reads the Event Log by channel or by a WEF `QueryList`. It finds IIS, SQL Server, DHCP, DNS, NPS and Exchange and reads the logs their config names, plus the Event Log channels of AD CS and AD FS. It runs as the service account `NT SERVICE\HyperIAgent`.
+- Config over code. Every service the agent knows is a YAML definition, and a site adds one for its in-house app the same way, with no code and no release from us. `hyperi-agent services list` prints the catalogue ([docs/services.md](docs/services.md)).
+- Discovery. It finds the services on a host and reads their log paths from each service's config, not from a list of default paths.
+- Opinionated defaults. On Windows and Linux, with no sources listed, it reads what matters for the host's OS and roles, within a budget so it can't swamp the receiver.
+- Fleet management with the tools you have. Group Policy on Windows, Jamf and managed profiles on macOS, a YAML file anywhere. No management server.
+- Open at both ends. An Apache-2.0 licence, and open protocols out.
 
-On Linux it reads the systemd journal through `journalctl`, all of it or by field and unit. It finds nginx, Apache httpd, PostgreSQL, MySQL and MariaDB, HAProxy, Squid, BIND, Postfix, Dovecot, OpenLDAP and Samba and reads the logs their config names, or a service's journal entries by its unit. It runs as the `hyperi-agent` user with `CAP_DAC_READ_SEARCH`.
+If you know these:
 
-On a Kubernetes node it finds kubelet, containerd, CRI-O, etcd, k3s, RKE2, Docker and keepalived, and reads the pod logs of CoreDNS, Rancher, the control plane, kube-proxy, Calico, Cilium, Flannel, ingress-nginx and Traefik from `/var/log/pods`, with each record naming its namespace, pod and container. Docker's own container logs are read from their json-file logs.
+| You run | What changes |
+|---|---|
+| Elastic Beats | Beats' Elasticsearch output has taken Elastic's clusters alone since 7.13. Filebeat modules start from each product's default paths, where this reads the service's config. |
+| NXLog Community Edition | NXLog points Community Edition users to its commercial platform. Here the fleet runs on Group Policy and Jamf. |
+| [Fluent Bit](https://fluentbit.io), [Vector](https://vector.dev), [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) | Pipelines, built for the inbound flow: receiving, transforming and routing. Not host agents like Beats. hyperi-agent feeds them over OTLP, syslog or Vector's gRPC. |
 
-On macOS it reads the files the config lists, and nothing by default. It has no unified log source, and runs as root under a LaunchDaemon.
-
-Every service it finds is a YAML definition, and a site adds its own the same way with no code: [docs/services.md](docs/services.md). `hyperi-agent services list` prints the catalogue, and `services show <id>` prints a definition to start from.
+hyperi-agent started as proprietary code bound to EdgeStream Hub and DFE, for our PaaS and BYOC products. It is now Apache-2.0 and open protocol, with no dependency on either product. Per-platform detail, from the Event Log query lists to Kubernetes pod logs, is in [docs/collection.md](docs/collection.md).
 
 ## Quick start
 
@@ -81,14 +95,6 @@ Leave `sources` out and the agent picks a default: the auth logs on Linux, the E
 A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has.
 
 [docs/configuration.md](docs/configuration.md) covers the keys most sites touch: default collection and its budget, endpoints and TLS, the disk spool, the heartbeat, metrics, `tap` and the CPU cap. Every key, with its type and default, is in [docs/reference/agent-config.md](docs/reference/agent-config.md), generated from [schema/agent-config.schema.json](schema/agent-config.schema.json).
-
-## Why it's open source
-
-We built hyperi-agent as the proprietary agent inside DFE and EdgeStream Hub. Releasing it as it was would have meant BSL. Meanwhile the open host agents had been pulled into the ecosystems of the companies behind them: Beats' Elasticsearch output has taken only Elastic's own clusters since 7.13, and NXLog points Community Edition users to its commercial platform.
-
-So we made it Apache-2.0, so there is at least one open agent you can put on a host and point anywhere. The Rust port was done in 2025, so the timing worked.
-
-Open pipelines such as [Fluent Bit](https://fluentbit.io) and the [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) run on a host too, if you write the collection for each kind of host yourself. hyperi-agent picks a collection on its own, finds a service's logs from that service's config, takes its settings from Group Policy or Jamf, and delivers at least once.
 
 ## Privacy
 
