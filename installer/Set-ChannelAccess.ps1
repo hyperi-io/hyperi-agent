@@ -94,19 +94,7 @@ if ($Grant) {
 }
 
 if ($Revoke) {
-    $enabled = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
-    if ($enabled) {
-        foreach ($property in $enabled.PSObject.Properties) {
-            if ($property.Name -like 'PS*') { continue }
-            $log = Log $property.Name
-            if ($log -and $log.IsEnabled) {
-                $log.IsEnabled = $false
-                $log.SaveChanges()
-                Write-Host "disabled $($property.Name)"
-            }
-        }
-        Remove-Item -Path $Enabled -Recurse -Force
-    }
+    # Access goes back while each channel is still enabled, as it was when -Grant set it.
     $values = Get-ItemProperty -Path $Saved -ErrorAction SilentlyContinue
     if ($values) {
         foreach ($property in $values.PSObject.Properties) {
@@ -126,6 +114,19 @@ if ($Revoke) {
             }
         }
         Remove-Item -Path $Saved -Recurse -Force
+    }
+    $enabled = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
+    if ($enabled) {
+        foreach ($property in $enabled.PSObject.Properties) {
+            if ($property.Name -like 'PS*') { continue }
+            $log = Log $property.Name
+            if ($log -and $log.IsEnabled) {
+                $log.IsEnabled = $false
+                $log.SaveChanges()
+                Write-Host "disabled $($property.Name)"
+            }
+        }
+        Remove-Item -Path $Enabled -Recurse -Force
     }
     # The keys above it, which only this script makes, go too once nothing else is in them.
     foreach ($key in 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
