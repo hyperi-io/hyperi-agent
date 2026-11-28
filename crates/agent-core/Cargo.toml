@@ -35,7 +35,7 @@ reqwest.workspace = true
 rustls-platform-verifier.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "expression", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-otlp", "yaml"] }
+scalo = { workspace = true, features = ["config", "expression", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_ignored.workspace = true
@@ -57,6 +57,9 @@ libc.workspace = true
 fs-mistrust.workspace = true
 pwd-grp.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 axum.workspace = true
 metrics-util.workspace = true
@@ -69,6 +72,7 @@ regex.workspace = true
 tempfile.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["test-util", "net"] }
+tonic = { workspace = true, features = ["tls-aws-lc"] }
 
 [lints]
 workspace = true

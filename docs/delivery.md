@@ -16,7 +16,7 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 
 A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it, and so does a TLS certificate the sink can't trust. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
@@ -32,7 +32,11 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 - A queue that won't open, such as one whose folder can't be created, leaves the agent running without it: cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 
+## TLS
+
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
+
+`tls.profile` picks the TLS profile, `strong` by default: TLS 1.3 with post-quantum key exchange first, and TLS 1.2 on AES-256-GCM suites only, for receivers such as EdgeStream Hub's intakes that offer no 1.3. `commercial` takes every TLS 1.2 ECDHE suite and `cnsa2` takes TLS 1.3 alone. `tls.profiles.strong.allow_tls12: false` turns TLS 1.2 off at the next start. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`. The profiles are scalo's: https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
@@ -55,7 +59,7 @@ Trust comes from the OS certificate store, so an enterprise's roots and intermed
 
 The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is narrowed until the refused records are alone in the reject file. The records the collector did take in that batch arrive twice. 429, 502, 503 and 504 retry, as do gRPC `UNAVAILABLE` and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. A 401, 403 or 404, or gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` or `UNIMPLEMENTED`, holds the batch. Every other status rejects it, as the OTLP specification has it.
 
-`tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. HTTP trusts through the OS verifier and gRPC through the OS root store.
+`tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. Both protocols trust through the OS verifier.
 
 ## Routes and DNS
 

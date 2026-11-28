@@ -9,10 +9,10 @@
 //! Source that tails files matched by glob patterns.
 //!
 //! Each file is a stream named by its identity: device and inode (volume and file index on
-//! Windows), or a hash of its first 1024 bytes. A renamed file keeps its position. The cursor
-//! is the byte offset just past the last complete line handed to the pipeline, with the head
-//! of the file it was taken in, so a file replaced while the agent was stopped is read from
-//! its start.
+//! Windows), or a hash of its first 1024 bytes. A renamed file keeps its position, and so does a
+//! file whose device number changed, as an APFS volume's does at every boot. The cursor is the
+//! byte offset just past the last complete line handed to the pipeline, with the head of the
+//! file it was taken in, so a file replaced while the agent was stopped is read from its start.
 //!
 //! With `multiline` set, lines are joined into records. A record held in memory keeps the
 //! cursor at its first line, so a restart replays it whole. With a `format` set, a record's
@@ -44,7 +44,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::cursor::{Cursor, StreamId};
+use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::parse_guard::catch_parse;
 use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
@@ -518,17 +518,17 @@ impl Tracked {
     }
 
     /// Records where the file now is, with the pod its path names.
-    fn set_path(&mut self, path: PathBuf, format: &Format) {
+    fn set_path(&mut self, path: &Path, format: &Format) {
         if self.path == path {
             return;
         }
         self.path_text = path.display().to_string();
         self.pod = match format {
-            Format::Cri => container::pod_fields(&path),
-            Format::DockerJson => container::docker_fields(&path),
+            Format::Cri => container::pod_fields(path),
+            Format::DockerJson => container::docker_fields(path),
             _ => None,
         };
-        self.path = path;
+        self.path = path.to_path_buf();
     }
 
     /// The cursor for `offset`, with the head, the tail check and the field names in force.
@@ -744,6 +744,12 @@ impl Drop for Tail {
     }
 }
 
+/// A file a scan opened, with its index as the scan read it.
+struct Opened {
+    file: File,
+    index: Option<String>,
+}
+
 /// A file's size and modified time, to tell whether a closed file has changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
@@ -839,24 +845,25 @@ impl Tail {
         let mut seen = HashSet::new();
         let listed = self.discover();
         self.unopened.retain(|path, _| listed.contains_key(path));
-        for (path, real) in listed {
+        let mut moved = Moved::new(&listed);
+        for (path, real) in &listed {
             let fingerprint = match self.config.identity {
                 Identity::Native => false,
                 Identity::Fingerprint => true,
-                Identity::Auto => cfg!(windows) || network.covers(&path),
+                Identity::Auto => cfg!(windows) || network.covers(path),
             };
-            let Some((stream, file)) = self.identify(&path, &real, fingerprint) else {
+            let Some((stream, opened)) = self.identify(path, real, fingerprint) else {
                 continue;
             };
             seen.insert(stream.clone());
             if let Some(tracked) = self.tracked.get_mut(&stream) {
                 tracked.set_path(path, &self.config.format);
-            } else if let Some(file) = file {
-                if self.closed.get(&stream) == Some(&Stamp::of(&file)) {
+            } else if let Some(opened) = opened {
+                if self.closed.get(&stream) == Some(&Stamp::of(&opened.file)) {
                     continue;
                 }
                 self.closed.remove(&stream);
-                self.track(stream, path, file, first)?;
+                self.track(stream, path, opened, first, &mut moved)?;
             }
         }
         self.closed.retain(|stream, _| seen.contains(stream));
@@ -1030,21 +1037,24 @@ impl Tail {
 
     /// The stream a file belongs to, with the file opened when that took opening it. On Unix a
     /// native identity is read from the open file, so it cannot name a different file than the
-    /// one read. Windows reads it by path.
+    /// one read. Windows reads it by path, before and after the open, and a path that named
+    /// another file in between is left to the next scan: a file deleted and made again under
+    /// its name would otherwise be read from its start, under the new file's stream.
     fn identify(
         &mut self,
         path: &Path,
         real: &Path,
         fingerprint: bool,
-    ) -> Option<(StreamId, Option<File>)> {
-        if !fingerprint {
+    ) -> Option<(StreamId, Option<Opened>)> {
+        let before = if fingerprint && cfg!(unix) {
+            None
+        } else {
+            path_id(path)
+        };
+        if !fingerprint && let Some(id) = &before {
             // A tracked file is recognised from its path alone, which costs no open.
-            let by_path = file_id::get_file_id(path)
-                .ok()
-                .map(|id| StreamId(format!("{}{}", self.prefix, format_file_id(id))));
-            if let Some(stream) = by_path
-                && self.tracked.contains_key(&stream)
-            {
+            let stream = StreamId(format!("{}{id}", self.prefix));
+            if self.tracked.contains_key(&stream) {
                 return Some((stream, None));
             }
         }
@@ -1066,9 +1076,14 @@ impl Tail {
                 return None;
             }
         };
+        let index = native_id(&file, path);
+        if cfg!(not(unix)) && index != before {
+            tracing::debug!(path = %path.display(), "the path named another file during the open; reading it at the next scan");
+            return None;
+        }
         if !fingerprint {
-            let stream = StreamId(format!("{}{}", self.prefix, native_id(&file, path)?));
-            return Some((stream, Some(file)));
+            let stream = StreamId(format!("{}{}", self.prefix, index.as_deref()?));
+            return Some((stream, Some(Opened { file, index })));
         }
         let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
         if head.len() < FINGERPRINT_BYTES {
@@ -1077,20 +1092,23 @@ impl Tail {
         }
         let hash = derive_id(&[&head]);
         let shared = StreamId(format!("{}fp-{hash}", self.prefix));
-        let Some(index) = native_id(&file, path) else {
-            return Some((shared, Some(file)));
+        let Some(id) = index.as_deref() else {
+            return Some((shared, Some(Opened { file, index })));
         };
         // A second file with the same head is keyed by its own index too, so both are read.
-        let own = StreamId(format!("{}fp-{hash}-{index}", self.prefix));
+        let own = StreamId(format!("{}fp-{hash}-{id}", self.prefix));
         if self.tracked.contains_key(&own) || self.ctx.cursors.contains_key(&own) {
-            return Some((own, Some(file)));
+            return Some((own, Some(Opened { file, index })));
         }
         let taken = self
             .tracked
             .get(&shared)
             .and_then(|t| t.index.as_deref())
-            .is_some_and(|other| other != index);
-        Some((if taken { own } else { shared }, Some(file)))
+            .is_some_and(|other| other != id);
+        Some((
+            if taken { own } else { shared },
+            Some(Opened { file, index }),
+        ))
     }
 
     fn is_fingerprinted(&self, stream: &StreamId) -> bool {
@@ -1103,14 +1121,17 @@ impl Tail {
     fn track(
         &mut self,
         stream: StreamId,
-        path: PathBuf,
-        mut file: File,
+        path: &Path,
+        opened: Opened,
         first_scan: bool,
+        moved: &mut Moved<'_>,
     ) -> Result<(), Closed> {
+        let Opened { mut file, index } = opened;
         let Ok(meta) = file.metadata() else {
             return Ok(());
         };
         let size = meta.len();
+        self.take_moved(&stream, path, &mut file, size, moved)?;
         let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
         if stored.is_none() && self.is_too_old(&meta) {
             if first_scan && self.config.start == Start::Now {
@@ -1128,20 +1149,11 @@ impl Tail {
         let format = &self.config.format;
         let mut names = format.initial_names();
         let replaced = match &stored {
-            Some(Position {
-                head: Some(was), ..
-            }) if !was.matches(&head_bytes) => true,
-            Some(Position {
-                offset,
-                tail: Some(tail),
-                ..
-            }) if *offset <= size => {
-                let Ok(same) = tail_matches(&mut file, *offset, *tail) else {
-                    return Ok(());
-                };
-                !same
-            }
-            _ => false,
+            Some(position) => match describes(position, &head_bytes, &mut file, size) {
+                Ok(same) => !same,
+                Err(_) => return Ok(()),
+            },
+            None => false,
         };
         let no_tail = Some(Head::of(b""));
         let offset = match stored {
@@ -1199,7 +1211,6 @@ impl Tail {
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
-        let index = native_id(&file, &path);
         let mut tracked = Tracked {
             index,
             path: PathBuf::new(),
@@ -1225,6 +1236,74 @@ impl Tail {
         tracked.set_path(path, &self.config.format);
         self.dormant.remove(&stream);
         self.tracked.insert(stream, tracked);
+        Ok(())
+    }
+
+    /// Takes up a file's position stored under another device number. APFS numbers a volume
+    /// again at every boot, and Linux can renumber LVM and removable disks, so a file can come
+    /// back with its inode under a new device. A stored stream of that inode on another device,
+    /// named by no listed path, whose head and tail checks the file passes, was this file. The
+    /// file's stream takes the furthest of those positions and its own, and those streams are
+    /// dropped.
+    fn take_moved(
+        &mut self,
+        stream: &StreamId,
+        path: &Path,
+        file: &mut File,
+        size: u64,
+        moved: &mut Moved<'_>,
+    ) -> Result<(), Closed> {
+        let Some((device, inode)) = native_parts(&self.prefix, stream) else {
+            return Ok(());
+        };
+        let others: Vec<StreamId> = moved
+            .stored_of(inode, &self.prefix, &self.ctx.cursors)
+            .iter()
+            .filter(|other| {
+                *other != stream
+                    && !self.tracked.contains_key(*other)
+                    && native_parts(&self.prefix, other).is_some_and(|(d, _)| d != device)
+            })
+            .cloned()
+            .collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let Ok(head) = read_head(file, FINGERPRINT_BYTES) else {
+            return Ok(());
+        };
+        let mut offset_here = |cursor: &Cursor| {
+            decode_position(cursor)
+                .filter(|p| p.head.is_some() && p.offset <= size)
+                .filter(|p| describes(p, &head, file, size).unwrap_or(false))
+                .map(|p| p.offset)
+        };
+        let mut found: Vec<(StreamId, u64)> = Vec::new();
+        for other in others {
+            let Some(offset) = self.ctx.cursors.get(&other).and_then(&mut offset_here) else {
+                continue;
+            };
+            let id = other.0.strip_prefix(&self.prefix).unwrap_or_default();
+            if !moved.names(id) {
+                found.push((other, offset));
+            }
+        }
+        let own = self.ctx.cursors.get(stream).and_then(&mut offset_here);
+        found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let Some((furthest, at)) = found.first() else {
+            return Ok(());
+        };
+        if own.is_none_or(|own| own < *at)
+            && let Some(cursor) = self.ctx.cursors.get(furthest).cloned()
+        {
+            tracing::info!(path = %path.display(), from = %furthest, to = %stream, "the file's device number changed; reading on from its stored position");
+            self.ctx.cursors.insert(stream.clone(), cursor.clone());
+            self.send_cursor(stream.clone(), None, cursor)?;
+        }
+        for (other, _) in found {
+            self.ctx.cursors.remove(&other);
+            self.send_cursor(other, None, Cursor::forget())?;
+        }
         Ok(())
     }
 
@@ -2221,6 +2300,11 @@ fn native_id(file: &File, _path: &Path) -> Option<String> {
 /// The identity of the file at `path`, read by path and not from the open handle.
 #[cfg(not(unix))]
 fn native_id(_file: &File, path: &Path) -> Option<String> {
+    path_id(path)
+}
+
+/// The identity of the file `path` names now, as `device-inode` or `volume-index`.
+fn path_id(path: &Path) -> Option<String> {
     file_id::get_file_id(path).ok().map(format_file_id)
 }
 
@@ -2274,6 +2358,72 @@ fn tail_matches<F: Read + Seek>(file: &mut F, offset: u64, check: Head) -> io::R
     }
     let bytes = read_span(file, start, usize::from(check.len))?;
     Ok(Head::of(&bytes) == check)
+}
+
+/// Whether `position` was taken in `file`, whose first bytes are `head`: the stored head starts
+/// it, and the bytes before the offset are the ones stored. A check the position lacks passes.
+fn describes(position: &Position, head: &[u8], file: &mut File, size: u64) -> io::Result<bool> {
+    if position.head.is_some_and(|was| !was.matches(head)) {
+        return Ok(false);
+    }
+    match position.tail {
+        Some(tail) if position.offset <= size => tail_matches(file, position.offset, tail),
+        _ => Ok(true),
+    }
+}
+
+/// The device and inode a native stream is named by, or the volume and file index on Windows.
+fn native_parts<'a>(prefix: &str, stream: &'a StreamId) -> Option<(&'a str, &'a str)> {
+    let (device, inode) = stream.0.strip_prefix(prefix)?.split_once('-')?;
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (number(device) && number(inode)).then_some((device, inode))
+}
+
+/// What one scan needs to find a file whose device number changed, worked out the first time a
+/// file needs it, as most scans track no file.
+struct Moved<'a> {
+    listed: &'a BTreeMap<PathBuf, PathBuf>,
+    /// The native ids the listed paths name.
+    named: Option<HashSet<String>>,
+    /// The stored native streams of each inode.
+    by_inode: Option<HashMap<String, Vec<StreamId>>>,
+}
+
+impl<'a> Moved<'a> {
+    const fn new(listed: &'a BTreeMap<PathBuf, PathBuf>) -> Self {
+        Self {
+            listed,
+            named: None,
+            by_inode: None,
+        }
+    }
+
+    /// The streams of `cursors` named by `inode`.
+    fn stored_of(&mut self, inode: &str, prefix: &str, cursors: &Cursors) -> &[StreamId] {
+        self.by_inode
+            .get_or_insert_with(|| {
+                let mut by_inode: HashMap<String, Vec<StreamId>> = HashMap::new();
+                for stream in cursors.keys() {
+                    if let Some((_, inode)) = native_parts(prefix, stream) {
+                        by_inode
+                            .entry(inode.to_owned())
+                            .or_default()
+                            .push(stream.clone());
+                    }
+                }
+                by_inode
+            })
+            .get(inode)
+            .map_or_default(Vec::as_slice)
+    }
+
+    /// Whether a listed path names the file `id`, as `device-inode`.
+    fn names(&mut self, id: &str) -> bool {
+        let listed = self.listed;
+        self.named
+            .get_or_insert_with(|| listed.keys().filter_map(|path| path_id(path)).collect())
+            .contains(id)
+    }
 }
 
 fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {

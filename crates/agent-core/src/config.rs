@@ -119,6 +119,9 @@ pub struct AgentConfig {
     /// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
     #[serde(default)]
     pub metrics: MetricsSection,
+    /// Settings each TLS profile takes, for every connection that names the profile.
+    #[serde(default)]
+    pub tls: TlsProfilesSection,
     /// Where to send it.
     pub sink: SinkSection,
     /// The service definitions, built in and the site's own, read when the file is loaded.
@@ -1024,7 +1027,7 @@ pub enum IdentitySection {
     Fingerprint,
 }
 
-/// One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+/// One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
 /// Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -1033,7 +1036,8 @@ pub enum IdentitySection {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSection {
-    /// The CEL expression.
+    /// The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
+    /// lists its operators and functions.
     pub expression: String,
     /// What a match does.
     #[serde(default)]
@@ -1392,6 +1396,7 @@ impl TlsSection {
             extra_ca: self.extra_ca.clone(),
             exclusive: self.exclusive,
             client_identity: self.client_identity.clone(),
+            profile: self.profile,
         }
     }
 
@@ -1583,6 +1588,80 @@ pub struct TlsSection {
     pub exclusive: bool,
     /// Absolute path of a PEM file with a client certificate chain and key.
     pub client_identity: Option<PathBuf>,
+    /// The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+    #[serde(default)]
+    pub profile: TlsProfile,
+}
+
+/// A TLS profile, by name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TlsProfile {
+    /// TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+    #[default]
+    Strong,
+    /// TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+    Commercial,
+    /// TLS 1.3 only, CNSA 2.0 suites and groups.
+    Cnsa2,
+}
+
+impl TlsProfile {
+    /// scalo's profile of this name.
+    #[must_use]
+    pub const fn to_scalo(self) -> scalo::crypto::CryptoProfile {
+        match self {
+            Self::Strong => scalo::crypto::CryptoProfile::Strong,
+            Self::Commercial => scalo::crypto::CryptoProfile::Commercial,
+            Self::Cnsa2 => scalo::crypto::CryptoProfile::Cnsa2,
+        }
+    }
+}
+
+/// The `tls` section: settings for each profile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TlsProfilesSection {
+    /// Per-profile settings. A profile left out keeps the agent's default.
+    #[serde(default)]
+    pub profiles: TlsProfileOptions,
+}
+
+/// Settings for each profile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TlsProfileOptions {
+    /// The `strong` profile.
+    pub strong: Option<ProfileOption>,
+    /// The `commercial` profile.
+    pub commercial: Option<ProfileOption>,
+    /// The `cnsa2` profile, which takes no TLS 1.2.
+    pub cnsa2: Option<ProfileOption>,
+}
+
+/// One profile's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileOption {
+    /// Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for `strong` and `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
+    pub allow_tls12: bool,
+}
+
+/// Sets each TLS profile's settings for the process from `section`.
+///
+/// `strong` and `commercial` take TLS 1.2 unless it says otherwise, since some receivers the
+/// agent ships to offer no TLS 1.3. Only the first call counts, so a change takes effect at the
+/// next start.
+pub fn set_tls_defaults(section: &TlsProfilesSection) {
+    use scalo::crypto::{CryptoProfile, TlsProfiles};
+    let allow = |option: Option<ProfileOption>, default| option.map_or(default, |o| o.allow_tls12);
+    let profiles = &section.profiles;
+    let defaults = TlsProfiles::default()
+        .with_tls12(CryptoProfile::Strong, allow(profiles.strong, true))
+        .with_tls12(CryptoProfile::Commercial, allow(profiles.commercial, true))
+        .with_tls12(CryptoProfile::Cnsa2, allow(profiles.cnsa2, false));
+    // Config validation refuses settings scalo would, and a second call is a reload.
+    let _ = TlsProfiles::set_app_default(defaults);
 }
 
 /// An NDJSON file sink.
@@ -1928,13 +2007,11 @@ impl AgentConfig {
         }
         let mut keys = sections
             .get("sink")
-            .map(|sink| unknown_sink_keys(sink, "sink"))
-            .unwrap_or_default();
+            .map_or_default(|sink| unknown_sink_keys(sink, "sink"));
         keys.extend(
             sections
                 .get("metrics")
-                .map(unknown_metrics_otlp_keys)
-                .unwrap_or_default(),
+                .map_or_default(unknown_metrics_otlp_keys),
         );
         if !keys.is_empty() {
             return Err(ConfigError::UnknownKeys { file, keys });
@@ -2025,6 +2102,12 @@ impl AgentConfig {
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
         self.validate_metrics(&check)?;
+        if self.tls.profiles.cnsa2.is_some_and(|o| o.allow_tls12) {
+            return Err(check.invalid(
+                "tls.profiles.cnsa2.allow_tls12",
+                "cnsa2 is TLS 1.3 only, so it takes no TLS 1.2",
+            ));
+        }
         if let Some(eps) = self.collection.budget.eps {
             check.at_least("collection.budget.eps", eps, 1)?;
         }
@@ -2396,6 +2479,14 @@ impl AgentConfig {
                 _ => {
                     return Err(check.invalid(key, format!("`{shown}` is not an http(s) URL")));
                 }
+            }
+            let url_credentials = Url::parse(&e.url)
+                .is_ok_and(|url| !url.username().is_empty() || url.password().is_some());
+            if url_credentials && !matches!(e.auth, AuthSection::None) {
+                return Err(check.invalid(
+                    key,
+                    format!("`{shown}` has credentials in its URL and an `auth` as well: use one"),
+                ));
             }
             let file = match &e.auth {
                 AuthSection::Basic {
@@ -3513,6 +3604,18 @@ sink:
                 "sink.endpoints[0].url: `http://hub.example/ingest` sends the credentials in clear",
             ),
             (
+                &format!("{GOOD}tls: {{ profiles: {{ cnsa2: {{ allow_tls12: true }} }} }}\n"),
+                "tls.profiles.cnsa2.allow_tls12: cnsa2 is TLS 1.3 only",
+            ),
+            (
+                &GOOD.replace("  type: http\n", "  type: http\n  tls: { profile: fips }\n"),
+                "fips",
+            ),
+            (
+                &GOOD.replace("https://hub.example", "https://u:p@hub.example"),
+                "sink.endpoints[0].url: `https://hub.example/ingest` has credentials in its URL and an `auth` as well: use one",
+            ),
+            (
                 &GOOD.replace("token: abc", "token: abc, token_file: /x"),
                 "exactly one of `token` and `token_file`",
             ),
@@ -3914,7 +4017,10 @@ sink:
     #[test]
     fn credentials_never_reach_debug_output() {
         let text = GOOD
-            .replace("https://hub.example/ingest", "https://hubuser:hubpass@hub.example/ingest")
+            .replace(
+                "https://backup.example/ingest",
+                "https://hubuser:hubpass@backup.example/ingest",
+            )
             .replace(
                 "  endpoints:\n",
                 "  headers: { X-Api-Key: headerval }\n  proxy: 'http://pxuser:pxpass@proxy.example:3128'\n  endpoints:\n",
@@ -3931,6 +4037,39 @@ sink:
             shown.contains("X-Api-Key") && shown.contains("hub.example"),
             "redaction removed what a reader needs: {shown}"
         );
+    }
+
+    #[test]
+    fn a_sink_tls_profile_reaches_its_settings_and_strong_is_the_default() {
+        let profile = |extra: &str| {
+            let config =
+                load(&GOOD.replace("  type: http\n", &format!("  type: http\n{extra}"))).unwrap();
+            let SinkSection::Http(http) = &config.sink else {
+                panic!("not an http sink")
+            };
+            http.tls.to_settings().profile
+        };
+        assert_eq!(profile(""), TlsProfile::Strong);
+        for (name, want) in [
+            ("strong", TlsProfile::Strong),
+            ("commercial", TlsProfile::Commercial),
+            ("cnsa2", TlsProfile::Cnsa2),
+        ] {
+            assert_eq!(
+                profile(&format!("  tls: {{ profile: {name} }}\n")),
+                want,
+                "{name}"
+            );
+        }
+        let config = load(&format!(
+            "{GOOD}tls: {{ profiles: {{ strong: {{ allow_tls12: false }} }} }}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            config.tls.profiles.strong,
+            Some(ProfileOption { allow_tls12: false })
+        );
+        assert_eq!(config.tls.profiles.commercial, None);
     }
 
     #[test]

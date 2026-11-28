@@ -137,3 +137,84 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
         "a closed port: {answer:?}"
     );
 }
+
+/// A receiver over TLS for `localhost`. Returns its URL, the count of events it stored and its
+/// certificate as PEM.
+async fn tls_receiver() -> (String, Arc<AtomicUsize>, String) {
+    use tonic::transport::{Identity, Server, ServerTlsConfig};
+
+    let issued = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let cert_pem = issued.cert.pem();
+    let tls = ServerTlsConfig::new().identity(Identity::from_pem(
+        &cert_pem,
+        issued.signing_key.serialize_pem(),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let events = Arc::new(AtomicUsize::new(0));
+    let service = VectorServer::new(Receiver {
+        refuse: None,
+        events: Arc::clone(&events),
+    })
+    .accept_compressed(tonic::codec::CompressionEncoding::Gzip);
+    tokio::spawn(
+        Server::builder()
+            .tls_config(tls)
+            .unwrap()
+            .add_service(service)
+            .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener)),
+    );
+    (url, events, cert_pem)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn extra_ca_adds_to_the_host_roots_and_exclusive_trusts_only_the_listed_ones() {
+    let (url, events, cert_pem) = tls_receiver().await;
+    let other = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pem = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let (ca, unrelated) = (
+        pem("ca.pem", &cert_pem),
+        pem("other.pem", &other.cert.pem()),
+    );
+    let sink_with = |extra_ca: Vec<&std::path::Path>, exclusive: bool| {
+        GrpcSink::new(&GrpcSinkConfig {
+            url: url.clone(),
+            connect_timeout: Duration::from_secs(2),
+            tls: agent_core::http_sink::TlsSettings {
+                extra_ca: extra_ca
+                    .into_iter()
+                    .map(std::path::Path::to_path_buf)
+                    .collect(),
+                exclusive,
+                client_identity: None,
+                ..agent_core::http_sink::TlsSettings::default()
+            },
+        })
+        .unwrap()
+    };
+    for (extra_ca, exclusive, delivered) in [
+        (vec![ca.as_path()], false, true),
+        (vec![ca.as_path()], true, true),
+        (vec![unrelated.as_path()], true, false),
+        (vec![unrelated.as_path()], false, false),
+        (vec![], false, false),
+    ] {
+        let answer = sink_with(extra_ca.clone(), exclusive)
+            .deliver(&records(1), soon())
+            .await;
+        assert_eq!(
+            answer == Delivery::Delivered,
+            delivered,
+            "extra_ca {extra_ca:?}, exclusive {exclusive}: {answer:?}"
+        );
+    }
+    assert_eq!(events.load(Ordering::SeqCst), 2);
+}

@@ -98,6 +98,10 @@
         - [5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
         - [5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
           - [5.4.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+        - [5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+          - [5.4.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+          - [5.4.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+          - [5.4.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
 - [6. Property `AgentConfig > pipeline`](#pipeline)
   - [6.1. Property `AgentConfig > pipeline > allow_complex_filters`](#pipeline_allow_complex_filters)
@@ -144,6 +148,10 @@
       - [7.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
       - [7.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
         - [7.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [7.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [7.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [7.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [7.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [7.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
   - [7.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
     - [7.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
@@ -156,6 +164,10 @@
       - [7.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
       - [7.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
         - [7.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [7.2.5.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [7.2.5.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [7.2.5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [7.2.5.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [7.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
       - [7.2.6.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
       - [7.2.6.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
@@ -169,6 +181,10 @@
       - [7.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
       - [7.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
         - [7.3.3.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [7.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [7.3.3.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [7.3.3.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [7.3.3.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [7.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
     - [7.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
   - [7.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
@@ -188,6 +204,10 @@
       - [7.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
       - [7.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
         - [7.4.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [7.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [7.4.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [7.4.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [7.4.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [7.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
   - [7.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
     - [7.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`](#sink_oneOf_i4_filters)
@@ -313,6 +333,18 @@
 - [10. Property `AgentConfig > state_dir`](#state_dir)
 - [11. Property `AgentConfig > tap`](#tap)
   - [11.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
+- [12. Property `AgentConfig > tls`](#tls)
+  - [12.1. Property `AgentConfig > tls > profiles`](#tls_profiles)
+    - [12.1.1. Property `AgentConfig > tls > profiles > cnsa2`](#tls_profiles_cnsa2)
+      - [12.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > ProfileOption`](#tls_profiles_cnsa2_anyOf_i0)
+        - [12.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`](#tls_profiles_cnsa2_anyOf_i0_allow_tls12)
+      - [12.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`](#tls_profiles_cnsa2_anyOf_i1)
+    - [12.1.2. Property `AgentConfig > tls > profiles > commercial`](#tls_profiles_commercial)
+      - [12.1.2.1. Property `AgentConfig > tls > profiles > commercial > anyOf > ProfileOption`](#tls_profiles_commercial_anyOf_i0)
+      - [12.1.2.2. Property `AgentConfig > tls > profiles > commercial > anyOf > item 1`](#tls_profiles_commercial_anyOf_i1)
+    - [12.1.3. Property `AgentConfig > tls > profiles > strong`](#tls_profiles_strong)
+      - [12.1.3.1. Property `AgentConfig > tls > profiles > strong > anyOf > ProfileOption`](#tls_profiles_strong_anyOf_i0)
+      - [12.1.3.2. Property `AgentConfig > tls > profiles > strong > anyOf > item 1`](#tls_profiles_strong_anyOf_i1)
 
 **Title:** AgentConfig
 
@@ -324,19 +356,20 @@
 
 **Description:** The whole config file.
 
-| Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                                                                                                                                                                                        |
-| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                             |
-| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                                    |
-| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                                          |
-| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection    | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                                   |
-| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                                                                                                                                                                                    |
-| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                                                                                                                                                                             |
-| - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                              |
-| - [spool](#spool )           | No      | object         | No         | In #/$defs/SpoolSection      | A queue on disk that holds batches while the sink fails, so the sources keep reading.                                                                                                                                                                         |
-| - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
-| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                                    |
+| Property                     | Pattern | Type           | Deprecated | Definition                    | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------- | ------- | -------------- | ---------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection       | How the agent names itself in records.                                                                                                                                                                                                                        |
+| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection  | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                             |
+| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection    | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                                    |
+| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection         | The agent's own log.                                                                                                                                                                                                                                          |
+| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection     | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                                   |
+| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection    | Batching and retry tuning.                                                                                                                                                                                                                                    |
+| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection        | Where to send it.                                                                                                                                                                                                                                             |
+| - [sources](#sources )       | No      | array or null  | No         | -                             | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                              |
+| - [spool](#spool )           | No      | object         | No         | In #/$defs/SpoolSection       | A queue on disk that holds batches while the sink fails, so the sources keep reading.                                                                                                                                                                         |
+| - [state_dir](#state_dir )   | No      | string or null | No         | -                             | Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
+| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection         | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                                    |
+| - [tls](#tls )               | No      | object         | No         | In #/$defs/TlsProfilesSection | Settings each TLS profile takes, for every connection that names the profile.                                                                                                                                                                                 |
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
@@ -798,9 +831,9 @@ turns the definition's rules off.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                                         | Description                                                                                    |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#discover_overrides_additionalProperties_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be                                         | Description                                                                                                                             |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#discover_overrides_additionalProperties_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="discover_overrides_additionalProperties_filters_items"></a>3.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection
 
@@ -811,21 +844,21 @@ turns the definition's rules off.
 | **Additional properties** | Not allowed           |
 | **Defined in**            | #/$defs/FilterSection |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
 in order, and the first that matches drops the record. Keep rules run last, on a record
 that is sent. A rule that fails on a record lets it through unchanged.
 
-| Property                                                                           | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                          |
-| ---------------------------------------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| - [action](#discover_overrides_additionalProperties_filters_items_action )         | No      | object          | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                         |
-| + [expression](#discover_overrides_additionalProperties_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression.                                                                                                        |
-| - [field](#discover_overrides_additionalProperties_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.         |
-| - [fields](#discover_overrides_additionalProperties_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed. |
-| - [pattern](#discover_overrides_additionalProperties_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                         |
-| - [replace](#discover_overrides_additionalProperties_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                   |
+| Property                                                                           | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                                                          |
+| ---------------------------------------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [action](#discover_overrides_additionalProperties_filters_items_action )         | No      | object          | No         | In #/$defs/FilterActionSection | What a match does.                                                                                                                                         |
+| + [expression](#discover_overrides_additionalProperties_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)<br />lists its operators and functions. |
+| - [field](#discover_overrides_additionalProperties_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.                                         |
+| - [fields](#discover_overrides_additionalProperties_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed.                                 |
+| - [pattern](#discover_overrides_additionalProperties_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                                                         |
+| - [replace](#discover_overrides_additionalProperties_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                                                   |
 
 ###### <a name="discover_overrides_additionalProperties_filters_items_action"></a>3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`
 
@@ -885,7 +918,8 @@ Specific value: `"keep"`
 | **Type**     | `string` |
 | **Required** | Yes      |
 
-**Description:** The CEL expression.
+**Description:** The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
+lists its operators and functions.
 
 ###### <a name="discover_overrides_additionalProperties_filters_items_field"></a>3.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`
 
@@ -1523,9 +1557,9 @@ is read as the base.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                       | Description                                                                                    |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#metrics_otlp_anyOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be                       | Description                                                                                                                             |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#metrics_otlp_anyOf_i0_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="metrics_otlp_anyOf_i0_filters_items"></a>5.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection
 
@@ -1536,7 +1570,7 @@ is read as the base.
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -1643,21 +1677,22 @@ Specific value: `"http"`
 
 ##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
 
-|                           |                                                                 |
-| ------------------------- | --------------------------------------------------------------- |
-| **Type**                  | `object`                                                        |
-| **Required**              | No                                                              |
-| **Additional properties** | Not allowed                                                     |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
-| **Defined in**            | #/$defs/TlsSection                                              |
+|                           |                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                             |
+| **Required**              | No                                                                                   |
+| **Additional properties** | Not allowed                                                                          |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                   |
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -1706,6 +1741,57 @@ Specific value: `"http"`
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+
+|                           |                    |
+| ------------------------- | ------------------ |
+| **Type**                  | `combining`        |
+| **Required**              | No                 |
+| **Additional properties** | Any type allowed   |
+| **Default**               | `"strong"`         |
+| **Defined in**            | #/$defs/TlsProfile |
+
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+
+| One of(Option)                                        |
+| ----------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
+| [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>5.4.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+
+Specific value: `"strong"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>5.4.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+
+Specific value: `"commercial"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>5.4.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+
+Specific value: `"cnsa2"`
 
 #### <a name="metrics_otlp_anyOf_i1"></a>5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
 
@@ -2219,9 +2305,9 @@ Specific value: `"bearer"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be               | Description                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i0_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i0_filters_items"></a>7.1.4.1. AgentConfig > sink > oneOf > item 0 > filters > FilterSection
 
@@ -2232,7 +2318,7 @@ Specific value: `"bearer"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2283,21 +2369,22 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i0_tls"></a>7.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`
 
-|                           |                                                                 |
-| ------------------------- | --------------------------------------------------------------- |
-| **Type**                  | `object`                                                        |
-| **Required**              | No                                                              |
-| **Additional properties** | Not allowed                                                     |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
-| **Defined in**            | #/$defs/TlsSection                                              |
+|                           |                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                             |
+| **Required**              | No                                                                                   |
+| **Additional properties** | Not allowed                                                                          |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                   |
 
 **Description:** Trust and identity.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2346,6 +2433,57 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>7.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+
+|                           |                    |
+| ------------------------- | ------------------ |
+| **Type**                  | `combining`        |
+| **Required**              | No                 |
+| **Additional properties** | Any type allowed   |
+| **Default**               | `"strong"`         |
+| **Defined in**            | #/$defs/TlsProfile |
+
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+
+| One of(Option)                                        |
+| ----------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
+| [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>7.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+
+Specific value: `"strong"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>7.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+
+Specific value: `"commercial"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>7.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+
+Specific value: `"cnsa2"`
 
 #### <a name="sink_oneOf_i0_type"></a>7.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`
 
@@ -2419,9 +2557,9 @@ Specific value: `"http"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be               | Description                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i1_filters_items"></a>7.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
 
@@ -2432,7 +2570,7 @@ Specific value: `"http"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2456,21 +2594,22 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i1_tls"></a>7.2.5. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
-|                           |                                                                 |
-| ------------------------- | --------------------------------------------------------------- |
-| **Type**                  | `object`                                                        |
-| **Required**              | No                                                              |
-| **Additional properties** | Not allowed                                                     |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
-| **Defined in**            | #/$defs/TlsSection                                              |
+|                           |                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                             |
+| **Required**              | No                                                                                   |
+| **Additional properties** | Not allowed                                                                          |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                   |
 
 **Description:** Trust and identity, for `tls`.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2519,6 +2658,57 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>7.2.5.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+
+|                           |                    |
+| ------------------------- | ------------------ |
+| **Type**                  | `combining`        |
+| **Required**              | No                 |
+| **Additional properties** | Any type allowed   |
+| **Default**               | `"strong"`         |
+| **Defined in**            | #/$defs/TlsProfile |
+
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+
+| One of(Option)                                        |
+| ----------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
+| [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>7.2.5.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+
+Specific value: `"strong"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>7.2.5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+
+Specific value: `"commercial"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>7.2.5.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+
+Specific value: `"cnsa2"`
 
 #### <a name="sink_oneOf_i1_transport"></a>7.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`
 
@@ -2620,9 +2810,9 @@ loopback receiver.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i2_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be               | Description                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i2_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i2_filters_items"></a>7.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection
 
@@ -2633,7 +2823,7 @@ loopback receiver.
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2642,21 +2832,22 @@ that is sent. A rule that fails on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i2_tls"></a>7.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
 
-|                           |                                                                 |
-| ------------------------- | --------------------------------------------------------------- |
-| **Type**                  | `object`                                                        |
-| **Required**              | No                                                              |
-| **Additional properties** | Not allowed                                                     |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
-| **Defined in**            | #/$defs/TlsSection                                              |
+|                           |                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                             |
+| **Required**              | No                                                                                   |
+| **Additional properties** | Not allowed                                                                          |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                   |
 
 **Description:** Trust and identity, for an `https://` URL.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2705,6 +2896,57 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>7.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+
+|                           |                    |
+| ------------------------- | ------------------ |
+| **Type**                  | `combining`        |
+| **Required**              | No                 |
+| **Additional properties** | Any type allowed   |
+| **Default**               | `"strong"`         |
+| **Defined in**            | #/$defs/TlsProfile |
+
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+
+| One of(Option)                                        |
+| ----------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
+| [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>7.3.3.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+
+Specific value: `"strong"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>7.3.3.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+
+Specific value: `"commercial"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>7.3.3.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+
+Specific value: `"cnsa2"`
 
 #### <a name="sink_oneOf_i2_type"></a>7.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
 
@@ -2776,9 +3018,9 @@ is read as the base.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i3_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be               | Description                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i3_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i3_filters_items"></a>7.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection
 
@@ -2789,7 +3031,7 @@ is read as the base.
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -2896,21 +3138,22 @@ Specific value: `"http"`
 
 #### <a name="sink_oneOf_i3_tls"></a>7.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`
 
-|                           |                                                                 |
-| ------------------------- | --------------------------------------------------------------- |
-| **Type**                  | `object`                                                        |
-| **Required**              | No                                                              |
-| **Additional properties** | Not allowed                                                     |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": []}` |
-| **Defined in**            | #/$defs/TlsSection                                              |
+|                           |                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                             |
+| **Required**              | No                                                                                   |
+| **Additional properties** | Not allowed                                                                          |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                   |
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition | Title/Description                                                                   |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -          | Absolute path of a PEM file with a client certificate chain and key.                |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -          | Trust only \`extra_ca\`, which then needs at least one file.                        |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -          | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>7.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2960,6 +3203,57 @@ Specific value: `"http"`
 | **Type**     | `string` |
 | **Required** | No       |
 
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>7.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+
+|                           |                    |
+| ------------------------- | ------------------ |
+| **Type**                  | `combining`        |
+| **Required**              | No                 |
+| **Additional properties** | Any type allowed   |
+| **Default**               | `"strong"`         |
+| **Defined in**            | #/$defs/TlsProfile |
+
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+
+| One of(Option)                                        |
+| ----------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
+| [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>7.4.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+
+Specific value: `"strong"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>7.4.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+
+Specific value: `"commercial"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>7.4.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+
+Specific value: `"cnsa2"`
+
 #### <a name="sink_oneOf_i3_type"></a>7.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`
 
 |              |         |
@@ -3005,9 +3299,9 @@ Specific value: `"otlp"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i4_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be               | Description                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i4_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i4_filters_items"></a>7.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection
 
@@ -3018,7 +3312,7 @@ Specific value: `"otlp"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -3110,9 +3404,9 @@ is proven.
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be               | Description                                                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sink_oneOf_i5_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be               | Description                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sink_oneOf_i5_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ##### <a name="sink_oneOf_i5_filters_items"></a>7.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection
 
@@ -3123,7 +3417,7 @@ is proven.
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -3704,9 +3998,9 @@ Specific value: `"utf-16be"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                        | Description                                                                                    |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sources_items_oneOf_i0_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be                        | Description                                                                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i0_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="sources_items_oneOf_i0_filters_items"></a>8.1.1.4.1. AgentConfig > sources > sources items > oneOf > item 0 > filters > FilterSection
 
@@ -3717,7 +4011,7 @@ Specific value: `"utf-16be"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -4349,9 +4643,9 @@ Specific value: `"file"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                        | Description                                                                                    |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sources_items_oneOf_i1_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be                        | Description                                                                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i1_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="sources_items_oneOf_i1_filters_items"></a>8.1.2.2.1. AgentConfig > sources > sources items > oneOf > item 1 > filters > FilterSection
 
@@ -4362,7 +4656,7 @@ Specific value: `"file"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -4510,9 +4804,9 @@ Specific value: `"windows_event_log"`
 | **Additional items** | False              |
 | **Tuple validation** | See below          |
 
-| Each item of this array must be                        | Description                                                                                    |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| [FilterSection](#sources_items_oneOf_i2_filters_items) | One filter rule, in CEL, read against the record as it stands where the rule runs, such as ... |
+| Each item of this array must be                        | Description                                                                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i2_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
 ###### <a name="sources_items_oneOf_i2_filters_items"></a>8.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > filters > FilterSection
 
@@ -4523,7 +4817,7 @@ Specific value: `"windows_event_log"`
 | **Additional properties** | Not allowed                                                                                                     |
 | **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
 
-**Description:** One filter rule, in CEL, read against the record as it stands where the rule runs, such as
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
@@ -4755,6 +5049,152 @@ Specific value: `"block"`
 | **Default**  | `true`    |
 
 **Description:** Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
+
+## <a name="tls"></a>12. Property `AgentConfig > tls`
+
+|                           |                                                                     |
+| ------------------------- | ------------------------------------------------------------------- |
+| **Type**                  | `object`                                                            |
+| **Required**              | No                                                                  |
+| **Additional properties** | Not allowed                                                         |
+| **Default**               | `{"profiles": {"cnsa2": null, "commercial": null, "strong": null}}` |
+| **Defined in**            | #/$defs/TlsProfilesSection                                          |
+
+**Description:** Settings each TLS profile takes, for every connection that names the profile.
+
+| Property                     | Pattern | Type   | Deprecated | Definition                   | Title/Description                                                   |
+| ---------------------------- | ------- | ------ | ---------- | ---------------------------- | ------------------------------------------------------------------- |
+| - [profiles](#tls_profiles ) | No      | object | No         | In #/$defs/TlsProfileOptions | Per-profile settings. A profile left out keeps the agent's default. |
+
+### <a name="tls_profiles"></a>12.1. Property `AgentConfig > tls > profiles`
+
+|                           |                                                       |
+| ------------------------- | ----------------------------------------------------- |
+| **Type**                  | `object`                                              |
+| **Required**              | No                                                    |
+| **Additional properties** | Not allowed                                           |
+| **Default**               | `{"cnsa2": null, "commercial": null, "strong": null}` |
+| **Defined in**            | #/$defs/TlsProfileOptions                             |
+
+**Description:** Per-profile settings. A profile left out keeps the agent's default.
+
+| Property                                  | Pattern | Type        | Deprecated | Definition | Title/Description                              |
+| ----------------------------------------- | ------- | ----------- | ---------- | ---------- | ---------------------------------------------- |
+| - [cnsa2](#tls_profiles_cnsa2 )           | No      | Combination | No         | -          | The \`cnsa2\` profile, which takes no TLS 1.2. |
+| - [commercial](#tls_profiles_commercial ) | No      | Combination | No         | -          | The \`commercial\` profile.                    |
+| - [strong](#tls_profiles_strong )         | No      | Combination | No         | -          | The \`strong\` profile.                        |
+
+#### <a name="tls_profiles_cnsa2"></a>12.1.1. Property `AgentConfig > tls > profiles > cnsa2`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** The `cnsa2` profile, which takes no TLS 1.2.
+
+| Any of(Option)                                |
+| --------------------------------------------- |
+| [ProfileOption](#tls_profiles_cnsa2_anyOf_i0) |
+| [item 1](#tls_profiles_cnsa2_anyOf_i1)        |
+
+##### <a name="tls_profiles_cnsa2_anyOf_i0"></a>12.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > ProfileOption`
+
+|                           |                       |
+| ------------------------- | --------------------- |
+| **Type**                  | `object`              |
+| **Required**              | No                    |
+| **Additional properties** | Not allowed           |
+| **Defined in**            | #/$defs/ProfileOption |
+
+**Description:** One profile's settings.
+
+| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                            |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| + [allow_tls12](#tls_profiles_cnsa2_anyOf_i0_allow_tls12 ) | No      | boolean | No         | -          | Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for \`strong\` and \`commercial\`. Each TLS 1.2 handshake is counted in \`tls_tls12_handshakes_total\`. |
+
+###### <a name="tls_profiles_cnsa2_anyOf_i0_allow_tls12"></a>12.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | Yes       |
+
+**Description:** Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for `strong` and `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
+
+##### <a name="tls_profiles_cnsa2_anyOf_i1"></a>12.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+#### <a name="tls_profiles_commercial"></a>12.1.2. Property `AgentConfig > tls > profiles > commercial`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** The `commercial` profile.
+
+| Any of(Option)                                     |
+| -------------------------------------------------- |
+| [ProfileOption](#tls_profiles_commercial_anyOf_i0) |
+| [item 1](#tls_profiles_commercial_anyOf_i1)        |
+
+##### <a name="tls_profiles_commercial_anyOf_i0"></a>12.1.2.1. Property `AgentConfig > tls > profiles > commercial > anyOf > ProfileOption`
+
+|                           |                                                             |
+| ------------------------- | ----------------------------------------------------------- |
+| **Type**                  | `object`                                                    |
+| **Required**              | No                                                          |
+| **Additional properties** | Not allowed                                                 |
+| **Same definition as**    | [tls_profiles_cnsa2_anyOf_i0](#tls_profiles_cnsa2_anyOf_i0) |
+
+**Description:** One profile's settings.
+
+##### <a name="tls_profiles_commercial_anyOf_i1"></a>12.1.2.2. Property `AgentConfig > tls > profiles > commercial > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+#### <a name="tls_profiles_strong"></a>12.1.3. Property `AgentConfig > tls > profiles > strong`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** The `strong` profile.
+
+| Any of(Option)                                 |
+| ---------------------------------------------- |
+| [ProfileOption](#tls_profiles_strong_anyOf_i0) |
+| [item 1](#tls_profiles_strong_anyOf_i1)        |
+
+##### <a name="tls_profiles_strong_anyOf_i0"></a>12.1.3.1. Property `AgentConfig > tls > profiles > strong > anyOf > ProfileOption`
+
+|                           |                                                             |
+| ------------------------- | ----------------------------------------------------------- |
+| **Type**                  | `object`                                                    |
+| **Required**              | No                                                          |
+| **Additional properties** | Not allowed                                                 |
+| **Same definition as**    | [tls_profiles_cnsa2_anyOf_i0](#tls_profiles_cnsa2_anyOf_i0) |
+
+**Description:** One profile's settings.
+
+##### <a name="tls_profiles_strong_anyOf_i1"></a>12.1.3.2. Property `AgentConfig > tls > profiles > strong > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
 
 ----------------------------------------------------------------------------------------------------------------------------
 Generated using [json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans)

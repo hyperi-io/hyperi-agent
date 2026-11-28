@@ -21,7 +21,7 @@ use time::format_description::well_known::Rfc3339;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::cert_health::{CertWatch, ClockWatch};
+use crate::cert_health::{CertWatch, ClockWatch, monotonic_with_sleep};
 use crate::cursor::{Cursor, StreamId};
 use crate::hashes::Hashes;
 use crate::pipeline::PipelineStats;
@@ -158,7 +158,7 @@ impl HeartbeatSource {
     /// Logs a system clock step since the last beat and counts it, and checks the certificate.
     fn check_health(&self, clock: &mut ClockWatch) {
         let now = OffsetDateTime::now_utc();
-        if let Some(step) = clock.look(Instant::now(), now) {
+        if let Some(step) = clock.look(monotonic_with_sleep(), now) {
             self.clock_steps.fetch_add(1, Ordering::Relaxed);
             tracing::warn!(
                 step_secs = step.whole_seconds(),

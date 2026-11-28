@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     };
     hyperi_agent::run_to_exit(runtime, agent_core::pipeline::EXIT_GRACE, async {
         let args = hyperi_agent::Args::parse();
-        if let Err(e) = hyperi_agent::logging::init(args.command.default_log_filter()) {
+        if let Err(e) = hyperi_agent::logging::init(args.command.default_log_level()) {
             eprintln!("logger: {e:#}");
         }
         match hyperi_agent::dispatch(args).await {

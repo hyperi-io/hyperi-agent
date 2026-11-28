@@ -46,7 +46,7 @@ use agent_core::tap::{Request, Stage};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::time::Instant;
-use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing::Level;
 
 pub mod logging;
 
@@ -132,15 +132,13 @@ pub enum Command {
 }
 
 impl Command {
-    /// The filter the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
+    /// The level the log starts with unless `LOG_LEVEL` or `RUST_LOG` names a level. `run`
     /// logs at info and the other commands at warn.
     #[must_use]
-    pub fn default_log_filter(&self) -> Targets {
+    pub const fn default_log_level(&self) -> Level {
         match self {
-            Self::Run { .. } => Targets::new().with_default(LevelFilter::INFO),
-            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => {
-                Targets::new().with_default(LevelFilter::WARN)
-            }
+            Self::Run { .. } => Level::INFO,
+            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Level::WARN,
         }
     }
 }
@@ -281,14 +279,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
         } => {
             let reload = ReloadRequest::default();
             reload_on_sighup(&reload);
-            run(
-                &platform,
-                config,
-                scalo::shutdown::install_signal_handler(),
-                false,
-                reload,
-            )
-            .await
+            run(&platform, config, signal_handler(), false, reload).await
         }
         Command::Run {
             config,
@@ -369,6 +360,7 @@ impl Setup {
     fn load_reading(platform: &dyn Platform, path: PathBuf, read: &Path) -> Result<Self> {
         let defaults = platform.paths();
         let config = AgentConfig::load_as(read, &path)?;
+        agent_core::config::set_tls_defaults(&config.tls);
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -534,12 +526,25 @@ fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
         .collect()
 }
 
-/// Prints the catalogue, or one definition's YAML.
-fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
-    // Nothing loads a config here, and the catalogue checks read scalo's cascade.
+/// Sets up scalo's global cascade from policy and the environment. A config load sets it up
+/// the same way and keeps the first.
+fn setup_cascade() {
     if let Err(e) = agent_core::config::setup_policy_cascade() {
         tracing::error!(error = %e, "the config from policy and the environment did not build");
     }
+}
+
+/// scalo's signal handler reads its `shutdown` section from the cascade, which the config load
+/// would set up too late.
+fn signal_handler() -> tokio_util::sync::CancellationToken {
+    setup_cascade();
+    scalo::shutdown::install_signal_handler()
+}
+
+/// Prints the catalogue, or one definition's YAML.
+fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
+    // Nothing loads a config here, and the catalogue checks read scalo's cascade.
+    setup_cascade();
     let (config, id) = match action {
         ServicesAction::List { config } => (config, None),
         ServicesAction::Show { id, config } => (config, Some(id)),
@@ -615,14 +620,7 @@ async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Resu
         .ok();
     let reload = ReloadRequest::default();
     reload_on_sighup(&reload);
-    let result = run(
-        &platform,
-        path,
-        scalo::shutdown::install_signal_handler(),
-        true,
-        reload,
-    )
-    .await;
+    let result = run(&platform, path, signal_handler(), true, reload).await;
     if let Err(e) = &result {
         tracing::error!(error = %format!("{e:#}"), "the agent stopped with an error");
     }

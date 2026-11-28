@@ -74,6 +74,7 @@ CATEGORIES = {
     "MetricsTls": "Metrics TLS",
     "Tap": "Live view",
     "Spool": "Disk queue",
+    "Tls": "TLS profiles",
 }
 
 
@@ -151,6 +152,19 @@ CHOICES = (
         example="C:\\ProgramData\\HyperI\\Agent\\client.pem",
         note="The file holds a private key, so only the agent's service account may read it.",
     ),
+    Choice("sink.tls.profile", "SinkTls", "TLS profile", "Profile"),
+    Choice(
+        "tls.profiles.strong.allow_tls12",
+        "Tls",
+        "Allow TLS 1.2 on the strong profile",
+        note="On by default, on AES-256-GCM suites only, because some receivers offer no TLS 1.3. Takes effect at the next start.",
+    ),
+    Choice(
+        "tls.profiles.commercial.allow_tls12",
+        "Tls",
+        "Allow TLS 1.2 on the commercial profile",
+        note="On by default. Takes effect at the next start.",
+    ),
     Choice(
         "discover.services",
         "Discovery",
@@ -214,6 +228,7 @@ CHOICES = (
         example="C:\\ProgramData\\HyperI\\Agent\\metrics-client.pem",
         note="The file holds a private key, so only the agent's service account may read it.",
     ),
+    Choice("metrics.otlp.tls.profile", "MetricsTls", "Metrics TLS profile", "Profile"),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
     Choice("spool.enabled", "Spool", "Queue records on disk while the sink fails"),
     Choice("spool.max_mb", "Spool", "Disk queue size", "MiB"),

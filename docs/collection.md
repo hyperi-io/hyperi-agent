@@ -35,3 +35,5 @@ Docker hosts and Kubernetes nodes are read only when `discover.services` names t
 | Control plane | The API server audit log: `--audit-log-path` in the kube-apiserver manifest, `audit-log-path` in k3s's `kube-apiserver-arg`, or RKE2's `server/logs/audit.log` |
 
 Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read either: they need the docker socket, and access to it is as good as root.
+
+With metrics on, a container host's host metrics leave out pod and CSI volumes and the interfaces Docker and the Kubernetes CNIs make per container, so containers coming and going add no series. Per-container metrics stay with the cluster's tooling, as its logs do. The defaults and how to change them are in [metrics.md](metrics.md).

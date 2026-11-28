@@ -56,7 +56,7 @@ function Get-AgentVersion {
                 Select-Object -First 1
             if ($entry) { return $entry.DisplayVersion }
             return ''
-        } catch [System.IO.IOException] {
+        } catch {
             if ($try -ge 10) { throw }
             Start-Sleep -Milliseconds 500
         }
@@ -223,6 +223,20 @@ Copy-Item -LiteralPath $ConfigKeep (Join-Path $Data 'agent.yaml')
 Remove-Item -LiteralPath $ConfigKeep
 Start-Service $Service -ErrorAction SilentlyContinue
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs once the config is back'
+
+# An upgrade that fails after the service was stopped, with the config in place, leaves the agent
+# running: the rollback starts it again. UPDATERING outside 0-99 fails the update task's
+# registration, which runs after InstallFiles.
+$configHash = (Get-FileHash (Join-Path $Data 'agent.yaml')).Hash
+$taskBefore = [bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)
+$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails-configured.log', 'ADDLOCAL=Agent,UpdateTask', 'UPDATERING=abc') -Wait -PassThru
+Check ($p.ExitCode -eq 1603) "an upgrade whose update task fails exits 1603 (exit $($p.ExitCode))"
+Check (Select-String -Path 'upgrade-fails-configured.log' -SimpleMatch -Pattern 'UPDATERING is abc' -Quiet) 'the upgrade failed at the update task'
+Check ((Get-Service $Service).Status -eq 'Running') 'the rolled-back upgrade left the configured service running'
+Check ((Get-AgentVersion) -eq $FirstVersion) "the rolled-back upgrade left $FirstVersion installed (found $(Get-AgentVersion))"
+Check ((Get-FileHash (Join-Path $Data 'agent.yaml')).Hash -eq $configHash) 'the rolled-back upgrade kept the config'
+$taskAfter = [bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)
+Check ($taskAfter -eq $taskBefore) "the rolled-back upgrade left the update task as it was (before: $taskBefore, after: $taskAfter)"
 
 Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'

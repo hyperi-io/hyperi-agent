@@ -16,7 +16,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ use bytes::Bytes;
 use reqwest::Url;
 use scalo::compression::{Codec, Compression};
 use scalo::sensitive::SensitiveString;
-use scalo::tls::{ClientTlsConfig, TrustChoice};
+use scalo::tls::ClientTlsConfig;
 pub use scalo::transport::OtlpProtocol;
 use scalo::transport::{
     OtlpConfig, OtlpTransport, PayloadFormat, ProxyConfig, Record as LogEntry, RecordMeta,
@@ -35,7 +34,6 @@ use tokio::time::Instant;
 
 use crate::http_sink::{ProxySetting, TlsSettings, without_userinfo};
 use crate::record::{AgentInfo, Host, Record};
-use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// The `service.name` on every request's resource, metrics included.
@@ -200,9 +198,8 @@ pub fn transport_config(
 
 /// The client TLS for an `https://` endpoint, and none for any other.
 ///
-/// With no CA file, an HTTP exporter trusts through the OS verifier, as the HTTPS sink does, and
-/// a gRPC exporter through the OS root store, as the gRPC sink does, because tonic has no OS
-/// verifier. The transport takes one CA file and one file for the client certificate and key.
+/// With no CA file, it trusts through the OS verifier, as every sink does. The sink takes one CA
+/// file and one file for the client certificate and key.
 fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSinkError> {
     let endpoint = Url::parse(&config.endpoint)
         .map_err(|e| OtlpSinkError(format!("`{}`: {e}", without_userinfo(&config.endpoint))))?;
@@ -215,33 +212,14 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
             "takes at most one `extra_ca` file: put the roots in one PEM file".into(),
         ));
     }
-    let ca = tls.extra_ca.first();
-    if tls.exclusive && ca.is_none() {
+    if tls.exclusive && tls.extra_ca.is_empty() {
         return Err(OtlpSinkError(
             "`exclusive` trusts nothing without an `extra_ca` file".into(),
         ));
     }
-    let read = |path: &PathBuf, readers| {
-        read_trusted_file(path, readers).map_err(|e| OtlpSinkError(e.to_string()))
-    };
-    if let Some(ca) = ca {
-        read(ca, Readers::Anyone)?;
-    }
-    if let Some(identity) = &tls.client_identity {
-        read(identity, Readers::OwnerOnly)?;
-    }
-    let trust = match (tls.exclusive, config.protocol) {
-        (true, _) => TrustChoice::Bundle,
-        (false, OtlpProtocol::Http) => TrustChoice::Platform,
-        (false, OtlpProtocol::Grpc) => TrustChoice::Native,
-    };
-    Ok(Some(ClientTlsConfig {
-        trust,
-        ca_path: ca.cloned(),
-        client_cert_path: tls.client_identity.clone(),
-        client_key_path: tls.client_identity.clone(),
-        ..ClientTlsConfig::default()
-    }))
+    tls.to_scalo()
+        .map(Some)
+        .map_err(|e| OtlpSinkError(e.to_string()))
 }
 
 /// OpenTelemetry's `os.type` for the agent's `os`.
@@ -420,8 +398,9 @@ fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<(String, Vec<u
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
+    use scalo::tls::TrustChoice;
     use scalo::transport::TransportError;
     use serde_json::json;
     use time::OffsetDateTime;
@@ -718,17 +697,18 @@ mod tests {
             extra_ca: extra_ca.into_iter().map(Path::to_path_buf).collect(),
             exclusive,
             client_identity: None,
+            ..TlsSettings::default()
         };
         let trust = |protocol, tls: TlsSettings| {
             let mut c = config("https://c.example:4317", protocol);
             c.tls = tls;
-            tls_config(&c).map(|t| t.map(|t| (t.trust, t.ca_path.is_some())))
+            tls_config(&c).map(|t| t.map(|t| (t.trust, !t.ca_paths.is_empty())))
         };
         let got =
             |r: Result<Option<(TrustChoice, bool)>, OtlpSinkError>| r.map_err(|e| e.to_string());
         assert_eq!(
             got(trust(OtlpProtocol::Grpc, tls(vec![], false))),
-            Ok(Some((TrustChoice::Native, false)))
+            Ok(Some((TrustChoice::Platform, false)))
         );
         assert_eq!(
             got(trust(OtlpProtocol::Http, tls(vec![], false))),
@@ -736,7 +716,7 @@ mod tests {
         );
         assert_eq!(
             got(trust(OtlpProtocol::Grpc, tls(vec![&ca], false))),
-            Ok(Some((TrustChoice::Native, true)))
+            Ok(Some((TrustChoice::Platform, true)))
         );
         assert_eq!(
             got(trust(OtlpProtocol::Http, tls(vec![&ca], true))),

@@ -644,6 +644,7 @@ async fn a_collector_over_tls_is_trusted_by_its_ca_file_and_asked_for_the_client
         extra_ca: vec![ca],
         exclusive: true,
         client_identity: Some(identity),
+        ..TlsSettings::default()
     };
     let answer = sink_with(trusting.clone())
         .deliver(&[record(0)], soon())

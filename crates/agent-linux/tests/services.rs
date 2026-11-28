@@ -495,11 +495,7 @@ fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
             .filter(|(part, _)| *part == "audit")
             .flat_map(|(_, paths)| paths)
             .collect();
-        assert_eq!(
-            got,
-            want.map(|w| vec![w.to_owned()]).unwrap_or_default(),
-            "{case}"
-        );
+        assert_eq!(got, want.map_or_default(|w| vec![w.to_owned()]), "{case}");
     }
 }
 

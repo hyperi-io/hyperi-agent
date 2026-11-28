@@ -108,7 +108,7 @@ The agent sends records only to the destinations its config names, and nothing t
 - [Install](docs/install.md) and [configuration](docs/configuration.md): each platform's installer and service, and the keys most sites set.
 - [Architecture](docs/architecture.md): what the agent is made of, how a line reaches the receiver, and why.
 - [Delivery](docs/delivery.md), [default collection](docs/collection.md) and [what the agent trusts](docs/security.md): the detail behind the architecture page.
-- [Filters](docs/filters.md): CEL rules that drop records at the host, per source or before the sink.
+- [Filters](docs/filters.md): [CEL](https://cel.dev/overview/cel-overview) rules that drop records at the host, per source or before the sink.
 - [Metrics](docs/metrics.md): what the agent measures about the host and itself, the series' names, and which filesystems and interfaces count.
 - [Managed config](docs/managed-config.md): Group Policy, Jamf and macOS managed preferences, and how they layer over agent.yaml.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.

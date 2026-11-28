@@ -271,10 +271,36 @@ pub fn clock_step(monotonic: std::time::Duration, wall: Duration) -> Option<Dura
     (step.whole_seconds().abs() > STEP_SECS).then_some(step)
 }
 
-/// Compares the system clock with the monotonic clock from one heartbeat to the next.
+/// A monotonic reading that keeps counting while the host sleeps.
+///
+/// A sleep never reads as a clock step. std's `Instant` stops during sleep on Linux and macOS.
+/// On Windows it reads `QueryPerformanceCounter`, which counts sleep and hibernate.
+#[must_use]
+pub fn monotonic_with_sleep() -> std::time::Duration {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        let clock = rustix::time::ClockId::Boottime;
+        // CLOCK_MONOTONIC counts sleep on macOS, where `Instant` reads CLOCK_UPTIME_RAW.
+        #[cfg(target_os = "macos")]
+        let clock = rustix::time::ClockId::Monotonic;
+        let now = rustix::time::clock_gettime(clock);
+        std::time::Duration::new(
+            u64::try_from(now.tv_sec).unwrap_or(0),
+            u32::try_from(now.tv_nsec).unwrap_or(0),
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed()
+    }
+}
+
+/// Compares the system clock with [`monotonic_with_sleep`] from one heartbeat to the next.
 #[derive(Debug)]
 pub struct ClockWatch {
-    last: Option<(Instant, OffsetDateTime)>,
+    last: Option<(std::time::Duration, OffsetDateTime)>,
 }
 
 impl ClockWatch {
@@ -284,11 +310,12 @@ impl ClockWatch {
         Self { last: None }
     }
 
-    /// Notes this look and returns the step since the last one, if there was a step.
-    pub fn look(&mut self, mono: Instant, wall: OffsetDateTime) -> Option<Duration> {
+    /// Notes this look, `mono` read from [`monotonic_with_sleep`], and returns the step since
+    /// the last one, if there was a step.
+    pub fn look(&mut self, mono: std::time::Duration, wall: OffsetDateTime) -> Option<Duration> {
         let step = self
             .last
-            .and_then(|(m, w)| clock_step(mono.saturating_duration_since(m), wall - w));
+            .and_then(|(m, w)| clock_step(mono.saturating_sub(m), wall - w));
         self.last = Some((mono, wall));
         step
     }
@@ -428,7 +455,7 @@ mod tests {
 
     #[test]
     fn the_clock_watch_needs_two_looks_and_counts_the_step_once() {
-        let base = Instant::now();
+        let base = monotonic_with_sleep();
         let mut watch = ClockWatch::new();
         assert!(watch.look(base, at(1_000)).is_none());
         assert!(watch.look(base + Std::from_secs(60), at(1_060)).is_none());
@@ -441,6 +468,14 @@ mod tests {
                 .look(base + Std::from_secs(180), at(1_120 + 960))
                 .is_none()
         );
+        // A 30 min sleep moves both clocks alike.
+        assert!(
+            watch
+                .look(base + Std::from_mins(33), at(1_120 + 2_760))
+                .is_none()
+        );
+        let later = monotonic_with_sleep();
+        assert!(later >= base, "{later:?} before {base:?}");
     }
 
     struct Fails(&'static str);

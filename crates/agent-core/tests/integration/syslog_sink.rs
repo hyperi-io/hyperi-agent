@@ -269,6 +269,7 @@ async fn tls_trusts_the_extra_ca_and_refuses_a_certificate_nothing_vouches_for()
             extra_ca: vec![ca],
             exclusive: true,
             client_identity: None,
+            ..TlsSettings::default()
         }),
         64 * 1024,
     );
@@ -288,10 +289,12 @@ async fn tls_trusts_the_extra_ca_and_refuses_a_certificate_nothing_vouches_for()
             extra_ca: Vec::new(),
             exclusive: false,
             client_identity: None,
+            ..TlsSettings::default()
         }),
         64 * 1024,
     );
+    // A refused certificate is the config's to fix, so the batch is held, not retried soon.
     let answer = untrusted.deliver(&[record("refused")], soon()).await;
-    assert!(matches!(answer, Delivery::Retry { .. }), "{answer:?}");
+    assert!(matches!(answer, Delivery::Hold { .. }), "{answer:?}");
     assert_eq!(received.lock().unwrap().len(), 1);
 }
