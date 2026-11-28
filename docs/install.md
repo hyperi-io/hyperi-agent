@@ -2,6 +2,8 @@
 
 Each platform installs from a signed package or tarball, runs the agent as a service, and starts it once a config is in place.
 
+Each release's MSI, deb, rpm, apk, tarballs, SBOMs and policy templates are attached to its [GitHub release](https://github.com/hyperi-io/hyperi-agent/releases) under versioned names, such as `hyperi-agent_0.3.1_amd64.deb`. GitHub shows each file's SHA-256 beside it.
+
 ## Windows
 
 Windows builds run on Windows 10 and Windows Server 2016 or later, the floor of Rust's Windows target. Everything the MSI and the update task run uses the Windows PowerShell 5.1 those versions ship, so nothing extra is installed.
@@ -65,6 +67,41 @@ sudo sh install.sh
 
 It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `install.sh --uninstall` keeps the config and state.
 
-Releases ship no macOS pkg. A signed, notarised pkg for deployment through Jamf or another MDM needs a HyperI support agreement.
+Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
+
+## Fleet installs
+
+A fleet installs the agent with the tool that already manages its hosts, and sets its config by policy ([managed config](managed-config.md)). An install with no agent.yaml starts the service once policy names a sink.
+
+- Intune: add the MSI as a line-of-business app, or as a Win32 app with the install command `msiexec /i hyperi-agent-<version>.msi /qn`. For the settings, import the ADMX and ADML under Configuration, Import ADMX, and set them in an Imported Administrative templates profile.
+- Configuration Manager: an application with a Windows Installer deployment type made from the MSI.
+- Group Policy: assign the MSI to computers under Computer Configuration, Policies, Software Settings, Software installation, from a share the computer accounts can read. The ADMX settings go in the same GPO or another. A newer release's package set to upgrade the older one replaces it in place, as every release shares the UpgradeCode `D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC`.
+- Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` from the release's macOS folder as a root script.
+- Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches.
+
+```bash
+# Debian and Ubuntu
+curl -fsSL https://downloads.hyperi.io/keys/hyperi-packages.asc -o /etc/apt/keyrings/hyperi-packages.asc
+echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] https://downloads.hyperi.io/hyperi-agent/apt beta main" >/etc/apt/sources.list.d/hyperi-agent.list
+apt-get update && apt-get install -y hyperi-agent
+```
+
+```ini
+# RHEL, Fedora and SUSE (rpm 4.16 or later): /etc/yum.repos.d/hyperi-agent.repo, or /etc/zypp/repos.d/ with type=rpm-md
+[hyperi-agent]
+name=hyperi-agent
+baseurl=https://downloads.hyperi.io/hyperi-agent/rpm/beta/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://downloads.hyperi.io/keys/hyperi-packages.asc
+```
+
+```bash
+# Alpine
+wget -qO /etc/apk/keys/hyperi-agent.rsa.pub https://downloads.hyperi.io/keys/hyperi-agent.rsa.pub
+echo https://downloads.hyperi.io/hyperi-agent/apk/beta >>/etc/apk/repositories
+apk add --update-cache hyperi-agent
+```
