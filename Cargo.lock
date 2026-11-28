@@ -66,6 +66,7 @@ dependencies = [
  "netlink-packet-core",
  "netlink-packet-route",
  "netlink-sys",
+ "regex",
  "serde_json",
  "tempfile",
  "time",
