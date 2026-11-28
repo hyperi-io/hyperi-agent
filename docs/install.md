@@ -67,7 +67,7 @@ sudo sh install.sh
 
 It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `install.sh --uninstall` keeps the config and state.
 
-Releases ship no macOS pkg. A signed, notarised pkg for deployment through Jamf or another MDM needs a HyperI support agreement.
+Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
 
