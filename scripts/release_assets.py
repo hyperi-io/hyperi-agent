@@ -23,6 +23,7 @@ from pathlib import Path
 
 DOWNLOADS = "https://downloads.hyperi.io/hyperi-agent"
 ARCHES = ("x86_64", "aarch64")
+DOWNLOADS_HEADING = "## Downloads"
 POLICY_FILES = (
     "admx/hyperi-agent.admx",
     "admx/en-US/hyperi-agent.adml",
@@ -78,14 +79,67 @@ def unix_assets(version: str, base: str) -> dict[str, tuple[str, str]]:
     }
 
 
+def downloads(version: str) -> str:
+    """Return the release notes' Downloads table, which GitHub shows above the folded assets."""
+    tag = f"https://github.com/hyperi-io/hyperi-agent/releases/download/v{version}"
+
+    v = version
+    # (platform, [(link text, asset name)])
+    rows = [
+        (
+            "Windows",
+            [(f"hyperi-agent-{v}.msi", f"hyperi-agent-{v}.msi")],
+        ),
+        (
+            "Debian, Ubuntu",
+            [
+                ("amd64", f"hyperi-agent_{v}_amd64.deb"),
+                ("arm64", f"hyperi-agent_{v}_arm64.deb"),
+            ],
+        ),
+        ("RHEL, Fedora, SUSE", [(a, f"hyperi-agent-{v}.{a}.rpm") for a in ARCHES]),
+        ("Alpine", [(a, f"hyperi-agent-{v}-{a}.apk") for a in ARCHES]),
+        (
+            "Any Linux distro",
+            [(a, f"hyperi-agent-{v}-linux-{a}.tar.gz") for a in ARCHES],
+        ),
+        (
+            "macOS",
+            [
+                ("Apple silicon", f"hyperi-agent-{v}-macos-aarch64.tar.gz"),
+                ("Intel", f"hyperi-agent-{v}-macos-x86_64.tar.gz"),
+            ],
+        ),
+        (
+            "Group Policy and Jamf",
+            [("policy templates", f"hyperi-agent-{v}-policy-templates.zip")],
+        ),
+    ]
+    lines = [
+        f"| {platform} | {', '.join(f'[{text}]({tag}/{name})' for text, name in files)} |"
+        for platform, files in rows
+    ]
+    guide = "https://github.com/hyperi-io/hyperi-agent/blob/main/docs/install.md"
+    return (
+        f"{DOWNLOADS_HEADING}\n\n| Platform | File |\n|---|---|\n"
+        + "\n".join(lines)
+        + f"\n\nFleets install from the package repos, Intune, Group Policy or an MDM: [install]({guide}).\n"
+    )
+
+
 def main() -> int:
     """Write the release's assets into the out dir, or exit 1 naming the file that failed."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
     parser.add_argument("channel")
     parser.add_argument("out", type=Path)
+    parser.add_argument(
+        "--notes", type=Path, help="also write the Downloads table here"
+    )
     args = parser.parse_args()
     version: str = args.version
+    if args.notes:
+        args.notes.write_text(downloads(version), encoding="utf-8", newline="\n")
     base = DOWNLOADS if args.channel == "release" else f"{DOWNLOADS}/{args.channel}"
     windows = f"{base}/windows/v{version}"
     args.out.mkdir(parents=True, exist_ok=True)

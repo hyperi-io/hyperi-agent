@@ -208,8 +208,16 @@ jobs:
           VERSION: ${{ needs.ci.outputs.next-version }}
         run: |
           channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
-          uv run scripts/release_assets.py "$VERSION" "$channel" assets
+          uv run scripts/release_assets.py "$VERSION" "$channel" assets --notes downloads.md
           gh release upload "v$VERSION" assets/* --clobber
+          # GitHub folds a prerelease's assets on the releases page, so the release goes up as
+          # Latest with the Downloads table at the top of its notes. A rerun leaves the notes alone.
+          gh release view "v$VERSION" --json body -q .body >notes.md
+          if ! grep -q '^## Downloads' notes.md; then
+            { cat downloads.md; echo; cat notes.md; } >release-notes.md
+            gh release edit "v$VERSION" --notes-file release-notes.md
+          fi
+          gh release edit "v$VERSION" --prerelease=false --latest
 
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
