@@ -331,7 +331,7 @@ IP address       HW type     Flags       HW address            Mask     Device
                 assert!(printed.contains("1 passed"), "{printed}");
                 false
             }
-            Ok(out) if String::from_utf8_lossy(&out.stderr).contains("unshare failed") => {
+            Ok(out) if namespace_refused(&out.stderr) => {
                 eprintln!("skipped: no unprivileged network namespace here");
                 false
             }
@@ -345,6 +345,13 @@ IP address       HW type     Flags       HW address            Mask     Device
                 false
             }
         }
+    }
+
+    /// True where the host has no unprivileged user namespace, including where `AppArmor`
+    /// restricts them (Ubuntu 23.10 on): unshare starts, then the uid map write is refused.
+    fn namespace_refused(stderr: &[u8]) -> bool {
+        let stderr = String::from_utf8_lossy(stderr);
+        stderr.contains("unshare failed") || stderr.contains("/proc/self/uid_map")
     }
 
     fn ip(args: &str) {
