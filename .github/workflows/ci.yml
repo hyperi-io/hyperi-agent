@@ -89,11 +89,11 @@ jobs:
       GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
       CI_TOOLS_APP_PRIVATE_KEY: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
-  # Outside hyperi-ci: the Windows installer, built and installed on a runner. It runs only on the
-  # self-hosted runner GH_RUNNER_WINDOWS names, never on GitHub-hosted Windows; msi-pr.yml runs
-  # it for a pull request that changes installer or Windows code.
+  # Outside hyperi-ci: the Windows installer, built and installed on the runner GH_RUNNER_WINDOWS
+  # names, else GitHub-hosted windows-2025. msi-pr.yml runs it for a pull request that changes
+  # installer or Windows code.
   msi:
-    if: github.event_name != 'pull_request' && !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '')
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/msi.yml
 
   # A run that released builds the MSI from its tag and publishes it with the update feed.
@@ -213,5 +213,5 @@ jobs:
 
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
-    if: github.event_name != 'pull_request' && !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '')
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/fips.yml
