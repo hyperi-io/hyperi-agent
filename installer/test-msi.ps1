@@ -84,6 +84,11 @@ $ChannelEntry = "(A;;0x1;;;$ServiceSid)"
 function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityDescriptor }
 $OriginalAccess = @{}
 foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
+# Windows ships these off, and the install turns them on as the edge-integration-windows WEF GPO does.
+$ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational')
+function ChannelOn([string] $name) { (Get-WinEvent -ListLog $name).IsEnabled }
+$OriginalOn = @{}
+foreach ($name in $ShippedOff) { $OriginalOn[$name] = ChannelOn $name }
 
 # A member server's Event Log Readers can hold the account before the install, from an earlier
 # install or a site's own grant. The install and every upgrade after it find it a member.
@@ -95,6 +100,9 @@ $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
 Check ($selection -eq 6) "the install placed the three levels and the three overlays (found $selection)"
 foreach ($name in $Channels) {
     Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
+}
+foreach ($name in $ShippedOff) {
+    Check (ChannelOn $name) "the install enabled $name (was $($OriginalOn[$name]))"
 }
 # What the agent itself says of the installed config, for a failure below.
 $ErrorActionPreference = 'Continue'
@@ -248,6 +256,10 @@ Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Read
 foreach ($name in $Channels) {
     $now = ChannelAccess $name
     Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"
+}
+foreach ($name in $ShippedOff) {
+    $on = ChannelOn $name
+    Check ($on -eq $OriginalOn[$name]) "the uninstall left $name as it was (was $($OriginalOn[$name]), now $on)"
 }
 
 # A drive with less than the 200 MB of headroom the state folder needs refuses the install and

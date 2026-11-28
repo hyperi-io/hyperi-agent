@@ -1,0 +1,44 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/wef-sync.yml
+# Purpose:   Fails when the WEF query lists the Windows agent embeds differ from edge-integration-windows
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: WEF lists
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/agent-windows/assets/hyperi-wef-*.xml"
+      - "scripts/sync_wef.py"
+      - ".github/workflows/wef-sync.yml"
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      # A pull request checks the copies against the release they name. The daily run checks them
+      # against the latest release, so a list edge-integration-windows changes fails here.
+      - name: Check the copies
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            uv run scripts/sync_wef.py --pinned --check
+          else
+            uv run scripts/sync_wef.py --check
+          fi
