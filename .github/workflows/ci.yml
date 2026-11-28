@@ -187,6 +187,30 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
+  # Attaches what the three publish jobs put on downloads.hyperi.io to the GitHub release, under
+  # versioned names, each checked against the sums published beside it.
+  github-assets:
+    needs: [ci, msi-release, linux-publish, macos-release]
+    if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+
+      - name: Attach the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ci.outputs.next-version }}
+        run: |
+          channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
+          uv run scripts/release_assets.py "$VERSION" "$channel" assets
+          gh release upload "v$VERSION" assets/* --clobber
+
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
     if: github.event_name != 'pull_request' && !contains(fromJSON('["", "windows-latest", "windows-2025", "windows-2022"]'), vars.GH_RUNNER_WINDOWS || '')
