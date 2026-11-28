@@ -3,6 +3,24 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.1](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.0...v0.3.1) (2026-11-28)
+
+### What's Changed
+* docs(install): say a notarised macOS pkg needs a support agreement by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/119
+* docs: link CEL to its overview and language definition by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/122
+* ci: add remote Windows code checks by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/121
+* docs(collection): document host metric exclusions on container hosts by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/125
+* test(macos): check managed preferences in the install test by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/126
+* fix(deps): update to scalo 2.14.40 by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/127
+* fix(core): send http and syslog through scalo by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/128
+* fix(core): default every sink to the strong TLS profile by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/129
+* fix(core): prevent duplicate reads after Windows file replacement by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/131
+* fix(scripts): give the Windows check fresh file times by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/133
+* fix(core): resume a file after its st_dev changes by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/132
+* fix(core): use the OS verifier for gRPC receivers by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/130
+* fix(core): set up scalo's cascade before the signal handler by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/134
+* fix(deps): update to scalo 2.14.46 by @catinspace-au in https://github.com/hyperi-io/hyperi-agent/pull/135
+
 ## [0.3.0](https://github.com/hyperi-io/hyperi-agent/compare/v0.2.0...v0.3.0) (2026-11-26)
 
 ### Features
