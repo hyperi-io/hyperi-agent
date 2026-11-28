@@ -210,7 +210,9 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
     let lowest = if level == Level::High { 6 } else { 5 };
     let mut filters = vec![
         FilterSection::drop(format!(r#"event._SYSTEMD_UNIT == "{OWN_UNIT}""#)),
-        FilterSection::drop(r#"event.SYSLOG_FACILITY == "4" || event.SYSLOG_FACILITY == "10""#),
+        // One rule a facility: an equality alone stays in scalo's cheapest filter tier.
+        FilterSection::drop(r#"event.SYSLOG_FACILITY == "4""#),
+        FilterSection::drop(r#"event.SYSLOG_FACILITY == "10""#),
     ];
     if audit_log {
         filters.push(FilterSection::drop(r#"event._TRANSPORT == "audit""#));
