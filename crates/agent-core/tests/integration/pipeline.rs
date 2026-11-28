@@ -758,7 +758,13 @@ mod spool {
         append(&log, &written);
         let end = fs::metadata(&log).unwrap().len();
 
-        let running = start(&fixture, &open, spooled(&fixture, 256), &stats);
+        // A sync slower than the fill makes the spool full before its first sync reports, as
+        // a slow disk does, and the cursor must still move to what that sync covers.
+        let mut config = spooled(&fixture, 256);
+        if let Some(spool) = config.spool.as_mut() {
+            spool.sync_interval = Duration::from_secs(2);
+        }
+        let running = start(&fixture, &open, config, &stats);
         let held = || {
             stats
                 .snapshot()
@@ -767,6 +773,11 @@ mod spool {
         };
         assert!(eventually(WAIT, held).await, "nothing was spooled");
         // The spool fills at the runner's pace, so wait for the cursor to stop rather than a set time.
+        // A cursor not yet stored would read as stopped.
+        assert!(
+            eventually(WAIT, || !fixture.stored_offsets().is_empty()).await,
+            "no cursor was stored"
+        );
         let give_up = Instant::now() + WAIT;
         let mut stalled = fixture.stored_offsets();
         loop {

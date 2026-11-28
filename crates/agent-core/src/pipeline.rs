@@ -991,7 +991,7 @@ impl<'p> Batcher<'p> {
                         tracing::warn!(error = %e, "the spool is full; reading holds until the sink takes some of it");
                         full = true;
                     }
-                    self.pause(Some(SPOOL_FULL_RECHECK), None).await?;
+                    self.hold_for_room().await?;
                 }
                 e => {
                     tracing::error!(local_only = true, error = %e, records = records.len(), "the spool did not take the batch; retrying");
@@ -1243,6 +1243,27 @@ impl<'p> Batcher<'p> {
             }
         };
         self.receiving(wait, rx).await?
+    }
+
+    /// Waits as a full-spool pause does, storing the cursors of the batches the spool syncs
+    /// meanwhile, so a restart during a long outage reads again only what the spool lacks.
+    async fn hold_for_room(&mut self) -> Result<(), Stopped> {
+        let until = Instant::now() + self.backoff.next(Some(SPOOL_FULL_RECHECK));
+        let (sink, shutdown) = (self.sink, self.shutdown.clone());
+        loop {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Err(Stopped),
+                Some((id, status)) = next_report(self.spooling.as_mut()) => {
+                    if let Some(spooling) = &mut self.spooling {
+                        spooling.unsettled.note(id, status);
+                    }
+                    self.settle().await;
+                }
+                () = tokio::time::sleep_until(until) => return Ok(()),
+                () = sink.ready() => return Ok(()),
+            }
+        }
     }
 
     /// Stores `cursors` with the record numbers they stand at and records them as acknowledged.
