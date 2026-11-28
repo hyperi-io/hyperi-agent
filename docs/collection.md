@@ -26,6 +26,8 @@ The defaults drop what another source already sends or nobody reads:
 - Where auditd's log is read, `system` leaves out the journal's copy of the kernel's audit records.
 - `auth` leaves out cron's PAM session lines for root, a pair for every root cron job.
 
+On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
+
 ## Windows levels, overlays and the load budget
 
 The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
