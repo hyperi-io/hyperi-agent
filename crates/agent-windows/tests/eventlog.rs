@@ -78,23 +78,29 @@ fn eventcreate(text: &str) -> std::process::Output {
         .unwrap()
 }
 
-/// Writes one Application event from the test provider, its description `text`. A refusal
-/// fails the test after one retry a second later, whose result says whether it lasted.
+/// Writes one Application event from the test provider, its description `text`. The CI
+/// runner refuses `eventcreate` for under a second at times, so a refusal is retried each
+/// second for 5 s and printed with the host state, whether or not a retry lands.
 fn write_event(text: &str) {
     let output = eventcreate(text);
     if output.status.success() {
         return;
     }
     let state = host_state();
-    std::thread::sleep(Duration::from_secs(1));
-    let retry = eventcreate(text);
-    panic!(
-        "eventcreate failed writing {text}: {}\nstdout: {}\nstderr: {}\nretry 1 s later: {}\nhost state: {state}",
+    let refusal = format!(
+        "eventcreate refused writing {text}: {}\nstdout: {}\nstderr: {}\nhost state: {state}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
-        retry.status,
     );
+    for second in 1..=5 {
+        std::thread::sleep(Duration::from_secs(1));
+        if eventcreate(text).status.success() {
+            eprintln!("{refusal}\nwritten on the retry {second} s later");
+            return;
+        }
+    }
+    panic!("{refusal}\nstill refused 5 s later");
 }
 
 /// What the Event Log holds when `eventcreate` is refused: the account, the service, the

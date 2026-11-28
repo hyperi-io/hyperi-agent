@@ -19,6 +19,11 @@ application-log = { max-threads = 1 }
 filter = '(package(agent-windows) & (binary(eventlog) | binary(own_events))) | (package(hyperi-agent) & binary(smoke))'
 test-group = 'application-log'
 
+# Prints an eventcreate refusal that a retry got past.
+[[profile.default.overrides]]
+filter = 'package(agent-windows) & binary(eventlog)'
+success-output = "final"
+
 # Prints the XPath clause limit this Windows build holds to.
 [[profile.default.overrides]]
 filter = 'package(agent-windows) & test(cannot_serve_is_refused_at_build)'
