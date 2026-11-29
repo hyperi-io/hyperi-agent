@@ -43,7 +43,7 @@ use tokio_util::sync::CancellationToken;
 use crate::is_own;
 
 /// The predicate edge-integration-macos reads when its config sets none, copied from its
-/// `pipeline/syslog.sh` at tag v0.2.0.
+/// `pipeline/syslog.sh` at tag v0.2.1.
 pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
 
 /// The longest record, as one line of JSON, that is read. A longer one is dropped with a gap.

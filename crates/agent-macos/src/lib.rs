@@ -199,7 +199,7 @@ mod detect_tests {
         assert_eq!(picked(&found), [("syslog".to_owned(), "unified_log")]);
         assert!(found[0].reason.starts_with("no "), "{}", found[0].reason);
 
-        std::fs::write(&installed, "52f8f72\n").unwrap();
+        std::fs::write(&installed, "2629e73\n").unwrap();
         let found = default_sources(&installed);
         assert_eq!(
             picked(&found),

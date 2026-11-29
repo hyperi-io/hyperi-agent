@@ -8,21 +8,20 @@
 
 //! Source that reads one stream of edge-integration-macos's spool.
 //!
-//! The integration appends NDJSON to one segment a minute in `spool/<stream>`, named
-//! `seg.<unix minute>.<part>.ndjson`, and a segment is finished once its minute has passed. The
-//! source reads finished segments in name order, the order the integration's forwarder sorts
-//! them in. It never reads `raw.fifo`, where a second reader would take records from the
+//! The integration appends NDJSON to segments in `spool/<stream>`, named
+//! `seg.<unix minute>.<part>.ndjson`. From v0.2.1 a name never sorts below one written before it:
+//! after the clock steps back, the writer keeps the last minute and opens the next part. A segment
+//! is finished once a later one exists or its minute has passed. The source reads finished
+//! segments in name order, the order the integration's forwarder sorts them in, and nothing else in
+//! the folder: not `.last`, and never `raw.fifo`, where a second reader would take records from the
 //! integration's tagger.
 //!
 //! The stream's cursor is a position in the spool: the segment being read, the bytes read of it,
 //! and the newest segment read to its end. Once the pipeline has stored that last one, it goes in
 //! the integration's cursor file for the agent, so the forwarder deletes only segments the agent
-//! has kept. A segment deleted before the agent read it, as the integration's spool cap does when
+//! has kept. A clock step back within a minute can append lines to the last segment read, and they
+//! are read from the offset. A segment deleted before the agent read it, as the integration's spool cap does when
 //! the agent falls behind, is a gap record.
-//!
-//! The integration names segments by the clock, so after the clock steps back new segments sort
-//! below the position. The source then reads the spool again from its oldest segment, and a record
-//! sent twice keeps its id.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -153,21 +152,18 @@ fn minute_of(name: &str) -> Option<i64> {
 /// Where reading resumes, and how far the spool has been read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Position {
-    /// Raised each time the clock steps back and the spool is read again from its oldest segment.
-    epoch: u32,
     /// The segment being read, or empty before the first.
     segment: String,
     /// Bytes of `segment` read.
     offset: u64,
-    /// The newest segment read to its end after its minute had passed.
+    /// The newest segment read to its end once it was finished.
     done: Option<String>,
 }
 
 impl Position {
-    /// Before the oldest segment, in `epoch`.
-    const fn oldest(epoch: u32) -> Self {
+    /// Before the oldest segment.
+    const fn oldest() -> Self {
         Self {
-            epoch,
             segment: String::new(),
             offset: 0,
             done: None,
@@ -177,8 +173,7 @@ impl Position {
     fn encode(&self) -> Cursor {
         let name = |s: &str| if s.is_empty() { "-" } else { s }.to_owned();
         let text = format!(
-            "{FORMAT} {} {} {} {}",
-            self.epoch,
+            "{FORMAT} {} {} {}",
             name(&self.segment),
             self.offset,
             name(self.done.as_deref().unwrap_or_default()),
@@ -190,7 +185,7 @@ impl Position {
     fn decode(cursor: &Cursor) -> Option<Self> {
         let text = std::str::from_utf8(&cursor.0).ok()?;
         let parts: Vec<&str> = text.split(' ').collect();
-        let [FORMAT, epoch, segment, offset, done] = parts.as_slice() else {
+        let [FORMAT, segment, offset, done] = parts.as_slice() else {
             return None;
         };
         let name = |s: &str| match s {
@@ -199,7 +194,6 @@ impl Position {
             _ => None,
         };
         Some(Self {
-            epoch: epoch.parse().ok()?,
             segment: name(segment)?.unwrap_or_default(),
             offset: offset.parse().ok()?,
             done: name(done)?,
@@ -237,7 +231,7 @@ impl Run {
             config,
             stream,
             ctx,
-            position: Position::oldest(0),
+            position: Position::oldest(),
             unread: BTreeSet::new(),
             missing: false,
             cursor_file_failing: false,
@@ -274,7 +268,7 @@ impl Run {
     /// and sends a gap record for a stored cursor that holds no position.
     fn starting_position(&self) -> Result<Position, Halt> {
         let Some(stored) = self.ctx.cursors.get(&self.stream) else {
-            let position = Position::oldest(0);
+            let position = Position::oldest();
             self.send(None, &position)?;
             return Ok(position);
         };
@@ -291,7 +285,7 @@ impl Run {
             &text,
             serde_json::json!({ "lost_after_cursor": text }),
         );
-        let position = Position::oldest(0);
+        let position = Position::oldest();
         self.send(Some(gap), &position)?;
         Ok(position)
     }
@@ -310,9 +304,6 @@ impl Run {
     /// Reads every finished segment past the position, oldest first.
     fn poll(&mut self) -> Result<(), Halt> {
         let now = self.now_minute();
-        if minute_of(&self.position.segment).is_some_and(|minute| now <= minute) {
-            self.rewind()?;
-        }
         let dir = self.spool_dir();
         let listed = match list_segments(&dir) {
             Ok(listed) => {
@@ -340,11 +331,16 @@ impl Run {
                 self.unread.insert(name.clone());
             }
         }
+        let newest = listed.last().cloned();
         for name in listed.range(self.position.segment.clone()..) {
             let Some(minute) = minute_of(name) else {
                 continue;
             };
-            if minute >= now || !self.read_segment(&dir, name, minute < now - 1)? {
+            // The writer closes a segment before it opens the next.
+            let closed = newest.as_ref() != Some(name);
+            if !(closed || minute < now)
+                || !self.read_segment(&dir, name, closed || minute < now - 1)?
+            {
                 break;
             }
         }
@@ -373,26 +369,6 @@ impl Run {
             self.send(Some(gap), &self.position)?;
         }
         Ok(())
-    }
-
-    /// Goes back to before the oldest segment, as the clock is at or before the minute of the
-    /// segment last read, and deletes the cursor file so the forwarder deletes nothing meanwhile.
-    fn rewind(&mut self) -> Result<(), Halt> {
-        tracing::warn!(
-            source = %self.config.name,
-            segment = %self.position.segment,
-            "the clock stepped back to or before the minute of the last spool segment read, so the \
-             spool is read again from its oldest segment, and records sent again keep their ids"
-        );
-        self.position = Position::oldest(self.position.epoch.wrapping_add(1));
-        self.unread.clear();
-        let file = self.cursor_file();
-        if let Err(e) = fs::remove_file(&file)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(source = %self.config.name, path = %file.display(), error = %e, "cursor file not removed");
-        }
-        self.send(None, &self.position)
     }
 
     /// Sends the lines of finished segment `name` past the position. True once it is read to its
@@ -563,8 +539,7 @@ impl Run {
     }
 
     /// Writes the newest segment the pipeline has stored as read whole to the integration's
-    /// cursor file, unless the file holds it. Nothing stored before the last clock step back is
-    /// written, and nor is a minute the forwarder would take for one.
+    /// cursor file, unless the file holds it.
     fn sync_cursor_file(&mut self) {
         let Some(stored) = self
             .ctx
@@ -574,12 +549,9 @@ impl Run {
         else {
             return;
         };
-        let Some(done) = stored.done.filter(|_| stored.epoch == self.position.epoch) else {
+        let Some(done) = stored.done else {
             return;
         };
-        if minute_of(&done).is_none_or(|minute| minute >= self.now_minute()) {
-            return;
-        }
         let file = self.cursor_file();
         if fs::read_to_string(&file).is_ok_and(|text| text.trim_end() == done) {
             return;
@@ -665,7 +637,10 @@ mod tests {
     impl Harness {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            fs::create_dir_all(dir.path().join("spool/audit")).unwrap();
+            let spool = dir.path().join("spool/audit");
+            fs::create_dir_all(&spool).unwrap();
+            // The writer's note of the last name it used, which is not a segment.
+            fs::write(spool.join(".last"), format!("{}\n", seg(MINUTE + 9, 0))).unwrap();
             Self {
                 dir,
                 clock: Arc::new(AtomicI64::new(NOW)),
@@ -768,9 +743,8 @@ mod tests {
     #[test]
     fn a_position_round_trips_and_anything_else_is_no_position() {
         for position in [
-            Position::oldest(0),
+            Position::oldest(),
             Position {
-                epoch: 3,
                 segment: seg(MINUTE, 1),
                 offset: 4096,
                 done: Some(seg(MINUTE, 0)),
@@ -780,12 +754,12 @@ mod tests {
         }
         for text in [
             "",
-            "2 0 - 0 -",
-            "1 0 - 0",
-            "1 0 - 0 - x",
-            "1 x - 0 -",
-            "1 0 raw.fifo 0 -",
-            "1 0 - -1 -",
+            "2 - 0 -",
+            "1 - 0",
+            "1 0 - 0 -",
+            "1 .last 0 -",
+            "1 raw.fifo 0 -",
+            "1 - -1 -",
         ] {
             assert_eq!(
                 Position::decode(&Cursor(Bytes::copy_from_slice(text.as_bytes()))),
@@ -827,13 +801,41 @@ mod tests {
         );
     }
 
+    /// A segment by its minute and part.
+    type Segment = (i64, u32);
+
+    #[test]
+    fn a_segment_is_finished_once_a_later_one_exists_or_its_minute_has_passed() {
+        // Past the clock, as names are after it steps back.
+        let ahead = MINUTE + 9;
+        // (segments as minute and part, clock minute, keys read)
+        let cases: [(&[Segment], i64, &[&str]); 6] = [
+            (&[(MINUTE + 2, 0)], MINUTE + 2, &[]),
+            (&[(MINUTE + 2, 0), (MINUTE + 2, 1)], MINUTE + 2, &["2.0"]),
+            (&[(MINUTE + 1, 0)], MINUTE + 2, &["1.0"]),
+            (&[(ahead, 0)], MINUTE + 2, &[]),
+            (&[(ahead, 0), (ahead, 1)], MINUTE + 2, &["9.0"]),
+            (&[(ahead, 0), (ahead, 1)], ahead + 1, &["9.0", "9.1"]),
+        ];
+        for (segments, minute, read) in cases {
+            let h = Harness::new();
+            for &(m, part) in segments {
+                h.write(&seg(m, part), &line(&format!("{}.{part}", m - MINUTE)));
+            }
+            h.clock.store(minute * 60, Ordering::Relaxed);
+            let (mut run, mut rx) = h.run(Cursors::new());
+            run.poll().unwrap();
+            assert_eq!(keys(&sent(&mut rx)), read, "{segments:?} at {minute}");
+            assert_eq!(run.stats.snapshot("audit").errors, 0, ".last is left alone");
+        }
+    }
+
     #[test]
     fn a_stored_cursor_resumes_mid_segment_and_a_bad_one_reads_again_with_a_gap() {
         let h = Harness::new();
         let (first, second) = (line("a"), line("b"));
         h.write(&seg(MINUTE, 0), &(first.clone() + &second));
         let at = Position {
-            epoch: 0,
             segment: seg(MINUTE, 0),
             offset: u64::try_from(first.len()).unwrap(),
             done: None,
@@ -843,9 +845,24 @@ mod tests {
         run.poll().unwrap();
         assert_eq!(keys(&sent(&mut rx)), ["b"]);
 
+        // The writer started again in the same minute, so it opened the next parts.
+        h.write(&seg(MINUTE, 1), &line("c"));
+        h.write(&seg(MINUTE, 2), &line("d"));
+        let whole = Position {
+            segment: seg(MINUTE, 0),
+            offset: u64::try_from(first.len() + second.len()).unwrap(),
+            done: Some(seg(MINUTE, 0)),
+        };
+        let (mut run, mut rx) = h.run(cursors(whole.encode()));
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["c", "d"], "part 0 is not read again");
+
         let (mut run, mut rx) = h.run(cursors(Cursor(Bytes::from_static(b"s=journal"))));
         run.poll().unwrap();
-        assert_eq!(keys(&sent(&mut rx)), ["cursor_unreadable", "a", "b"]);
+        assert_eq!(
+            keys(&sent(&mut rx)),
+            ["cursor_unreadable", "a", "b", "c", "d"]
+        );
     }
 
     #[test]
@@ -885,17 +902,26 @@ mod tests {
         run.poll().unwrap();
         assert_eq!(keys(&sent(&mut rx)), ["half"]);
 
+        // A later segment means the writer closed this one, so its cut-off line goes at once.
         h.write(&seg(MINUTE + 1, 1), "{\"key\":\"cut");
+        h.write(&seg(MINUTE + 1, 2), &line("c"));
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["segment_cut_off", "c"]);
+
+        // The newest segment's cut-off line goes a minute after its own.
+        h.write(&seg(MINUTE + 1, 2), "{\"key\":\"cut");
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), Vec::<String>::new());
         h.clock.store((MINUTE + 3) * 60, Ordering::Relaxed);
         run.poll().unwrap();
         assert_eq!(keys(&sent(&mut rx)), ["segment_cut_off"]);
-        assert_eq!(run.position.done, Some(seg(MINUTE + 1, 1)));
+        assert_eq!(run.position.done, Some(seg(MINUTE + 1, 2)));
     }
 
     #[test]
     fn no_spool_folder_reads_nothing_and_says_so_once() {
         let h = Harness::new();
-        fs::remove_dir(h.dir.path().join("spool/audit")).unwrap();
+        fs::remove_dir_all(h.dir.path().join("spool/audit")).unwrap();
         let (mut run, mut rx) = h.run(Cursors::new());
         run.poll().unwrap();
         run.poll().unwrap();
@@ -908,7 +934,6 @@ mod tests {
         let h = Harness::new();
         h.write(&seg(MINUTE, 0), &line("a"));
         h.write(&seg(MINUTE + 1, 0), &line("b"));
-        h.write(&seg(MINUTE + 2, 0), &line("unfinished"));
         h.clock.store((MINUTE + 1) * 60, Ordering::Relaxed);
         let (mut run, mut rx) = h.run(Cursors::new());
         run.poll().unwrap();
@@ -918,10 +943,11 @@ mod tests {
         let spool = h.dir.path().join("spool/audit");
         fs::remove_file(spool.join(seg(MINUTE, 0))).unwrap();
         fs::remove_file(spool.join(seg(MINUTE + 1, 0))).unwrap();
+        h.write(&seg(MINUTE + 2, 0), &line("c"));
         h.clock.store(NOW + 60, Ordering::Relaxed);
         run.poll().unwrap();
         let envelopes = sent(&mut rx);
-        assert_eq!(keys(&envelopes), ["spool_segment_deleted", "unfinished"]);
+        assert_eq!(keys(&envelopes), ["spool_segment_deleted", "c"]);
         assert_eq!(
             envelopes[0].record.as_ref().unwrap().event["segment"],
             seg(MINUTE + 1, 0),
@@ -949,7 +975,7 @@ mod tests {
         run.sync_cursor_file();
         assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE, 0))));
 
-        // The forwarder deleted it, as it does after a clock reset: it is written again.
+        // Deleted, by hand or by a forwarder before v0.2.1: it is written again.
         fs::remove_file(h.dir.path().join("cursor/hyperi-agent.audit")).unwrap();
         run.sync_cursor_file();
         assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE, 0))));
@@ -969,51 +995,46 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_step_back_reads_the_spool_again_and_holds_the_cursor_file_until_stored() {
+    fn a_clock_step_back_keeps_the_cursor_file_and_lines_appended_after_it_are_read() {
         let h = Harness::new();
         h.write(&seg(MINUTE, 0), &line("a"));
-        h.write(&seg(MINUTE + 1, 0), &line("b"));
+        h.clock.store((MINUTE + 1) * 60 + 30, Ordering::Relaxed);
         let (mut run, mut rx) = h.run(Cursors::new());
         run.poll().unwrap();
-        h.store(&sent(&mut rx).last().unwrap().cursor);
+        assert_eq!(keys(&sent(&mut rx)), ["a"]);
+        h.store(&run.position.encode());
         run.sync_cursor_file();
-        assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE + 1, 0))));
+        let named = Some(format!("{}\n", seg(MINUTE, 0)));
+        assert_eq!(h.cursor_file(), named);
 
-        // Back ten minutes: the integration writes below the position.
-        h.clock.store((MINUTE - 10) * 60 + 5, Ordering::Relaxed);
-        h.write(&seg(MINUTE - 10, 0), &line("after the step"));
+        // Back 40 seconds into the writer's last minute, with no record between: it appends to
+        // the segment the agent read whole.
+        h.clock.store(MINUTE * 60 + 50, Ordering::Relaxed);
+        h.write(&seg(MINUTE, 0), &line("late"));
         run.poll().unwrap();
-        assert_eq!(run.position.epoch, 1);
-        assert_eq!(
-            h.cursor_file(),
-            None,
-            "deleted, so the forwarder deletes nothing"
-        );
         assert_eq!(
             keys(&sent(&mut rx)),
             Vec::<String>::new(),
-            "its minute is not over"
+            "its minute again"
         );
-
-        h.clock.store((MINUTE - 9) * 60, Ordering::Relaxed);
-        run.poll().unwrap();
-        let envelopes = sent(&mut rx);
-        assert_eq!(keys(&envelopes), ["after the step"]);
         run.sync_cursor_file();
         assert_eq!(
             h.cursor_file(),
-            None,
-            "the stored cursor is from before the step"
+            named,
+            "the step leaves the cursor file alone"
         );
 
-        h.store(&envelopes.last().unwrap().cursor);
-        run.sync_cursor_file();
-        assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE - 10, 0))));
-
-        // Once the clock passes the old segments they are read again, with their ids.
-        h.clock.store(NOW, Ordering::Relaxed);
+        // The writer keeps its minute and opens the next part.
+        h.write(&seg(MINUTE, 1), &line("b"));
         run.poll().unwrap();
-        assert_eq!(keys(&sent(&mut rx)), ["a", "b"]);
+        assert_eq!(
+            keys(&sent(&mut rx)),
+            ["late"],
+            "from the offset, nothing sent twice"
+        );
+        h.clock.store((MINUTE + 1) * 60, Ordering::Relaxed);
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["b"]);
     }
 
     async fn next(rx: &mut mpsc::Receiver<Envelope>) -> Envelope {

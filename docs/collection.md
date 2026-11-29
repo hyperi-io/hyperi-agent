@@ -37,7 +37,9 @@ Where edge-integration-macos is installed, so `/var/db/hyperi-audit/installed.sh
 | `audit` | The Endpoint Security events the integration's rules keyed, such as `T1548.003_sudo`, with its `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers |
 | `syslog` | The unified log records its predicate picks, keyed `syslog`, or `hyperi_syslog_loss` where `log` reported records lost |
 
-Each source reads a spool segment once its minute has passed, and never `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment the agent has stored, so the integration's forwarder deletes no segment the agent hasn't kept. A segment the integration's spool cap deletes before the agent reads it is a gap record. After the clock steps back, the agent reads the spool again from its oldest segment, and a record it sends twice keeps its id.
+Each source reads a spool segment once a later one exists or its minute has passed, and nothing else in the folder: not `.last`, and never `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment the agent has stored, so the integration's forwarder deletes no segment the agent hasn't kept. A segment the integration's spool cap deletes before the agent reads it is a gap record.
+
+The agent needs edge-integration-macos v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. Lines a step back appends to the last segment read are read from where the agent stopped.
 
 Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Its forwarder then sends nothing and each record reaches the receiver once. The spool is root's alone, so run `validate --explain` with sudo to see this selection.
 
