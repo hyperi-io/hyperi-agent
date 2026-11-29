@@ -130,6 +130,7 @@ fn start(config: JournaldConfig, cursors: Cursors) -> Running {
     let shutdown = CancellationToken::new();
     let handle = source.spawn(SourceCtx {
         cursors,
+        stored: agent_core::cursor::StoredCursors::default(),
         out,
         shutdown: shutdown.clone(),
         start_no: 1,
@@ -395,6 +396,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
     let _stop_on_drop = shutdown.clone().drop_guard();
     let handle = source.spawn(SourceCtx {
         cursors: Cursors::new(),
+        stored: agent_core::cursor::StoredCursors::default(),
         out,
         shutdown: shutdown.clone(),
         start_no: 1,

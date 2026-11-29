@@ -33,6 +33,7 @@ pub mod hashes;
 pub mod heartbeat;
 pub mod http_sink;
 pub mod level;
+pub mod lines;
 pub mod memory;
 pub mod metrics;
 pub mod otlp_sink;

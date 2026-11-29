@@ -100,6 +100,7 @@ impl Tail {
         let shutdown = CancellationToken::new();
         let task = source.spawn(SourceCtx {
             cursors: Cursors::new(),
+            stored: agent_core::cursor::StoredCursors::default(),
             out: tx,
             shutdown: shutdown.clone(),
             start_no: 1,

@@ -23,13 +23,14 @@
 //! saying what was lost.
 
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufReader, Read};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use agent_core::config::{JournaldSection, StartSection};
 use agent_core::cursor::{Cursor, StreamId};
+use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
@@ -743,57 +744,8 @@ fn is_bytes(items: &[Value]) -> bool {
             .all(|item| item.as_u64().is_some_and(|n| u8::try_from(n).is_ok()))
 }
 
-/// What one read of a line found.
-#[derive(Debug, PartialEq, Eq)]
-enum Line {
-    /// A whole line is in the buffer.
-    Complete,
-    /// The line was over the cap: it was read and thrown away.
-    TooLong,
-    /// The stream ended. A last line with no newline was cut off, so it is not returned.
-    End,
-}
-
-/// Reads one line into `out`, keeping at most `cap` bytes of it. A longer line is read to its
-/// newline and discarded, so memory stays bounded and the next line starts clean.
-fn read_capped_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>, cap: usize) -> io::Result<Line> {
-    out.clear();
-    let mut too_long = false;
-    loop {
-        let buffer = match reader.fill_buf() {
-            Ok(buffer) => buffer,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        if buffer.is_empty() {
-            return Ok(Line::End);
-        }
-        let newline = buffer.iter().position(|&b| b == b'\n');
-        let chunk = &buffer[..newline.unwrap_or(buffer.len())];
-        if !too_long {
-            if out.len() + chunk.len() > cap {
-                too_long = true;
-                out.clear();
-            } else {
-                out.extend_from_slice(chunk);
-            }
-        }
-        let used = chunk.len() + usize::from(newline.is_some());
-        reader.consume(used);
-        if newline.is_some() {
-            return Ok(if too_long {
-                Line::TooLong
-            } else {
-                Line::Complete
-            });
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor as IoCursor;
-
     use super::*;
 
     const ENTRY: &str = r#"{"__CURSOR":"s=a;i=1;b=b;m=1;t=1;x=1","__REALTIME_TIMESTAMP":"1795227121796318","MESSAGE":"session closed","PRIORITY":"6","_SYSTEMD_UNIT":"cron.service","_PID":"727767","SYSLOG_IDENTIFIER":"CRON","_HOSTNAME":"host1"}"#;
@@ -996,6 +948,7 @@ mod tests {
             stats: Arc::default(),
             ctx: SourceCtx {
                 cursors: agent_core::cursor::Cursors::new(),
+                stored: agent_core::cursor::StoredCursors::default(),
                 out,
                 shutdown: tokio_util::sync::CancellationToken::new(),
                 start_no: 1,
@@ -1158,37 +1111,6 @@ mod tests {
                 "{output}"
             );
         }
-    }
-
-    #[test]
-    fn a_line_over_the_cap_is_discarded_whole_and_the_next_is_read_clean() {
-        let mut input = IoCursor::new(b"short\nthis one is far too long\nafter\ncut off".to_vec());
-        let mut out = Vec::new();
-        let mut read = |cap| read_capped_line(&mut input, &mut out, cap).unwrap();
-        assert_eq!(read(10), Line::Complete);
-        assert_eq!(read(10), Line::TooLong);
-        assert_eq!(read(10), Line::Complete);
-        assert_eq!(
-            read(10),
-            Line::End,
-            "a last line with no newline is cut off"
-        );
-    }
-
-    #[test]
-    fn a_line_exactly_at_the_cap_is_kept_and_one_past_it_is_not() {
-        let mut out = Vec::new();
-        let mut at_cap = IoCursor::new(b"12345\n".to_vec());
-        assert_eq!(
-            read_capped_line(&mut at_cap, &mut out, 5).unwrap(),
-            Line::Complete
-        );
-        assert_eq!(out, b"12345");
-        let mut past_cap = IoCursor::new(b"123456\n".to_vec());
-        assert_eq!(
-            read_capped_line(&mut past_cap, &mut out, 5).unwrap(),
-            Line::TooLong
-        );
     }
 
     #[test]

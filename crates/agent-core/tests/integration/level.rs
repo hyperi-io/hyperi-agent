@@ -125,6 +125,7 @@ async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
     control.spawn(shutdown.clone());
     let running = source.spawn(SourceCtx {
         cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::default(),
         out: tx,
         shutdown: shutdown.clone(),
         start_no: 1,
@@ -186,6 +187,7 @@ async fn a_pinned_level_over_budget_never_steps_and_reports_it() {
     control.spawn(shutdown.clone());
     let running = source.spawn(SourceCtx {
         cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::default(),
         out: tx,
         shutdown: shutdown.clone(),
         start_no: 1,
@@ -223,6 +225,7 @@ async fn a_level_whose_sources_cannot_be_built_keeps_the_level_running() {
     control.spawn(shutdown.clone());
     let running = source.spawn(SourceCtx {
         cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::default(),
         out: tx,
         shutdown: shutdown.clone(),
         start_no: 1,

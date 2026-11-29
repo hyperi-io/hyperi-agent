@@ -638,6 +638,7 @@ mod tests {
         let shutdown = tokio_util::sync::CancellationToken::new();
         let ctx = SourceCtx {
             cursors: crate::cursor::Cursors::new(),
+            stored: crate::cursor::StoredCursors::default(),
             out,
             shutdown: shutdown.clone(),
             start_no: 1,

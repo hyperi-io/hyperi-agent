@@ -1196,6 +1196,7 @@ mod tests {
         let (out, mut rx) = mpsc::channel(8);
         let ctx = SourceCtx {
             cursors: Cursors::new(),
+            stored: crate::cursor::StoredCursors::default(),
             out,
             shutdown: tokio_util::sync::CancellationToken::new(),
             start_no: 1,

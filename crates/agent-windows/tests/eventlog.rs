@@ -181,6 +181,7 @@ async fn read_within(
     let shutdown = CancellationToken::new();
     let task = source.spawn(SourceCtx {
         cursors,
+        stored: agent_core::cursor::StoredCursors::default(),
         out,
         shutdown: shutdown.clone(),
         start_no: 1,

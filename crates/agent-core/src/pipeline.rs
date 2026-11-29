@@ -38,7 +38,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StreamId};
+use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StoredCursors, StreamId};
 use crate::file_sink::NdjsonFile;
 use crate::filter::RecordFilter;
 use crate::memory::MemoryGate;
@@ -506,6 +506,7 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
         let run = shutdown.child_token();
         let ctx = SourceCtx {
             cursors,
+            stored: StoredCursors::shared(Arc::clone(&acked)),
             out: out.clone(),
             shutdown: run.clone(),
             start_no,
@@ -1770,6 +1771,107 @@ mod tests {
             "nothing waits once the batch is stored"
         );
         assert_eq!(stats.snapshot().delivered, 3);
+
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+    }
+
+    /// Keeps the stored view it is given, sends a record at cursor `1`, and a second at `2` once
+    /// `next` is notified.
+    struct TwoRecords {
+        stored: Arc<Mutex<Option<StoredCursors>>>,
+        next: Arc<tokio::sync::Notify>,
+    }
+
+    impl Source for TwoRecords {
+        fn name(&self) -> &'static str {
+            "two"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            true
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            *self.stored.lock().unwrap() = Some(ctx.stored.clone());
+            let next = Arc::clone(&self.next);
+            tokio::spawn(async move {
+                for n in [b"1", b"2"] {
+                    if n == b"2" {
+                        next.notified().await;
+                    }
+                    let envelope = Envelope {
+                        stream: StreamId("two:1".into()),
+                        record: Some(record("file", OffsetDateTime::now_utc())),
+                        cursor: Cursor(bytes::Bytes::from_static(n)),
+                        start_no: ctx.start_no,
+                    };
+                    let _ = ctx.out.send(envelope).await;
+                }
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cursor_the_store_failed_to_commit_never_shows_as_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let cursors = dir.path().join("cursors");
+        // A folder where the store writes its temp file fails every commit.
+        let blocker = cursors.join("cursors.tmp");
+        std::fs::create_dir_all(&blocker).unwrap();
+        let stats = Arc::new(PipelineStats::default());
+        let (stored, next) = (Arc::default(), Arc::new(tokio::sync::Notify::new()));
+        let pipeline = Pipeline::new(
+            vec![Arc::new(TwoRecords {
+                stored: Arc::clone(&stored),
+                next: Arc::clone(&next),
+            })],
+            Arc::new(Gated {
+                open: Arc::new(AtomicBool::new(true)),
+            }),
+            CursorStore::open(&cursors).unwrap(),
+            NdjsonFile::new(
+                dir.path().join("rejects.ndjson"),
+                crate::file_sink::Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            record("agent", OffsetDateTime::now_utc()),
+            PipelineConfig {
+                max_wait: Duration::from_millis(10),
+                ..PipelineConfig::default()
+            },
+            Arc::clone(&stats),
+        );
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(pipeline.run(shutdown.clone()));
+        let stream = StreamId("two:1".into());
+        let view = || stored.lock().unwrap().clone().and_then(|s| s.get(&stream));
+
+        assert!(
+            within_five_seconds(|| stats.snapshot().delivered == 1).await,
+            "the first record was not delivered"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(view(), None, "delivered but not stored");
+        assert!(
+            !CursorStore::open(&cursors)
+                .unwrap()
+                .load()
+                .unwrap()
+                .contains_key(&stream)
+        );
+
+        std::fs::remove_dir(&blocker).unwrap();
+        next.notify_one();
+        let at_two = Some(Cursor(bytes::Bytes::from_static(b"2")));
+        assert!(
+            within_five_seconds(|| view() == at_two).await,
+            "a stored cursor shows once its commit succeeds"
+        );
 
         shutdown.cancel();
         task.await.unwrap().unwrap();
