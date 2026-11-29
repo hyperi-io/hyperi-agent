@@ -822,6 +822,21 @@
       },
       "additionalProperties": false
     },
+    "HyperiAuditStream": {
+      "description": "A stream of edge-integration-macos's spool.",
+      "oneOf": [
+        {
+          "description": "Endpoint Security events its rules keyed, such as `T1548.003_sudo`.",
+          "type": "string",
+          "const": "audit"
+        },
+        {
+          "description": "The unified log records its predicate picks.",
+          "type": "string",
+          "const": "syslog"
+        }
+      ]
+    },
     "IdentitySection": {
       "description": "File identity.",
       "oneOf": [
@@ -2018,6 +2033,78 @@
               "items": {
                 "type": "string"
               }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ]
+        },
+        {
+          "description": "One stream of edge-integration-macos's spool.",
+          "type": "object",
+          "properties": {
+            "filters": {
+              "description": "Filter rules, each dropping, masking or keeping a matching record.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/FilterSection"
+              }
+            },
+            "name": {
+              "description": "Unique among sources.",
+              "type": "string"
+            },
+            "stream": {
+              "description": "`audit` for the Endpoint Security events its rules keyed, `syslog` for the unified log records its predicate picks.",
+              "$ref": "#/$defs/HyperiAuditStream"
+            },
+            "type": {
+              "type": "string",
+              "const": "hyperi_audit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "stream"
+          ]
+        },
+        {
+          "description": "The macOS unified log.",
+          "type": "object",
+          "properties": {
+            "filters": {
+              "description": "Filter rules, each dropping, masking or keeping a matching record.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/FilterSection"
+              }
+            },
+            "name": {
+              "description": "Unique among sources.",
+              "type": "string"
+            },
+            "predicate": {
+              "description": "A `log` predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "start": {
+              "description": "Where the log is read from when no position is stored.",
+              "$ref": "#/$defs/StartSection",
+              "default": "now"
+            },
+            "type": {
+              "type": "string",
+              "const": "unified_log"
             }
           },
           "additionalProperties": false,

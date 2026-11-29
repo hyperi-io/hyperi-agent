@@ -932,6 +932,204 @@
                 }
               }
             }
+          },
+          {
+            "description": "One stream of edge-integration-macos's spool.",
+            "type": "object",
+            "properties": {
+              "filters": {
+                "description": "Filter rules, each dropping, masking or keeping a matching record.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "What a match does.",
+                      "default": "drop",
+                      "anyOf": [
+                        {
+                          "description": "The record is not sent, and its position is stored as if it had been.",
+                          "type": "string",
+                          "enum": [
+                            "drop"
+                          ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": {
+                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "name": {
+                "description": "Unique among sources.",
+                "type": "string"
+              },
+              "stream": {
+                "description": "audit for the Endpoint Security events its rules keyed, syslog for the unified log records its predicate picks.",
+                "anyOf": [
+                  {
+                    "description": "Endpoint Security events its rules keyed, such as T1548.003_sudo.",
+                    "type": "string",
+                    "enum": [
+                      "audit"
+                    ]
+                  },
+                  {
+                    "description": "The unified log records its predicate picks.",
+                    "type": "string",
+                    "enum": [
+                      "syslog"
+                    ]
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "hyperi_audit"
+                ]
+              }
+            }
+          },
+          {
+            "description": "The macOS unified log.",
+            "type": "object",
+            "properties": {
+              "filters": {
+                "description": "Filter rules, each dropping, masking or keeping a matching record.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "What a match does.",
+                      "default": "drop",
+                      "anyOf": [
+                        {
+                          "description": "The record is not sent, and its position is stored as if it had been.",
+                          "type": "string",
+                          "enum": [
+                            "drop"
+                          ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": {
+                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "name": {
+                "description": "Unique among sources.",
+                "type": "string"
+              },
+              "predicate": {
+                "description": "A log predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
+                "type": "string",
+                "default": null
+              },
+              "start": {
+                "description": "Where the log is read from when no position is stored.",
+                "default": "now",
+                "anyOf": [
+                  {
+                    "description": "At its current end.",
+                    "type": "string",
+                    "enum": [
+                      "now"
+                    ]
+                  },
+                  {
+                    "description": "At its first event.",
+                    "type": "string",
+                    "enum": [
+                      "oldest"
+                    ]
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "unified_log"
+                ]
+              }
+            }
           }
         ]
       },

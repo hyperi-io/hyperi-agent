@@ -460,6 +460,10 @@ pub enum SourceSection {
     WindowsEventLog(WindowsEventLogSection),
     /// The systemd journal.
     Journald(JournaldSection),
+    /// One stream of edge-integration-macos's spool.
+    HyperiAudit(HyperiAuditSection),
+    /// The macOS unified log.
+    UnifiedLog(UnifiedLogSection),
 }
 
 impl SourceSection {
@@ -470,6 +474,8 @@ impl SourceSection {
             Self::File(s) => &s.name,
             Self::WindowsEventLog(s) => &s.name,
             Self::Journald(s) => &s.name,
+            Self::HyperiAudit(s) => &s.name,
+            Self::UnifiedLog(s) => &s.name,
         }
     }
 
@@ -479,6 +485,8 @@ impl SourceSection {
             Self::File(s) => s.name = name,
             Self::WindowsEventLog(s) => s.name = name,
             Self::Journald(s) => s.name = name,
+            Self::HyperiAudit(s) => s.name = name,
+            Self::UnifiedLog(s) => s.name = name,
         }
     }
 
@@ -489,6 +497,8 @@ impl SourceSection {
             Self::File(s) => &s.filters,
             Self::WindowsEventLog(s) => &s.filters,
             Self::Journald(s) => &s.filters,
+            Self::HyperiAudit(s) => &s.filters,
+            Self::UnifiedLog(s) => &s.filters,
         }
     }
 
@@ -498,6 +508,8 @@ impl SourceSection {
             Self::File(s) => s.filters = filters,
             Self::WindowsEventLog(s) => s.filters = filters,
             Self::Journald(s) => s.filters = filters,
+            Self::HyperiAudit(s) => s.filters = filters,
+            Self::UnifiedLog(s) => s.filters = filters,
         }
     }
 
@@ -508,6 +520,8 @@ impl SourceSection {
             Self::File(_) => "file",
             Self::WindowsEventLog(_) => "windows_event_log",
             Self::Journald(_) => "journald",
+            Self::HyperiAudit(_) => "hyperi_audit",
+            Self::UnifiedLog(_) => "unified_log",
         }
     }
 
@@ -518,6 +532,7 @@ impl SourceSection {
             Self::File(_) => None,
             Self::WindowsEventLog(_) => Some("windows"),
             Self::Journald(_) => Some("linux"),
+            Self::HyperiAudit(_) | Self::UnifiedLog(_) => Some("macos"),
         }
     }
 }
@@ -1151,6 +1166,63 @@ impl JournaldSection {
         });
         self.matches.iter().cloned().chain(units).collect()
     }
+}
+
+/// One stream of edge-integration-macos's spool under `/var/db/hyperi-audit`.
+///
+/// Read where the integration's forwarder leaves it, with the forwarder told how far the agent
+/// has stored. Parsed on every OS so a config is checked the same way everywhere, built only on
+/// macOS.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HyperiAuditSection {
+    /// Unique among sources.
+    pub name: String,
+    /// `audit` for the Endpoint Security events its rules keyed, `syslog` for the unified log records its predicate picks.
+    pub stream: HyperiAuditStream,
+    /// Filter rules, each dropping, masking or keeping a matching record.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
+}
+
+/// A stream of edge-integration-macos's spool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HyperiAuditStream {
+    /// Endpoint Security events its rules keyed, such as `T1548.003_sudo`.
+    Audit,
+    /// The unified log records its predicate picks.
+    Syslog,
+}
+
+impl HyperiAuditStream {
+    /// The stream's name in the spool's folder and cursor file names.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Audit => "audit",
+            Self::Syslog => "syslog",
+        }
+    }
+}
+
+/// The macOS unified log at the default level and above, read through `log stream`.
+///
+/// Parsed on every OS so a config is checked the same way everywhere, built only on macOS.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnifiedLogSection {
+    /// Unique among sources.
+    pub name: String,
+    /// A `log` predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.
+    #[serde(default)]
+    pub predicate: Option<String>,
+    /// Where the log is read from when no position is stored.
+    #[serde(default)]
+    pub start: StartSection,
+    /// Filter rules, each dropping, masking or keeping a matching record.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
 }
 
 /// The sink.
@@ -2194,6 +2266,15 @@ impl AgentConfig {
                     }
                 }
                 SourceSection::Journald(j) => Self::validate_journald_source(check, &key, j)?,
+                SourceSection::HyperiAudit(_) => {}
+                SourceSection::UnifiedLog(u) => {
+                    if u.predicate.as_deref().is_some_and(|p| p.trim().is_empty()) {
+                        return Err(check.invalid(
+                            format!("{key}.predicate"),
+                            "an empty predicate reads the whole unified log: leave it out for the default",
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -3448,6 +3529,56 @@ sink:
         ] {
             let error = load(&with(rest)).unwrap_err().to_string();
             assert!(error.contains(key), "{rest}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_macos_sources_parse_everywhere_and_name_a_bad_entry() {
+        let sources = GOOD.split("sink:").next().unwrap_or_default();
+        let sink = GOOD.split("sink:").nth(1).unwrap_or_default();
+        let with = |source: &str| format!("{sources}  - {source}\nsink:{sink}");
+        let last = |text: &str| {
+            load(&with(text))
+                .unwrap()
+                .sources
+                .and_then(|mut s| s.pop())
+                .unwrap()
+        };
+
+        let SourceSection::HyperiAudit(spool) =
+            last("{type: hyperi_audit, name: a, stream: syslog}")
+        else {
+            panic!("not a spool source")
+        };
+        assert_eq!(spool.stream, HyperiAuditStream::Syslog);
+        let SourceSection::UnifiedLog(log) =
+            last("{type: unified_log, name: u, predicate: 'process == \"sshd\"', start: oldest}")
+        else {
+            panic!("not a unified log source")
+        };
+        assert_eq!(log.predicate.as_deref(), Some(r#"process == "sshd""#));
+        assert_eq!(log.start, StartSection::Oldest);
+        let SourceSection::UnifiedLog(log) = last("{type: unified_log, name: u}") else {
+            panic!("not a unified log source")
+        };
+        assert_eq!(log.predicate, None, "the default predicate");
+        assert_eq!(SourceSection::UnifiedLog(log).needs_os(), Some("macos"));
+
+        for (text, key) in [
+            ("{type: hyperi_audit, name: a}", "stream"),
+            ("{type: hyperi_audit, name: a, stream: kernel}", "kernel"),
+            (
+                "{type: hyperi_audit, name: a, stream: audit, dir: /tmp}",
+                "dir",
+            ),
+            (
+                "{type: unified_log, name: u, predicate: '  '}",
+                "sources[2].predicate",
+            ),
+            ("{type: unified_log, name: u, level: debug}", "level"),
+        ] {
+            let error = load(&with(text)).unwrap_err().to_string();
+            assert!(error.contains(key), "{text}: {error}");
         }
     }
 

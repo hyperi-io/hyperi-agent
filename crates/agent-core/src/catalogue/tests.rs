@@ -216,6 +216,9 @@ fn run(body: &str, host: &Mem) -> Result<Vec<String>, String> {
                 SourceSection::WindowsEventLog(e) => {
                     format!("channel {}", e.channel.as_deref().unwrap_or_default())
                 }
+                SourceSection::HyperiAudit(_) | SourceSection::UnifiedLog(_) => {
+                    unreachable!("invariant: no catalogue service reads a macOS source")
+                }
             };
             let copy = copy.instance.as_deref().unwrap_or("-");
             lines.push(format!("{copy}/{} {reads}", log.part));

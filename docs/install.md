@@ -68,3 +68,5 @@ It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL
 Releases ship no macOS pkg. A signed, notarised pkg for deployment through Jamf or another MDM needs a HyperI support agreement.
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
+
+On a Mac with edge-integration-macos, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, so its forwarder sends nothing and deletes no segment the agent hasn't stored ([default collection](collection.md#macos)).

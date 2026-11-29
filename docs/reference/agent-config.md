@@ -325,6 +325,23 @@
       - [8.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`](#sources_items_oneOf_i2_type)
       - [8.1.3.6. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
         - [8.1.3.6.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
+    - [8.1.4. Property `AgentConfig > sources > sources items > oneOf > item 3`](#sources_items_oneOf_i3)
+      - [8.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`](#sources_items_oneOf_i3_filters)
+        - [8.1.4.1.1. AgentConfig > sources > sources items > oneOf > item 3 > filters > FilterSection](#sources_items_oneOf_i3_filters_items)
+      - [8.1.4.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > name`](#sources_items_oneOf_i3_name)
+      - [8.1.4.3. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream`](#sources_items_oneOf_i3_stream)
+        - [8.1.4.3.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 0`](#sources_items_oneOf_i3_stream_oneOf_i0)
+        - [8.1.4.3.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 1`](#sources_items_oneOf_i3_stream_oneOf_i1)
+      - [8.1.4.4. Property `AgentConfig > sources > sources items > oneOf > item 3 > type`](#sources_items_oneOf_i3_type)
+    - [8.1.5. Property `AgentConfig > sources > sources items > oneOf > item 4`](#sources_items_oneOf_i4)
+      - [8.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 4 > filters`](#sources_items_oneOf_i4_filters)
+        - [8.1.5.1.1. AgentConfig > sources > sources items > oneOf > item 4 > filters > FilterSection](#sources_items_oneOf_i4_filters_items)
+      - [8.1.5.2. Property `AgentConfig > sources > sources items > oneOf > item 4 > name`](#sources_items_oneOf_i4_name)
+      - [8.1.5.3. Property `AgentConfig > sources > sources items > oneOf > item 4 > predicate`](#sources_items_oneOf_i4_predicate)
+      - [8.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 4 > start`](#sources_items_oneOf_i4_start)
+        - [8.1.5.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [8.1.5.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
+      - [8.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 4 > type`](#sources_items_oneOf_i4_type)
 - [9. Property `AgentConfig > spool`](#spool)
   - [9.1. Property `AgentConfig > spool > enabled`](#spool_enabled)
   - [9.2. Property `AgentConfig > spool > max_mb`](#spool_max_mb)
@@ -3841,6 +3858,8 @@ Specific value: `"routes"`
 | [item 0](#sources_items_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i1) |
 | [item 2](#sources_items_oneOf_i2) |
+| [item 3](#sources_items_oneOf_i3) |
+| [item 4](#sources_items_oneOf_i4) |
 
 #### <a name="sources_items_oneOf_i0"></a>8.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`
 
@@ -4941,6 +4960,240 @@ service: `sshd` is `sshd.service`.
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
+
+#### <a name="sources_items_oneOf_i3"></a>8.1.4. Property `AgentConfig > sources > sources items > oneOf > item 3`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** One stream of edge-integration-macos's spool.
+
+| Property                                      | Pattern | Type   | Deprecated | Definition                   | Title/Description                                                                                                       |
+| --------------------------------------------- | ------- | ------ | ---------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| - [filters](#sources_items_oneOf_i3_filters ) | No      | array  | No         | -                            | Filter rules, each dropping, masking or keeping a matching record.                                                      |
+| + [name](#sources_items_oneOf_i3_name )       | No      | string | No         | -                            | Unique among sources.                                                                                                   |
+| + [stream](#sources_items_oneOf_i3_stream )   | No      | object | No         | In #/$defs/HyperiAuditStream | \`audit\` for the Endpoint Security events its rules keyed, \`syslog\` for the unified log records its predicate picks. |
+| + [type](#sources_items_oneOf_i3_type )       | No      | const  | No         | -                            | -                                                                                                                       |
+
+##### <a name="sources_items_oneOf_i3_filters"></a>8.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `array` |
+| **Required** | No      |
+| **Default**  | `[]`    |
+
+**Description:** Filter rules, each dropping, masking or keeping a matching record.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                        | Description                                                                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i3_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
+
+###### <a name="sources_items_oneOf_i3_filters_items"></a>8.1.4.1.1. AgentConfig > sources > sources items > oneOf > item 3 > filters > FilterSection
+
+|                           |                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                        |
+| **Required**              | No                                                                                                              |
+| **Additional properties** | Not allowed                                                                                                     |
+| **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
+
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
+
+##### <a name="sources_items_oneOf_i3_name"></a>8.1.4.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Unique among sources.
+
+##### <a name="sources_items_oneOf_i3_stream"></a>8.1.4.3. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream`
+
+|                           |                           |
+| ------------------------- | ------------------------- |
+| **Type**                  | `combining`               |
+| **Required**              | Yes                       |
+| **Additional properties** | Any type allowed          |
+| **Defined in**            | #/$defs/HyperiAuditStream |
+
+**Description:** `audit` for the Endpoint Security events its rules keyed, `syslog` for the unified log records its predicate picks.
+
+| One of(Option)                                    |
+| ------------------------------------------------- |
+| [item 0](#sources_items_oneOf_i3_stream_oneOf_i0) |
+| [item 1](#sources_items_oneOf_i3_stream_oneOf_i1) |
+
+###### <a name="sources_items_oneOf_i3_stream_oneOf_i0"></a>8.1.4.3.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Endpoint Security events its rules keyed, such as `T1548.003_sudo`.
+
+Specific value: `"audit"`
+
+###### <a name="sources_items_oneOf_i3_stream_oneOf_i1"></a>8.1.4.3.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** The unified log records its predicate picks.
+
+Specific value: `"syslog"`
+
+##### <a name="sources_items_oneOf_i3_type"></a>8.1.4.4. Property `AgentConfig > sources > sources items > oneOf > item 3 > type`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | Yes     |
+
+Specific value: `"hyperi_audit"`
+
+#### <a name="sources_items_oneOf_i4"></a>8.1.5. Property `AgentConfig > sources > sources items > oneOf > item 4`
+
+|                           |             |
+| ------------------------- | ----------- |
+| **Type**                  | `object`    |
+| **Required**              | No          |
+| **Additional properties** | Not allowed |
+
+**Description:** The macOS unified log.
+
+| Property                                          | Pattern | Type           | Deprecated | Definition              | Title/Description                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------- | ------- | -------------- | ---------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [filters](#sources_items_oneOf_i4_filters )     | No      | array          | No         | -                       | Filter rules, each dropping, masking or keeping a matching record.                                                                                                                                                                                                                                                                                 |
+| + [name](#sources_items_oneOf_i4_name )           | No      | string         | No         | -                       | Unique among sources.                                                                                                                                                                                                                                                                                                                              |
+| - [predicate](#sources_items_oneOf_i4_predicate ) | No      | string or null | No         | -                       | A \`log\` predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and \`XProtect\`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. |
+| - [start](#sources_items_oneOf_i4_start )         | No      | object         | No         | In #/$defs/StartSection | Where the log is read from when no position is stored.                                                                                                                                                                                                                                                                                             |
+| + [type](#sources_items_oneOf_i4_type )           | No      | const          | No         | -                       | -                                                                                                                                                                                                                                                                                                                                                  |
+
+##### <a name="sources_items_oneOf_i4_filters"></a>8.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 4 > filters`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `array` |
+| **Required** | No      |
+| **Default**  | `[]`    |
+
+**Description:** Filter rules, each dropping, masking or keeping a matching record.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                        | Description                                                                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [FilterSection](#sources_items_oneOf_i4_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
+
+###### <a name="sources_items_oneOf_i4_filters_items"></a>8.1.5.1.1. AgentConfig > sources > sources items > oneOf > item 4 > filters > FilterSection
+
+|                           |                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                                        |
+| **Required**              | No                                                                                                              |
+| **Additional properties** | Not allowed                                                                                                     |
+| **Same definition as**    | [discover_overrides_additionalProperties_filters_items](#discover_overrides_additionalProperties_filters_items) |
+
+**Description:** One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+
+Mask rules run first, in order, each on the record the one before left. Then drop rules run
+in order, and the first that matches drops the record. Keep rules run last, on a record
+that is sent. A rule that fails on a record lets it through unchanged.
+
+##### <a name="sources_items_oneOf_i4_name"></a>8.1.5.2. Property `AgentConfig > sources > sources items > oneOf > item 4 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Unique among sources.
+
+##### <a name="sources_items_oneOf_i4_predicate"></a>8.1.5.3. Property `AgentConfig > sources > sources items > oneOf > item 4 > predicate`
+
+|              |                  |
+| ------------ | ---------------- |
+| **Type**     | `string or null` |
+| **Required** | No               |
+| **Default**  | `null`           |
+
+**Description:** A `log` predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.
+
+##### <a name="sources_items_oneOf_i4_start"></a>8.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 4 > start`
+
+|                           |                      |
+| ------------------------- | -------------------- |
+| **Type**                  | `combining`          |
+| **Required**              | No                   |
+| **Additional properties** | Any type allowed     |
+| **Default**               | `"now"`              |
+| **Defined in**            | #/$defs/StartSection |
+
+**Description:** Where the log is read from when no position is stored.
+
+| One of(Option)                                   |
+| ------------------------------------------------ |
+| [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
+| [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
+
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>8.1.5.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** At its current end.
+
+Specific value: `"now"`
+
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>8.1.5.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** At its first event.
+
+Specific value: `"oldest"`
+
+##### <a name="sources_items_oneOf_i4_type"></a>8.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 4 > type`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | Yes     |
+
+Specific value: `"unified_log"`
 
 ## <a name="spool"></a>9. Property `AgentConfig > spool`
 

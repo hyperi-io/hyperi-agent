@@ -194,7 +194,7 @@ fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSour
 fn files_of(log: &LogSource) -> &agent_core::config::FileSection {
     match &log.section {
         SourceSection::File(file) => file,
-        other @ (SourceSection::WindowsEventLog(_) | SourceSection::Journald(_)) => {
+        other => {
             panic!("{} is a {} source", log.part, other.kind())
         }
     }
