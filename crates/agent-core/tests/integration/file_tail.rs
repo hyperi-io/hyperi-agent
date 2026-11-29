@@ -1334,6 +1334,8 @@ async fn a_restart_mid_run_of_pieces_replays_the_whole_line_once() {
     let log = fixture.log("a.log");
     let mut tail = fixture.tail_config("*.log");
     tail.format = Format::Cri;
+    // The stop below has to land while the pieces are still held, however slow the delivery of "one".
+    tail.piece_wait = Duration::from_secs(30);
     let one = cri(1, "stdout", "F", "one");
     append(
         &log,

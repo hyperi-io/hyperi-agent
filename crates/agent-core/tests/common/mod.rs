@@ -79,6 +79,7 @@ impl Fixture {
             start: Start::Oldest,
             max_line_bytes: 1024,
             multiline: None,
+            piece_wait: Duration::from_millis(agent_core::file_tail::DEFAULT_MAX_WAIT_MS),
             format: Format::Plain,
             release_after_idle_polls: 5,
             close_after_idle_polls: u32::MAX,
