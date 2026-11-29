@@ -439,15 +439,23 @@ async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
         .status()
         .unwrap();
     assert!(acl.success(), "wevtutil sl: {acl}");
-    let read_back = Command::new("wevtutil")
-        .args(["qe", denied, "/c:1"])
-        .output()
-        .unwrap();
-    assert!(
-        !read_back.status.success(),
-        "the ACL did not deny a read: {}",
-        String::from_utf8_lossy(&read_back.stdout)
-    );
+    // The Event Log service can apply a channel ACL after `wevtutil sl` returns.
+    let give_up = Instant::now() + Duration::from_secs(30);
+    loop {
+        let read_back = Command::new("wevtutil")
+            .args(["qe", denied, "/c:1"])
+            .output()
+            .unwrap();
+        if !read_back.status.success() {
+            break;
+        }
+        assert!(
+            Instant::now() < give_up,
+            "the ACL did not deny a read: {}",
+            String::from_utf8_lossy(&read_back.stdout)
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 
     let list = std::env::temp_dir().join(format!("{}.xml", token("denied")));
     fs::write(

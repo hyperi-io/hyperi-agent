@@ -3,6 +3,19 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.1...v0.3.2) (2026-11-29)
+
+### Bug Fixes
+
+* **core:** count host sleep in the clock-step check ([fcfedc3](https://github.com/hyperi-io/hyperi-agent/commit/fcfedc3adc7f8da6f6c5658ccd1295929a4b0305))
+* **core:** store spooled cursors when the spool is full ([b27dfcf](https://github.com/hyperi-io/hyperi-agent/commit/b27dfcfdb4d28d88b70c8a434e828a543da7053d))
+* **installer:** test upgrade rollback with config intact ([104b731](https://github.com/hyperi-io/hyperi-agent/commit/104b731ffa1cf85b897ab6486b86fc0e5a887125))
+* **linux:** collect the audit, system and package logs by default ([b594a22](https://github.com/hyperi-io/hyperi-agent/commit/b594a2260ea8cb3784fff91e1917be94ed59dae4))
+* **release:** attach installers to GitHub releases ([87e6850](https://github.com/hyperi-io/hyperi-agent/commit/87e6850fd834ce1cfd50c58dc5709ff819355e9d))
+* **test:** extend delivery test waits for slow hosted disks ([4338152](https://github.com/hyperi-io/hyperi-agent/commit/4338152337ea6cd50bc6a84a87219a8438767471))
+* **windows:** give hyperi-agent.exe a version resource ([9889882](https://github.com/hyperi-io/hyperi-agent/commit/9889882b977a4065bf8f1084bea55ef89a45b049))
+* **windows:** sync Event Log selection with edge-integration-windows ([b565914](https://github.com/hyperi-io/hyperi-agent/commit/b5659145a64ae66edd449e72262968dc3e7006eb))
+
 ## [0.3.1](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.0...v0.3.1) (2026-11-28)
 
 ### What's Changed
