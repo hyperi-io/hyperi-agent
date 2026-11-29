@@ -209,8 +209,9 @@
 
     <!-- CAPI2, SMBClient, IIS-Configuration and, on a domain controller, Security deny Event Log
          Readers. The script adds the account's read entry and keeps each original, which a full
-         uninstall puts back. A failure leaves the agent warning at start for that channel, not a
-         failed install. -->
+         uninstall puts back. It also enables CAPI2, DriverFrameworks-UserMode and LSA Operational,
+         which Windows ships off, and a full uninstall disables the ones it enabled. A failure
+         leaves the agent warning at start for that channel, not a failed install. -->
     <SetProperty Id="GrantChannelAccess" Sequence="execute" Before="GrantChannelAccess"
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Grant -Sid $(ServiceSid)" />
     <CustomAction Id="GrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"

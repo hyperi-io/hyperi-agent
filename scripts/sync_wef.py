@@ -1,0 +1,107 @@
+# /// script
+# requires-python = ">=3.14"
+# dependencies = []
+# ///
+# Project:   hyperi-agent
+# File:      scripts/sync_wef.py
+# Purpose:   Copies the WEF query lists the Windows agent embeds from an edge-integration-windows release
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Usage: uv run scripts/sync_wef.py [--ref TAG | --pinned] [--check]
+# The default ref is edge-integration-windows' latest release. --pinned uses the tag the copies
+# name. --check writes nothing and exits 1 when a copy differs from that release.
+
+import argparse
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+REPO = "hyperi-io/edge-integration-windows"
+ASSETS = Path(__file__).resolve().parent.parent / "crates" / "agent-windows" / "assets"
+NAMES = ("low", "medium", "high", "overlay-dc", "overlay-sql", "overlay-webserver")
+HEADER = "<!-- Regenerate from edge-integration-windows wef/{file} at {ref} with scripts/sync_wef.py, never edit here. -->"
+
+
+def fetch(url: str) -> bytes:
+    """Return the body at url, failing on any non-200 answer."""
+    if not url.startswith(
+        ("https://api.github.com/", "https://raw.githubusercontent.com/")
+    ):
+        raise ValueError(f"{url} is not a GitHub URL")
+    headers = {"User-Agent": "hyperi-agent-sync-wef"}
+    request = urllib.request.Request(url, headers=headers)  # noqa: S310
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+        return response.read()
+
+
+def latest_release() -> str:
+    """Return the tag of the source repo's latest release."""
+    release = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/latest"))
+    return release["tag_name"]
+
+
+def pinned_ref() -> str:
+    """Return the one tag every copy's header names, or raise if they disagree."""
+    refs = set()
+    for name in NAMES:
+        first = (
+            (ASSETS / f"hyperi-wef-{name}.xml")
+            .read_text(encoding="utf-8")
+            .splitlines()[0]
+        )
+        refs.add(first.split(" at ", 1)[1].split(" ", 1)[0])
+    if len(refs) != 1:
+        raise ValueError(f"the copies name more than one ref: {sorted(refs)}")
+    return refs.pop()
+
+
+def render(name: str, ref: str) -> str:
+    """Return our copy of one list at ref: our header in place of the source's first line."""
+    file = f"hyperi-wef-{name}.xml"
+    source = fetch(f"https://raw.githubusercontent.com/{REPO}/{ref}/wef/{file}").decode(
+        "utf-8"
+    )
+    body = source.split("\n", 1)[1]
+    return HEADER.format(file=file, ref=ref) + "\n" + body
+
+
+def main() -> int:
+    """Write or check the six copies, or exit 1 naming each copy that differs."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--ref", help="a tag or commit of the source repo")
+    which.add_argument("--pinned", action="store_true", help="the tag the copies name")
+    parser.add_argument(
+        "--check", action="store_true", help="write nothing, fail on a difference"
+    )
+    args = parser.parse_args()
+    ref = args.ref or (pinned_ref() if args.pinned else latest_release())
+
+    stale = []
+    for name in NAMES:
+        path = ASSETS / f"hyperi-wef-{name}.xml"
+        wanted = render(name, ref)
+        if path.read_text(encoding="utf-8") == wanted:
+            continue
+        stale.append(path.name)
+        if not args.check:
+            path.write_text(wanted, encoding="utf-8", newline="\n")
+
+    if args.check and stale:
+        print(f"differ from {REPO} {ref}: {', '.join(stale)}", file=sys.stderr)
+        print("run: uv run scripts/sync_wef.py", file=sys.stderr)
+        return 1
+    print(
+        f"{len(NAMES) - len(stale)} of {len(NAMES)} match {ref}"
+        if args.check
+        else f"{len(stale)} updated to {ref}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,4 +1,4 @@
-<!-- Regenerate from edge-integration-windows wef/hyperi-wef-medium.xml at dd78880, never edit here. -->
+<!-- Regenerate from edge-integration-windows wef/hyperi-wef-medium.xml at v2.7.31 with scripts/sync_wef.py, never edit here. -->
 
 <QueryList>
   <Query Id="0" Path="System">
@@ -26,7 +26,7 @@
   </Query>
   <Query Id="5" Path="System">
     <!-- urgent -->
-    <!-- Service Install (7000), service start failure (7045), new service (4697) -->
+    <!-- Service start failure (7000), service install (7045), new service (4697) -->
     <Select Path="System">*[System[Provider[@Name='Service Control Manager'] and (EventID = 7000 or EventID=7045)]]</Select>
     <Select Path="Security">*[System[(EventID=4697)]]</Select>
   </Query>
