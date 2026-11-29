@@ -49,6 +49,10 @@ Both sources drop the records the agent itself logs, as its TLS checks log throu
 
 The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
 
+The query lists are copied from each edge-integration-windows release, and a daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode and LSA Operational off, and that repo's WEF client GPO turns them on, so the MSI enables them too and a full uninstall disables the ones it enabled.
+
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once: put them in a group and give that group a Deny "Apply group policy" entry on the GPO, in GPMC under Delegation, Advanced.
+
 CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
 File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that.

@@ -10,7 +10,7 @@
 
 language: rust
 project:
-  status: experimental
+  status: beta
 quality:
   enabled: true
   # `all` would switch on the fips feature, which needs CMake and Go and builds the FIPS module.
@@ -42,4 +42,4 @@ build:
       - aarch64-apple-darwin
 release:
   enabled: true
-  channel: alpha
+  channel: beta

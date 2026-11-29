@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      installer/Set-ChannelAccess.ps1
-# Purpose:   Grants the agent's account read on Event Log channels a default host denies it
+# Purpose:   Grants the agent's account read on Event Log channels a default host denies it, and enables the ones it ships off
 # Language:  PowerShell
 #
 # License:   Apache-2.0
@@ -22,6 +22,10 @@ the registry the first time. -Revoke puts the original back when the string is s
 -Grant wrote, and otherwise removes only the agent's entry, keeping a site's later change. A
 channel the host does not have is passed over.
 
+-Grant also enables CAPI2, DriverFrameworks-UserMode and LSA Operational, which Windows ships off
+and the edge-integration-windows WEF client GPO turns on, so a host without that GPO has them too.
+-Revoke disables only the ones -Grant enabled.
+
 .PARAMETER Sid
 The service account's SID.
 #>
@@ -35,6 +39,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $Saved = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess'
 $Entry = "(A;;0x1;;;$Sid)"
+$Enabled = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled'
+$ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational')
 
 function Channels {
     $names = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-IIS-Configuration/Operational')
@@ -76,28 +82,52 @@ if ($Grant) {
         SetAccess $log (WithEntry $sddl)
         Write-Host "granted read on $name"
     }
+    if (-not (Test-Path $Enabled)) { New-Item -Path $Enabled -Force | Out-Null }
+    foreach ($name in $ShippedOff) {
+        $log = Log $name
+        if (-not $log -or $log.IsEnabled) { continue }
+        $log.IsEnabled = $true
+        $log.SaveChanges()
+        New-ItemProperty -Path $Enabled -Name $name -Value 1 -PropertyType DWord -Force | Out-Null
+        Write-Host "enabled $name"
+    }
 }
 
 if ($Revoke) {
+    # Access goes back while each channel is still enabled, as it was when -Grant set it.
     $values = Get-ItemProperty -Path $Saved -ErrorAction SilentlyContinue
-    if (-not $values) { return }
-    foreach ($property in $values.PSObject.Properties) {
-        if ($property.Name -like 'PS*') { continue }
-        $log = Log $property.Name
-        if ($log) {
-            $current = $log.SecurityDescriptor
-            $restored = if ($current -eq (WithEntry $property.Value)) {
-                $property.Value
-            } else {
-                $current.Replace($Entry, '')
-            }
-            if ($restored -ne $current) {
-                SetAccess $log $restored
-                Write-Host "restored access on $($property.Name)"
+    if ($values) {
+        foreach ($property in $values.PSObject.Properties) {
+            if ($property.Name -like 'PS*') { continue }
+            $log = Log $property.Name
+            if ($log) {
+                $current = $log.SecurityDescriptor
+                $restored = if ($current -eq (WithEntry $property.Value)) {
+                    $property.Value
+                } else {
+                    $current.Replace($Entry, '')
+                }
+                if ($restored -ne $current) {
+                    SetAccess $log $restored
+                    Write-Host "restored access on $($property.Name)"
+                }
             }
         }
+        Remove-Item -Path $Saved -Recurse -Force
     }
-    Remove-Item -Path $Saved -Recurse -Force
+    $enabled = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
+    if ($enabled) {
+        foreach ($property in $enabled.PSObject.Properties) {
+            if ($property.Name -like 'PS*') { continue }
+            $log = Log $property.Name
+            if ($log -and $log.IsEnabled) {
+                $log.IsEnabled = $false
+                $log.SaveChanges()
+                Write-Host "disabled $($property.Name)"
+            }
+        }
+        Remove-Item -Path $Enabled -Recurse -Force
+    }
     # The keys above it, which only this script makes, go too once nothing else is in them.
     foreach ($key in 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
         $item = Get-Item -Path $key -ErrorAction SilentlyContinue
