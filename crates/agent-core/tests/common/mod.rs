@@ -200,6 +200,10 @@ impl Fixture {
     }
 }
 
+/// How long a test waits for a drain. It ends as soon as its condition holds, and a hosted CI
+/// runner's disk can make each 7-record batch's two flushes twenty times slower for a minute.
+pub const WAIT: Duration = Duration::from_secs(90);
+
 /// Short waits so the tests run in milliseconds.
 pub fn pipeline_config() -> PipelineConfig {
     PipelineConfig {
@@ -234,9 +238,12 @@ impl Running {
     }
 
     /// Ends the pipeline with no shutdown: what a crash leaves on disk is all the next start gets.
+    /// The token is cancelled after the abort, so the source's blocking tail thread, which a
+    /// process death would take with it, stops instead of polling into the next start.
     pub async fn kill(self) {
         self.task.abort();
         let _ = self.task.await;
+        self.shutdown.cancel();
     }
 }
 

@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::common::{Fixture, append, eventually, lines};
+use crate::common::{Fixture, WAIT, append, eventually, lines};
 
 /// Every written line was delivered at least once, and the first delivery of each came in
 /// the order it was written.
@@ -68,13 +68,10 @@ async fn every_line_survives_kills_before_and_after_the_first_delivery() {
 
     // A last start, stopped only once everything has arrived.
     let running = fixture.start(fixture.tail_config("*.log"));
-    let all_in = eventually(Duration::from_secs(20), || {
-        every_line_in(fixture.delivered(), &written)
-    })
-    .await;
+    let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &written)).await;
     running.stop().await;
 
-    assert!(all_in, "not every line arrived within 20 s");
+    assert!(all_in, "not every line arrived within {WAIT:?}");
     assert_at_least_once_in_order(&fixture.delivered(), &written);
 }
 
@@ -468,7 +465,7 @@ async fn a_replay_after_a_kill_numbers_each_record_as_it_was_before() {
     let running = fixture.start(fixture.tail_config("*.log"));
     // Replays after each kill deliver duplicates, so count distinct lines.
     assert!(
-        eventually(Duration::from_secs(20), || {
+        eventually(WAIT, || {
             fixture
                 .delivered()
                 .into_iter()
@@ -612,11 +609,7 @@ mod spool {
     use tokio::time::Instant;
 
     use super::{assert_at_least_once_in_order, every_line_in};
-    use crate::common::{Fixture, append, eventually, lines, pipeline_config};
-
-    /// A wait ends as soon as its condition holds, so this bounds only a slow Windows CI
-    /// runner, which runs these tests up to three times slower than a desktop.
-    const WAIT: Duration = Duration::from_secs(90);
+    use crate::common::{Fixture, WAIT, append, eventually, lines, pipeline_config};
 
     /// A file sink that answers Retry, the start record included, until `open`, and then
     /// refuses any record whose message is "bad".
