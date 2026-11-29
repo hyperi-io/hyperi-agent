@@ -2896,6 +2896,7 @@ impl FileSection {
                 max_lines: m.max_lines.max(MIN_MULTILINE_LINES),
                 max_wait: Duration::from_millis(m.max_wait_ms.max(MIN_MULTILINE_WAIT_MS)),
             }),
+            piece_wait: Duration::from_millis(crate::file_tail::DEFAULT_MAX_WAIT_MS),
             format: match &self.format {
                 FormatSection::Plain => Format::Plain,
                 FormatSection::W3c => Format::W3c,

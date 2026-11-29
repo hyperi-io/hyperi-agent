@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::common::{Fixture, append, eventually, lines};
+use crate::common::{Fixture, WAIT, append, eventually, lines};
 
 /// Every written line was delivered at least once, and the first delivery of each came in
 /// the order it was written.
@@ -68,13 +68,10 @@ async fn every_line_survives_kills_before_and_after_the_first_delivery() {
 
     // A last start, stopped only once everything has arrived.
     let running = fixture.start(fixture.tail_config("*.log"));
-    let all_in = eventually(Duration::from_secs(20), || {
-        every_line_in(fixture.delivered(), &written)
-    })
-    .await;
+    let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &written)).await;
     running.stop().await;
 
-    assert!(all_in, "not every line arrived within 20 s");
+    assert!(all_in, "not every line arrived within {WAIT:?}");
     assert_at_least_once_in_order(&fixture.delivered(), &written);
 }
 
@@ -86,13 +83,13 @@ async fn a_graceful_restart_resumes_without_replaying_what_was_acknowledged() {
     let first = lines("first", 0..100);
     append(&log, &first);
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 100).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 100).await);
     running.stop().await;
 
     let second = lines("second", 0..50);
     append(&log, &second);
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 150).await);
     running.stop().await;
 
     let expected: Vec<String> = first.into_iter().chain(second).collect();
@@ -108,7 +105,7 @@ async fn the_start_record_goes_first_alone() {
     let fixture = Fixture::new();
     append(&fixture.log("app.log"), &lines("x", 0..3));
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 3).await);
     running.stop().await;
 
     let records = crate::common::read_records(&fixture.out());
@@ -201,7 +198,7 @@ async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
 
     set_resident_kib(proc_dir.path(), 0);
     assert!(
-        eventually(Duration::from_secs(10), || fixture.delivered().len() >= 30).await,
+        eventually(WAIT, || fixture.delivered().len() >= 30).await,
         "reading did not resume"
     );
     running.stop().await;
@@ -222,7 +219,7 @@ mod disk_full {
     use agent_core::sink::{Delivery, DeliveryFuture, Sink};
     use tokio::time::Instant;
 
-    use crate::common::{Fixture, append, eventually, lines, logs, pipeline_config};
+    use crate::common::{Fixture, WAIT, append, eventually, lines, logs, pipeline_config};
 
     fn full(link: &Path) {
         fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -244,14 +241,14 @@ mod disk_full {
         let log = fixture.log("app.log");
         append(&log, &lines("a", 0..20));
         let running = fixture.start(fixture.tail_config("*.log"));
-        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 20).await);
+        assert!(eventually(WAIT, || fixture.delivered().len() >= 20).await);
         running.stop().await;
         let stored = fs::read(cursor_file(fixture)).unwrap();
 
         full(&cursor_temp(fixture));
         let running = fixture.start(fixture.tail_config("*.log"));
         append(&log, &lines("b", 0..40));
-        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 60).await);
+        assert!(eventually(WAIT, || fixture.delivered().len() >= 60).await);
         (stored, running)
     }
 
@@ -282,7 +279,7 @@ mod disk_full {
         append(&fixture.log("app.log"), &lines("c", 0..20));
         let marker = fixture.dir.path().display().to_string();
         assert!(
-            eventually(Duration::from_secs(10), || {
+            eventually(WAIT, || {
                 fs::read(cursor_file(&fixture)).unwrap() != stored
                     && fixture.delivered().len() >= 80
             })
@@ -309,7 +306,7 @@ mod disk_full {
         fs::remove_file(cursor_temp(&fixture)).unwrap();
 
         let running = fixture.start(fixture.tail_config("*.log"));
-        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 100).await);
+        assert!(eventually(WAIT, || fixture.delivered().len() >= 100).await);
         tokio::time::sleep(Duration::from_millis(300)).await;
         running.stop().await;
 
@@ -366,7 +363,7 @@ mod disk_full {
         let marker = fixture.dir.path().display().to_string();
         let failing = || logs::matching(&marker, "cannot write the reject file");
         assert!(
-            eventually(Duration::from_secs(10), || !failing().is_empty()).await,
+            eventually(WAIT, || !failing().is_empty()).await,
             "the failed reject write was never logged"
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -384,7 +381,7 @@ mod disk_full {
         fs::remove_file(fixture.rejects()).unwrap();
         let expected: Vec<String> = written.iter().filter(|m| *m != "bad").cloned().collect();
         assert!(
-            eventually(Duration::from_secs(10), || fixture.delivered() == expected).await,
+            eventually(WAIT, || fixture.delivered() == expected).await,
             "{:?}",
             fixture.delivered()
         );
@@ -422,12 +419,12 @@ async fn a_streams_numbers_run_on_across_a_restart_and_are_stored_with_its_curso
 
     append(&log, &lines("first", 0..100));
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 100).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 100).await);
     running.stop().await;
 
     append(&log, &lines("second", 0..50));
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 150).await);
     running.stop().await;
 
     let all = numbered(&fixture);
@@ -468,7 +465,7 @@ async fn a_replay_after_a_kill_numbers_each_record_as_it_was_before() {
     let running = fixture.start(fixture.tail_config("*.log"));
     // Replays after each kill deliver duplicates, so count distinct lines.
     assert!(
-        eventually(Duration::from_secs(20), || {
+        eventually(WAIT, || {
             fixture
                 .delivered()
                 .into_iter()
@@ -557,11 +554,7 @@ async fn filtered_records_are_not_sent_and_a_restart_does_not_read_them_again() 
     append(&log, &first);
     let (source_drops, sink_drops) = (Arc::default(), Arc::default());
     let running = start(&source_drops, &sink_drops);
-    assert!(
-        eventually(Duration::from_secs(10), || fixture.delivered().len()
-            >= kept.len())
-        .await
-    );
+    assert!(eventually(WAIT, || fixture.delivered().len() >= kept.len()).await);
     running.stop().await;
 
     let (second, kept_second) = round("b");
@@ -569,11 +562,7 @@ async fn filtered_records_are_not_sent_and_a_restart_does_not_read_them_again() 
     kept.extend(kept_second);
     let (source_drops, sink_drops) = (Arc::default(), Arc::default());
     let running = start(&source_drops, &sink_drops);
-    assert!(
-        eventually(Duration::from_secs(10), || fixture.delivered().len()
-            >= kept.len())
-        .await
-    );
+    assert!(eventually(WAIT, || fixture.delivered().len() >= kept.len()).await);
     running.stop().await;
     // A restart that read round a again would drop its 20 filtered lines a second time.
     assert_eq!(
@@ -612,11 +601,7 @@ mod spool {
     use tokio::time::Instant;
 
     use super::{assert_at_least_once_in_order, every_line_in};
-    use crate::common::{Fixture, append, eventually, lines, pipeline_config};
-
-    /// A wait ends as soon as its condition holds, so this bounds only a slow Windows CI
-    /// runner, which runs these tests up to three times slower than a desktop.
-    const WAIT: Duration = Duration::from_secs(90);
+    use crate::common::{Fixture, WAIT, append, eventually, lines, pipeline_config};
 
     /// A file sink that answers Retry, the start record included, until `open`, and then
     /// refuses any record whose message is "bad".

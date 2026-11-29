@@ -21,7 +21,9 @@ use agent_core::record::Record;
 use agent_core::sink::{DeliveryFuture, Sink};
 use tokio::time::Instant;
 
-use crate::common::{Fixture, append, eventually, lines, pipeline_config, read_records, regex};
+use crate::common::{
+    Fixture, WAIT, append, eventually, lines, pipeline_config, read_records, regex,
+};
 
 /// The events of the records a file source wrote, in order.
 fn file_events(fixture: &Fixture) -> Vec<serde_json::Value> {
@@ -72,7 +74,7 @@ async fn include_and_exclude_patterns_pick_the_lines_and_dropped_lines_still_mov
         ],
     );
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["keep-1", "keep-2"]);
 
@@ -91,7 +93,7 @@ async fn a_rotated_file_is_read_to_its_end_and_the_new_file_from_its_start() {
 
     let before = lines("before", 0..20);
     append(&log, &before);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 20).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 20).await);
 
     // Lines written just before the rename, then the rename, then a fresh file.
     let late = lines("late", 0..10);
@@ -100,7 +102,7 @@ async fn a_rotated_file_is_read_to_its_end_and_the_new_file_from_its_start() {
     let after = lines("after", 0..10);
     append(&log, &after);
 
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 40).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 40).await);
     running.stop().await;
 
     let delivered = fixture.delivered();
@@ -121,11 +123,11 @@ async fn a_truncated_file_is_read_again_from_its_start() {
     let running = fixture.start(fixture.tail_config("*.log"));
 
     append(&log, &lines("old", 0..30));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 30).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 30).await);
 
     fs::write(&log, b"").unwrap();
     append(&log, &lines("new", 0..3));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 34).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 34).await);
     running.stop().await;
 
     let delivered = fixture.delivered();
@@ -148,14 +150,14 @@ async fn a_replay_of_the_same_bytes_gets_the_same_ids() {
     let log = fixture.log("app.log");
     append(&log, &lines("line", 0..3));
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 3).await);
     running.stop().await;
     let first = line_ids(&fixture);
 
     // With the cursors gone the file is read again from its start.
     fs::remove_dir_all(fixture.dir.path().join("state").join("cursors")).unwrap();
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 6).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 6).await);
     running.stop().await;
 
     let all = line_ids(&fixture);
@@ -171,7 +173,7 @@ async fn a_long_line_is_cut_and_marked_and_the_next_line_is_whole() {
 
     append(&log, &["x".repeat(40), "short".into()]);
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
     running.stop().await;
 
     let records: Vec<_> = read_records(&fixture.out())
@@ -194,15 +196,10 @@ async fn start_now_skips_what_is_there_at_the_first_listing_and_reads_later_file
     tail.start = Start::Now;
     let running = fixture.start(tail);
     // The first listing records the file's start, and a line written before it is history.
-    assert!(
-        eventually(Duration::from_secs(10), || !fixture
-            .stored_streams()
-            .is_empty())
-        .await
-    );
+    assert!(eventually(WAIT, || !fixture.stored_streams().is_empty()).await);
     append(&log, &lines("live", 0..2));
     append(&fixture.log("later.log"), &lines("later", 0..2));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 4).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 4).await);
     running.stop().await;
 
     let mut delivered = fixture.delivered();
@@ -228,7 +225,7 @@ async fn utf16_and_byte_order_marks_are_decoded_line_by_line() {
     fs::write(fixture.log("marked.log"), b"\xEF\xBB\xBFfirst\nsecond\n").unwrap();
 
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 4).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 4).await);
     running.stop().await;
 
     let mut delivered = fixture.delivered();
@@ -266,11 +263,7 @@ async fn a_file_untouched_for_longer_than_ignore_older_is_not_read_until_it_is_w
         assert!(fixture.delivered().is_empty(), "{start:?}");
 
         append(&old, &lines("late", 0..1));
-        assert!(
-            eventually(Duration::from_secs(10), || fixture.delivered().len()
-                >= late.len())
-            .await
-        );
+        assert!(eventually(WAIT, || fixture.delivered().len() >= late.len()).await);
         tokio::time::sleep(Duration::from_millis(200)).await;
         running.stop().await;
         assert_eq!(fixture.delivered(), late, "{start:?}");
@@ -286,12 +279,12 @@ async fn a_file_rewritten_in_place_past_the_read_position_is_read_again_from_its
     let mut tail = fixture.tail_config("*.log");
     tail.scan = Duration::from_secs(3600);
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 10).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 10).await);
 
     // Truncated and refilled in one write, so the size never drops below the read position.
     let rewritten: String = lines("new", 0..20).join("\n") + "\n";
     fs::write(&log, rewritten).unwrap();
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 31).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 31).await);
     running.stop().await;
 
     let delivered = fixture.delivered();
@@ -325,9 +318,7 @@ async fn two_fingerprinted_files_sharing_their_head_are_both_read_and_each_resum
 
     let running = fixture.start_bulk(tail.clone());
     assert!(
-        eventually(Duration::from_secs(10), || count("only-a") == 3
-            && count("only-b") == 3)
-        .await,
+        eventually(WAIT, || count("only-a") == 3 && count("only-b") == 3).await,
         "both files read: {:?}",
         fixture.delivered()
     );
@@ -336,11 +327,7 @@ async fn two_fingerprinted_files_sharing_their_head_are_both_read_and_each_resum
     append(&a, &lines("later-a", 0..2));
     append(&b, &lines("later-b", 0..2));
     let running = fixture.start_bulk(tail);
-    assert!(
-        eventually(Duration::from_secs(10), || count("later-a") == 2
-            && count("later-b") == 2)
-        .await
-    );
+    assert!(eventually(WAIT, || count("later-a") == 2 && count("later-b") == 2).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     assert_eq!(
@@ -364,10 +351,10 @@ async fn a_fingerprinted_file_waits_for_1024_bytes_and_keeps_its_position_across
     assert!(fixture.delivered().is_empty(), "read before 1024 bytes");
 
     append(&log, &lines("grown", 0..100));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 103).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 103).await);
     fs::rename(&log, fixture.log("app.log.1")).unwrap();
     append(&fixture.log("app.log.1"), &lines("late", 0..2));
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 105).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 105).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
 
@@ -387,19 +374,14 @@ async fn the_position_of_a_file_gone_longer_than_clean_removed_is_dropped() {
     append(&log, &lines("line", 0..3));
     let mut tail = fixture.tail_config("*.log");
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 3).await);
     running.stop().await;
     assert_eq!(fixture.stored_streams().len(), 1);
 
     fs::remove_file(&log).unwrap();
     tail.clean_removed = Duration::from_millis(100);
     let running = fixture.start(tail);
-    assert!(
-        eventually(Duration::from_secs(10), || fixture
-            .stored_streams()
-            .is_empty())
-        .await
-    );
+    assert!(eventually(WAIT, || fixture.stored_streams().is_empty()).await);
     running.stop().await;
 }
 
@@ -417,7 +399,7 @@ async fn links_below_the_pattern_are_skipped_unless_followed() {
     symlink(&outside, fixture.log("linked-dir")).unwrap();
 
     let running = fixture.start(fixture.tail_config("**/*.log"));
-    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["plain"]);
@@ -430,7 +412,7 @@ async fn links_below_the_pattern_are_skipped_unless_followed() {
     let mut tail = followed.tail_config("*.log");
     tail.links = Links::Follow;
     let running = followed.start(tail);
-    assert!(eventually(Duration::from_secs(10), || !followed.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !followed.delivered().is_empty()).await);
     running.stop().await;
     assert_eq!(followed.delivered(), vec!["secret"]);
 }
@@ -446,7 +428,7 @@ async fn a_hard_linked_file_is_skipped_unless_links_are_followed() {
     fs::hard_link(outside.join("secret.log"), fixture.log("linked.log")).unwrap();
 
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["plain"]);
@@ -459,7 +441,7 @@ async fn a_hard_linked_file_is_skipped_unless_links_are_followed() {
     let mut tail = followed.tail_config("*.log");
     tail.links = Links::Follow;
     let running = followed.start(tail);
-    assert!(eventually(Duration::from_secs(10), || !followed.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !followed.delivered().is_empty()).await);
     running.stop().await;
     assert_eq!(followed.delivered(), vec!["secret"]);
 }
@@ -474,7 +456,7 @@ async fn a_source_over_its_events_per_second_cap_reads_slower_and_loses_nothing(
 
     let started = Instant::now();
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 200).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 200).await);
     let took = started.elapsed();
     running.stop().await;
 
@@ -493,13 +475,13 @@ async fn a_file_replaced_while_the_agent_was_stopped_is_read_from_its_start() {
     append(&log, &lines("old", 0..10));
     let tail = fixture.tail_config("*.log");
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 10).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 10).await);
     running.stop().await;
 
     // The same file, rewritten longer than the stored offset while nothing was watching.
     fs::write(&log, lines("new", 0..20).join("\n") + "\n").unwrap();
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 31).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 31).await);
     running.stop().await;
 
     let delivered = fixture.delivered();
@@ -532,13 +514,13 @@ async fn a_file_rewritten_under_a_fixed_header_while_the_agent_was_stopped_is_re
     assert!(fs::metadata(&log).unwrap().len() > 2048);
     let tail = fixture.tail_config("*.log");
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 40).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 40).await);
     running.stop().await;
 
     // Appended to across a restart: it resumes at the offset and sends no gap.
     append(&log, &lines("more", 0..5));
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 45).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 45).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
     let delivered = fixture.delivered();
@@ -548,7 +530,7 @@ async fn a_file_rewritten_under_a_fixed_header_while_the_agent_was_stopped_is_re
     // The same header and different lines, grown past the stored offset while nothing watched.
     fs::write(&log, fill("new", 60)).unwrap();
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(20), || fixture.delivered().len() >= 136).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 136).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
 
@@ -597,7 +579,7 @@ async fn a_cursor_stored_by_an_older_agent_resumes_at_its_offset_in_each_shape_i
             ]),
         );
         let running = fixture.start(tail.clone());
-        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+        assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
         running.stop().await;
 
         let store = CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
@@ -613,7 +595,7 @@ async fn a_cursor_stored_by_an_older_agent_resumes_at_its_offset_in_each_shape_i
 
         append(&log, &strings(&["2024-01-01 00:00:03 GET /c"]));
         let running = fixture.start(tail);
-        assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
+        assert!(eventually(WAIT, || fixture.delivered().len() >= 3).await);
         tokio::time::sleep(Duration::from_millis(300)).await;
         running.stop().await;
         assert_eq!(
@@ -703,11 +685,7 @@ async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
         for (range, total) in [(0..3, 3), (3..5, 5)] {
             append(&log, &lines("line", range));
             let running = fixture.start(tail.clone());
-            assert!(
-                eventually(Duration::from_secs(10), || fixture.delivered().len()
-                    >= total)
-                .await
-            );
+            assert!(eventually(WAIT, || fixture.delivered().len() >= total).await);
             running.stop().await;
             let store =
                 CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
@@ -741,9 +719,7 @@ async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
         };
         let running = fixture.start(tail);
         assert!(
-            eventually(Duration::from_secs(10), || fixture.delivered().len()
-                >= want.len())
-            .await,
+            eventually(WAIT, || fixture.delivered().len() >= want.len()).await,
             "{name}"
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -774,7 +750,7 @@ async fn a_file_empty_when_found_takes_its_encoding_from_the_byte_order_mark_tha
         )
         .collect();
     fs::write(&log, utf16).unwrap();
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
     running.stop().await;
 
     assert_eq!(fixture.delivered(), vec!["h\u{e9}llo", "world"]);
@@ -789,10 +765,10 @@ async fn a_fingerprinted_file_truncated_and_refilled_is_read_once() {
     // Both fills are over 1024 bytes (10 bytes a line), the second smaller than the first.
     append(&log, &lines("old", 0..150));
     let running = fixture.start_bulk(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 150).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 150).await);
 
     fs::write(&log, lines("new", 0..110).join("\n") + "\n").unwrap();
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 261).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 261).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
 
@@ -823,7 +799,7 @@ async fn a_writer_ahead_of_one_chunk_is_read_without_waiting_for_the_next_poll()
     let running = fixture.start(tail);
 
     assert!(
-        eventually(Duration::from_secs(20), || fixture.delivered().len() >= 120).await,
+        eventually(WAIT, || fixture.delivered().len() >= 120).await,
         "only {} of 120 lines read",
         fixture.delivered().len()
     );
@@ -836,11 +812,11 @@ async fn a_file_let_go_mid_line_sends_the_line_it_has() {
     let log = fixture.log("app.log");
     fs::write(&log, b"complete\npartial").unwrap();
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
 
     // Renamed out of the pattern, it goes quiet and is released.
     fs::rename(&log, fixture.log("app.log.1")).unwrap();
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
     running.stop().await;
 
     assert_eq!(fixture.delivered(), vec!["complete", "partial"]);
@@ -863,7 +839,7 @@ async fn a_link_loop_under_a_recursive_pattern_does_not_stall_the_scan() {
         tail.links = links;
         let running = fixture.start(tail);
         assert!(
-            eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await,
+            eventually(WAIT, || !fixture.delivered().is_empty()).await,
             "{links:?}: the scan never finished"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -885,7 +861,7 @@ async fn a_linked_folder_named_with_pattern_characters_is_read_like_any_other() 
 
     // The catalogue writes a literal `[` as `[[]`.
     let running = fixture.start(fixture.tail_config("logs[[]old]/*.log"));
-    assert!(eventually(Duration::from_secs(5), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["inside"]);
 }
@@ -902,7 +878,7 @@ async fn the_folder_of_a_pattern_swapped_for_a_link_after_the_start_is_not_read(
     append(&outside.join("secret.log"), &["secret".into()]);
 
     let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
 
     let logs = fixture.dir.path().join("logs");
     fs::rename(&logs, fixture.dir.path().join("logs.moved")).unwrap();
@@ -930,13 +906,13 @@ async fn a_stack_trace_is_one_record_and_the_last_record_is_sent_after_the_wait(
     );
     let running = fixture.start(tail);
 
-    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
     assert_eq!(
         fixture.delivered(),
         vec!["2024-01-01 ERROR boom\n  at a.b\n  at c.d"],
         "the record still being joined was sent early"
     );
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     assert_eq!(fixture.delivered()[1], "2024-01-01 INFO next\n  detail");
     let events = file_events(&fixture);
@@ -956,7 +932,7 @@ async fn a_record_past_max_lines_is_sent_and_the_next_line_begins_another() {
         &strings(&["2024-01-01 a", "b", "c", "d", "e"]),
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["2024-01-01 a\nb\nc", "d\ne"]);
 }
@@ -973,7 +949,7 @@ async fn a_restart_mid_record_replays_the_whole_record_with_no_line_lost_or_doub
     );
 
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["2024-01-01 one\n a"]);
@@ -981,7 +957,7 @@ async fn a_restart_mid_record_replays_the_whole_record_with_no_line_lost_or_doub
     // The stored position is at the start of "two", which was held and never sent.
     append(&log, &strings(&[" c", "2024-01-01 three"]));
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     assert_eq!(
@@ -1008,7 +984,7 @@ async fn include_and_exclude_judge_the_joined_record_and_a_dropped_record_moves_
         ]),
     );
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     assert_eq!(
         fixture.delivered(),
@@ -1036,7 +1012,7 @@ async fn a_record_longer_than_the_line_limit_is_cut_and_marked() {
         &strings(&["2024-01-01 aaaa", "bbbbbbbb", "cccccccc", "2024-01-01 next"]),
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     let events = file_events(&fixture);
     assert_eq!(events[0]["message"], "2024-01-01 aaaa\nbbbb");
@@ -1071,7 +1047,7 @@ async fn iis_w3c_lines_are_named_by_the_fields_line_before_them_and_a_restart_ke
     append(&log, &written);
 
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 73).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 73).await);
     running.stop().await;
     let events = file_events(&fixture);
     assert_eq!(events[0]["message"], "2024-01-01 00:00:01 GET /a");
@@ -1094,7 +1070,7 @@ async fn iis_w3c_lines_are_named_by_the_fields_line_before_them_and_a_restart_ke
     // The cursor sits past both headers, so the names come from it.
     append(&log, &strings(&["2024-01-01 00:00:04 404"]));
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 74).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 74).await);
     running.stop().await;
     let events = file_events(&fixture);
     assert_eq!(events[73]["fields"]["sc-status"], "404");
@@ -1112,14 +1088,9 @@ async fn a_w3c_file_first_found_past_its_header_takes_the_names_from_its_head() 
 
     let running = fixture.start(tail);
     // The first listing records the file's start, and a line written before it is history.
-    assert!(
-        eventually(Duration::from_secs(10), || !fixture
-            .stored_streams()
-            .is_empty())
-        .await
-    );
+    assert!(eventually(WAIT, || !fixture.stored_streams().is_empty()).await);
     append(&log, &strings(&["2024-01-01 00:00:09 PUT /z"]));
-    assert!(eventually(Duration::from_secs(10), || !fixture.delivered().is_empty()).await);
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
     running.stop().await;
     let events = file_events(&fixture);
     assert_eq!(events.len(), 1);
@@ -1143,7 +1114,7 @@ async fn csv_lines_split_with_quotes_and_a_line_that_does_not_split_goes_out_wit
         ]),
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 4).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 4).await);
     running.stop().await;
 
     let events = file_events(&fixture);
@@ -1172,7 +1143,7 @@ async fn csv_columns_from_the_config_name_the_fields_of_a_file_with_no_header() 
     };
     append(&fixture.log("x.csv"), &strings(&["1,2", "3"]));
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     let events = file_events(&fixture);
     assert_eq!(events[0]["fields"], serde_json::json!({"a": "1", "b": "2"}));
@@ -1229,7 +1200,7 @@ async fn cri_lines_are_unwrapped_with_the_pod_named_and_a_line_that_is_not_cri_g
         ],
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 7).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 7).await);
     running.stop().await;
 
     assert_eq!(
@@ -1341,7 +1312,7 @@ async fn container_pieces_are_joined_and_a_line_past_the_limit_is_cut_and_marked
     }
     fs::write(fixture.log("a.log"), file).unwrap();
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 4).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 4).await);
     running.stop().await;
 
     let events = file_events(&fixture);
@@ -1363,6 +1334,8 @@ async fn a_restart_mid_run_of_pieces_replays_the_whole_line_once() {
     let log = fixture.log("a.log");
     let mut tail = fixture.tail_config("*.log");
     tail.format = Format::Cri;
+    // The stop below has to land while the pieces are still held, however slow the delivery of "one".
+    tail.piece_wait = Duration::from_secs(30);
     let one = cri(1, "stdout", "F", "one");
     append(
         &log,
@@ -1374,7 +1347,7 @@ async fn a_restart_mid_run_of_pieces_replays_the_whole_line_once() {
     );
 
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     assert_eq!(fixture.delivered(), ["one"]);
@@ -1388,7 +1361,7 @@ async fn a_restart_mid_run_of_pieces_replays_the_whole_line_once() {
         ],
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 3).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     assert_eq!(fixture.delivered(), ["one", "alpha-beta-gamma", "three"]);
@@ -1416,21 +1389,17 @@ async fn pieces_with_no_last_piece_are_sent_after_the_wait_and_the_cursor_moves_
         fixture.delivered().is_empty(),
         "the pieces were sent before the wait"
     );
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
     // The sink's file shows the run before the pipeline has stored the cursor behind it, and a
     // stop in that gap replays the run.
     let end = fs::metadata(&log).unwrap().len();
-    assert!(
-        eventually(Duration::from_secs(10), || fixture.stored_offsets()
-            == [end])
-        .await
-    );
+    assert!(eventually(WAIT, || fixture.stored_offsets() == [end]).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), ["ab"]);
 
     append(&log, &[cri(3, "stdout", "F", "c")]);
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     assert_eq!(
@@ -1483,13 +1452,13 @@ async fn a_run_written_but_not_acknowledged_by_the_stop_is_sent_again() {
         ..pipeline_config()
     };
     let running = fixture.start_with(tail.clone(), slow(), config);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 1).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), ["ab"]);
 
     append(&log, &[cri(3, "stdout", "F", "c")]);
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     assert_eq!(
         fixture.delivered(),
@@ -1514,7 +1483,7 @@ async fn container_lines_are_joined_from_their_pieces_before_multiline_joins_rec
         ],
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     running.stop().await;
     assert_eq!(
         fixture.delivered(),
@@ -1564,9 +1533,7 @@ async fn a_restart_keeps_the_first_piece_of_a_line_that_finished_behind_a_held_r
 
         let running = fixture.start(tail.clone());
         assert!(
-            eventually(Duration::from_secs(5), || fixture.delivered().len()
-                >= sent_before)
-            .await,
+            eventually(WAIT, || fixture.delivered().len() >= sent_before).await,
             "{label}: nothing delivered"
         );
         // Long enough for a record that should be held to show up wrongly.
@@ -1576,7 +1543,7 @@ async fn a_restart_keeps_the_first_piece_of_a_line_that_finished_behind_a_held_r
 
         append(&log, &[cri(9, "stdout", "F", "2024-01-03 z")]);
         let running = fixture.start(tail);
-        let found = eventually(Duration::from_secs(5), || {
+        let found = eventually(WAIT, || {
             fixture.delivered().iter().any(|message| message == whole)
         })
         .await;
@@ -1615,7 +1582,7 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
             cri(7, "stdout", "F", "next"),
         ],
     );
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 2).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
@@ -1646,7 +1613,7 @@ async fn docker_json_lines_are_unwrapped_and_pieces_end_at_a_newline() {
         ],
     );
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 6).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 6).await);
     running.stop().await;
 
     assert_eq!(
@@ -1709,7 +1676,7 @@ async fn a_windows_dns_debug_log_makes_a_record_of_each_packet_line_and_drops_th
     append(&log, &written);
 
     let running = fixture.start(tail.clone());
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 3).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
     running.stop().await;
     assert_eq!(
         fixture.delivered(),
@@ -1750,7 +1717,7 @@ async fn a_windows_dns_debug_log_makes_a_record_of_each_packet_line_and_drops_th
     // The dropped lines moved the cursor, so a restart does not read them again.
     append(&log, &strings(&["Message:", DNS_HEADER[8]]));
     let running = fixture.start(tail);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() == 4).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 4).await);
     running.stop().await;
     assert_eq!(fixture.delivered().len(), 4);
 }
@@ -1782,12 +1749,12 @@ async fn a_quiet_file_is_closed_and_a_line_finished_after_it_arrives_whole_once(
     config.close_after_idle_polls = 3;
     let running = fixture.start(config);
     assert!(
-        eventually(Duration::from_secs(10), || fixture.delivered().len() == 3).await,
+        eventually(WAIT, || fixture.delivered().len() == 3).await,
         "the three whole lines arrive"
     );
     if handles_on(&log).is_some() {
         assert!(
-            eventually(Duration::from_secs(10), || handles_on(&log) == Some(0)).await,
+            eventually(WAIT, || handles_on(&log) == Some(0)).await,
             "the quiet file is closed"
         );
     }
@@ -1799,7 +1766,7 @@ async fn a_quiet_file_is_closed_and_a_line_finished_after_it_arrives_whole_once(
         .write_all(b" done\n")
         .unwrap();
     append(&log, &lines("b", 0..2));
-    let all_in = eventually(Duration::from_secs(10), || fixture.delivered().len() >= 6).await;
+    let all_in = eventually(WAIT, || fixture.delivered().len() >= 6).await;
     running.stop().await;
 
     assert!(all_in, "the reopened file is read");

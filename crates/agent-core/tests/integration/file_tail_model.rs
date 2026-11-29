@@ -32,15 +32,11 @@ use agent_core::file_tail::FileTailConfig;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 
-use crate::common::{Fixture, Running, eventually, read_records};
+use crate::common::{Fixture, Running, WAIT, eventually, read_records};
 
 /// The files the operations pick from. The pattern is `*.log`, so a rotated copy,
 /// `f0.log.<n>`, is out of it.
 const FILES: [&str; 3] = ["f0", "f1", "f2"];
-
-/// The longest a delivery or a close is waited for. A backstop: the polls return at once when
-/// the condition holds.
-const WAIT: Duration = Duration::from_secs(10);
 
 /// What a sequence can do to the tailed folder or to the agent.
 #[derive(Debug, Clone)]

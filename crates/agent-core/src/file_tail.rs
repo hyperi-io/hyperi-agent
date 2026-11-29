@@ -174,6 +174,8 @@ pub struct FileTailConfig {
     pub max_line_bytes: usize,
     /// Joins lines into records, when set.
     pub multiline: Option<Multiline>,
+    /// How long pieces of a container line wait for the rest when no multiline wait is set.
+    pub piece_wait: Duration,
     /// How a record's text is split into fields.
     pub format: Format,
     /// Polls with no growth after which a file that left the glob is let go.
@@ -210,9 +212,7 @@ impl FileTailConfig {
     fn max_wait(&self) -> Duration {
         self.multiline
             .as_ref()
-            .map_or(Duration::from_millis(DEFAULT_MAX_WAIT_MS), |multiline| {
-                multiline.max_wait
-            })
+            .map_or(self.piece_wait, |multiline| multiline.max_wait)
     }
 }
 
