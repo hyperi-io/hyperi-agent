@@ -826,7 +826,7 @@
       "description": "A stream of edge-integration-macos's spool.",
       "oneOf": [
         {
-          "description": "Endpoint Security events its rules keyed, such as `T1548.003_sudo`.",
+          "description": "Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`.",
           "type": "string",
           "const": "audit"
         },
@@ -2058,7 +2058,7 @@
               "type": "string"
             },
             "stream": {
-              "description": "`audit` for the Endpoint Security events its rules keyed, `syslog` for the unified log records its predicate picks.",
+              "description": "`audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.",
               "$ref": "#/$defs/HyperiAuditStream"
             },
             "type": {

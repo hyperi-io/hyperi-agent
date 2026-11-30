@@ -4,7 +4,7 @@ An open source log and metrics agent for Windows, Linux and macOS that ships to 
 
 - Windows 10 and Server 2016 or later: the Event Log, IIS, SQL Server, DNS, DHCP, NPS, Exchange, AD CS and AD FS. Installed by MSI, set by Group Policy.
 - Linux, x86_64 and arm64: the journal, nginx, Apache, PostgreSQL, MySQL, BIND, Postfix and more, plus Docker hosts and Kubernetes nodes. Installed from signed deb, rpm and apk repos.
-- macOS: the unified log, or edge-integration-macos's Endpoint Security and unified log spool, plus the log files you list, under a LaunchDaemon. Set by Jamf or a managed profile.
+- macOS: the unified log, or edge-integration-macos's Endpoint Security and unified log spool, or the log files you list in their place, under a LaunchDaemon. Set by Jamf or a managed profile.
 
 The agents from the big log platforms have all gone back to steering your data into their backends. This one hasn't, and an Apache-2.0 release stays open for good. It finds the services on a host, reads their logs from each service's config, holds batches on disk through an outage, and delivers at least once over HTTPS, syslog, gRPC or OTLP. It opens no listening port and never changes what the host logs. Point it where you like, and move it when you change your mind.
 
@@ -90,7 +90,7 @@ sink:
       auth: { type: bearer, token: '...' }
 ```
 
-Leave `sources` out and the agent picks a default: on Linux the auth and audit logs, the system log and the package logs, on Windows the Event Log selection for the host's roles, and on macOS edge-integration-macos's audit and syslog spool, or the unified log where the integration isn't installed. Each leaves out what another default source already sends, and known noise such as cron's root sessions ([default collection](docs/collection.md)). Config files and credentials must be writable by root or the agent's account alone.
+Leave `sources` out and the agent picks a default: on Linux the auth and audit logs, the system log and the package logs, on Windows the Event Log selection for the host's roles, and on macOS edge-integration-macos's audit and syslog spool, or the unified log where the integration isn't installed. Each leaves out what another default source sends, and known noise such as cron's root sessions ([default collection](docs/collection.md)). Config files and credentials must be writable by root or the agent's account alone.
 
 A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has.
 

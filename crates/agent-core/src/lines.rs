@@ -18,7 +18,8 @@ pub enum Line {
     Complete,
     /// The line was over the cap: it was read and thrown away.
     TooLong,
-    /// The input ended. A last line with no newline was cut off, so it is not returned.
+    /// The input ended. A last line with no newline leaves its bytes in `out`, which are not a
+    /// whole line.
     End,
 }
 
@@ -44,7 +45,7 @@ pub fn read_capped_line<R: BufRead>(
         if buffer.is_empty() {
             return Ok(Line::End);
         }
-        let newline = buffer.iter().position(|&b| b == b'\n');
+        let newline = memchr::memchr(b'\n', buffer);
         let chunk = &buffer[..newline.unwrap_or(buffer.len())];
         if !too_long {
             if out.len() + chunk.len() > cap {

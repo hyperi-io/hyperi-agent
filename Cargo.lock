@@ -22,6 +22,7 @@ dependencies = [
  "hostname",
  "ipnet",
  "libc",
+ "memchr",
  "metrics",
  "metrics-util",
  "opentelemetry-proto",

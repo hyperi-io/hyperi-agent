@@ -40,9 +40,11 @@ use crate::unified_log::{UnifiedLogConfig, UnifiedLogSource};
 /// securityd, which edge-integration-macos's predicate reads.
 const OWN_PROCESS: &str = "hyperi-agent";
 
-/// Whether an event is one of the agent's own unified log records.
+/// Whether an event is one of the agent's own unified log records: the name and root, as any user
+/// can name a program `hyperi-agent`.
 fn is_own(event: &serde_json::Value) -> bool {
     event.get("process").and_then(serde_json::Value::as_str) == Some(OWN_PROCESS)
+        && event.get("uid").and_then(serde_json::Value::as_u64) == Some(0)
 }
 
 /// The macOS platform.
@@ -225,9 +227,20 @@ mod detect_tests {
     #[test]
     fn only_the_agents_own_process_is_its_own() {
         for (event, own) in [
-            (serde_json::json!({"process": "hyperi-agent"}), true),
-            (serde_json::json!({"process": "hyperi-agent-helper"}), false),
-            (serde_json::json!({"process": "sshd"}), false),
+            (
+                serde_json::json!({"process": "hyperi-agent", "uid": 0}),
+                true,
+            ),
+            (
+                serde_json::json!({"process": "hyperi-agent", "uid": 501}),
+                false,
+            ),
+            (serde_json::json!({"process": "hyperi-agent"}), false),
+            (
+                serde_json::json!({"process": "hyperi-agent-helper", "uid": 0}),
+                false,
+            ),
+            (serde_json::json!({"process": "sshd", "uid": 0}), false),
             (
                 serde_json::json!({"Image": "/usr/local/bin/hyperi-agent"}),
                 false,
@@ -244,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_host_id_is_the_platform_uuid_ioreg_shows() {
-        let out = std::process::Command::new("ioreg")
+        let out = std::process::Command::new("/usr/sbin/ioreg")
             .args(["-rd1", "-c", "IOPlatformExpertDevice"])
             .output()
             .unwrap();

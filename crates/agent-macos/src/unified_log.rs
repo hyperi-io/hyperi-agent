@@ -19,6 +19,7 @@
 //! with a gap record ahead of it. The agent's own records are dropped: its TLS checks log through
 //! securityd, which the default predicate reads.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, Read};
@@ -67,6 +68,13 @@ const OVERLAP_MICROS: i64 = 2_000_000;
 /// A restart sends again what came this close before the last record sent.
 const REORDER_MICROS: i64 = 50_000;
 
+/// How far past the last record sent before a restart `log show` looks for it, in microseconds.
+const RESUME_MICROS: i64 = 2_000_000;
+
+/// The most records held while `log show` looks for the last record sent. Past it they are sent,
+/// some of them a second time.
+const HELD_MAX: usize = 10_000;
+
 /// One unified log source's settings.
 #[derive(Debug, Clone)]
 pub struct UnifiedLogConfig {
@@ -107,7 +115,7 @@ impl UnifiedLogConfig {
 
 /// `scutil --get LocalHostName`, else `name` up to its first dot, as `hostname -s` gives.
 fn local_host_name(name: &str) -> String {
-    Command::new("scutil")
+    Command::new("/usr/sbin/scutil")
         .args(["--get", "LocalHostName"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -171,6 +179,7 @@ impl Source for UnifiedLogSource {
             stream: self.stream.clone(),
             stats: ctx.registry.source(&self.config.name),
             ctx,
+            last: RefCell::new(Position::Oldest),
         };
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || run.run(&handle))
@@ -249,6 +258,8 @@ struct Run {
     stream: StreamId,
     stats: Arc<SourceStats>,
     ctx: SourceCtx,
+    /// The position last sent, or stored before a restart, which a dropped record keeps.
+    last: RefCell<Position>,
 }
 
 impl Run {
@@ -315,7 +326,10 @@ impl Run {
             return Ok((position == Position::Oldest).then_some(position));
         };
         match Position::decode(stored) {
-            Ok(position) => Ok(Some(position)),
+            Ok(position) => {
+                self.last.replace(position.clone());
+                Ok(Some(position))
+            }
             Err(text) => {
                 let gap = self.gap_record(
                     "cursor_unreadable",
@@ -360,9 +374,15 @@ impl Run {
         .map(str::to_owned)
         .to_vec();
         if let Position::After(after, _) = from {
-            args.extend(["--start".to_owned(), log_time(after - 1_000_000)]);
+            args.extend([
+                "--start".to_owned(),
+                log_time(after.saturating_sub(1_000_000)),
+            ]);
         }
-        args.extend(["--end".to_owned(), log_time(until + 1_000_000)]);
+        args.extend([
+            "--end".to_owned(),
+            log_time(until.saturating_add(OVERLAP_MICROS)),
+        ]);
         args
     }
 
@@ -455,11 +475,13 @@ impl Run {
             && let Some(resume) = overlap.resume.as_mut()
         {
             if resume.id == id {
-                // Sent before the restart, as were those ahead of it but what `log stream` may
-                // have delivered after it.
-                return self.release(overlap, entry.micros - REORDER_MICROS);
+                // Sent before the restart, with every record ahead of it but those within
+                // REORDER_MICROS.
+                return self.release(overlap, entry.micros.saturating_sub(REORDER_MICROS));
             }
-            if entry.micros <= resume.after + OVERLAP_MICROS {
+            if entry.micros <= resume.after.saturating_add(RESUME_MICROS)
+                && resume.held.len() < HELD_MAX
+            {
                 resume.held.push((entry.micros, line.to_vec()));
                 return Ok(());
             }
@@ -533,7 +555,9 @@ impl Run {
             &now.to_string(),
             serde_json::json!({}),
         );
-        self.send(Some(gap), &Position::After(now, None))
+        // Not the time now: during a catch-up that would skip what is still to read.
+        let position = self.last.borrow().clone();
+        self.send(Some(gap), &position)
     }
 
     /// A record saying records may have been lost at `lost`, which with the reason gives it an
@@ -564,6 +588,7 @@ impl Run {
     }
 
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
+        self.last.replace(position.clone());
         let envelope = Envelope {
             stream: self.stream.clone(),
             record,
@@ -814,7 +839,8 @@ mod tests {
     }
 
     fn run(config: UnifiedLogConfig, cursors: Cursors) -> (Run, mpsc::Receiver<Envelope>) {
-        let (out, receiver) = mpsc::channel(256);
+        // Room for every record a held catch-up can release at once.
+        let (out, receiver) = mpsc::channel(HELD_MAX + 64);
         let run = Run {
             stream: StreamId(format!("unified_log:{}", config.name)),
             config: Arc::new(config),
@@ -827,6 +853,7 @@ mod tests {
                 start_no: 1,
                 registry: Arc::default(),
             },
+            last: RefCell::new(Position::Oldest),
         };
         (run, receiver)
     }
@@ -1027,11 +1054,22 @@ mod tests {
             line(100_000, 3),
             line(3_000_000, 4),
         );
+        let crowd: Vec<String> = (0..=HELD_MAX)
+            .map(|i| {
+                line(
+                    -1_500_000 + i64::try_from(i).unwrap(),
+                    100 + u64::try_from(i).unwrap(),
+                )
+            })
+            .collect();
+        let crowded: Vec<&String> = crowd.iter().chain([&last]).collect();
         for (show, want) in [
             // `near` is close enough before `last` that the stream may have delivered it after.
             (vec![&early, &near, &last, &next], vec![&near, &next]),
             (vec![&early, &near, &late], vec![&early, &near, &late]),
             (vec![&early, &near], vec![&early, &near]),
+            // Past HELD_MAX every record is sent, `last` again too.
+            (crowded.clone(), crowded.clone()),
         ] {
             let (run, mut rx) = run(config(), Cursors::new());
             let id = run.id(&parse_entry(last.as_bytes(), "mac").unwrap().unwrap());
@@ -1063,6 +1101,32 @@ mod tests {
     }
 
     #[test]
+    fn a_record_too_long_keeps_the_last_position_not_the_time_now() {
+        let stored = Position::After(1_000_000, Some("9f2c".into()));
+        let stream = StreamId("unified_log:syslog".into());
+        let (run, mut rx) = run(config(), Cursors::from([(stream, stored.encode())]));
+        assert_eq!(run.starting_position().unwrap(), Some(stored.clone()));
+        run.oversize().unwrap();
+        run.entry(SSHD.as_bytes(), None, None).unwrap();
+        run.oversize().unwrap();
+        let envelopes = sent(&mut rx);
+        let reasons: Vec<&Value> = envelopes
+            .iter()
+            .map(|e| &e.record.as_ref().unwrap().event["reason"])
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                &Value::from("record_too_long"),
+                &Value::Null,
+                &Value::from("record_too_long")
+            ]
+        );
+        assert_eq!(Position::decode(&envelopes[0].cursor), Ok(stored));
+        assert_eq!(envelopes[2].cursor, envelopes[1].cursor);
+    }
+
+    #[test]
     fn show_catches_up_from_a_second_before_the_cursor_to_after_the_stream_opened() {
         let (run, _rx) = run(config(), Cursors::new());
         let opened = 1_795_227_121_796_318;
@@ -1073,7 +1137,7 @@ mod tests {
                 "--start",
                 "2026-11-21 02:11:00+0000",
                 "--end",
-                "2026-11-21 02:12:02+0000"
+                "2026-11-21 02:12:03+0000"
             ]
         );
         assert_eq!(&run.show_args(&Position::Oldest, opened)[5..6], ["--end"]);
@@ -1180,6 +1244,49 @@ mod tests {
             .collect();
         assert_eq!(calls, ["help", "stream", "show"], "the stream opens first");
     }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failing_log_ends_the_source_with_its_status_and_stderr() {
+        use std::os::unix::fs::PermissionsExt;
+        let cursor = Position::After(micros(OffsetDateTime::now_utc()), None).encode();
+        for (failing, want) in [
+            ("stream", "log stream ended with"),
+            ("show", "log show ended with"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("log");
+            let text = format!(
+                "#!/bin/sh\ncase \"$1\" in\n  help) exit 64 ;;\n  {failing}) echo 'not permitted' >&2; exit 1 ;;\n  stream) echo 'Filtering the log data'; exec sleep 30 ;;\nesac\n"
+            );
+            std::fs::write(&script, text).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut config = config();
+            config.program = script.into_os_string();
+            let source = UnifiedLogSource::try_new(config).unwrap();
+            let (out, _rx) = mpsc::channel(16);
+            let shutdown = CancellationToken::new();
+            let _stop = shutdown.clone().drop_guard();
+            let task = source.spawn(SourceCtx {
+                cursors: Cursors::from([(StreamId("unified_log:syslog".into()), cursor.clone())]),
+                stored: StoredCursors::default(),
+                out,
+                shutdown,
+                start_no: 1,
+                registry: Arc::default(),
+            });
+            let error = tokio::time::timeout(std::time::Duration::from_secs(10), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap_err()
+                .message;
+            assert!(
+                error.contains(want) && error.contains("not permitted"),
+                "{failing}: {error}"
+            );
+        }
+    }
 }
 
 /// Against the Mac's own unified log, written to with `logger`. A test skips, saying why, when
@@ -1200,6 +1307,10 @@ mod on_macos {
             .status()
             .is_ok_and(|s| s.success());
         if !works {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "`log show` fails on this CI runner, so these tests would test nothing"
+            );
             eprintln!("skipping: `log show` fails for this account");
         }
         works
@@ -1306,10 +1417,18 @@ mod on_macos {
         let (mut rx, shutdown, mut task) = start(&source, Cursors::new());
         // A failed assert must still stop the reader, or the runtime waits on it for ever.
         let stop = shutdown.clone().drop_guard();
-        // `log stream` takes a moment to open after it starts.
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        write(&format!("{tag} one"));
+        // `log stream` takes a moment to open after it starts, so the line is written until read.
+        let writer = tokio::spawn({
+            let message = format!("{tag} one");
+            async move {
+                loop {
+                    write(&message);
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
+        });
         let got = until(&mut rx, &mut task, "one").await;
+        writer.abort();
         assert!(got[0].record.is_none(), "the start marker comes first");
         let last = got.last().unwrap();
         let one = last.record.clone().unwrap();
