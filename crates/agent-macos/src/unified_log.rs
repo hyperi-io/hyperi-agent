@@ -11,8 +11,9 @@
 //! `log stream --style ndjson --level default` follows the log, its predicate picking the
 //! records, and each record becomes the event edge-integration-macos writes to its syslog spool,
 //! so a site gets the same fields with or without the integration. The stream's cursor is the
-//! time of the last record sent. After a restart `log show` reads from a second before that time
-//! up to the moment the new `log stream` opened, and a record read twice keeps its id.
+//! time and id of the last record sent. After a restart `log show` reads from a second before that
+//! time up to the moment the new `log stream` opened, and skips what came before that record but
+//! the few milliseconds `log stream` can deliver out of order. A record read twice keeps its id.
 //!
 //! `log` reports records it dropped as a `lossEvent`, which is sent as the integration sends it,
 //! with a gap record ahead of it. The agent's own records are dropped: its TLS checks log through
@@ -61,6 +62,10 @@ const TIME_PREFIX: &str = "t=";
 /// How far either side of the moment `log stream` opened a record may be read by both it and
 /// `log show`, in microseconds.
 const OVERLAP_MICROS: i64 = 2_000_000;
+
+/// How far ahead of a record `log stream` can deliver one logged before it, in microseconds.
+/// A restart sends again what came this close before the last record sent.
+const REORDER_MICROS: i64 = 50_000;
 
 /// One unified log source's settings.
 #[derive(Debug, Clone)]
@@ -173,19 +178,23 @@ impl Source for UnifiedLogSource {
 }
 
 /// Where reading resumes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Position {
     /// The oldest record the log holds.
     Oldest,
-    /// Records after this time, in microseconds since the Unix epoch.
-    After(i64),
+    /// Records after this time, in microseconds since the Unix epoch, and the id of the record
+    /// sent at it, when one was.
+    After(i64, Option<String>),
 }
 
 impl Position {
-    fn encode(self) -> Cursor {
+    fn encode(&self) -> Cursor {
         match self {
             Self::Oldest => Cursor(Bytes::from_static(OLDEST)),
-            Self::After(micros) => Cursor(Bytes::from(format!("{TIME_PREFIX}{micros}"))),
+            Self::After(micros, None) => Cursor(Bytes::from(format!("{TIME_PREFIX}{micros}"))),
+            Self::After(micros, Some(id)) => {
+                Cursor(Bytes::from(format!("{TIME_PREFIX}{micros} {id}")))
+            }
         }
     }
 
@@ -194,11 +203,16 @@ impl Position {
         if cursor.0.as_ref() == OLDEST {
             return Ok(Self::Oldest);
         }
-        std::str::from_utf8(&cursor.0)
+        let text = std::str::from_utf8(&cursor.0)
             .ok()
-            .and_then(|text| text.strip_prefix(TIME_PREFIX))
+            .and_then(|text| text.strip_prefix(TIME_PREFIX));
+        let (micros, id) = match text.map(|text| text.split_once(' ')) {
+            Some(Some((micros, id))) => (Some(micros), Some(id.to_owned())),
+            _ => (text, None),
+        };
+        micros
             .and_then(|micros| micros.parse().ok())
-            .map(Self::After)
+            .map(|micros| Self::After(micros, id))
             .ok_or_else(|| String::from_utf8_lossy(&cursor.0).into_owned())
     }
 }
@@ -217,6 +231,17 @@ enum Halt {
 struct Overlap {
     opened: i64,
     ids: HashSet<String>,
+    /// Until `log show` reaches the last record sent before a restart.
+    resume: Option<Resume>,
+}
+
+/// The last record sent before a restart, which `log show` reads again with those before it.
+struct Resume {
+    /// Its time, as `log stream` printed it.
+    after: i64,
+    id: String,
+    /// The records read ahead of it, with their times, sent if it is never read.
+    held: Vec<(i64, Vec<u8>)>,
 }
 
 struct Run {
@@ -246,12 +271,21 @@ impl Run {
             Ok(Line::Complete) => Some(line.clone()),
             _ => None,
         };
+        let resume = match &catch_up {
+            Some(Position::After(after, Some(id))) => Some(Resume {
+                after: *after,
+                id: id.clone(),
+                held: Vec::new(),
+            }),
+            _ => None,
+        };
         let mut overlap = Overlap {
             opened: micros(OffsetDateTime::now_utc()),
             ids: HashSet::new(),
+            resume,
         };
         let outcome = catch_up
-            .map_or(Ok(()), |from| self.show(from, &mut overlap, handle))
+            .map_or(Ok(()), |from| self.show(&from, &mut overlap, handle))
             .and_then(|()| {
                 if let Some(line) = first.take() {
                     self.entry(&line, None, Some(&mut overlap))?;
@@ -274,10 +308,10 @@ impl Run {
     fn starting_position(&self) -> Result<Option<Position>, Halt> {
         let Some(stored) = self.ctx.cursors.get(&self.stream) else {
             let position = match self.config.start {
-                StartSection::Now => Position::After(micros(OffsetDateTime::now_utc())),
+                StartSection::Now => Position::After(micros(OffsetDateTime::now_utc()), None),
                 StartSection::Oldest => Position::Oldest,
             };
-            self.send(None, position)?;
+            self.send(None, &position)?;
             return Ok((position == Position::Oldest).then_some(position));
         };
         match Position::decode(stored) {
@@ -294,7 +328,7 @@ impl Run {
                 );
                 self.send(
                     Some(gap),
-                    Position::After(micros(OffsetDateTime::now_utc())),
+                    &Position::After(micros(OffsetDateTime::now_utc()), None),
                 )?;
                 Ok(None)
             }
@@ -315,7 +349,7 @@ impl Run {
         .to_vec()
     }
 
-    fn show_args(&self, from: Position, until: i64) -> Vec<String> {
+    fn show_args(&self, from: &Position, until: i64) -> Vec<String> {
         let mut args = [
             "show",
             "--style",
@@ -325,7 +359,7 @@ impl Run {
         ]
         .map(str::to_owned)
         .to_vec();
-        if let Position::After(after) = from {
+        if let Position::After(after, _) = from {
             args.extend(["--start".to_owned(), log_time(after - 1_000_000)]);
         }
         args.extend(["--end".to_owned(), log_time(until + 1_000_000)]);
@@ -334,9 +368,18 @@ impl Run {
 
     /// Sends what `log show` holds from `from` up to the moment the stream opened, noting the ids
     /// of records near that moment.
-    fn show(&self, from: Position, overlap: &mut Overlap, handle: &Handle) -> Result<(), Halt> {
+    fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<(), Halt> {
         let mut show = self.start(&self.show_args(from, overlap.opened), handle)?;
-        let outcome = self.forward(&mut show.stdout, Some(overlap), None);
+        let outcome = self
+            .forward(&mut show.stdout, Some(&mut *overlap), None)
+            .and_then(|()| {
+                // A shutdown cut `log show` short, so what it held may still come before the
+                // last record sent.
+                if self.ctx.shutdown.is_cancelled() {
+                    return Ok(());
+                }
+                self.release(overlap, i64::MIN)
+            });
         let ended = show.finish();
         outcome?;
         if !ended.success && !self.ctx.shutdown.is_cancelled() {
@@ -374,12 +417,25 @@ impl Run {
         }
     }
 
+    /// Sends the records `log show` read ahead of the last record sent before a restart, from
+    /// `from` on, and stops looking for it.
+    fn release(&self, overlap: &mut Overlap, from: i64) -> Result<(), Halt> {
+        let Some(resume) = overlap.resume.take() else {
+            return Ok(());
+        };
+        for (_, line) in resume.held.iter().filter(|(at, _)| *at >= from) {
+            self.entry(line, Some(&mut *overlap), None)?;
+        }
+        Ok(())
+    }
+
     /// Sends the record on `line`. A record `log show` read near the moment the stream opened is
-    /// noted in `noting`, and one the stream reads again is skipped by `skipping`.
+    /// noted in `noting`, and one the stream reads again is skipped by `skipping`. Until `log show`
+    /// reaches the last record sent before a restart, the records ahead of it are held.
     fn entry(
         &self,
         line: &[u8],
-        noting: Option<&mut Overlap>,
+        mut noting: Option<&mut Overlap>,
         skipping: Option<&mut Overlap>,
     ) -> Result<(), Halt> {
         let entry = match parse_entry(line, &self.config.event_host) {
@@ -395,6 +451,20 @@ impl Run {
             }
         };
         let id = self.id(&entry);
+        if let Some(overlap) = noting.as_deref_mut()
+            && let Some(resume) = overlap.resume.as_mut()
+        {
+            if resume.id == id {
+                // Sent before the restart, as were those ahead of it but what `log stream` may
+                // have delivered after it.
+                return self.release(overlap, entry.micros - REORDER_MICROS);
+            }
+            if entry.micros <= resume.after + OVERLAP_MICROS {
+                resume.held.push((entry.micros, line.to_vec()));
+                return Ok(());
+            }
+            self.release(overlap, i64::MIN)?;
+        }
         if let Some(overlap) = skipping
             && !overlap.ids.is_empty()
         {
@@ -415,7 +485,7 @@ impl Run {
             self.stats.note_dropped();
             return Ok(());
         }
-        let position = Position::After(entry.micros);
+        let position = Position::After(entry.micros, Some(id.clone()));
         if entry.loss {
             let message = entry.event["message"].as_str().unwrap_or("records lost");
             let gap = self.gap_record(
@@ -424,7 +494,7 @@ impl Run {
                 &id,
                 serde_json::json!({ "lost_before_time": entry.event["time"] }),
             );
-            self.send(Some(gap), position)?;
+            self.send(Some(gap), &position)?;
         }
         let record = Record {
             id,
@@ -437,7 +507,7 @@ impl Run {
             sequence: None,
             event: entry.event,
         };
-        self.send(Some(record), position)
+        self.send(Some(record), &position)
     }
 
     /// From the fields that place a record in the log, which `log stream` and `log show` print
@@ -463,7 +533,7 @@ impl Run {
             &now.to_string(),
             serde_json::json!({}),
         );
-        self.send(Some(gap), Position::After(now))
+        self.send(Some(gap), &Position::After(now, None))
     }
 
     /// A record saying records may have been lost at `lost`, which with the reason gives it an
@@ -493,7 +563,7 @@ impl Run {
         }
     }
 
-    fn send(&self, record: Option<Record>, position: Position) -> Result<(), Halt> {
+    fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
         let envelope = Envelope {
             stream: self.stream.clone(),
             record,
@@ -855,7 +925,11 @@ mod tests {
             assert_eq!(rfc3339(stamp), want);
         }
         assert_eq!(log_time(1_795_227_121_796_318), "2026-11-21 02:12:01+0000");
-        for position in [Position::Oldest, Position::After(1_795_227_121_796_318)] {
+        for position in [
+            Position::Oldest,
+            Position::After(1_795_227_121_796_318, None),
+            Position::After(1_795_227_121_796_318, Some("9f2c".into())),
+        ] {
             assert_eq!(Position::decode(&position.encode()), Ok(position));
         }
         assert_eq!(
@@ -889,9 +963,10 @@ mod tests {
                 ("hyperi_syslog_loss", "")
             ]
         );
+        let sshd = envelopes[0].record.as_ref().unwrap().id.clone();
         assert_eq!(
             Position::decode(&envelopes[0].cursor),
-            Ok(Position::After(1_795_141_988_811_699))
+            Ok(Position::After(1_795_141_988_811_699, Some(sshd)))
         );
         let counts = run.stats.snapshot("syslog");
         assert_eq!((counts.read, counts.dropped, counts.gaps), (3, 1, 1));
@@ -904,6 +979,7 @@ mod tests {
         let mut overlap = Overlap {
             opened: entry.micros,
             ids: HashSet::new(),
+            resume: None,
         };
         let later = with_all(&[
             ("timestamp", r#""2026-11-20 13:33:12.000000+1100""#),
@@ -926,10 +1002,71 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_sends_what_came_after_the_last_record_sent_or_all_when_show_lacks_it() {
+        let t = micros(OffsetDateTime::now_utc());
+        let line = |offset: i64, tick: u64| {
+            let at =
+                OffsetDateTime::from_unix_timestamp_nanos(i128::from(t + offset) * 1_000).unwrap();
+            let stamp = format!(
+                "{} {:02}:{:02}:{:02}.{:06}+0000",
+                at.date(),
+                at.hour(),
+                at.minute(),
+                at.second(),
+                at.microsecond()
+            );
+            with_all(&[
+                ("timestamp", &format!("\"{stamp}\"")),
+                ("machTimestamp", &tick.to_string()),
+            ])
+        };
+        let (early, near, last, next, late) = (
+            line(-500_000, 1),
+            line(-20_000, 2),
+            line(0, 10),
+            line(100_000, 3),
+            line(3_000_000, 4),
+        );
+        for (show, want) in [
+            // `near` is close enough before `last` that the stream may have delivered it after.
+            (vec![&early, &near, &last, &next], vec![&near, &next]),
+            (vec![&early, &near, &late], vec![&early, &near, &late]),
+            (vec![&early, &near], vec![&early, &near]),
+        ] {
+            let (run, mut rx) = run(config(), Cursors::new());
+            let id = run.id(&parse_entry(last.as_bytes(), "mac").unwrap().unwrap());
+            let mut overlap = Overlap {
+                opened: t + 10_000_000,
+                ids: HashSet::new(),
+                resume: Some(Resume {
+                    after: t + 40_000,
+                    id,
+                    held: Vec::new(),
+                }),
+            };
+            for line in &show {
+                run.entry(line.as_bytes(), Some(&mut overlap), None)
+                    .unwrap();
+            }
+            run.release(&mut overlap, i64::MIN).unwrap();
+            let time = |line: &String| {
+                parse_entry(line.as_bytes(), "mac").unwrap().unwrap().event["time"].clone()
+            };
+            let sent: Vec<Value> = sent(&mut rx)
+                .into_iter()
+                .filter_map(|e| e.record)
+                .map(|r| r.event["time"].clone())
+                .collect();
+            let want: Vec<Value> = want.into_iter().map(time).collect();
+            assert_eq!(sent, want, "log show read {} records", show.len());
+        }
+    }
+
+    #[test]
     fn show_catches_up_from_a_second_before_the_cursor_to_after_the_stream_opened() {
         let (run, _rx) = run(config(), Cursors::new());
         let opened = 1_795_227_121_796_318;
-        let args = run.show_args(Position::After(opened - 60_000_000), opened);
+        let args = run.show_args(&Position::After(opened - 60_000_000, None), opened);
         assert_eq!(
             args[5..],
             [
@@ -939,7 +1076,7 @@ mod tests {
                 "2026-11-21 02:12:02+0000"
             ]
         );
-        assert_eq!(&run.show_args(Position::Oldest, opened)[5..6], ["--end"]);
+        assert_eq!(&run.show_args(&Position::Oldest, opened)[5..6], ["--end"]);
         assert_eq!(
             run.stream_args()[..5],
             ["stream", "--style", "ndjson", "--level", "default"]
@@ -1008,7 +1145,7 @@ mod tests {
         let mut config = config();
         config.program = fake_log(dir.path());
         let source = UnifiedLogSource::try_new(config).unwrap();
-        let cursor = Position::After(micros(now - second * 5)).encode();
+        let cursor = Position::After(micros(now - second * 5), None).encode();
         let (out, mut rx) = mpsc::channel(16);
         let shutdown = CancellationToken::new();
         let task = source.spawn(SourceCtx {
@@ -1191,14 +1328,15 @@ mod on_macos {
         let (mut rx, shutdown, mut task) = start(&source, Cursors::from([(stream, cursor)]));
         let _stop = shutdown.clone().drop_guard();
         let got = until(&mut rx, &mut task, "two").await;
-        for record in got.iter().filter_map(|e| e.record.as_ref()) {
-            if record.event["message"]
-                .as_str()
-                .is_some_and(|m| m.ends_with("one"))
-            {
-                assert_eq!(record.id, one.id, "a record read again keeps its id");
-            }
-        }
+        let again: Vec<&Record> = got
+            .iter()
+            .filter_map(|e| e.record.as_ref())
+            .filter(|r| r.id == one.id)
+            .collect();
+        assert!(
+            again.is_empty(),
+            "the last record sent is not sent again: {again:?}"
+        );
         shutdown.cancel();
         task.await.unwrap().unwrap();
     }
