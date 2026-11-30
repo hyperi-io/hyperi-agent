@@ -680,8 +680,9 @@ fn parse_entry(line: &[u8], host: &str) -> Result<Option<Entry>, String> {
             event.insert(to.into(), value.clone());
         }
     }
+    // Not `timestamp`, which `log stream` and `log show` print tens of milliseconds apart, nor
+    // `bootUUID`, which `log stream` leaves empty.
     let place = [
-        "timestamp",
         "machTimestamp",
         "processID",
         "threadID",
@@ -765,8 +766,14 @@ mod tests {
     }
 
     fn with(field: &str, value: &str) -> String {
+        with_all(&[(field, value)])
+    }
+
+    fn with_all(fields: &[(&str, &str)]) -> String {
         let mut record: Map<String, Value> = serde_json::from_str(SSHD).unwrap();
-        record.insert(field.into(), serde_json::from_str(value).unwrap());
+        for (field, value) in fields {
+            record.insert((*field).into(), serde_json::from_str(value).unwrap());
+        }
         serde_json::to_string(&record).unwrap()
     }
 
@@ -898,7 +905,10 @@ mod tests {
             opened: entry.micros,
             ids: HashSet::new(),
         };
-        let later = with("timestamp", r#""2026-11-20 13:33:12.000000+1100""#);
+        let later = with_all(&[
+            ("timestamp", r#""2026-11-20 13:33:12.000000+1100""#),
+            ("machTimestamp", "1234571890123"),
+        ]);
         run.entry(SSHD.as_bytes(), Some(&mut overlap), None)
             .unwrap();
         run.entry(SSHD.as_bytes(), None, Some(&mut overlap))
@@ -983,10 +993,17 @@ mod tests {
             stamp(now - second),
             stamp(now + second * 60),
         );
-        let at = |when: &str| with("timestamp", &format!("\"{when}\""));
-        let show = format!("{}\n{}\n", at(&older), at(&both));
+        // `log` prints one record's tick alike in both readers, and its time can differ.
+        let at = |when: &str, tick: u64| {
+            with_all(&[
+                ("timestamp", &format!("\"{when}\"")),
+                ("machTimestamp", &tick.to_string()),
+            ])
+        };
+        let show = format!("{}\n{}\n", at(&older, 1), at(&both, 2));
         std::fs::write(dir.path().join("show.ndjson"), show).unwrap();
-        let stream = format!("{}\n{}\n", at(&both), at(&newer));
+        let both_streamed = stamp(now - second + time::Duration::milliseconds(40));
+        let stream = format!("{}\n{}\n", at(&both_streamed, 2), at(&newer, 3));
         std::fs::write(dir.path().join("stream.ndjson"), stream).unwrap();
         let mut config = config();
         config.program = fake_log(dir.path());
@@ -1150,6 +1167,8 @@ mod on_macos {
         let tag = format!("hyperi-agent-test-{}", std::process::id());
         let source = source(&tag);
         let (mut rx, shutdown, mut task) = start(&source, Cursors::new());
+        // A failed assert must still stop the reader, or the runtime waits on it for ever.
+        let stop = shutdown.clone().drop_guard();
         // `log stream` takes a moment to open after it starts.
         tokio::time::sleep(Duration::from_secs(3)).await;
         write(&format!("{tag} one"));
@@ -1163,13 +1182,14 @@ mod on_macos {
         assert!(one.event["pid"].is_number());
         assert!(one.time.is_some());
         let cursor = last.cursor.clone();
-        shutdown.cancel();
+        drop(stop);
         task.await.unwrap().unwrap();
 
         write(&format!("{tag} two"));
         tokio::time::sleep(Duration::from_secs(2)).await;
         let stream = StreamId("unified_log:syslog".into());
         let (mut rx, shutdown, mut task) = start(&source, Cursors::from([(stream, cursor)]));
+        let _stop = shutdown.clone().drop_guard();
         let got = until(&mut rx, &mut task, "two").await;
         for record in got.iter().filter_map(|e| e.record.as_ref()) {
             if record.event["message"]
