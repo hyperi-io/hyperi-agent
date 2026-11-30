@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::cursor::{Cursor, Cursors, StreamId};
+use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use crate::record::Record;
 use crate::source_stats::SourceRegistry;
 
@@ -39,6 +39,9 @@ pub struct Envelope {
 pub struct SourceCtx {
     /// Last acknowledged cursor of each of this source's streams. Empty on a first run.
     pub cursors: Cursors,
+    /// Every stream's stored cursor as it stands now, for a source that tells another program
+    /// how far it has kept.
+    pub stored: StoredCursors,
     /// Bounded: a full channel is how a stopped sink holds the source back.
     pub out: mpsc::Sender<Envelope>,
     /// Cancelled at shutdown, and when the pipeline starts the source again from its stored

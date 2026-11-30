@@ -1,30 +1,49 @@
 // Project:   hyperi-agent
 // File:      crates/agent-macos/src/lib.rs
-// Purpose:   macOS host facts and default paths
+// Purpose:   macOS host facts, default paths and detected sources
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! macOS host facts, default paths and network signals.
+//! macOS host facts, default paths, network signals, and the sources that read
+//! edge-integration-macos's spool or the unified log.
 
+pub mod audit_spool;
 #[cfg(target_os = "macos")]
 mod host;
 #[cfg(target_os = "macos")]
 mod net;
 #[cfg(target_os = "macos")]
 pub mod service_log;
+pub mod unified_log;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_core::config::{CollectionSection, SourceSection};
+use agent_core::config::{
+    CollectionSection, HyperiAuditSection, HyperiAuditStream, SourceSection, StartSection,
+    UnifiedLogSection,
+};
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
+
+use crate::audit_spool::{HyperiAuditSource, INSTALLED, STATE_DIR, SpoolConfig};
+use crate::unified_log::{UnifiedLogConfig, UnifiedLogSource};
+
+/// The agent's process name, whose own records the sources drop: its TLS checks log through
+/// securityd, which edge-integration-macos's predicate reads.
+const OWN_PROCESS: &str = "hyperi-agent";
+
+/// Whether an event is one of the agent's own unified log records.
+fn is_own(event: &serde_json::Value) -> bool {
+    event.get("process").and_then(serde_json::Value::as_str) == Some(OWN_PROCESS)
+}
 
 /// The macOS platform.
 #[derive(Debug, Default)]
@@ -65,17 +84,71 @@ impl Platform for MacosPlatform {
     }
 
     fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
-        Vec::new()
+        default_sources(&Path::new(STATE_DIR).join(INSTALLED))
     }
 
     fn build_source(
         &self,
         section: &SourceSection,
-        _host: &Host,
-        _agent: &AgentInfo,
+        host: &Host,
+        agent: &AgentInfo,
     ) -> Result<Arc<dyn Source>, BuildError> {
-        Err(UnsupportedSource::new(section).into())
+        match section {
+            SourceSection::HyperiAudit(spool) => Ok(Arc::new(HyperiAuditSource::new(
+                SpoolConfig::from_section(spool, host, agent),
+            ))),
+            SourceSection::UnifiedLog(log) => Ok(Arc::new(UnifiedLogSource::try_new(
+                UnifiedLogConfig::from_section(log, host, agent),
+            )?)),
+            _ => Err(UnsupportedSource::new(section).into()),
+        }
     }
+}
+
+/// The same sources at every collection level: both streams of edge-integration-macos's spool
+/// where `installed` shows it is installed, else the unified log through its predicate.
+fn default_sources(installed: &Path) -> Vec<Detected> {
+    let found = match std::fs::metadata(installed) {
+        Ok(_) => format!("{} exists", installed.display()),
+        // Its state folder is root's alone, so another account can't look inside.
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => format!(
+            "{} can't be read by this account, so edge-integration-macos is taken to be \
+             installed: run as root to check",
+            installed.display()
+        ),
+        Err(_) => {
+            return vec![Detected {
+                section: SourceSection::UnifiedLog(UnifiedLogSection {
+                    name: "syslog".into(),
+                    predicate: None,
+                    start: StartSection::default(),
+                    filters: Vec::new(),
+                }),
+                reason: format!(
+                    "no {}, so the unified log through `log stream`, with \
+                     edge-integration-macos's predicate",
+                    installed.display()
+                ),
+            }];
+        }
+    };
+    [
+        (HyperiAuditStream::Audit, "Endpoint Security events"),
+        (HyperiAuditStream::Syslog, "unified log records"),
+    ]
+    .into_iter()
+    .map(|(stream, what)| Detected {
+        section: SourceSection::HyperiAudit(HyperiAuditSection {
+            name: stream.as_str().into(),
+            stream,
+            filters: Vec::new(),
+        }),
+        reason: format!(
+            "{found}: edge-integration-macos's {what}, read from its spool with its forwarder \
+             told what the agent has stored"
+        ),
+    })
+    .collect()
 }
 
 /// The hardware's `IOPlatformUUID`, which `gethostuuid` returns, in the form `ioreg` shows.
@@ -106,6 +179,63 @@ fn platform_uuid() -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 const fn platform_uuid() -> Option<String> {
     None
+}
+
+#[cfg(test)]
+mod detect_tests {
+    use super::*;
+
+    #[test]
+    fn the_spool_is_read_where_the_integration_is_installed_and_the_unified_log_where_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join(INSTALLED);
+        let picked = |found: &[Detected]| -> Vec<(String, &'static str)> {
+            found
+                .iter()
+                .map(|d| (d.section.name().to_owned(), d.section.kind()))
+                .collect()
+        };
+        let found = default_sources(&installed);
+        assert_eq!(picked(&found), [("syslog".to_owned(), "unified_log")]);
+        assert!(found[0].reason.starts_with("no "), "{}", found[0].reason);
+
+        std::fs::write(&installed, "2629e73\n").unwrap();
+        let found = default_sources(&installed);
+        assert_eq!(
+            picked(&found),
+            [
+                ("audit".to_owned(), "hyperi_audit"),
+                ("syslog".to_owned(), "hyperi_audit")
+            ]
+        );
+        let streams: Vec<HyperiAuditStream> = found
+            .iter()
+            .filter_map(|d| match &d.section {
+                SourceSection::HyperiAudit(s) => Some(s.stream),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            streams,
+            [HyperiAuditStream::Audit, HyperiAuditStream::Syslog]
+        );
+        assert!(found.iter().all(|d| d.reason.contains("exists")));
+    }
+
+    #[test]
+    fn only_the_agents_own_process_is_its_own() {
+        for (event, own) in [
+            (serde_json::json!({"process": "hyperi-agent"}), true),
+            (serde_json::json!({"process": "hyperi-agent-helper"}), false),
+            (serde_json::json!({"process": "sshd"}), false),
+            (
+                serde_json::json!({"Image": "/usr/local/bin/hyperi-agent"}),
+                false,
+            ),
+        ] {
+            assert_eq!(is_own(&event), own, "{event}");
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

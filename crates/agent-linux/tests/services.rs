@@ -155,7 +155,7 @@ fn shape(logs: &[LogSource]) -> Vec<(&str, Vec<String>)> {
             let reads = match &log.section {
                 SourceSection::File(file) => file.paths.clone(),
                 SourceSection::Journald(journal) => journal.units.clone(),
-                other @ SourceSection::WindowsEventLog(_) => {
+                other => {
                     panic!("{} is a {} source", log.part, other.kind())
                 }
             };

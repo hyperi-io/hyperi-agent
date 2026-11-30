@@ -366,6 +366,7 @@ impl Source for ServicesSource {
                                     .filter(|(stream, _)| source.owns(stream))
                                     .map(|(s, c)| (s.clone(), c.clone()))
                                     .collect(),
+                                stored: ctx.stored.clone(),
                                 out: ctx.out.clone(),
                                 shutdown: stop.clone(),
                                 start_no: ctx.start_no,

@@ -318,7 +318,10 @@ fn build_source(
         SourceSection::File(file) => {
             Arc::new(FileTailSource::new(file.to_tail_config(host, agent)))
         }
-        other @ (SourceSection::WindowsEventLog(_) | SourceSection::Journald(_)) => platform
+        other @ (SourceSection::WindowsEventLog(_)
+        | SourceSection::Journald(_)
+        | SourceSection::HyperiAudit(_)
+        | SourceSection::UnifiedLog(_)) => platform
             .build_source(other, host, agent)
             .map_err(|e| e.to_string())?,
     };

@@ -90,7 +90,7 @@ sink:
       auth: { type: bearer, token: '...' }
 ```
 
-Leave `sources` out and the agent picks a default: on Linux the auth and audit logs, the system log and the package logs, and on Windows the Event Log selection for the host's roles. Each leaves out what another default source already sends, and known noise such as cron's root sessions ([default collection](docs/collection.md)). macOS needs sources listed. Config files and credentials must be writable by root or the agent's account alone.
+Leave `sources` out and the agent picks a default: on Linux the auth and audit logs, the system log and the package logs, on Windows the Event Log selection for the host's roles, and on macOS edge-integration-macos's audit and syslog spool, or the unified log where the integration isn't installed. Each leaves out what another default source already sends, and known noise such as cron's root sessions ([default collection](docs/collection.md)). Config files and credentials must be writable by root or the agent's account alone.
 
 A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has.
 

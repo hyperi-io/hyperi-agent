@@ -81,12 +81,16 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "block2",
+ "bytes",
  "dispatch2",
  "libc",
  "mach2",
  "objc2-io-kit",
+ "serde_json",
  "tempfile",
+ "time",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

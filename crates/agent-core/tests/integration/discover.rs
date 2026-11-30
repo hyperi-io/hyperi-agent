@@ -249,9 +249,7 @@ async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
                 Arc::new(FileTailSource::new(file.to_tail_config(&host(), &agent())));
             Ok(source)
         }
-        SourceSection::WindowsEventLog(_) | SourceSection::Journald(_) => {
-            Err("not in this test".into())
-        }
+        _ => Err("not in this test".into()),
     });
     let discovered = ServicesSource::new(
         services,

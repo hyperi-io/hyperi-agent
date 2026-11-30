@@ -1,0 +1,1343 @@
+// Project:   hyperi-agent
+// File:      crates/agent-macos/src/unified_log.rs
+// Purpose:   Source that reads the macOS unified log through Apple's log tool
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Source that reads the macOS unified log through Apple's `log` tool.
+//!
+//! `log stream --style ndjson --level default` follows the log, its predicate picking the
+//! records, and each record becomes the event edge-integration-macos writes to its syslog spool,
+//! so a site gets the same fields with or without the integration. The stream's cursor is the
+//! time and id of the last record sent. After a restart `log show` reads from a second before that
+//! time up to the moment the new `log stream` opened, and skips what came before that record but
+//! the few milliseconds `log stream` can deliver out of order. A record read twice keeps its id.
+//!
+//! `log` reports records it dropped as a `lossEvent`, which is sent as the integration sends it,
+//! with a gap record ahead of it. The agent's own records are dropped: its TLS checks log through
+//! securityd, which the default predicate reads.
+
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, BufReader, Read};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use agent_core::config::{StartSection, UnifiedLogSection};
+use agent_core::cursor::{Cursor, StreamId};
+use agent_core::lines::{Line, read_capped_line};
+use agent_core::platform::BuildError;
+use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use agent_core::source_stats::SourceStats;
+use bytes::Bytes;
+use serde_json::{Map, Value};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::is_own;
+
+/// The predicate edge-integration-macos reads when its config sets none, copied from its
+/// `pipeline/syslog.sh` at tag v0.2.1.
+pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
+
+/// The longest record, as one line of JSON, that is read. A longer one is dropped with a gap.
+pub const MAX_RECORD_BYTES: usize = 1 << 20;
+
+/// How much of `log`'s stderr is kept for an error message.
+const STDERR_KEEP: u64 = 2048;
+
+/// The stored cursor of a stream that reads from the oldest record the log holds.
+const OLDEST: &[u8] = b"oldest";
+
+/// A cursor's time, in microseconds since the Unix epoch, follows this.
+const TIME_PREFIX: &str = "t=";
+
+/// How far either side of the moment `log stream` opened a record may be read by both it and
+/// `log show`, in microseconds.
+const OVERLAP_MICROS: i64 = 2_000_000;
+
+/// How far ahead of a record `log stream` can deliver one logged before it, in microseconds.
+/// A restart sends again what came this close before the last record sent.
+const REORDER_MICROS: i64 = 50_000;
+
+/// One unified log source's settings.
+#[derive(Debug, Clone)]
+pub struct UnifiedLogConfig {
+    /// The configured source name.
+    pub name: String,
+    /// The `log` predicate picking the records read.
+    pub predicate: String,
+    /// Where a stream with no stored cursor starts.
+    pub start: StartSection,
+    /// Apple's `log` tool.
+    pub program: OsString,
+    /// Each event's `host`: the Mac's `LocalHostName`, as the integration writes it.
+    pub event_host: String,
+    /// Stamped on every record.
+    pub host: Host,
+    /// Stamped on every record.
+    pub agent: AgentInfo,
+}
+
+impl UnifiedLogConfig {
+    /// The settings for `section`, reading through `/usr/bin/log`.
+    #[must_use]
+    pub fn from_section(section: &UnifiedLogSection, host: &Host, agent: &AgentInfo) -> Self {
+        Self {
+            name: section.name.clone(),
+            predicate: section
+                .predicate
+                .clone()
+                .unwrap_or_else(|| DEFAULT_PREDICATE.to_owned()),
+            start: section.start,
+            program: OsString::from("/usr/bin/log"),
+            event_host: local_host_name(&host.name),
+            host: host.clone(),
+            agent: agent.clone(),
+        }
+    }
+}
+
+/// `scutil --get LocalHostName`, else `name` up to its first dot, as `hostname -s` gives.
+fn local_host_name(name: &str) -> String {
+    Command::new("scutil")
+        .args(["--get", "LocalHostName"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|local| !local.is_empty())
+        .unwrap_or_else(|| name.split('.').next().unwrap_or(name).to_owned())
+}
+
+/// Reads the unified log.
+#[derive(Debug, Clone)]
+pub struct UnifiedLogSource {
+    config: Arc<UnifiedLogConfig>,
+    stream: StreamId,
+}
+
+impl UnifiedLogSource {
+    /// A source for `config`, once its program runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError::Invalid`] naming the program when it cannot be run.
+    pub fn try_new(config: UnifiedLogConfig) -> Result<Self, BuildError> {
+        if let Err(e) = Command::new(&config.program)
+            .arg("help")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            return Err(BuildError::Invalid {
+                name: config.name.clone(),
+                message: format!(
+                    "`{}` cannot be run ({e}): the unified_log source reads the log through it",
+                    config.program.to_string_lossy()
+                ),
+            });
+        }
+        let stream = StreamId(format!("unified_log:{}", config.name));
+        Ok(Self {
+            config: Arc::new(config),
+            stream,
+        })
+    }
+}
+
+impl Source for UnifiedLogSource {
+    fn name(&self) -> &str {
+        &self.config.name
+    }
+
+    fn owns(&self, stream: &StreamId) -> bool {
+        *stream == self.stream
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        let run = Run {
+            config: Arc::clone(&self.config),
+            stream: self.stream.clone(),
+            stats: ctx.registry.source(&self.config.name),
+            ctx,
+        };
+        let handle = Handle::current();
+        tokio::task::spawn_blocking(move || run.run(&handle))
+    }
+}
+
+/// Where reading resumes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Position {
+    /// The oldest record the log holds.
+    Oldest,
+    /// Records after this time, in microseconds since the Unix epoch, and the id of the record
+    /// sent at it, when one was.
+    After(i64, Option<String>),
+}
+
+impl Position {
+    fn encode(&self) -> Cursor {
+        match self {
+            Self::Oldest => Cursor(Bytes::from_static(OLDEST)),
+            Self::After(micros, None) => Cursor(Bytes::from(format!("{TIME_PREFIX}{micros}"))),
+            Self::After(micros, Some(id)) => {
+                Cursor(Bytes::from(format!("{TIME_PREFIX}{micros} {id}")))
+            }
+        }
+    }
+
+    /// The position a stored cursor holds, or its text when it holds none.
+    fn decode(cursor: &Cursor) -> Result<Self, String> {
+        if cursor.0.as_ref() == OLDEST {
+            return Ok(Self::Oldest);
+        }
+        let text = std::str::from_utf8(&cursor.0)
+            .ok()
+            .and_then(|text| text.strip_prefix(TIME_PREFIX));
+        let (micros, id) = match text.map(|text| text.split_once(' ')) {
+            Some(Some((micros, id))) => (Some(micros), Some(id.to_owned())),
+            _ => (text, None),
+        };
+        micros
+            .and_then(|micros| micros.parse().ok())
+            .map(|micros| Self::After(micros, id))
+            .ok_or_else(|| String::from_utf8_lossy(&cursor.0).into_owned())
+    }
+}
+
+/// Why a run stopped before `log`'s output ended.
+#[derive(Debug)]
+enum Halt {
+    /// The pipeline closed: not an error, the source stops.
+    Closed,
+    /// The source needs a restart.
+    Failed(String),
+}
+
+/// What `log show` read in the overlap: the ids of records near the moment `log stream` opened,
+/// which the stream may send again.
+struct Overlap {
+    opened: i64,
+    ids: HashSet<String>,
+    /// Until `log show` reaches the last record sent before a restart.
+    resume: Option<Resume>,
+}
+
+/// The last record sent before a restart, which `log show` reads again with those before it.
+struct Resume {
+    /// Its time, as `log stream` printed it.
+    after: i64,
+    id: String,
+    /// The records read ahead of it, with their times, sent if it is never read.
+    held: Vec<(i64, Vec<u8>)>,
+}
+
+struct Run {
+    config: Arc<UnifiedLogConfig>,
+    stream: StreamId,
+    stats: Arc<SourceStats>,
+    ctx: SourceCtx,
+}
+
+impl Run {
+    fn run(self, handle: &Handle) -> Result<(), SourceError> {
+        match self.follow(handle) {
+            Ok(()) | Err(Halt::Closed) => Ok(()),
+            Err(Halt::Failed(message)) => Err(SourceError {
+                source_name: self.config.name.clone(),
+                message,
+            }),
+        }
+    }
+
+    fn follow(&self, handle: &Handle) -> Result<(), Halt> {
+        let catch_up = self.starting_position()?;
+        let mut stream = self.start(&self.stream_args(), handle)?;
+        let mut line = Vec::new();
+        // `log stream` prints a line of its own once the stream is open.
+        let mut first = match read_capped_line(&mut stream.stdout, &mut line, MAX_RECORD_BYTES) {
+            Ok(Line::Complete) => Some(line.clone()),
+            _ => None,
+        };
+        let resume = match &catch_up {
+            Some(Position::After(after, Some(id))) => Some(Resume {
+                after: *after,
+                id: id.clone(),
+                held: Vec::new(),
+            }),
+            _ => None,
+        };
+        let mut overlap = Overlap {
+            opened: micros(OffsetDateTime::now_utc()),
+            ids: HashSet::new(),
+            resume,
+        };
+        let outcome = catch_up
+            .map_or(Ok(()), |from| self.show(&from, &mut overlap, handle))
+            .and_then(|()| {
+                if let Some(line) = first.take() {
+                    self.entry(&line, None, Some(&mut overlap))?;
+                }
+                self.forward(&mut stream.stdout, None, Some(&mut overlap))
+            });
+        let ended = stream.finish();
+        outcome?;
+        if self.ctx.shutdown.is_cancelled() {
+            return Ok(());
+        }
+        Err(Halt::Failed(format!(
+            "log stream ended with {}",
+            ended.text
+        )))
+    }
+
+    /// Fixes the starting point of a stream with no cursor and sends it as a position marker.
+    /// Returns where `log show` catches up from, if it does.
+    fn starting_position(&self) -> Result<Option<Position>, Halt> {
+        let Some(stored) = self.ctx.cursors.get(&self.stream) else {
+            let position = match self.config.start {
+                StartSection::Now => Position::After(micros(OffsetDateTime::now_utc()), None),
+                StartSection::Oldest => Position::Oldest,
+            };
+            self.send(None, &position)?;
+            return Ok((position == Position::Oldest).then_some(position));
+        };
+        match Position::decode(stored) {
+            Ok(position) => Ok(Some(position)),
+            Err(text) => {
+                let gap = self.gap_record(
+                    "cursor_unreadable",
+                    &format!(
+                        "possible gap in the unified log: the stored cursor {text} holds no time, \
+                         so reading starts now"
+                    ),
+                    &text,
+                    serde_json::json!({ "lost_after_cursor": text }),
+                );
+                self.send(
+                    Some(gap),
+                    &Position::After(micros(OffsetDateTime::now_utc()), None),
+                )?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn stream_args(&self) -> Vec<String> {
+        [
+            "stream",
+            "--style",
+            "ndjson",
+            "--level",
+            "default",
+            "--predicate",
+            &self.config.predicate,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    fn show_args(&self, from: &Position, until: i64) -> Vec<String> {
+        let mut args = [
+            "show",
+            "--style",
+            "ndjson",
+            "--predicate",
+            &self.config.predicate,
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        if let Position::After(after, _) = from {
+            args.extend(["--start".to_owned(), log_time(after - 1_000_000)]);
+        }
+        args.extend(["--end".to_owned(), log_time(until + 1_000_000)]);
+        args
+    }
+
+    /// Sends what `log show` holds from `from` up to the moment the stream opened, noting the ids
+    /// of records near that moment.
+    fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<(), Halt> {
+        let mut show = self.start(&self.show_args(from, overlap.opened), handle)?;
+        let outcome = self
+            .forward(&mut show.stdout, Some(&mut *overlap), None)
+            .and_then(|()| {
+                // A shutdown cut `log show` short, so what it held may still come before the
+                // last record sent.
+                if self.ctx.shutdown.is_cancelled() {
+                    return Ok(());
+                }
+                self.release(overlap, i64::MIN)
+            });
+        let ended = show.finish();
+        outcome?;
+        if !ended.success && !self.ctx.shutdown.is_cancelled() {
+            return Err(Halt::Failed(format!("log show ended with {}", ended.text)));
+        }
+        Ok(())
+    }
+
+    fn start(&self, args: &[String], handle: &Handle) -> Result<Running, Halt> {
+        Running::spawn(&self.config.program, args, &self.ctx.shutdown, handle).map_err(|e| {
+            Halt::Failed(format!(
+                "cannot run `{}`: {e}",
+                self.config.program.to_string_lossy()
+            ))
+        })
+    }
+
+    /// Sends every record `stdout` carries, until it closes.
+    fn forward(
+        &self,
+        stdout: &mut BufReader<ChildStdout>,
+        mut noting: Option<&mut Overlap>,
+        mut skipping: Option<&mut Overlap>,
+    ) -> Result<(), Halt> {
+        let mut line = Vec::new();
+        loop {
+            match read_capped_line(stdout, &mut line, MAX_RECORD_BYTES) {
+                Ok(Line::End) => return Ok(()),
+                Ok(Line::Complete) => {
+                    self.entry(&line, noting.as_deref_mut(), skipping.as_deref_mut())?;
+                }
+                Ok(Line::TooLong) => self.oversize()?,
+                Err(e) => return Err(Halt::Failed(format!("reading log: {e}"))),
+            }
+        }
+    }
+
+    /// Sends the records `log show` read ahead of the last record sent before a restart, from
+    /// `from` on, and stops looking for it.
+    fn release(&self, overlap: &mut Overlap, from: i64) -> Result<(), Halt> {
+        let Some(resume) = overlap.resume.take() else {
+            return Ok(());
+        };
+        for (_, line) in resume.held.iter().filter(|(at, _)| *at >= from) {
+            self.entry(line, Some(&mut *overlap), None)?;
+        }
+        Ok(())
+    }
+
+    /// Sends the record on `line`. A record `log show` read near the moment the stream opened is
+    /// noted in `noting`, and one the stream reads again is skipped by `skipping`. Until `log show`
+    /// reaches the last record sent before a restart, the records ahead of it are held.
+    fn entry(
+        &self,
+        line: &[u8],
+        mut noting: Option<&mut Overlap>,
+        skipping: Option<&mut Overlap>,
+    ) -> Result<(), Halt> {
+        let entry = match parse_entry(line, &self.config.event_host) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return Ok(()),
+            Err(why) => {
+                let text = format!("skipping a record log printed: {why}");
+                tracing::warn!(source = %self.config.name, "{text}");
+                self.stats.note_read();
+                self.stats.note_dropped();
+                self.stats.note_error(&text);
+                return Ok(());
+            }
+        };
+        let id = self.id(&entry);
+        if let Some(overlap) = noting.as_deref_mut()
+            && let Some(resume) = overlap.resume.as_mut()
+        {
+            if resume.id == id {
+                // Sent before the restart, as were those ahead of it but what `log stream` may
+                // have delivered after it.
+                return self.release(overlap, entry.micros - REORDER_MICROS);
+            }
+            if entry.micros <= resume.after + OVERLAP_MICROS {
+                resume.held.push((entry.micros, line.to_vec()));
+                return Ok(());
+            }
+            self.release(overlap, i64::MIN)?;
+        }
+        if let Some(overlap) = skipping
+            && !overlap.ids.is_empty()
+        {
+            if overlap.ids.contains(&id) {
+                return Ok(());
+            }
+            if entry.micros > overlap.opened + OVERLAP_MICROS {
+                overlap.ids.clear();
+            }
+        }
+        if let Some(overlap) = noting
+            && entry.micros >= overlap.opened - OVERLAP_MICROS
+        {
+            overlap.ids.insert(id.clone());
+        }
+        self.stats.note_read();
+        if is_own(&entry.event) {
+            self.stats.note_dropped();
+            return Ok(());
+        }
+        let position = Position::After(entry.micros, Some(id.clone()));
+        if entry.loss {
+            let message = entry.event["message"].as_str().unwrap_or("records lost");
+            let gap = self.gap_record(
+                "unified_log_loss",
+                &format!("possible gap in the unified log: log reported {message}"),
+                &id,
+                serde_json::json!({ "lost_before_time": entry.event["time"] }),
+            );
+            self.send(Some(gap), &position)?;
+        }
+        let record = Record {
+            id,
+            time: Some(entry.time),
+            collected: OffsetDateTime::now_utc(),
+            host: self.config.host.clone(),
+            agent: self.config.agent.clone(),
+            source: self.source_info(),
+            labels: Labels::default(),
+            sequence: None,
+            event: entry.event,
+        };
+        self.send(Some(record), &position)
+    }
+
+    /// From the fields that place a record in the log, which `log stream` and `log show` print
+    /// alike, so a record both read keeps one id.
+    fn id(&self, entry: &Entry) -> String {
+        let parts: Vec<&[u8]> = [
+            record::id_scope(&self.config.host).as_bytes(),
+            self.stream.0.as_bytes(),
+        ]
+        .into_iter()
+        .chain(entry.place.iter().map(String::as_bytes))
+        .collect();
+        derive_id(&parts)
+    }
+
+    fn oversize(&self) -> Result<(), Halt> {
+        self.stats.note_read();
+        self.stats.note_dropped();
+        let now = micros(OffsetDateTime::now_utc());
+        let gap = self.gap_record(
+            "record_too_long",
+            &format!("a unified log record over {MAX_RECORD_BYTES} bytes was dropped"),
+            &now.to_string(),
+            serde_json::json!({}),
+        );
+        self.send(Some(gap), &Position::After(now, None))
+    }
+
+    /// A record saying records may have been lost at `lost`, which with the reason gives it an
+    /// id, so a replayed gap keeps it. The keys of `detail` join the event's.
+    fn gap_record(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
+        record::gap_record(
+            derive_id(&[
+                record::id_scope(&self.config.host).as_bytes(),
+                self.stream.0.as_bytes(),
+                b"gap",
+                reason.as_bytes(),
+                lost.as_bytes(),
+            ]),
+            &self.config.host,
+            &self.config.agent,
+            self.source_info(),
+            message,
+            reason,
+            detail,
+        )
+    }
+
+    fn source_info(&self) -> SourceInfo {
+        SourceInfo {
+            kind: "unified_log".into(),
+            name: self.config.name.clone(),
+        }
+    }
+
+    fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
+        let envelope = Envelope {
+            stream: self.stream.clone(),
+            record,
+            cursor: position.encode(),
+            start_no: self.ctx.start_no,
+        };
+        self.stats
+            .send_blocking(&self.ctx.out, envelope)
+            .map_err(|_| Halt::Closed)
+    }
+}
+
+/// A running `log`, killed at shutdown.
+struct Running {
+    child: Arc<Mutex<Child>>,
+    stdout: BufReader<ChildStdout>,
+    diagnostics: thread::JoinHandle<String>,
+    done: tokio::sync::oneshot::Sender<()>,
+    watcher: thread::JoinHandle<()>,
+}
+
+impl Running {
+    fn spawn(
+        program: &OsStr,
+        args: &[String],
+        shutdown: &CancellationToken,
+        handle: &Handle,
+    ) -> io::Result<Self> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other("log gave no output pipe"));
+        };
+        let diagnostics = thread::spawn(move || keep_stderr(stderr));
+        let child = Arc::new(Mutex::new(child));
+        // A thread of its own, not a runtime task: a runtime that is shutting down drops its
+        // tasks, and the child must still be killed so its reader can end.
+        let (done, finished) = tokio::sync::oneshot::channel::<()>();
+        let watcher = {
+            let (child, shutdown, handle) = (Arc::clone(&child), shutdown.clone(), handle.clone());
+            thread::spawn(move || {
+                handle.block_on(async move {
+                    tokio::select! {
+                        () = shutdown.cancelled() => kill(&child),
+                        _ = finished => {}
+                    }
+                });
+            })
+        };
+        Ok(Self {
+            child,
+            stdout: BufReader::with_capacity(64 << 10, stdout),
+            diagnostics,
+            done,
+            watcher,
+        })
+    }
+
+    /// Stops the child and says how it ended.
+    fn finish(self) -> Ended {
+        let _ = self.done.send(());
+        let _ = self.watcher.join();
+        kill(&self.child);
+        let status = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wait();
+        let stderr = self.diagnostics.join().unwrap_or_default();
+        let success = status.as_ref().is_ok_and(std::process::ExitStatus::success);
+        let status = status.map_or_else(
+            |e| format!("could not be waited on: {e}"),
+            |status| status.to_string(),
+        );
+        let text = if stderr.is_empty() {
+            status
+        } else {
+            format!("{status}: {stderr}")
+        };
+        Ended { success, text }
+    }
+}
+
+/// How a child ended.
+struct Ended {
+    /// It exited with status 0.
+    success: bool,
+    /// Its status, with the start of its stderr.
+    text: String,
+}
+
+fn kill(child: &Mutex<Child>) {
+    let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+}
+
+/// The first [`STDERR_KEEP`] bytes of what the child wrote. The rest is read and thrown away,
+/// so the child never blocks on a full pipe.
+fn keep_stderr(mut stderr: ChildStderr) -> String {
+    let mut kept = Vec::new();
+    let _ = (&mut stderr).take(STDERR_KEEP).read_to_end(&mut kept);
+    let _ = io::copy(&mut stderr, &mut io::sink());
+    String::from_utf8_lossy(&kept).trim().to_owned()
+}
+
+fn micros(at: OffsetDateTime) -> i64 {
+    i64::try_from(at.unix_timestamp_nanos() / 1_000).unwrap_or(i64::MAX)
+}
+
+/// `micros` in the `YYYY-MM-DD HH:MM:SS+0000` form `log show --start` takes.
+fn log_time(micros: i64) -> String {
+    let at = OffsetDateTime::from_unix_timestamp(micros.div_euclid(1_000_000))
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}+0000",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
+}
+
+/// One unified log record, as edge-integration-macos's `syslog.jq` writes it.
+#[derive(Debug)]
+struct Entry {
+    /// When it was logged.
+    time: OffsetDateTime,
+    /// The same, in microseconds since the Unix epoch.
+    micros: i64,
+    /// A `lossEvent`: `log` reporting records it dropped.
+    loss: bool,
+    /// The fields that place it in the log, for its id.
+    place: Vec<String>,
+    /// `time`, `host`, `key`, `process`, `pid`, `uid`, `subsystem`, `category`, `level` and
+    /// `message`, each left out when the log has none.
+    event: Value,
+}
+
+/// The record on one line of `log --style ndjson`. None for a line that is not one, such as the
+/// line `log stream` opens with, or an activity, signpost or state event, which the integration
+/// leaves out too.
+fn parse_entry(line: &[u8], host: &str) -> Result<Option<Entry>, String> {
+    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(line) else {
+        return Ok(None);
+    };
+    let text = |name: &str| fields.get(name).and_then(Value::as_str);
+    let loss = match text("eventType") {
+        Some("logEvent") => false,
+        Some("lossEvent") => true,
+        _ => return Ok(None),
+    };
+    let stamp = text("timestamp").ok_or("no timestamp")?;
+    let time_text = rfc3339(stamp);
+    let time = OffsetDateTime::parse(&time_text, &Rfc3339)
+        .map_err(|e| format!("timestamp `{stamp}`: {e}"))?;
+    let mut event = Map::new();
+    event.insert("time".into(), time_text.into());
+    event.insert("host".into(), host.into());
+    let key = if loss { "hyperi_syslog_loss" } else { "syslog" };
+    event.insert("key".into(), key.into());
+    if let Some(path) = text("processImagePath").filter(|p| !p.is_empty()) {
+        let process = path.rsplit('/').next().unwrap_or(path);
+        event.insert("process".into(), process.into());
+    }
+    for (from, to) in [("processID", "pid"), ("userID", "uid")] {
+        if let Some(value) = fields.get(from).filter(|v| !v.is_null()) {
+            event.insert(to.into(), value.clone());
+        }
+    }
+    for name in ["subsystem", "category"] {
+        if let Some(value) = text(name).filter(|v| !v.is_empty()) {
+            event.insert(name.into(), value.into());
+        }
+    }
+    for (from, to) in [("messageType", "level"), ("eventMessage", "message")] {
+        if let Some(value) = fields.get(from).filter(|v| !v.is_null()) {
+            event.insert(to.into(), value.clone());
+        }
+    }
+    // Not `timestamp`, which `log stream` and `log show` print tens of milliseconds apart, nor
+    // `bootUUID`, which `log stream` leaves empty.
+    let place = [
+        "machTimestamp",
+        "processID",
+        "threadID",
+        "traceID",
+        "eventType",
+    ]
+    .iter()
+    .map(|name| fields.get(*name).map_or_default(Value::to_string))
+    .collect();
+    Ok(Some(Entry {
+        micros: micros(time),
+        time,
+        loss,
+        place,
+        event: Value::Object(event),
+    }))
+}
+
+/// `log`'s `2026-11-20 13:33:08.811699+1100` as RFC 3339, `2026-11-20T13:33:08.811699+11:00`.
+fn rfc3339(stamp: &str) -> String {
+    let mut text = stamp.replacen(' ', "T", 1);
+    let bytes = text.as_bytes();
+    if let Some(sign) = bytes.len().checked_sub(5)
+        && matches!(bytes[sign], b'+' | b'-')
+        && bytes[sign + 1..].iter().all(u8::is_ascii_digit)
+    {
+        text.insert(sign + 3, ':');
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_core::cursor::{Cursors, StoredCursors};
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    const SSHD: &str = r#"{"traceID":2810524590702596,"eventMessage":"Accepted publickey for admin from 10.0.0.5 port 50122 ssh2","eventType":"logEvent","source":null,"formatString":"%{public}s","activityIdentifier":0,"subsystem":"","category":"","threadID":4421093,"senderImageUUID":"A1","backtrace":{"frames":[]},"bootUUID":"","processImagePath":"/usr/sbin/sshd-session","timestamp":"2026-11-20 13:33:08.811699+1100","senderImagePath":"/usr/sbin/sshd-session","machTimestamp":1234567890123,"messageType":"Default","processImageUUID":"B2","processID":5512,"senderProgramCounter":1,"parentActivityIdentifier":0,"timezoneName":"","userID":0}"#;
+
+    fn config() -> UnifiedLogConfig {
+        UnifiedLogConfig {
+            name: "syslog".into(),
+            predicate: DEFAULT_PREDICATE.into(),
+            start: StartSection::Now,
+            program: OsString::from("log"),
+            event_host: "mac".into(),
+            host: Host {
+                id: None,
+                name: "mac.local".into(),
+                os: "macos".into(),
+                via: None,
+            },
+            agent: AgentInfo {
+                version: "0".into(),
+                id: "a".into(),
+            },
+        }
+    }
+
+    fn run(config: UnifiedLogConfig, cursors: Cursors) -> (Run, mpsc::Receiver<Envelope>) {
+        let (out, receiver) = mpsc::channel(256);
+        let run = Run {
+            stream: StreamId(format!("unified_log:{}", config.name)),
+            config: Arc::new(config),
+            stats: Arc::default(),
+            ctx: SourceCtx {
+                cursors,
+                stored: StoredCursors::default(),
+                out,
+                shutdown: CancellationToken::new(),
+                start_no: 1,
+                registry: Arc::default(),
+            },
+        };
+        (run, receiver)
+    }
+
+    fn sent(receiver: &mut mpsc::Receiver<Envelope>) -> Vec<Envelope> {
+        std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+    }
+
+    fn with(field: &str, value: &str) -> String {
+        with_all(&[(field, value)])
+    }
+
+    fn with_all(fields: &[(&str, &str)]) -> String {
+        let mut record: Map<String, Value> = serde_json::from_str(SSHD).unwrap();
+        for (field, value) in fields {
+            record.insert((*field).into(), serde_json::from_str(value).unwrap());
+        }
+        serde_json::to_string(&record).unwrap()
+    }
+
+    #[test]
+    fn a_record_becomes_the_event_the_integration_writes() {
+        let entry = parse_entry(SSHD.as_bytes(), "mac").unwrap().unwrap();
+        assert_eq!(
+            entry.event,
+            serde_json::json!({
+                "time": "2026-11-20T13:33:08.811699+11:00",
+                "host": "mac",
+                "key": "syslog",
+                "process": "sshd-session",
+                "pid": 5512,
+                "uid": 0,
+                "level": "Default",
+                "message": "Accepted publickey for admin from 10.0.0.5 port 50122 ssh2",
+            }),
+            "an empty subsystem and category are left out"
+        );
+        assert_eq!(
+            entry.time,
+            OffsetDateTime::parse("2026-11-20T02:33:08.811699Z", &Rfc3339).unwrap()
+        );
+        assert!(!entry.loss);
+
+        let managed = parse_entry(
+            with("subsystem", r#""com.apple.ManagedClient""#).as_bytes(),
+            "mac",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(managed.event["subsystem"], "com.apple.ManagedClient");
+        let loss = parse_entry(with("eventType", r#""lossEvent""#).as_bytes(), "mac")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loss.event["key"], "hyperi_syslog_loss");
+        assert!(loss.loss);
+        let no_path = parse_entry(with("processImagePath", r#""""#).as_bytes(), "mac")
+            .unwrap()
+            .unwrap();
+        assert!(no_path.event.get("process").is_none());
+    }
+
+    #[test]
+    fn lines_that_are_not_records_are_passed_over_and_a_bad_time_is_an_error() {
+        for line in [
+            "Filtering the log data using \"process == \\\"sshd\\\"\"".to_owned(),
+            "[1]".to_owned(),
+            with("eventType", r#""activityCreateEvent""#),
+            with("eventType", r#""signpostEvent""#),
+            with("eventType", r#""stateEvent""#),
+            r#"{"count":12,"finished":1}"#.to_owned(),
+        ] {
+            assert!(
+                parse_entry(line.as_bytes(), "mac").unwrap().is_none(),
+                "{line}"
+            );
+        }
+        for (value, why) in [("null", "no timestamp"), (r#""soon""#, "timestamp `soon`")] {
+            let error = parse_entry(with("timestamp", value).as_bytes(), "mac").unwrap_err();
+            assert!(error.contains(why), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_time_takes_a_colon_in_its_offset_and_a_cursor_round_trips() {
+        for (stamp, want) in [
+            (
+                "2026-11-20 13:33:08.811699+1100",
+                "2026-11-20T13:33:08.811699+11:00",
+            ),
+            (
+                "2026-11-20 02:33:08.811699-0330",
+                "2026-11-20T02:33:08.811699-03:30",
+            ),
+            ("2026-11-20 02:33:08Z", "2026-11-20T02:33:08Z"),
+        ] {
+            assert_eq!(rfc3339(stamp), want);
+        }
+        assert_eq!(log_time(1_795_227_121_796_318), "2026-11-21 02:12:01+0000");
+        for position in [
+            Position::Oldest,
+            Position::After(1_795_227_121_796_318, None),
+            Position::After(1_795_227_121_796_318, Some("9f2c".into())),
+        ] {
+            assert_eq!(Position::decode(&position.encode()), Ok(position));
+        }
+        assert_eq!(
+            Position::decode(&Cursor(Bytes::from_static(b"s=journal"))),
+            Err("s=journal".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_agents_own_records_are_dropped_and_a_loss_sends_a_gap_ahead_of_it() {
+        let (run, mut rx) = run(config(), Cursors::new());
+        let own = with("processImagePath", r#""/usr/local/bin/hyperi-agent""#);
+        let loss = with("eventType", r#""lossEvent""#);
+        for line in [SSHD.to_owned(), own, loss, "{not json".to_owned()] {
+            run.entry(line.as_bytes(), None, None).unwrap();
+        }
+        let envelopes = sent(&mut rx);
+        let shown: Vec<(&str, &str)> = envelopes
+            .iter()
+            .filter_map(|e| e.record.as_ref())
+            .map(|r| {
+                let key = r.event["key"].as_str().unwrap_or_default();
+                (key, r.event["reason"].as_str().unwrap_or_default())
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("syslog", ""),
+                ("", "unified_log_loss"),
+                ("hyperi_syslog_loss", "")
+            ]
+        );
+        let sshd = envelopes[0].record.as_ref().unwrap().id.clone();
+        assert_eq!(
+            Position::decode(&envelopes[0].cursor),
+            Ok(Position::After(1_795_141_988_811_699, Some(sshd)))
+        );
+        let counts = run.stats.snapshot("syslog");
+        assert_eq!((counts.read, counts.dropped, counts.gaps), (3, 1, 1));
+    }
+
+    #[test]
+    fn a_record_both_readers_print_is_sent_once() {
+        let (run, mut rx) = run(config(), Cursors::new());
+        let entry = parse_entry(SSHD.as_bytes(), "mac").unwrap().unwrap();
+        let mut overlap = Overlap {
+            opened: entry.micros,
+            ids: HashSet::new(),
+            resume: None,
+        };
+        let later = with_all(&[
+            ("timestamp", r#""2026-11-20 13:33:12.000000+1100""#),
+            ("machTimestamp", "1234571890123"),
+        ]);
+        run.entry(SSHD.as_bytes(), Some(&mut overlap), None)
+            .unwrap();
+        run.entry(SSHD.as_bytes(), None, Some(&mut overlap))
+            .unwrap();
+        run.entry(later.as_bytes(), None, Some(&mut overlap))
+            .unwrap();
+        assert!(overlap.ids.is_empty(), "past the overlap, nothing is held");
+        run.entry(SSHD.as_bytes(), None, Some(&mut overlap))
+            .unwrap();
+        assert_eq!(
+            sent(&mut rx).len(),
+            3,
+            "the stream's copy is skipped while the overlap lasts"
+        );
+    }
+
+    #[test]
+    fn a_restart_sends_what_came_after_the_last_record_sent_or_all_when_show_lacks_it() {
+        let t = micros(OffsetDateTime::now_utc());
+        let line = |offset: i64, tick: u64| {
+            let at =
+                OffsetDateTime::from_unix_timestamp_nanos(i128::from(t + offset) * 1_000).unwrap();
+            let stamp = format!(
+                "{} {:02}:{:02}:{:02}.{:06}+0000",
+                at.date(),
+                at.hour(),
+                at.minute(),
+                at.second(),
+                at.microsecond()
+            );
+            with_all(&[
+                ("timestamp", &format!("\"{stamp}\"")),
+                ("machTimestamp", &tick.to_string()),
+            ])
+        };
+        let (early, near, last, next, late) = (
+            line(-500_000, 1),
+            line(-20_000, 2),
+            line(0, 10),
+            line(100_000, 3),
+            line(3_000_000, 4),
+        );
+        for (show, want) in [
+            // `near` is close enough before `last` that the stream may have delivered it after.
+            (vec![&early, &near, &last, &next], vec![&near, &next]),
+            (vec![&early, &near, &late], vec![&early, &near, &late]),
+            (vec![&early, &near], vec![&early, &near]),
+        ] {
+            let (run, mut rx) = run(config(), Cursors::new());
+            let id = run.id(&parse_entry(last.as_bytes(), "mac").unwrap().unwrap());
+            let mut overlap = Overlap {
+                opened: t + 10_000_000,
+                ids: HashSet::new(),
+                resume: Some(Resume {
+                    after: t + 40_000,
+                    id,
+                    held: Vec::new(),
+                }),
+            };
+            for line in &show {
+                run.entry(line.as_bytes(), Some(&mut overlap), None)
+                    .unwrap();
+            }
+            run.release(&mut overlap, i64::MIN).unwrap();
+            let time = |line: &String| {
+                parse_entry(line.as_bytes(), "mac").unwrap().unwrap().event["time"].clone()
+            };
+            let sent: Vec<Value> = sent(&mut rx)
+                .into_iter()
+                .filter_map(|e| e.record)
+                .map(|r| r.event["time"].clone())
+                .collect();
+            let want: Vec<Value> = want.into_iter().map(time).collect();
+            assert_eq!(sent, want, "log show read {} records", show.len());
+        }
+    }
+
+    #[test]
+    fn show_catches_up_from_a_second_before_the_cursor_to_after_the_stream_opened() {
+        let (run, _rx) = run(config(), Cursors::new());
+        let opened = 1_795_227_121_796_318;
+        let args = run.show_args(&Position::After(opened - 60_000_000, None), opened);
+        assert_eq!(
+            args[5..],
+            [
+                "--start",
+                "2026-11-21 02:11:00+0000",
+                "--end",
+                "2026-11-21 02:12:02+0000"
+            ]
+        );
+        assert_eq!(&run.show_args(&Position::Oldest, opened)[5..6], ["--end"]);
+        assert_eq!(
+            run.stream_args()[..5],
+            ["stream", "--style", "ndjson", "--level", "default"]
+        );
+    }
+
+    #[test]
+    fn a_program_that_cannot_run_is_named_at_build() {
+        let mut config = config();
+        config.program = OsString::from("log-not-installed");
+        let error = UnifiedLogSource::try_new(config).unwrap_err().to_string();
+        assert!(
+            error.contains("`syslog`") && error.contains("log-not-installed"),
+            "{error}"
+        );
+    }
+
+    /// A stand-in for `log` that prints `show.ndjson` for `show`, and the banner then
+    /// `stream.ndjson` for `stream`, noting each call's arguments.
+    #[cfg(unix)]
+    fn fake_log(dir: &std::path::Path) -> OsString {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("log");
+        let text = format!(
+            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\ncase \"$1\" in\n  help) exit 64 ;;\n  show) cat '{d}/show.ndjson' ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.ndjson'; exec sleep 30 ;;\nesac\n",
+            d = dir.display()
+        );
+        std::fs::write(&script, text).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script.into_os_string()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restart_catches_up_through_show_then_follows_the_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = |at: OffsetDateTime| {
+            format!(
+                "{} {:02}:{:02}:{:02}.{:06}+0000",
+                at.date(),
+                at.hour(),
+                at.minute(),
+                at.second(),
+                at.microsecond()
+            )
+        };
+        let now = OffsetDateTime::now_utc();
+        let second = time::Duration::SECOND;
+        let (older, both, newer) = (
+            stamp(now - second * 2),
+            stamp(now - second),
+            stamp(now + second * 60),
+        );
+        // `log` prints one record's tick alike in both readers, and its time can differ.
+        let at = |when: &str, tick: u64| {
+            with_all(&[
+                ("timestamp", &format!("\"{when}\"")),
+                ("machTimestamp", &tick.to_string()),
+            ])
+        };
+        let show = format!("{}\n{}\n", at(&older, 1), at(&both, 2));
+        std::fs::write(dir.path().join("show.ndjson"), show).unwrap();
+        let both_streamed = stamp(now - second + time::Duration::milliseconds(40));
+        let stream = format!("{}\n{}\n", at(&both_streamed, 2), at(&newer, 3));
+        std::fs::write(dir.path().join("stream.ndjson"), stream).unwrap();
+        let mut config = config();
+        config.program = fake_log(dir.path());
+        let source = UnifiedLogSource::try_new(config).unwrap();
+        let cursor = Position::After(micros(now - second * 5), None).encode();
+        let (out, mut rx) = mpsc::channel(16);
+        let shutdown = CancellationToken::new();
+        let task = source.spawn(SourceCtx {
+            cursors: Cursors::from([(StreamId("unified_log:syslog".into()), cursor)]),
+            stored: StoredCursors::default(),
+            out,
+            shutdown: shutdown.clone(),
+            start_no: 1,
+            registry: Arc::default(),
+        });
+        let mut times = Vec::new();
+        while times.len() < 3 {
+            let envelope = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            times.push(envelope.record.unwrap().event["time"].clone());
+        }
+        let late = tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await;
+        assert!(late.is_err(), "nothing more: {late:?}");
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+        assert_eq!(
+            times,
+            [rfc3339(&older), rfc3339(&both), rfc3339(&newer)],
+            "the record both printed is sent once"
+        );
+        let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+        let calls: Vec<&str> = calls
+            .lines()
+            .map(|c| c.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(calls, ["help", "stream", "show"], "the stream opens first");
+    }
+}
+
+/// Against the Mac's own unified log, written to with `logger`. A test skips, saying why, when
+/// this account can't read the log.
+#[cfg(all(test, target_os = "macos"))]
+mod on_macos {
+    use std::time::Duration;
+
+    use agent_core::cursor::{Cursors, StoredCursors};
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    fn readable() -> bool {
+        let works = Command::new("/usr/bin/log")
+            .args(["show", "--last", "1m", "--style", "ndjson"])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !works {
+            eprintln!("skipping: `log show` fails for this account");
+        }
+        works
+    }
+
+    fn source(tag: &str) -> UnifiedLogSource {
+        let host = Host {
+            id: None,
+            name: agent_core::platform::host_name(),
+            os: "macos".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "test".into(),
+        };
+        let section = UnifiedLogSection {
+            name: "syslog".into(),
+            predicate: Some(format!("eventMessage CONTAINS \"{tag}\"")),
+            start: StartSection::Now,
+            filters: Vec::new(),
+        };
+        UnifiedLogSource::try_new(UnifiedLogConfig::from_section(&section, &host, &agent)).unwrap()
+    }
+
+    fn start(
+        source: &UnifiedLogSource,
+        cursors: Cursors,
+    ) -> (
+        mpsc::Receiver<Envelope>,
+        CancellationToken,
+        JoinHandle<Result<(), SourceError>>,
+    ) {
+        let (out, rx) = mpsc::channel(64);
+        let shutdown = CancellationToken::new();
+        let task = source.spawn(SourceCtx {
+            cursors,
+            stored: StoredCursors::default(),
+            out,
+            shutdown: shutdown.clone(),
+            start_no: 1,
+            registry: Arc::default(),
+        });
+        (rx, shutdown, task)
+    }
+
+    fn write(message: &str) {
+        let status = Command::new("logger").arg(message).status();
+        assert!(status.is_ok_and(|s| s.success()), "logger did not write");
+    }
+
+    /// Every envelope up to the record whose message ends with `want`, or the source's error.
+    async fn until(
+        rx: &mut mpsc::Receiver<Envelope>,
+        task: &mut JoinHandle<Result<(), SourceError>>,
+        want: &str,
+    ) -> Vec<Envelope> {
+        let mut got = Vec::new();
+        loop {
+            let envelope = tokio::select! {
+                envelope = tokio::time::timeout(Duration::from_secs(30), rx.recv()) => {
+                    envelope.unwrap_or_else(|_| panic!("no `{want}` within 30 s: {got:?}"))
+                }
+                ended = &mut *task => panic!("the source ended: {ended:?}"),
+            };
+            let envelope = envelope.unwrap();
+            let found = envelope
+                .record
+                .as_ref()
+                .and_then(|r| r.event["message"].as_str())
+                .is_some_and(|m| m.ends_with(want));
+            got.push(envelope);
+            if found {
+                return got;
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_predicate_is_one_log_accepts() {
+        if !readable() {
+            return;
+        }
+        let output = Command::new("/usr/bin/log")
+            .args(["show", "--last", "1m", "--style", "ndjson"])
+            .args(["--predicate", DEFAULT_PREDICATE])
+            .stdout(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_stream_sends_a_record_and_a_restart_reads_what_came_meanwhile() {
+        if !readable() {
+            return;
+        }
+        let tag = format!("hyperi-agent-test-{}", std::process::id());
+        let source = source(&tag);
+        let (mut rx, shutdown, mut task) = start(&source, Cursors::new());
+        // A failed assert must still stop the reader, or the runtime waits on it for ever.
+        let stop = shutdown.clone().drop_guard();
+        // `log stream` takes a moment to open after it starts.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        write(&format!("{tag} one"));
+        let got = until(&mut rx, &mut task, "one").await;
+        assert!(got[0].record.is_none(), "the start marker comes first");
+        let last = got.last().unwrap();
+        let one = last.record.clone().unwrap();
+        assert_eq!(one.event["key"], "syslog");
+        assert_eq!(one.event["process"], "logger");
+        assert!(one.event["host"].as_str().is_some_and(|h| !h.is_empty()));
+        assert!(one.event["pid"].is_number());
+        assert!(one.time.is_some());
+        let cursor = last.cursor.clone();
+        drop(stop);
+        task.await.unwrap().unwrap();
+
+        write(&format!("{tag} two"));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let stream = StreamId("unified_log:syslog".into());
+        let (mut rx, shutdown, mut task) = start(&source, Cursors::from([(stream, cursor)]));
+        let _stop = shutdown.clone().drop_guard();
+        let got = until(&mut rx, &mut task, "two").await;
+        let again: Vec<&Record> = got
+            .iter()
+            .filter_map(|e| e.record.as_ref())
+            .filter(|r| r.id == one.id)
+            .collect();
+        assert!(
+            again.is_empty(),
+            "the last record sent is not sent again: {again:?}"
+        );
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+    }
+}

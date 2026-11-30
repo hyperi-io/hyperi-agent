@@ -26,7 +26,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{CollectionSection, Level, LevelSetting};
-use crate::cursor::{Cursor, Cursors, StreamId};
+use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceRegistry;
 
@@ -453,6 +453,7 @@ impl Source for LeveledSource {
             control: Arc::clone(&self.control),
             meter: self.control.meter(),
             cursors: ctx.cursors,
+            stored: ctx.stored,
             out: ctx.out,
             start_no: ctx.start_no,
             shutdown: ctx.shutdown,
@@ -474,6 +475,7 @@ struct Run {
     meter: Arc<Meter>,
     /// The last cursor sent on each stream, which the next level's sources resume from.
     cursors: Cursors,
+    stored: StoredCursors,
     out: mpsc::Sender<Envelope>,
     start_no: u32,
     shutdown: CancellationToken,
@@ -575,6 +577,7 @@ impl Run {
                     .filter(|(stream, _)| source.owns(stream))
                     .map(|(s, c)| (s.clone(), c.clone()))
                     .collect(),
+                stored: self.stored.clone(),
                 out: tx.clone(),
                 shutdown: stop.clone(),
                 start_no: self.start_no,

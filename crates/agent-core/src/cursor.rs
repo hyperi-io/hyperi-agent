@@ -52,6 +52,29 @@ impl Cursor {
 /// The last acknowledged cursor of each stream.
 pub type Cursors = HashMap<StreamId, Cursor>;
 
+/// A read-only view of the cursors the pipeline has stored, for a source that acts on what is
+/// kept rather than what it sent. A cursor shows here only once its commit to the store succeeds.
+#[derive(Debug, Clone, Default)]
+pub struct StoredCursors(Arc<Mutex<Cursors>>);
+
+impl StoredCursors {
+    /// A view of `stored`, which its owner updates as each commit succeeds.
+    #[must_use]
+    pub const fn shared(stored: Arc<Mutex<Cursors>>) -> Self {
+        Self(stored)
+    }
+
+    /// `stream`'s stored cursor, if it has one.
+    #[must_use]
+    pub fn get(&self, stream: &StreamId) -> Option<Cursor> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(stream)
+            .cloned()
+    }
+}
+
 /// Errors from the cursor store.
 #[derive(Debug, thiserror::Error)]
 #[error("cursor store {path}: {source}")]
