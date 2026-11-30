@@ -4,8 +4,8 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 
 ## Collection and delivery
 
-- `sources`: leave it out on Linux and the agent reads `auth.log` or `secure`, or with neither, the journal's auth and authpriv entries. On Windows it reads the Event Log selection the MSI installs for the `collection` level, `medium` by default, plus the overlays for the host's roles, such as `dc` on a domain controller. On macOS it reads edge-integration-macos's spool where it is installed, else the unified log.
-- `collection.budget.eps`: events per second the default selection may send. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on Linux and macOS the budget only reports. Off by default.
+- `sources`: leave it out on Linux and the agent reads the auth log and auditd's log, plus the system log and the package manager logs from the `medium` level. On Windows it reads the Event Log selection the MSI installs for the `collection` level, `medium` by default, plus the overlays for the host's roles, such as `dc` on a domain controller. On macOS it reads edge-integration-macos's spool where it is installed, else the unified log.
+- `collection.budget.eps`: events per second the default selection may send. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on macOS the budget only reports. Off by default.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.

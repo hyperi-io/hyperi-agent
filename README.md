@@ -4,7 +4,7 @@ An open source log and metrics agent for Windows, Linux and macOS that ships to 
 
 - Windows 10 and Server 2016 or later: the Event Log, IIS, SQL Server, DNS, DHCP, NPS, Exchange, AD CS and AD FS. Installed by MSI, set by Group Policy.
 - Linux, x86_64 and arm64: the journal, nginx, Apache, PostgreSQL, MySQL, BIND, Postfix and more, plus Docker hosts and Kubernetes nodes. Installed from signed deb, rpm and apk repos.
-- macOS: the log files you list, under a LaunchDaemon. Set by Jamf or a managed profile.
+- macOS: the unified log, or edge-integration-macos's Endpoint Security and unified log spool, plus the log files you list, under a LaunchDaemon. Set by Jamf or a managed profile.
 
 The agents from the big log platforms have all gone back to steering your data into their backends. This one hasn't, and an Apache-2.0 release stays open for good. It finds the services on a host, reads their logs from each service's config, holds batches on disk through an outage, and delivers at least once over HTTPS, syslog, gRPC or OTLP. It opens no listening port and never changes what the host logs. Point it where you like, and move it when you change your mind.
 
