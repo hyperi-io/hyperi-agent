@@ -71,7 +71,7 @@ Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as 
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
 
-On a Mac with edge-integration-macos, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, so its forwarder sends nothing and deletes no segment the agent hasn't stored ([default collection](collection.md#macos)).
+On a Mac with edge-integration-macos v0.2.1 or later, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, and restart its forwarder. It then sends nothing and deletes no segment the agent hasn't stored, bar what its spool cap drops ([default collection](collection.md#macos)).
 
 ## Fleet installs
 
@@ -80,7 +80,7 @@ A fleet installs the agent with the tool that already manages its hosts, and set
 - Intune: add the MSI as a line-of-business app, or as a Win32 app with the install command `msiexec /i hyperi-agent-<version>.msi /qn`. For the settings, import the ADMX and ADML under Configuration, Import ADMX, and set them in an Imported Administrative templates profile.
 - Configuration Manager: an application with a Windows Installer deployment type made from the MSI.
 - Group Policy: assign the MSI to computers under Computer Configuration, Policies, Software Settings, Software installation, from a share the computer accounts can read. The ADMX settings go in the same GPO or another. A newer release's package set to upgrade the older one replaces it in place, as every release shares the UpgradeCode `D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC`.
-- Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` from the release's macOS folder as a root script. Where edge-integration-macos runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences.
+- Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` from the release's macOS folder as a root script. Where edge-integration-macos runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences, which its forwarder reads when it starts.
 - Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches.
 
 ```bash

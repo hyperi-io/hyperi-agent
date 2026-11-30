@@ -28,6 +28,7 @@ glob.workspace = true
 hickory-proto.workspace = true
 hostname.workspace = true
 ipnet.workspace = true
+memchr.workspace = true
 metrics.workspace = true
 ratelimit.workspace = true
 regex.workspace = true

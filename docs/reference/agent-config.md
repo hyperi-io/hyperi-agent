@@ -4971,12 +4971,12 @@ service: `sshd` is `sshd.service`.
 
 **Description:** One stream of edge-integration-macos's spool.
 
-| Property                                      | Pattern | Type   | Deprecated | Definition                   | Title/Description                                                                                                       |
-| --------------------------------------------- | ------- | ------ | ---------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| - [filters](#sources_items_oneOf_i3_filters ) | No      | array  | No         | -                            | Filter rules, each dropping, masking or keeping a matching record.                                                      |
-| + [name](#sources_items_oneOf_i3_name )       | No      | string | No         | -                            | Unique among sources.                                                                                                   |
-| + [stream](#sources_items_oneOf_i3_stream )   | No      | object | No         | In #/$defs/HyperiAuditStream | \`audit\` for the Endpoint Security events its rules keyed, \`syslog\` for the unified log records its predicate picks. |
-| + [type](#sources_items_oneOf_i3_type )       | No      | const  | No         | -                            | -                                                                                                                       |
+| Property                                      | Pattern | Type   | Deprecated | Definition                   | Title/Description                                                                                                                                                        |
+| --------------------------------------------- | ------- | ------ | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| - [filters](#sources_items_oneOf_i3_filters ) | No      | array  | No         | -                            | Filter rules, each dropping, masking or keeping a matching record.                                                                                                       |
+| + [name](#sources_items_oneOf_i3_name )       | No      | string | No         | -                            | Unique among sources.                                                                                                                                                    |
+| + [stream](#sources_items_oneOf_i3_stream )   | No      | object | No         | In #/$defs/HyperiAuditStream | \`audit\` for the Endpoint Security events the integration's rules match, \`syslog\` for the unified log records its predicate picks. Each stream is read by one source. |
+| + [type](#sources_items_oneOf_i3_type )       | No      | const  | No         | -                            | -                                                                                                                                                                        |
 
 ##### <a name="sources_items_oneOf_i3_filters"></a>8.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`
 
@@ -5034,7 +5034,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | **Additional properties** | Any type allowed          |
 | **Defined in**            | #/$defs/HyperiAuditStream |
 
-**Description:** `audit` for the Endpoint Security events its rules keyed, `syslog` for the unified log records its predicate picks.
+**Description:** `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.
 
 | One of(Option)                                    |
 | ------------------------------------------------- |
@@ -5048,7 +5048,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** Endpoint Security events its rules keyed, such as `T1548.003_sudo`.
+**Description:** Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`.
 
 Specific value: `"audit"`
 

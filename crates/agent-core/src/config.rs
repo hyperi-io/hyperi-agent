@@ -1178,7 +1178,7 @@ impl JournaldSection {
 pub struct HyperiAuditSection {
     /// Unique among sources.
     pub name: String,
-    /// `audit` for the Endpoint Security events its rules keyed, `syslog` for the unified log records its predicate picks.
+    /// `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.
     pub stream: HyperiAuditStream,
     /// Filter rules, each dropping, masking or keeping a matching record.
     #[serde(default)]
@@ -1186,10 +1186,10 @@ pub struct HyperiAuditSection {
 }
 
 /// A stream of edge-integration-macos's spool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HyperiAuditStream {
-    /// Endpoint Security events its rules keyed, such as `T1548.003_sudo`.
+    /// Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`.
     Audit,
     /// The unified log records its predicate picks.
     Syslog,
@@ -1206,7 +1206,7 @@ impl HyperiAuditStream {
     }
 }
 
-/// The macOS unified log at the default level and above, read through `log stream`.
+/// The macOS unified log at the default level and above, read through `log stream`, and after a restart through `log show` from the last record sent.
 ///
 /// Parsed on every OS so a config is checked the same way everywhere, built only on macOS.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -2233,6 +2233,7 @@ impl AgentConfig {
             ));
         }
         let mut names = HashSet::new();
+        let mut spool_streams = HashSet::new();
         for (i, source) in sources.iter().enumerate() {
             let key = format!("sources[{i}]");
             check.filters(
@@ -2266,7 +2267,17 @@ impl AgentConfig {
                     }
                 }
                 SourceSection::Journald(j) => Self::validate_journald_source(check, &key, j)?,
-                SourceSection::HyperiAudit(_) => {}
+                SourceSection::HyperiAudit(h) => {
+                    if !spool_streams.insert(h.stream) {
+                        return Err(check.invalid(
+                            format!("{key}.stream"),
+                            format!(
+                                "`{}` is read by another source: both would send its records and write its cursor file",
+                                h.stream.as_str()
+                            ),
+                        ));
+                    }
+                }
                 SourceSection::UnifiedLog(u) => {
                     if u.predicate.as_deref().is_some_and(|p| p.trim().is_empty()) {
                         return Err(check.invalid(
@@ -3577,6 +3588,10 @@ sink:
                 "sources[2].predicate",
             ),
             ("{type: unified_log, name: u, level: debug}", "level"),
+            (
+                "{type: hyperi_audit, name: a, stream: audit}\n  - {type: hyperi_audit, name: b, stream: audit}",
+                "sources[3].stream",
+            ),
         ] {
             let error = load(&with(text)).unwrap_err().to_string();
             assert!(error.contains(key), "{text}: {error}");

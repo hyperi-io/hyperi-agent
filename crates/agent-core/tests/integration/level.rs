@@ -251,3 +251,72 @@ async fn a_level_whose_sources_cannot_be_built_keeps_the_level_running() {
     running.await.unwrap().unwrap();
     drained.await.unwrap();
 }
+
+/// Sends the stored cursor of `STREAM` once its owner has stored one, as a cursor file writer does.
+struct StoredWatcher;
+
+impl Source for StoredWatcher {
+    fn name(&self) -> &'static str {
+        "default"
+    }
+
+    fn owns(&self, stream: &StreamId) -> bool {
+        stream.0 == STREAM
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        tokio::spawn(async move {
+            let stream = StreamId(STREAM.into());
+            let seen = loop {
+                if let Some(cursor) = ctx.stored.get(&stream) {
+                    break cursor;
+                }
+                tokio::select! {
+                    () = ctx.shutdown.cancelled() => return Ok(()),
+                    () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                }
+            };
+            let envelope = Envelope {
+                stream,
+                record: None,
+                cursor: seen,
+                start_no: ctx.start_no,
+            };
+            let _ = ctx.out.send(envelope).await;
+            ctx.shutdown.cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_source_a_level_starts_sees_what_the_pipeline_stores_after_it_started() {
+    let collection = CollectionSection::default();
+    let control = LevelControl::new(&collection, Selection::ByLevel);
+    let watcher = || -> Arc<dyn Source> { Arc::new(StoredWatcher) };
+    let build: BuildLevel = Arc::new(move |_| Ok(vec![watcher()]));
+    let source = LeveledSource::new(Arc::clone(&control), build, vec![watcher()]);
+    let stored = Arc::new(std::sync::Mutex::new(Cursors::default()));
+    let shutdown = CancellationToken::new();
+    let (tx, mut rx) = mpsc::channel::<Envelope>(16);
+    let running = source.spawn(SourceCtx {
+        cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::shared(Arc::clone(&stored)),
+        out: tx,
+        shutdown: shutdown.clone(),
+        start_no: 1,
+        registry: std::sync::Arc::default(),
+    });
+    let cursor = Cursor(Bytes::from_static(b"stored"));
+    stored
+        .lock()
+        .unwrap()
+        .insert(StreamId(STREAM.into()), cursor.clone());
+    let seen = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .expect("the inner source never saw the stored cursor")
+        .unwrap();
+    assert_eq!(seen.cursor, cursor);
+    shutdown.cancel();
+    running.await.unwrap().unwrap();
+}

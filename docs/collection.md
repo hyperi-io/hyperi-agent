@@ -6,7 +6,7 @@ With no `sources` in the config, the agent picks what to read from the host. Ser
 |---|---|
 | Linux | The auth log and auditd's log at every level, then the rest of the system log and the package manager logs from `medium` |
 | Windows | The Event Log selection for the `collection` level, plus an overlay per detected role |
-| macOS | Both streams of edge-integration-macos's spool where it is installed, else the unified log through `log stream`, the same at every level |
+| macOS | Both streams of edge-integration-macos's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing |
 
 A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
@@ -30,22 +30,26 @@ On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` s
 
 ## macOS
 
-Where edge-integration-macos is installed, so `/var/db/hyperi-audit/installed.sha` exists, the agent reads its spool:
+Where edge-integration-macos's marker, `/var/db/hyperi-audit/installed.sha`, exists or the agent isn't allowed to look, the agent reads the integration's spool:
 
 | Source | Reads |
 |---|---|
-| `audit` | The Endpoint Security events the integration's rules keyed, such as `T1548.003_sudo`, with its `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers |
+| `audit` | The Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`, and the integration's `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers |
 | `syslog` | The unified log records its predicate picks, keyed `syslog`, or `hyperi_syslog_loss` where `log` reported records lost |
 
-Each source reads a spool segment once a later one exists or its minute has passed, and nothing else in the folder: not `.last`, and never `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment the agent has stored, so the integration's forwarder deletes no segment the agent hasn't kept. A segment the integration's spool cap deletes before the agent reads it is a gap record.
+Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The forwarder deletes no segment past that one.
 
-The agent needs edge-integration-macos v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. Lines a step back appends to the last segment read are read from where the agent stopped.
+The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. One deleted while the agent was stopped, and never listed, goes unreported.
 
-Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Its forwarder then sends nothing and each record reaches the receiver once. The spool is root's alone, so run `validate --explain` with sudo to see this selection.
+The agent needs edge-integration-macos v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it, and the agent reads the new lines from where it stopped.
 
-Without the integration, the `syslog` source runs `log stream` with the integration's predicate: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has the fields the integration writes: `time`, `host`, `key`, `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`. After a restart `log show` reads from the last record stored, and a `lossEvent` sends a gap record ahead of it. A `unified_log` source's `predicate` replaces the default.
+Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, which reads its settings when it starts: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. It sends nothing from then on, so the agent is the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
-Both sources drop the records the agent itself logs, as its TLS checks log through securityd.
+Without the integration, the `syslog` source runs `log stream` with the integration's predicate: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
+
+After a restart `log show` reads from a second before the last record stored and skips what was sent, bar the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. A `unified_log` source's `predicate` replaces the default.
+
+Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
 ## Windows levels, overlays and the load budget
 
