@@ -194,11 +194,7 @@ impl Sink for SyslogSink {
                     };
                 }
             };
-            match self
-                .transport
-                .send_batch_by(&records, deadline.into_std())
-                .await
-            {
+            match self.transport.send_batch_by(&records, deadline).await {
                 SendResult::Ok => Delivery::Delivered,
                 SendResult::Backpressured | SendResult::RetryAfter(_) => Delivery::Retry {
                     after: None,

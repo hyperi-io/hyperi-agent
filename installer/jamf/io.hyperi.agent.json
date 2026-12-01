@@ -1059,7 +1059,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1086,6 +1086,13 @@
                           "enum": [
                             "keep"
                           ]
+                        },
+                        {
+                          "description": "The record is scrubbed in mode, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "scrub"
+                          ]
                         }
                       ]
                     },
@@ -1103,6 +1110,38 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "mode": {
+                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
+                      "anyOf": [
+                        {
+                          "description": "What a scrub does.",
+                          "anyOf": [
+                            {
+                              "description": "What is found is replaced with a token.",
+                              "type": "string",
+                              "enum": [
+                                "enforce"
+                              ]
+                            },
+                            {
+                              "description": "What is found is counted, and the record is sent as it is.",
+                              "type": "string",
+                              "enum": [
+                                "observe"
+                              ]
+                            },
+                            {
+                              "description": "Nothing is looked for.",
+                              "type": "string",
+                              "enum": [
+                                "off"
+                              ]
+                            }
+                          ]
+                        },
+                        {}
+                      ]
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",
@@ -1155,7 +1194,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run last, on a record that is sent. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1182,6 +1221,13 @@
                           "enum": [
                             "keep"
                           ]
+                        },
+                        {
+                          "description": "The record is scrubbed in mode, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "scrub"
+                          ]
                         }
                       ]
                     },
@@ -1199,6 +1245,38 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "mode": {
+                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
+                      "anyOf": [
+                        {
+                          "description": "What a scrub does.",
+                          "anyOf": [
+                            {
+                              "description": "What is found is replaced with a token.",
+                              "type": "string",
+                              "enum": [
+                                "enforce"
+                              ]
+                            },
+                            {
+                              "description": "What is found is counted, and the record is sent as it is.",
+                              "type": "string",
+                              "enum": [
+                                "observe"
+                              ]
+                            },
+                            {
+                              "description": "Nothing is looked for.",
+                              "type": "string",
+                              "enum": [
+                                "off"
+                              ]
+                            }
+                          ]
+                        },
+                        {}
+                      ]
                     },
                     "pattern": {
                       "description": "With mask: a regular expression, each match of which in the field is replaced.",

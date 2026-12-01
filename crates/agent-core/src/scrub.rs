@@ -393,11 +393,10 @@ fn rule_config(section: &ScrubSection) -> Result<RuleConfig, String> {
 
 /// `allow` as the scrubber takes it.
 fn allowlist(allow: &AllowValuesSection) -> AllowlistConfig {
-    AllowlistConfig {
-        regexes: allow.regexes.clone(),
-        stopwords: allow.stopwords.clone(),
-        ..AllowlistConfig::default()
-    }
+    let mut config = AllowlistConfig::default();
+    config.regexes.clone_from(&allow.regexes);
+    config.stopwords.clone_from(&allow.stopwords);
+    config
 }
 
 /// `path` without its leading `event.`, or `None` when it isn't under `event`.

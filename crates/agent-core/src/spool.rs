@@ -267,20 +267,16 @@ impl TransportSender for SinkSender {
     }
 
     async fn send_batch(&self, records: &[SpoolRecord]) -> SendResult {
-        let deadline = std::time::Instant::now() + self.parts.attempt_timeout;
+        let deadline = Instant::now() + self.parts.attempt_timeout;
         self.send_batch_by(records, deadline).await
     }
 
-    async fn send_batch_by(
-        &self,
-        records: &[SpoolRecord],
-        deadline: std::time::Instant,
-    ) -> SendResult {
+    async fn send_batch_by(&self, records: &[SpoolRecord], deadline: Instant) -> SendResult {
         let batch = decode(records);
         if batch.is_empty() {
             return SendResult::Ok;
         }
-        self.resolve(&batch, Instant::from_std(deadline)).await
+        self.resolve(&batch, deadline).await
     }
 }
 
