@@ -1,6 +1,6 @@
 # Installing hyperi-agent
 
-Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed `SHA256SUMS`. The Windows MSI and the macOS binaries aren't code-signed yet.
+Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed `SHA256SUMS`. The Windows MSI and the macOS binaries aren't code-signed yet. Code signing costs money every year, and Apple and Microsoft are the opposite of charities, so signed Windows and macOS builds come once a support agreement pays for them.
 
 Each release's MSI, deb, rpm, apk, tarballs, SBOMs and policy templates are attached to its [GitHub release](https://github.com/hyperi-io/hyperi-agent/releases) under versioned names, such as `hyperi-agent_0.3.1_amd64.deb`. GitHub shows each file's SHA-256 beside it.
 
