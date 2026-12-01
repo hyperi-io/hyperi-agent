@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
-use grippo::scrub::{
+use scalo::grippo::scrub::{
     AllowlistConfig, FIELD_RULE, GITLEAKS, HashKey, Kind, Layers, PII_RULES, Redaction, Report,
     RuleConfig, ScrubError, ScrubScratch, Scrubber, ScrubberBuilder, SkipReason, Strictness,
 };
