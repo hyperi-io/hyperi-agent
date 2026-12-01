@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.3](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.2...v0.3.3) (2026-12-01)
+
+### Bug Fixes
+
+* **core:** scrub secrets and PII from records ([57e72f5](https://github.com/hyperi-io/hyperi-agent/commit/57e72f519592bfc5fa2e0885bcbf7166ae213cce))
+* **macos:** collect the audit spool or unified log ([e2fa45b](https://github.com/hyperi-io/hyperi-agent/commit/e2fa45bb52bd6c97f15d2868fe3033be0c3b3e99))
+* **macos:** prevent spool and unified log record loss ([a51e6cb](https://github.com/hyperi-io/hyperi-agent/commit/a51e6cb44841a7361e25b78054420fd6436bf1b0))
+* **test:** wait for a denied channel ACL to take effect ([38ee499](https://github.com/hyperi-io/hyperi-agent/commit/38ee4993f1d8f054d2978455c5fd522dd22bf1aa))
+
 ## [0.3.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.1...v0.3.2) (2026-11-29)
 
 ### Bug Fixes
