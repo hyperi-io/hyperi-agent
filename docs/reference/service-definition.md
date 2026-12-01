@@ -171,12 +171,19 @@
           - [9.1.8.1.1.1. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 0`](#logs_items_filters_items_action_oneOf_i0)
           - [9.1.8.1.1.2. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 1`](#logs_items_filters_items_action_oneOf_i1)
           - [9.1.8.1.1.3. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 2`](#logs_items_filters_items_action_oneOf_i2)
+          - [9.1.8.1.1.4. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 3`](#logs_items_filters_items_action_oneOf_i3)
         - [9.1.8.1.2. Property `Definition > logs > logs items > filters > filters items > expression`](#logs_items_filters_items_expression)
         - [9.1.8.1.3. Property `Definition > logs > logs items > filters > filters items > field`](#logs_items_filters_items_field)
         - [9.1.8.1.4. Property `Definition > logs > logs items > filters > filters items > fields`](#logs_items_filters_items_fields)
           - [9.1.8.1.4.1. Definition > logs > logs items > filters > filters items > fields > fields items](#logs_items_filters_items_fields_items)
-        - [9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > pattern`](#logs_items_filters_items_pattern)
-        - [9.1.8.1.6. Property `Definition > logs > logs items > filters > filters items > replace`](#logs_items_filters_items_replace)
+        - [9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > mode`](#logs_items_filters_items_mode)
+          - [9.1.8.1.5.1. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > ScrubModeSection`](#logs_items_filters_items_mode_anyOf_i0)
+            - [9.1.8.1.5.1.1. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`](#logs_items_filters_items_mode_anyOf_i0_oneOf_i0)
+            - [9.1.8.1.5.1.2. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`](#logs_items_filters_items_mode_anyOf_i0_oneOf_i1)
+            - [9.1.8.1.5.1.3. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`](#logs_items_filters_items_mode_anyOf_i0_oneOf_i2)
+          - [9.1.8.1.5.2. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 1`](#logs_items_filters_items_mode_anyOf_i1)
+        - [9.1.8.1.6. Property `Definition > logs > logs items > filters > filters items > pattern`](#logs_items_filters_items_pattern)
+        - [9.1.8.1.7. Property `Definition > logs > logs items > filters > filters items > replace`](#logs_items_filters_items_replace)
     - [9.1.9. Property `Definition > logs > logs items > include`](#logs_items_include)
       - [9.1.9.1. Definition > logs > logs items > include > include items](#logs_items_include_items)
     - [9.1.10. Property `Definition > logs > logs items > journal`](#logs_items_journal)
@@ -2324,8 +2331,9 @@ Specific value: `"ymd"`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. Keep rules run last, on a record
-that is sent. A rule that fails on a record lets it through unchanged.
+in order, and the first that matches drops the record. Keep rules run on a record that is
+sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
+on a record lets it through unchanged.
 
 | Property                                              | Pattern | Type            | Deprecated | Definition                     | Title/Description                                                                                                                                          |
 | ----------------------------------------------------- | ------- | --------------- | ---------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2333,6 +2341,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | + [expression](#logs_items_filters_items_expression ) | No      | string          | No         | -                              | The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)<br />lists its operators and functions. |
 | - [field](#logs_items_filters_items_field )           | No      | string or null  | No         | -                              | With \`mask\`: the field to rewrite, a dotted path under \`event\`, such as<br />\`event.event_data.CommandLine\`.                                         |
 | - [fields](#logs_items_filters_items_fields )         | No      | array of string | No         | -                              | With \`keep\`: the fields the record keeps, dotted paths under \`event\`. Any other field<br />under \`event\` is removed.                                 |
+| - [mode](#logs_items_filters_items_mode )             | No      | Combination     | No         | -                              | With \`scrub\`: \`enforce\`, the default, \`observe\` or \`off\`, in place of \`scrub.mode\`.                                                              |
 | - [pattern](#logs_items_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                                                         |
 | - [replace](#logs_items_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                                                   |
 
@@ -2353,6 +2362,7 @@ that is sent. A rule that fails on a record lets it through unchanged.
 | [item 0](#logs_items_filters_items_action_oneOf_i0) |
 | [item 1](#logs_items_filters_items_action_oneOf_i1) |
 | [item 2](#logs_items_filters_items_action_oneOf_i2) |
+| [item 3](#logs_items_filters_items_action_oneOf_i3) |
 
 ###### <a name="logs_items_filters_items_action_oneOf_i0"></a>9.1.8.1.1.1. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 0`
 
@@ -2386,6 +2396,17 @@ Specific value: `"mask"`
 **Description:** The record keeps only `fields` under `event`, and goes on.
 
 Specific value: `"keep"`
+
+###### <a name="logs_items_filters_items_action_oneOf_i3"></a>9.1.8.1.1.4. Property `Definition > logs > logs items > filters > filters items > action > oneOf > item 3`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** The record is scrubbed in `mode`, and goes on.
+
+Specific value: `"scrub"`
 
 ###### <a name="logs_items_filters_items_expression"></a>9.1.8.1.2. Property `Definition > logs > logs items > filters > filters items > expression`
 
@@ -2436,7 +2457,79 @@ under `event` is removed.
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="logs_items_filters_items_pattern"></a>9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > pattern`
+###### <a name="logs_items_filters_items_mode"></a>9.1.8.1.5. Property `Definition > logs > logs items > filters > filters items > mode`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** With `scrub`: `enforce`, the default, `observe` or `off`, in place of `scrub.mode`.
+
+| Any of(Option)                                              |
+| ----------------------------------------------------------- |
+| [ScrubModeSection](#logs_items_filters_items_mode_anyOf_i0) |
+| [item 1](#logs_items_filters_items_mode_anyOf_i1)           |
+
+###### <a name="logs_items_filters_items_mode_anyOf_i0"></a>9.1.8.1.5.1. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > ScrubModeSection`
+
+|                           |                          |
+| ------------------------- | ------------------------ |
+| **Type**                  | `combining`              |
+| **Required**              | No                       |
+| **Additional properties** | Any type allowed         |
+| **Defined in**            | #/$defs/ScrubModeSection |
+
+**Description:** What a scrub does.
+
+| One of(Option)                                             |
+| ---------------------------------------------------------- |
+| [item 0](#logs_items_filters_items_mode_anyOf_i0_oneOf_i0) |
+| [item 1](#logs_items_filters_items_mode_anyOf_i0_oneOf_i1) |
+| [item 2](#logs_items_filters_items_mode_anyOf_i0_oneOf_i2) |
+
+###### <a name="logs_items_filters_items_mode_anyOf_i0_oneOf_i0"></a>9.1.8.1.5.1.1. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** What is found is replaced with a token.
+
+Specific value: `"enforce"`
+
+###### <a name="logs_items_filters_items_mode_anyOf_i0_oneOf_i1"></a>9.1.8.1.5.1.2. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** What is found is counted, and the record is sent as it is.
+
+Specific value: `"observe"`
+
+###### <a name="logs_items_filters_items_mode_anyOf_i0_oneOf_i2"></a>9.1.8.1.5.1.3. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Nothing is looked for.
+
+Specific value: `"off"`
+
+###### <a name="logs_items_filters_items_mode_anyOf_i1"></a>9.1.8.1.5.2. Property `Definition > logs > logs items > filters > filters items > mode > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="logs_items_filters_items_pattern"></a>9.1.8.1.6. Property `Definition > logs > logs items > filters > filters items > pattern`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2445,7 +2538,7 @@ under `event` is removed.
 
 **Description:** With `mask`: a regular expression, each match of which in the field is replaced.
 
-###### <a name="logs_items_filters_items_replace"></a>9.1.8.1.6. Property `Definition > logs > logs items > filters > filters items > replace`
+###### <a name="logs_items_filters_items_replace"></a>9.1.8.1.7. Property `Definition > logs > logs items > filters > filters items > replace`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2634,8 +2727,9 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
 `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 
 Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. Keep rules run last, on a record
-that is sent. A rule that fails on a record lets it through unchanged.
+in order, and the first that matches drops the record. Keep rules run on a record that is
+sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
+on a record lets it through unchanged.
 
 #### <a name="logs_items_rules"></a>9.1.14. Property `Definition > logs > logs items > rules`
 

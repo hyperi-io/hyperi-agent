@@ -1,5 +1,7 @@
 # hyperi-agent
 
+[![CI](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat)](LICENSE)
+
 An open source log and metrics agent for Windows, Linux and macOS that ships to any receiver speaking an open protocol.
 
 - Windows 10 and Server 2016 or later: the Event Log, IIS, SQL Server, DNS, DHCP, NPS, Exchange, AD CS and AD FS. Installed by MSI, set by Group Policy.
@@ -14,8 +16,6 @@ The agents from the big log platforms have all gone back to steering your data i
 > 2. Platform-native, opinionated and automated: the platform's own logging, configured and deployed by us. Sysmon and the Windows audit policy (edge-integration-windows), auditd and rsyslog (edge-integration-linux), Endpoint Security and the unified log (edge-integration-macos).
 > 3. An agent, for what neither reaches: hosts outside a domain, log files, and channels WEF cannot carry, such as DNS server analytic logging. Ours is hyperi-agent. Third-party agents a site already runs, such as Elastic Beats, are taken natively too.
 
-[![CI](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat)](LICENSE)
-
 ## What it does
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
@@ -25,12 +25,13 @@ The agents from the big log platforms have all gone back to steering your data i
 - Drops, masks or trims records at the host with [CEL](https://cel.dev/overview/cel-overview) rules, per source or before the sink.
 - Sends host and agent metrics over OTLP once you turn them on: CPU time by mode, memory, disks, network and the agent's pipeline.
 - Narrows a batch the receiver refuses down to the bad record, and parks that record in a reject file.
-- Shows records live as they pass with `hyperi-agent tap`, to an administrator or the agent's account.
+- Shows records live with `hyperi-agent tap`, to an administrator or the agent's account.
 
 ## What we do differently
 
 - Config over code. Every service the agent knows is a YAML definition, and a site adds one for its in-house app the same way, with no code and no release from us. `hyperi-agent services list` prints the catalogue ([docs/services.md](docs/services.md)).
 - Discovery. It finds the services on a host and reads their log paths from each service's config, not from a list of default paths.
+- Secrets and personal data masked by default ([filters](docs/filters.md#scrubbing)).
 - Opinionated defaults. On Windows and Linux, with no sources listed, it reads what matters for the host's OS and roles, within a budget so it can't swamp the receiver.
 - Fleet management with the tools you have. Group Policy on Windows, Jamf and managed profiles on macOS, a YAML file anywhere. No management server.
 - Open at both ends. An Apache-2.0 licence, and open protocols out.
@@ -112,7 +113,7 @@ The agent sends records only to the destinations its config names, and nothing t
 - [Metrics](docs/metrics.md): what the agent measures about the host and itself, the series' names, and which filesystems and interfaces count.
 - [Managed config](docs/managed-config.md): Group Policy, Jamf and macOS managed preferences, and how they layer over agent.yaml.
 - [Working on the code](CONTRIBUTING.md#context): layout, the commands that test a change, and what tends to bite.
-- `hyperi-agent validate --explain` prints what a given config will run, and why. `hyperi-agent tap` prints the records the running agent sends, one JSON object a line. `--before-filter` shows them after each source's filter rules and before the sink's, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches, such as `event.message.contains("denied")`.
+- `hyperi-agent validate --explain` prints what a given config will run, and why. `hyperi-agent tap` prints the records the running agent sends, as JSON lines. `--before-filter` shows them after each source's filter rules and before the sink's, `--source <name>` narrows them to one source, and `--filter '<CEL>'` to the ones the expression matches.
 
 ## Help, contributing and licence
 

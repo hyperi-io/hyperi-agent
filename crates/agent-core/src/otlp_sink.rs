@@ -240,7 +240,7 @@ impl Sink for OtlpSink {
             let sent = self
                 .connection
                 .transport
-                .send_batch_by(&entries, deadline.into_std())
+                .send_batch_by(&entries, deadline)
                 .await;
             classify(&self.endpoint, sent)
         })

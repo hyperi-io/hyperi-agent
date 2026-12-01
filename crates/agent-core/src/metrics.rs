@@ -64,6 +64,7 @@ const SOURCE_ERRORS: &str = "source_errors_total";
 const SOURCE_GAPS: &str = "source_gaps_total";
 const HELD_DELETED: &str = "held_deleted_bytes";
 const CERT_EXPIRY: &str = "tls_client_cert_expiry_timestamp_seconds";
+const SCRUB_FINDINGS: &str = "scrub_findings_total";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Instrument {
@@ -311,6 +312,14 @@ const DESCRIPTORS: &[Descriptor] = &[
         unit: Some(Unit::Seconds),
         description: "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
         labels: &[],
+        group: "app",
+    },
+    Descriptor {
+        name: SCRUB_FINDINGS,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field or low_entropy. A rule the running config's scrubber left out counts 1 as skipped_rule",
+        labels: &["kind", "layer", "rule"],
         group: "app",
     },
 ];
@@ -859,6 +868,10 @@ pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
     metrics::counter!(PIPELINE_RETRIES, "stage" => "source").absolute(counts.restarts);
     metrics::counter!(MEMORY_PAUSES).absolute(counts.memory_pauses);
     metrics::gauge!(MEMORY_PAUSED).set(f64::from(u8::from(counts.memory_paused)));
+    for row in stats.scrub.rows() {
+        metrics::counter!(SCRUB_FINDINGS, "rule" => row.rule, "layer" => row.layer, "kind" => row.kind)
+            .absolute(row.count);
+    }
 
     let now = OffsetDateTime::now_utc();
     let waiting = stats
@@ -1585,6 +1598,8 @@ mod tests {
         stats.memory_pauses.fetch_add(6, Ordering::Relaxed);
         stats.memory_paused.store(true, Ordering::Relaxed);
         stats.note_filtered();
+        stats.scrub.note("github-pat", "secret", "redacted", 2);
+        stats.scrub.note("credential-field", "text", "observed", 1);
 
         let mut got = recorded(|| record_agent(&stats, "http"));
         let stamp = got
@@ -1610,6 +1625,8 @@ mod tests {
                 "records_filtered_total{source=idle}  0",
                 "records_received_total{source=app}  3",
                 "records_received_total{source=idle}  0",
+                "scrub_findings_total{rule=credential-field,layer=text,kind=observed}  1",
+                "scrub_findings_total{rule=github-pat,layer=secret,kind=redacted}  2",
                 "sink_filtered_total{transport=http}  1",
                 "source_errors_total{source=app}  1",
                 "source_errors_total{source=idle}  0",
@@ -1639,6 +1656,7 @@ mod tests {
         let snapshotter = recorder.snapshotter();
         let stats = PipelineStats::default();
         stats.sources.source("app");
+        stats.scrub.note("email", "pii", "redacted", 1);
         let defaults = filters(&serde_json::json!({}));
         metrics::with_local_recorder(&recorder, || {
             describe_all();

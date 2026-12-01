@@ -44,6 +44,7 @@ pub mod platform;
 pub mod record;
 pub mod reload;
 pub mod route;
+pub mod scrub;
 pub mod secret;
 pub mod sink;
 pub mod source;

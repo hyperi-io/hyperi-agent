@@ -113,6 +113,9 @@ pub struct AgentConfig {
     /// How much the platform's default selection collects, when `sources` is left out.
     #[serde(default)]
     pub collection: CollectionSection,
+    /// Secrets and personal data replaced in each record a source reads, before it is sent.
+    #[serde(default)]
+    pub scrub: ScrubSection,
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
@@ -1046,8 +1049,9 @@ pub enum IdentitySection {
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
 /// Mask rules run first, in order, each on the record the one before left. Then drop rules run
-/// in order, and the first that matches drops the record. Keep rules run last, on a record
-/// that is sent. A rule that fails on a record lets it through unchanged.
+/// in order, and the first that matches drops the record. Keep rules run on a record that is
+/// sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
+/// on a record lets it through unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSection {
@@ -1071,6 +1075,9 @@ pub struct FilterSection {
     /// under `event` is removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// With `scrub`: `enforce`, the default, `observe` or `off`, in place of `scrub.mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ScrubModeSection>,
 }
 
 impl FilterSection {
@@ -1084,6 +1091,7 @@ impl FilterSection {
             pattern: None,
             replace: None,
             fields: Vec::new(),
+            mode: None,
         }
     }
 }
@@ -1099,6 +1107,116 @@ pub enum FilterActionSection {
     Mask,
     /// The record keeps only `fields` under `event`, and goes on.
     Keep,
+    /// The record is scrubbed in `mode`, and goes on.
+    Scrub,
+}
+
+/// Field paths the shipped `scrub.except_fields` leaves alone: the logon ids, GUIDs and SIDs
+/// of Windows events, and Sysmon's process GUIDs and file hashes.
+pub const DEFAULT_SCRUB_EXCEPTIONS: &[&str] = &[
+    "event.system.user_id",
+    "event.system.provider_guid",
+    "event.system.activity_id",
+    "event.system.related_activity_id",
+    "event.event_data.SubjectUserSid",
+    "event.event_data.TargetUserSid",
+    "event.event_data.SubjectLogonId",
+    "event.event_data.TargetLogonId",
+    "event.event_data.TargetLinkedLogonId",
+    "event.event_data.LogonId",
+    "event.event_data.LogonGuid",
+    "event.event_data.TargetLogonGuid",
+    "event.event_data.ProcessGuid",
+    "event.event_data.ParentProcessGuid",
+    "event.event_data.SourceProcessGuid",
+    "event.event_data.TargetProcessGuid",
+    "event.event_data.SourceProcessGUID",
+    "event.event_data.TargetProcessGUID",
+    "event.event_data.Hashes",
+    "event.event_data.Hash",
+];
+
+/// Secrets and personal data replaced in each record a source reads, by grippo's scrubber.
+///
+/// It runs at each source, after the source's filter rules, unless one of its `scrub` rules
+/// matches the record and says otherwise.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScrubSection {
+    /// What a scrub does to a record no `scrub` rule matches.
+    pub mode: ScrubModeSection,
+    /// Finds credentials: by gitleaks' rules, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.
+    pub secrets: bool,
+    /// Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.
+    pub pii: bool,
+    /// What replaces what is found.
+    pub redaction: RedactionSection,
+    /// With `redaction: hash`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
+    pub hash_key_file: Option<PathBuf>,
+    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.
+    pub except_fields: Vec<String>,
+    /// Values a scrub leaves alone, each counted as allowlisted: secrets, and with no `rules`, personal data too.
+    pub allow_values: Vec<AllowValuesSection>,
+    /// Rules never run, by id: a gitleaks rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.
+    pub exclude_rules: Vec<String>,
+    /// The key `hash_key_file` holds, read at load.
+    #[serde(skip)]
+    pub(crate) hash_key: Option<crate::scrub::Key>,
+}
+
+impl Default for ScrubSection {
+    fn default() -> Self {
+        Self {
+            mode: ScrubModeSection::Enforce,
+            secrets: true,
+            pii: true,
+            redaction: RedactionSection::Mask,
+            hash_key_file: None,
+            except_fields: DEFAULT_SCRUB_EXCEPTIONS
+                .iter()
+                .map(|p| (*p).to_owned())
+                .collect(),
+            allow_values: Vec::new(),
+            exclude_rules: Vec::new(),
+            hash_key: None,
+        }
+    }
+}
+
+/// What a scrub does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrubModeSection {
+    /// What is found is replaced with a token.
+    #[default]
+    Enforce,
+    /// What is found is counted, and the record is sent as it is.
+    Observe,
+    /// Nothing is looked for.
+    Off,
+}
+
+/// What replaces a secret or piece of personal data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RedactionSection {
+    /// `[<RULE>_REDACTED]`, such as `[EMAIL_REDACTED]`.
+    #[default]
+    Mask,
+    /// `[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+    Hash,
+}
+
+/// Values left alone: those a regex matches or a stopword is in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AllowValuesSection {
+    /// Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found.
+    pub regexes: Vec<String>,
+    /// Words that leave a value alone when it holds one, in any case.
+    pub stopwords: Vec<String>,
+    /// The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check.
+    pub rules: Vec<String>,
 }
 
 /// A Windows Event Log source. Parsed on every OS so a config is checked the same way
@@ -2195,7 +2313,30 @@ impl AgentConfig {
             self.sink.filters(),
             self.pipeline.allow_complex_filters,
         )?;
+        if let Some(i) = self.sink.filters().iter().position(|rule| {
+            rule.action == FilterActionSection::Scrub && rule.mode == Some(ScrubModeSection::Off)
+        }) {
+            return Err(check.invalid(
+                format!("sink.filters[{i}].mode"),
+                "`off` here undoes nothing: each source scrubbed its records before the sink sees them. Give the source a scrub rule, or set scrub.mode",
+            ));
+        }
+        self.validate_scrub(&check)?;
         Self::validate_sink(&check, "sink", &self.sink)
+    }
+
+    fn validate_scrub(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
+        let s = &self.scrub;
+        if let Some(file) = &s.hash_key_file {
+            check.absolute("scrub.hash_key_file", file)?;
+            if s.redaction != RedactionSection::Hash {
+                return Err(check.invalid(
+                    "scrub.hash_key_file",
+                    "goes with `redaction: hash`: masked tokens take no key",
+                ));
+            }
+        }
+        crate::scrub::check(s).map_err(|(key, why)| check.invalid(format!("scrub.{key}"), why))
     }
 
     fn validate_pipeline(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -2734,6 +2875,18 @@ impl AgentConfig {
         }
         for (sink, http) in https {
             Self::resolve_http_secrets(file, &sink, http)?;
+        }
+        if let Some(path) = &self.scrub.hash_key_file {
+            let invalid = |message: String| ConfigError::Invalid {
+                file: file.to_owned(),
+                key: "scrub.hash_key_file".into(),
+                message,
+            };
+            let text = read_secret_file(path).map_err(|e| invalid(e.to_string()))?;
+            self.scrub.hash_key = Some(
+                crate::scrub::Key::new(text)
+                    .ok_or_else(|| invalid(format!("`{}` holds no key", path.display())))?,
+            );
         }
         Ok(())
     }
@@ -3453,6 +3606,23 @@ sink:
             assert_eq!(load(&text).unwrap().pipeline.cpu_cap_percent, want);
         }
         assert!(!config.discover.is_on(), "discovery is opt-in");
+        let scrub = &config.scrub;
+        assert_eq!(
+            (scrub.mode, scrub.secrets, scrub.pii, scrub.redaction),
+            (
+                ScrubModeSection::Enforce,
+                true,
+                true,
+                RedactionSection::Mask
+            ),
+            "secrets and personal data are scrubbed by default, masked"
+        );
+        assert!(
+            scrub
+                .except_fields
+                .iter()
+                .any(|f| f == "event.event_data.TargetLogonId")
+        );
         assert_eq!(
             config.collection.level.start(),
             Level::Medium,
@@ -3930,6 +4100,54 @@ sink:
                 &GOOD.replace("'^debug']", "'^debug']\n    format: iis"),
                 "iis",
             ),
+            (
+                &GOOD.replace("state_dir:", "scrub: { mode: strict }\nstate_dir:"),
+                "strict",
+            ),
+            (
+                &GOOD.replace("state_dir:", "scrub: { piii: false }\nstate_dir:"),
+                "piii",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "scrub: { redaction: hash, hash_key_file: scrub.key }\nstate_dir:",
+                ),
+                "scrub.hash_key_file: `scrub.key` is relative",
+            ),
+            (
+                &GOOD.replace("state_dir:", "scrub: { hash_key_file: /etc/scrub.key }\nstate_dir:"),
+                "scrub.hash_key_file: goes with `redaction: hash`",
+            ),
+            (
+                &GOOD.replace("state_dir:", "scrub: { except_fields: [event_data.x] }\nstate_dir:"),
+                "scrub.except_fields[0]: `event_data.x` is not under `event.`",
+            ),
+            (
+                &GOOD.replace("state_dir:", "scrub: { exclude_rules: [no-such-rule] }\nstate_dir:"),
+                "scrub.exclude_rules[0]: `no-such-rule` is not a rule",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "scrub: { allow_values: [{ regexes: ['(unclosed'] }] }\nstate_dir:",
+                ),
+                "scrub.allow_values[0].regexes",
+            ),
+            (
+                &GOOD.replace(
+                    "  endpoints:\n",
+                    "  filters: [{ expression: 'true', action: scrub, mode: off }]\n  endpoints:\n",
+                ),
+                "sink.filters[0].mode: `off` here undoes nothing",
+            ),
+            (
+                &GOOD.replace(
+                    "'^debug']",
+                    "'^debug']\n    filters: [{ expression: 'true', mode: observe }]",
+                ),
+                "sources[0].filters[0]: `mode` goes with `action: scrub`",
+            ),
         ];
         for (text, needle) in cases {
             let err = load(text).expect_err(needle).to_string();
@@ -4157,6 +4375,34 @@ sink:
         let err = load(&text).unwrap_err().to_string();
         assert!(
             err.contains("sink.endpoints[0].auth.token: `token_file` holds no token"),
+            "{err}"
+        );
+
+        // The scrub hash key is read the same way.
+        let key = dir.path().join("scrub.key");
+        std::fs::write(&key, "site key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let text = GOOD.replace(
+            "state_dir:",
+            &format!(
+                "scrub: {{ redaction: hash, hash_key_file: '{}' }}\nstate_dir:",
+                key.display()
+            ),
+        );
+        let config = load(&text).unwrap();
+        assert!(config.scrub.hash_key.is_some());
+        assert!(
+            !format!("{config:?}").contains("site key"),
+            "the key in Debug"
+        );
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = load(&text).unwrap_err().to_string();
+        assert!(err.contains("scrub.hash_key_file"), "{err}");
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(&key, "\n").unwrap();
+        let err = load(&text).unwrap_err().to_string();
+        assert!(
+            err.contains("scrub.hash_key_file") && err.contains("holds no key"),
             "{err}"
         );
     }

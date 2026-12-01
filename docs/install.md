@@ -1,6 +1,6 @@
 # Installing hyperi-agent
 
-Each platform installs from a signed package or tarball, runs the agent as a service, and starts it once a config is in place.
+Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed `SHA256SUMS`. The Windows MSI and the macOS binaries aren't code-signed yet. Windows and macOS code signing carries a yearly fee, and we plan to sign both once a support agreement covers it.
 
 Each release's MSI, deb, rpm, apk, tarballs, SBOMs and policy templates are attached to its [GitHub release](https://github.com/hyperi-io/hyperi-agent/releases) under versioned names, such as `hyperi-agent_0.3.1_amd64.deb`. GitHub shows each file's SHA-256 beside it.
 
@@ -15,6 +15,8 @@ msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
 Opening the MSI shows the licence, an accept box and an Install button, and `/qn` shows no window. The service starts once that config exists.
+
+Opened from a browser download, the unsigned MSI gets a SmartScreen warning: More info, then Run anyway. Check it first with `Get-FileHash hyperi-agent-<version>.msi` against the SHA-256 the release page shows.
 
 With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file:
 

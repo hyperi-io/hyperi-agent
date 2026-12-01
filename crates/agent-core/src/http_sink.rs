@@ -409,11 +409,7 @@ impl Sink for HttpSink {
                 after,
                 reason: format!("not stored by {}", self.shown),
             };
-            match self
-                .transport
-                .send_batch_by(&records, deadline.into_std())
-                .await
-            {
+            match self.transport.send_batch_by(&records, deadline).await {
                 SendResult::Ok => Delivery::Delivered,
                 SendResult::Backpressured => retry(None),
                 SendResult::RetryAfter(after) => retry(Some(after)),

@@ -221,6 +221,7 @@ impl HeartbeatSource {
                 u64::try_from((now - at).whole_seconds()).unwrap_or(0)
             });
             fields.insert("oldest_unread_age_secs".into(), waiting.into());
+            fields.insert("scrub".into(), self.stats.scrub.summary());
             if let Some(update) = update {
                 fields.insert("update".into(), update);
             }
@@ -425,17 +426,29 @@ mod tests {
             "no status file, no field"
         );
         assert!(beat.event.get("spool").is_none(), "no spool, no field");
+        let scrub = |redacted: u64, allowlisted: u64| {
+            serde_json::json!({ "records_changed": 0, "redacted": redacted, "observed": 0,
+                "allowlisted_value": allowlisted, "low_entropy": 0, "excepted_field": 0,
+                "skipped_rules": 0 })
+        };
+        assert_eq!(beat.event["scrub"], scrub(0, 0));
 
         stats.note_spool(Some(scalo::tiered_sink::SpoolState {
             entries: 7,
             bytes: 4096,
             oldest_age: Some(std::time::Duration::from_secs(90)),
         }));
+        stats.scrub.note("github-pat", "secret", "redacted", 2);
+        stats.scrub.note("email", "pii", "redacted", 1);
+        stats
+            .scrub
+            .note("github-pat", "secret", "allowlisted_value", 1);
         let beat = source(stats).record(2, None);
         assert_eq!(
             beat.event["spool"],
             serde_json::json!({ "available": true, "records": 7, "bytes": 4096, "oldest_age_secs": 90 })
         );
+        assert_eq!(beat.event["scrub"], scrub(3, 1), "totals by kind");
     }
 
     #[test]
