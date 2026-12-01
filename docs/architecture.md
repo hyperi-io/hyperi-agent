@@ -1,6 +1,6 @@
 # hyperi-agent architecture
 
-hyperi-agent tails a host's logs and delivers every line at least once to a receiver over HTTPS, syslog, gRPC or OTLP. It's the last resort below agentless and platform-native collection, for what neither reaches.
+hyperi-agent tails a host's logs, masks the secrets and personal data in them by default ([filters.md](filters.md#scrubbing)), and delivers every line at least once to a receiver over HTTPS, syslog, gRPC or OTLP. It's the last resort below agentless and platform-native collection, for what neither reaches.
 
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)

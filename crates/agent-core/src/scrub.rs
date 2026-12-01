@@ -1,12 +1,12 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/scrub.rs
-// Purpose:   Secrets and personal data scrubbed from records by scalo's scrubber
+// Purpose:   Secrets and personal data scrubbed from records by grippo's scrubber
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Secrets and personal data scrubbed from records by scalo's scrubber.
+//! Secrets and personal data scrubbed from records by grippo's scrubber.
 //!
 //! The scrubber makes every decision. This module turns the `scrub` section into its build
 //! options and its report into the agent's counts, and is the only one that names its crate.

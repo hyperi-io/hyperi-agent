@@ -1511,7 +1511,7 @@
       ]
     },
     "ScrubSection": {
-      "description": "Secrets and personal data replaced in each record a source reads, by scalo's scrubber.\n\nIt runs at each source, after the source's filter rules, unless one of its `scrub` rules\nmatches the record and says otherwise.",
+      "description": "Secrets and personal data replaced in each record a source reads, by grippo's scrubber.\n\nIt runs at each source, after the source's filter rules, unless one of its `scrub` rules\nmatches the record and says otherwise.",
       "type": "object",
       "properties": {
         "allow_values": {

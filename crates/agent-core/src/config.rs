@@ -1136,7 +1136,7 @@ pub const DEFAULT_SCRUB_EXCEPTIONS: &[&str] = &[
     "event.event_data.Hash",
 ];
 
-/// Secrets and personal data replaced in each record a source reads, by scalo's scrubber.
+/// Secrets and personal data replaced in each record a source reads, by grippo's scrubber.
 ///
 /// It runs at each source, after the source's filter rules, unless one of its `scrub` rules
 /// matches the record and says otherwise.

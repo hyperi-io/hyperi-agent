@@ -45,7 +45,7 @@ The Windows default selection masks passwords and tokens in process command line
 
 ## Scrubbing
 
-Every record a source reads is scrubbed before it's sent, by scalo's scrubber. It finds credentials by gitleaks' rules, under a field name such as `db_password`, and after `password=` or `Authorization:` in free text, and personal data each confirmed by its own check, such as a Luhn-valid card number or an IBAN. What it finds becomes a token such as `[GITHUB_PAT_REDACTED]` or `[EMAIL_REDACTED]`. It's best effort: what no rule knows goes as written. The rules are in [scrub.md](https://github.com/hyperi-io/grippo-rs/blob/main/docs/scrub.md).
+Every record a source reads is scrubbed before it's sent, by grippo's scrubber. It finds credentials by gitleaks' rules, under a field name such as `db_password`, and after `password=` or `Authorization:` in free text, and personal data each confirmed by its own check, such as a Luhn-valid card number or an IBAN. What it finds becomes a token such as `[GITHUB_PAT_REDACTED]` or `[EMAIL_REDACTED]`. It's best effort: what no rule knows goes as written. The rules are in [scrub.md](https://github.com/hyperi-io/grippo-rs/blob/main/docs/scrub.md).
 
 ```yaml
 scrub:
