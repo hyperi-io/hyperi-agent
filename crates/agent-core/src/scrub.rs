@@ -553,6 +553,17 @@ mod tests {
         assert_ne!(hashed("another key"), site);
     }
 
+    #[test]
+    fn the_default_scrub_masks_an_address_and_leaves_systemd_unit_names() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        let mut event = json!({ "_SYSTEMD_UNIT": "user@1000.service",
+            "MESSAGE": "Started getty@tty1.service, mailed ops@corp.internal" });
+        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        let after = json!({ "_SYSTEMD_UNIT": "user@1000.service",
+            "MESSAGE": "Started getty@tty1.service, mailed [EMAIL_REDACTED]" });
+        assert_eq!(event, after);
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_install_generates_its_hash_key_once_and_keeps_it_private() {
