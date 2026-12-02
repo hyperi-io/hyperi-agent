@@ -88,6 +88,7 @@ jobs:
       CONTAINER_MGT_APP_PRIVATE_KEY: ${{ secrets.CONTAINER_MGT_APP_PRIVATE_KEY }}
       GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
       CI_TOOLS_APP_PRIVATE_KEY: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+      HYPERCI_BLOCKED_WORDS: ${{ secrets.HYPERCI_BLOCKED_WORDS }}
 
   # Outside hyperi-ci: the Windows installer, built and installed on the runner GH_RUNNER_WINDOWS
   # names, else GitHub-hosted windows-2025. msi-pr.yml runs it for a pull request that changes
