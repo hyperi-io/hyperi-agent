@@ -54,6 +54,11 @@ use crate::tap::{Stage, Tap};
 /// How long a stop gives the batch in hand, and then the sources, each.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
+/// How long a stop gives the batch still filling to be sent. One the sink does not take in
+/// time is read again at the next start, but a record with no position, such as the agent's
+/// own log events, is lost with it.
+const STOP_FLUSH: Duration = Duration::from_secs(2);
+
 /// How long a stop gives the spool's last sync, which stores the cursors of batches spilled
 /// since the one before.
 pub const SPOOL_SYNC_GRACE: Duration = Duration::from_secs(1);
@@ -751,7 +756,10 @@ impl<'p> Batcher<'p> {
             let held = self.check_memory();
             tokio::select! {
                 biased;
-                () = self.shutdown.cancelled() => return,
+                () = self.shutdown.cancelled() => {
+                    self.flush_at_stop().await;
+                    return;
+                }
                 Some((id, status)) = next_report(self.spooling.as_mut()) => {
                     if let Some(spooling) = &mut self.spooling {
                         spooling.unsettled.note(id, status);
@@ -915,6 +923,24 @@ impl<'p> Batcher<'p> {
 
     /// Resolves every record in the pending batch, then stores its cursors. Through the spool,
     /// its cursors are stored once its piece reports.
+    /// Sends the batch still filling when the agent stops, within [`STOP_FLUSH`].
+    async fn flush_at_stop(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let records = self.pending_records;
+        if !matches!(
+            tokio::time::timeout(STOP_FLUSH, self.flush()).await,
+            Ok(Ok(()))
+        ) {
+            tracing::warn!(
+                local_only = true,
+                records,
+                "the batch in hand was not sent before the stop; its records are read again at the next start"
+            );
+        }
+    }
+
     async fn flush(&mut self) -> Result<(), Stopped> {
         let mut pending = std::mem::take(&mut self.pending);
         self.pending_records = 0;
