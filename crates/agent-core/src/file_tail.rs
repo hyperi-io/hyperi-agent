@@ -1626,6 +1626,11 @@ impl Shaper<'_> {
         match catch_parse("container", || format.piece(&raw)).and_then(|piece| piece) {
             Ok(piece) => self.feed_piece(tracked, &line, piece),
             Err(reason) => {
+                // A run with an unreadable line inside it is not one line: what it holds is
+                // sent, so no later piece joins across the gap.
+                for stream in Stream::ALL {
+                    self.send_run(tracked, stream)?;
+                }
                 line.bytes = raw;
                 line.origin = Some(Origin::Unparsed(reason));
                 self.feed_line(tracked, line)
@@ -1701,6 +1706,9 @@ impl Shaper<'_> {
     /// Takes one whole line: a record of its own, or a part of the multiline record it joins.
     fn feed_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
         let Some(multiline) = &self.config.multiline else {
+            if matches!(self.config.format, Format::Csv { .. }) {
+                return self.feed_csv_line(tracked, line);
+            }
             return self.record(tracked, &line);
         };
         let text = self.line_text(tracked);
@@ -1726,6 +1734,32 @@ impl Shaper<'_> {
             sent = self.take_pending(tracked)?.or(sent);
         }
         Ok(sent)
+    }
+
+    /// Joins a CSV line whose quoted field holds a newline to the lines after it, until the
+    /// quote closes, the record fills, or no line comes in the wait.
+    fn feed_csv_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
+        let text = self.line_text(tracked);
+        let open = |bytes: &[u8]| {
+            bytes.contains(&b'"')
+                && format::split_csv(&text.decode(bytes)) == Err(format::UNCLOSED_QUOTE)
+        };
+        match tracked.pending.as_mut() {
+            Some(pending) => {
+                let limit = line_limit(self.config.max_line_bytes, text.unit());
+                pending.join(&line, text, limit);
+            }
+            None if open(&line.bytes) => tracked.pending = Some(Pending::begin(line)),
+            None => return self.record(tracked, &line),
+        }
+        let done = tracked
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.full || !open(&pending.joined));
+        if done {
+            return self.take_pending(tracked);
+        }
+        Ok(None)
     }
 
     /// Sends the record being joined.

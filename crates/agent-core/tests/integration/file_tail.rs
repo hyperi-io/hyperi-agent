@@ -1110,11 +1110,13 @@ async fn csv_lines_split_with_quotes_and_a_line_that_does_not_split_goes_out_wit
             "2,short",
             "\0\0\0\0\0\0",
             "4,a,b\0\0\0",
+            "6,\"two\r",
+            "lines\",x",
             "5,\"open,x",
         ]),
     );
     let running = fixture.start(tail);
-    assert!(eventually(WAIT, || fixture.delivered().len() == 4).await);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 5).await);
     running.stop().await;
 
     let events = file_events(&fixture);
@@ -1131,7 +1133,12 @@ async fn csv_lines_split_with_quotes_and_a_line_that_does_not_split_goes_out_wit
         "NUL padding is dropped and a padding-only line is not a record"
     );
     assert_eq!(events[2]["message"], "4,a,b");
-    assert_eq!(events[3]["parse_error"], "a quoted field is not closed");
+    assert_eq!(
+        events[3]["fields"],
+        serde_json::json!({"id": "6", "name": "two\nlines", "note": "x"}),
+        "a quoted newline joins the lines it spans"
+    );
+    assert_eq!(events[4]["parse_error"], "a quoted field is not closed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1171,6 +1178,26 @@ fn pod_log(fixture: &Fixture, pod_folder: &str, container: &str, name: &str) -> 
     let dir = fixture.log("pods").join(pod_folder).join(container);
     fs::create_dir_all(&dir).unwrap();
     dir.join(name)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cri_run_is_sent_before_a_line_that_is_not_cri_and_never_joined_across_it() {
+    let fixture = Fixture::new();
+    let log = pod_log(&fixture, "default_app-1_0a1b", "app", "0.log");
+    let mut tail = fixture.tail_config("pods/*/*/*.log");
+    tail.format = Format::Cri;
+    append(
+        &log,
+        &[
+            cri(1, "stdout", "P", "one"),
+            "not a cri line".into(),
+            cri(2, "stdout", "F", "two"),
+        ],
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["one", "not a cri line", "two"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

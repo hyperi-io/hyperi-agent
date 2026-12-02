@@ -268,6 +268,9 @@ fn keep(kind: Kind, list: Vec<String>) -> Option<Names> {
     names
 }
 
+/// Why a record with a quote left open does not split.
+pub(super) const UNCLOSED_QUOTE: &str = "a quoted field is not closed";
+
 /// One RFC 4180 record. A quoted field may hold commas, doubled quotes and newlines. A quote
 /// inside an unquoted field is kept as it is.
 pub(super) fn split_csv(text: &str) -> Result<Vec<String>, &'static str> {
@@ -278,7 +281,7 @@ pub(super) fn split_csv(text: &str) -> Result<Vec<String>, &'static str> {
         if chars.next_if_eq(&'"').is_some() {
             loop {
                 match chars.next() {
-                    None => return Err("a quoted field is not closed"),
+                    None => return Err(UNCLOSED_QUOTE),
                     Some('"') if chars.next_if_eq(&'"').is_some() => field.push('"'),
                     Some('"') => break,
                     Some(c) => field.push(c),
