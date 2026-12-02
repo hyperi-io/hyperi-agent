@@ -174,24 +174,35 @@ pub(super) fn parse(
     }
     let mut rest = line;
     let date = word(&mut rest)?;
-    let clock = word(&mut rest)?;
-    if !is_date(date) || !is_clock(clock) {
+    if !is_date(date) {
         return None;
     }
-    let first = word(&mut rest)?;
-    let second = word(&mut rest)?;
-    let (designator, thread) = if second == "PACKET" {
-        (None, first)
-    } else {
-        if word(&mut rest)? != "PACKET" {
+    // The time, a designator before or after it of up to two words (`a. m.`), the thread id.
+    let mut words = Vec::with_capacity(5);
+    loop {
+        let next = word(&mut rest)?;
+        if next == "PACKET" {
+            break;
+        }
+        if words.len() == 4 {
             return None;
         }
-        (Some(first), second)
-    };
+        words.push(next);
+    }
+    let (&thread, before) = words.split_last()?;
     if !is_hex(thread, 8) {
         return None;
     }
-    let written = civil(date, clock, designator, order);
+    let Some(at) = before.iter().position(|w| is_clock(w)) else {
+        return Some(Err(format!("no time among {before:?} before PACKET")));
+    };
+    let designator: Vec<&str> = before[..at]
+        .iter()
+        .chain(&before[at + 1..])
+        .copied()
+        .collect();
+    let designator = (!designator.is_empty()).then(|| designator.join(" "));
+    let written = civil(date, before[at], designator.as_deref(), order);
     Some(written.and_then(|civil| packet(instant(civil, &local), thread, rest)))
 }
 
@@ -397,17 +408,38 @@ fn civil(
     let hour = small(hour, "hour")?;
     let hour = match designator {
         None => hour,
-        Some(d) if d.eq_ignore_ascii_case("AM") || d.eq_ignore_ascii_case("PM") => {
+        Some(d) => {
+            let Some(afternoon) = afternoon(d) else {
+                return Err(format!("the time designator {d:?} is not AM or PM"));
+            };
             if !(1..=12).contains(&hour) {
                 return Err(format!("the hour {hour} is not 1 to 12 with {d}"));
             }
-            hour % 12 + if d.eq_ignore_ascii_case("PM") { 12 } else { 0 }
+            hour % 12 + if afternoon { 12 } else { 0 }
         }
-        Some(d) => return Err(format!("the time designator {d:?} is not AM or PM")),
     };
     let time = Time::from_hms(hour, small(minute, "minute")?, small(second, "second")?)
         .map_err(|e| format!("the time {clock:?} is not a time: {e}"))?;
     Ok(PrimitiveDateTime::new(date, time))
+}
+
+/// Whether a time designator is PM: AM and PM with any dots and spaces (`a. m.`), and the
+/// Japanese, Chinese, Korean and Arabic ones Windows writes. `None` for any other.
+fn afternoon(designator: &str) -> Option<bool> {
+    let plain: String = designator
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '.')
+        .flat_map(char::to_lowercase)
+        .collect();
+    match plain.as_str() {
+        "am" | "\u{5348}\u{524d}" | "\u{4e0a}\u{5348}" | "\u{c624}\u{c804}" | "\u{0635}" => {
+            Some(false)
+        }
+        "pm" | "\u{5348}\u{5f8c}" | "\u{4e0b}\u{5348}" | "\u{c624}\u{d6c4}" | "\u{0645}" => {
+            Some(true)
+        }
+        _ => None,
+    }
 }
 
 /// The instant a host-local `civil` time was, by the offsets in force a day either side of it.
@@ -753,6 +785,51 @@ mod tests {
     }
 
     #[test]
+    fn designators_in_other_languages_and_before_the_time_are_read() {
+        use DateOrder::{Dmy, Mdy, Ymd};
+        let date = "4/11/2026 8:33:36 AM";
+        let cases = [
+            (
+                "2026-04-11 \u{c624}\u{c804} 8:33:36",
+                Ymd,
+                "2026-04-11T08:33:36+10:00",
+            ),
+            (
+                "2026-04-11 \u{c624}\u{d6c4} 8:33:36",
+                Ymd,
+                "2026-04-11T20:33:36+10:00",
+            ),
+            (
+                "2026/4/11 \u{4e0b}\u{5348} 08:33:36",
+                Ymd,
+                "2026-04-11T20:33:36+10:00",
+            ),
+            (
+                "2026/04/11 \u{5348}\u{5f8c} 8:33:36",
+                Ymd,
+                "2026-04-11T20:33:36+10:00",
+            ),
+            ("11/04/2026 8:33:36 a. m.", Dmy, "2026-04-11T08:33:36+10:00"),
+            ("11/04/2026 8:33:36 p.m.", Dmy, "2026-04-11T20:33:36+10:00"),
+            ("4/11/2026 8:33:36 pm", Mdy, "2026-04-11T20:33:36+10:00"),
+        ];
+        for (written, order, time) in cases {
+            let line = query(date, written);
+            match parse(&line, order, sydney) {
+                Some(Ok(packet)) => assert_eq!(packet.at, Ok(at(time)), "{line}"),
+                got => panic!("{line}: {got:?}"),
+            }
+        }
+        // Not a PACKET line: no thread id before the word, or too many words before it.
+        for line in [
+            "2026-04-11 8:33:36 EVENT 09B8",
+            "2026-04-11 8:33:36 a b c 09B8 PACKET",
+        ] {
+            assert!(parse(line, Ymd, sydney).is_none(), "{line}");
+        }
+    }
+
+    #[test]
     fn packet_lines_that_do_not_parse_are_errors_and_never_skipped() {
         use DateOrder::{Dmy, Mdy, Ymd};
         let date = "4/11/2026 8:33:36 AM";
@@ -762,7 +839,8 @@ mod tests {
             (query(date, "4/31/2026 8:33:36 AM"), Mdy, "not a day"),
             (query(date, "4/11/2026 13:33:36 PM"), Mdy, "1 to 12"),
             (query(date, "4/11/2026 0:33:36 AM"), Mdy, "1 to 12"),
-            (query(date, "4/11/2026 8:33:36 a.m."), Mdy, "designator"),
+            (query(date, "4/11/2026 8:33:36 vorm."), Mdy, "designator"),
+            (query(date, "4/11/2026 AM"), Mdy, "no time"),
             (query(date, "4/11/2026 25:33:36"), Mdy, "not a time"),
             (query(date, "4/11/2026 8:33 AM"), Mdy, "hours, minutes"),
             (query(date, "4/11 8:33:36 AM"), Mdy, "three numbers"),

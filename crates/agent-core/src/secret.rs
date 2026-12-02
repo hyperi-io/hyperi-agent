@@ -49,9 +49,37 @@ pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
         )));
     }
     let bytes = read_trusted_file(path, Readers::OwnerOnly)?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| SecretFileError(format!("{}: not UTF-8", path.display())))?;
+    let text = file_text(bytes).ok_or_else(|| {
+        SecretFileError(format!(
+            "{}: not UTF-8, or UTF-16 with a byte order mark",
+            path.display()
+        ))
+    })?;
     Ok(text.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// A config or credential file's text: UTF-8 with or without a byte order mark, or UTF-16 with
+/// one, as Windows editors and Windows PowerShell write. `None` for anything else.
+#[must_use]
+pub fn file_text(bytes: Vec<u8>) -> Option<String> {
+    let utf16 = |rest: &[u8], to_u16: fn([u8; 2]) -> u16| {
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|pair| to_u16(*pair)).collect();
+        odd.is_empty()
+            .then(|| String::from_utf16(&units).ok())
+            .flatten()
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE][..]) {
+        return utf16(rest, u16::from_le_bytes);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF][..]) {
+        return utf16(rest, u16::from_be_bytes);
+    }
+    let mut text = String::from_utf8(bytes).ok()?;
+    if text.starts_with('\u{FEFF}') {
+        text.drain(..'\u{FEFF}'.len_utf8());
+    }
+    Some(text)
 }
 
 /// A file the config names, through the same check as [`read_secret_file`].
@@ -230,6 +258,30 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
+
+    #[test]
+    fn file_text_reads_utf8_and_utf16_with_their_byte_order_marks() {
+        let le: Vec<u8> = "\u{feff}t\u{f6}k\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let be: Vec<u8> = "\u{feff}t\u{f6}k\n"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let cases: &[(&[u8], Option<&str>)] = &[
+            (b"tok\n", Some("tok\n")),
+            (b"\xEF\xBB\xBFtok", Some("tok")),
+            (&le, Some("t\u{f6}k\n")),
+            (&be, Some("t\u{f6}k\n")),
+            (b"\xFF\xFEa", None),
+            (b"\xFF\xFE\x00\xD8", None),
+            (b"t\xF6k", None),
+        ];
+        for (bytes, wanted) in cases {
+            assert_eq!(file_text(bytes.to_vec()).as_deref(), *wanted, "{bytes:?}");
+        }
+    }
 
     fn private_dir() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

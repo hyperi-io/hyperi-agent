@@ -45,8 +45,52 @@ pub struct EventError(String);
 /// # Errors
 ///
 /// Returns [`EventError`] for XML that does not parse, or an event with no `System`
-/// element or no `EventRecordID`.
+/// element or no `EventRecordID`. A character XML forbids, such as a control character a
+/// command line held, is read as U+FFFD rather than failing the event.
 pub fn parse(xml: &str) -> Result<Event, EventError> {
+    match parse_document(xml) {
+        Err(e) => without_forbidden_chars(xml).map_or(Err(e), |safe| parse_document(&safe)),
+        parsed => parsed,
+    }
+}
+
+/// Whether XML 1.0 forbids the character `code`, written raw or as a reference.
+const fn forbidden(code: u32) -> bool {
+    matches!(code, 0..=0x8 | 0xB | 0xC | 0xE..=0x1F | 0xD800..=0xDFFF | 0xFFFE | 0xFFFF)
+        || code > 0x0010_FFFF
+}
+
+/// `xml` with each forbidden character, raw or as a numeric reference, replaced by U+FFFD, or
+/// `None` when it holds none.
+fn without_forbidden_chars(xml: &str) -> Option<String> {
+    let mut out = String::with_capacity(xml.len());
+    let mut changed = false;
+    let mut rest = xml;
+    while let Some(c) = rest.chars().next() {
+        if let Some(body) = rest.strip_prefix("&#") {
+            let (digits, radix) = body.strip_prefix('x').map_or((body, 10), |hex| (hex, 16));
+            if let Some(end) = digits.find(';')
+                && let Ok(code) = u32::from_str_radix(&digits[..end], radix)
+                && forbidden(code)
+            {
+                out.push('\u{FFFD}');
+                changed = true;
+                rest = &digits[end + 1..];
+                continue;
+            }
+        }
+        if forbidden(u32::from(c)) {
+            out.push('\u{FFFD}');
+            changed = true;
+        } else {
+            out.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    changed.then_some(out)
+}
+
+fn parse_document(xml: &str) -> Result<Event, EventError> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| EventError(e.to_string()))?;
     let root = doc.root_element();
     let system = child(root, "System").ok_or_else(|| EventError("no System element".into()))?;
@@ -431,6 +475,24 @@ mod tests {
             json!({ "LogFileCleared": { "SubjectUserName": "admin",
                 "Item": [ { "@k": "a", "#text": "1" }, { "@k": "b", "#text": "2" } ] } })
         );
+    }
+
+    #[test]
+    fn control_characters_in_event_data_read_as_replacement_characters() {
+        let data = "<Data Name='SubjectUserSid'>";
+        for (raw, wanted) in [
+            ("a&#x1;b", "a\u{fffd}b"),
+            ("a&#27;b", "a\u{fffd}b"),
+            ("a\u{1b}b", "a\u{fffd}b"),
+            ("a\u{fffe}&#xFFFF;b", "a\u{fffd}\u{fffd}b"),
+            ("a&#x9;&amp;b", "a\t&b"),
+        ] {
+            let xml = LOGON.replacen(data, &format!("{data}{raw}"), 1);
+            let event = parse(&xml).unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            assert_eq!(event.body["system"]["event_id"], 4624, "{raw:?}");
+            let sid = event.body["event_data"]["SubjectUserSid"].as_str().unwrap();
+            assert!(sid.starts_with(wanted), "{raw:?}: {sid}");
+        }
     }
 
     #[test]

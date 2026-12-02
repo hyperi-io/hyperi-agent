@@ -737,8 +737,17 @@ struct Entry {
 /// The record on one line of `log --style ndjson`. None for a line that is not one, such as the
 /// line `log stream` opens with, or an activity, signpost or state event, which the integration
 /// leaves out too.
+/// An object line that is not JSON, such as one with an invalid UTF-8 byte in a message, is read
+/// again with that byte replaced, and is an error when it still does not parse.
 fn parse_entry(line: &[u8], host: &str) -> Result<Option<Entry>, String> {
-    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(line) else {
+    let line = line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line);
+    let parsed = match serde_json::from_slice::<Value>(line) {
+        Ok(value) => value,
+        Err(_) if line.first() != Some(&b'{') => return Ok(None),
+        Err(e) => serde_json::from_str(&String::from_utf8_lossy(line))
+            .map_err(|_| format!("not JSON: {e}"))?,
+    };
+    let Value::Object(fields) = parsed else {
         return Ok(None);
     };
     let text = |name: &str| fields.get(name).and_then(Value::as_str);
@@ -934,6 +943,27 @@ mod tests {
             let error = parse_entry(with("timestamp", value).as_bytes(), "mac").unwrap_err();
             assert!(error.contains(why), "{value}: {error}");
         }
+        let error = parse_entry(b"{\"eventType\":", "mac").unwrap_err();
+        assert!(error.contains("not JSON"), "{error}");
+    }
+
+    #[test]
+    fn a_byte_order_mark_or_an_invalid_byte_still_reads_the_record() {
+        let bom = format!("\u{feff}{SSHD}");
+        let entry = parse_entry(bom.as_bytes(), "mac").unwrap().unwrap();
+        assert_eq!(entry.event["process"], "sshd-session");
+        let mut bytes = SSHD.replace("Accepted", "Acc\u{1}pted").into_bytes();
+        let at = bytes.iter().position(|&b| b == 1).unwrap();
+        bytes[at] = 0xFF;
+        let entry = parse_entry(&bytes, "mac").unwrap().unwrap();
+        assert!(
+            entry.event["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Acc\u{fffd}pted"),
+            "{}",
+            entry.event["message"]
+        );
     }
 
     #[test]
@@ -995,8 +1025,12 @@ mod tests {
             Position::decode(&envelopes[0].cursor),
             Ok(Position::After(1_795_141_988_811_699, Some(sshd)))
         );
+        // The broken object line is read, dropped and counted as an error.
         let counts = run.stats.snapshot("syslog");
-        assert_eq!((counts.read, counts.dropped, counts.gaps), (3, 1, 1));
+        assert_eq!(
+            (counts.read, counts.dropped, counts.gaps, counts.errors),
+            (4, 2, 1, 1)
+        );
     }
 
     #[test]

@@ -42,7 +42,7 @@ use crate::pipeline::PipelineConfig;
 use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Labels};
 use crate::route::{self, RoutesSection};
-use crate::secret::{Readers, SecretFileError, read_secret_file, read_trusted_file};
+use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
 
@@ -1018,7 +1018,7 @@ pub struct CsvSection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum EncodingSection {
-    /// From the byte order mark, else UTF-8.
+    /// From the byte order mark, else UTF-16 when a NUL sits beside nearly every character, else UTF-8.
     #[default]
     Auto,
     /// UTF-8.
@@ -2090,10 +2090,10 @@ impl AgentConfig {
             }
             Err(e) => return Err(e.into()),
         };
-        let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
+        let text = file_text(bytes).ok_or_else(|| ConfigError::Invalid {
             file: file.clone(),
             key: String::new(),
-            message: "not UTF-8".into(),
+            message: "not UTF-8, or UTF-16 with a byte order mark".into(),
         })?;
         // The strict read refuses unknown keys, which the cascade only logs.
         let loaded =

@@ -114,7 +114,7 @@ struct DockerLine {
 }
 
 /// A Docker json-file line. A `log` with no trailing newline is a piece of a longer line, and
-/// the newline of one that has it is dropped.
+/// the newline of one that has it is dropped, with any carriage return before it.
 pub(super) fn parse_docker(line: &[u8]) -> Result<Piece, String> {
     let DockerLine {
         mut log,
@@ -126,6 +126,9 @@ pub(super) fn parse_docker(line: &[u8]) -> Result<Piece, String> {
     let last = log.ends_with('\n');
     if last {
         log.pop();
+        while log.ends_with('\r') {
+            log.pop();
+        }
     }
     Ok(Piece {
         time,
@@ -338,7 +341,8 @@ mod tests {
                 Ok(piece(T, Stream::Stderr, "half a li", false)),
             ),
             (line("\n", "stdout", T), Ok(piece(T, out, "", true))),
-            (line("a\r\n", "stdout", T), Ok(piece(T, out, "a\r", true))),
+            (line("a\r\n", "stdout", T), Ok(piece(T, out, "a", true))),
+            (line("a\r", "stdout", T), Ok(piece(T, out, "a\r", false))),
             (
                 line("tab\t \"q\" \u{e9}\n", "stdout", T),
                 Ok(piece(T, out, "tab\t \"q\" \u{e9}", true)),

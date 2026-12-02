@@ -216,13 +216,22 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
 /// as `sc.exe` takes it, `net user <name>`, the share or `/user:<name>` of `net use`,
 /// `ConvertTo-SecureString`, or in a script a `$...password = ` assignment. The value after it
 /// is masked, unless it starts with `/` or `-`, which is the next argument.
-const CREDENTIAL_PREFIX: &str = r#"(?:^|\s)(?:-{1,2}|/)(?:password|passwd|pwd|pass|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]*"|[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?(?:"\\\\[^"]*"|\\\\[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s[^\r\n]*?/user:(?:"[^"]*"|[^\s"]+)\s+|convertto-securestring\s+(?:-string\s+)?"#;
-const SCRIPT_ASSIGNMENT: &str = r"\$\w*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
+///
+/// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"`, U+2018 to U+201B as `'`,
+/// and any unique prefix of a parameter name, so `-Passw` is `-Password`.
+const CREDENTIAL_PREFIX: &str = r#"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]*"|[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?(?:"\\\\[^"]*"|\\\\[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s[^\r\n]*?/user:(?:"[^"]*"|[^\s"]+)\s+|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+"#;
+/// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
+const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
 /// A parameter binding in a pipeline output event (4103) whose name is a credential's.
 const PARAMETER_BINDING: &str =
     r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#;
-const CREDENTIAL_VALUE: &str = r#""[^"]*"|'[^']*'|[^\s/"'-][^\s]*"#;
-/// The password in a URL's user info, `scheme://user:password@host`, as groups 3 to 5.
+/// A quoted value, with PowerShell's backtick escape and doubled `''`, or a bare one. An
+/// unclosed quote runs to the end of the line.
+const CREDENTIAL_VALUE: &str = r#"["\x{201C}-\x{201E}](?:`.|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?|['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?|[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]\S*"#;
+/// A whole argument quoted around its flag, `"--password=hunter 2"`, as groups 1 and 2: the
+/// value runs to the closing quote.
+const QUOTED_FLAG: &str = r#"((?:^|\s)["\x{201C}-\x{201E}](?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
+/// The password in a URL's user info, `scheme://user:password@host`, as groups 5 to 7.
 const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 
 /// Rules masking credentials for the default Windows selection.
@@ -238,8 +247,10 @@ pub fn credential_masks() -> Vec<FilterSection> {
     let rule = |expression: &str, field: &str, prefix: &str| FilterSection {
         action: FilterActionSection::Mask,
         field: Some(field.to_owned()),
-        pattern: Some(format!("(?i)({prefix})({CREDENTIAL_VALUE})|{URL_PASSWORD}")),
-        replace: Some("${1}${3}***${5}".to_owned()),
+        pattern: Some(format!(
+            "(?i){QUOTED_FLAG}|({prefix})({CREDENTIAL_VALUE})|{URL_PASSWORD}"
+        )),
+        replace: Some("${1}${3}${5}***${7}".to_owned()),
         ..FilterSection::drop(expression)
     };
     let script = format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}");
@@ -946,6 +957,75 @@ mod tests {
                 "ContextInfo",
                 "Host Application = powershell.exe -File a.ps1 -Password hunter2\n        Engine Version = 5.1",
                 "Host Application = powershell.exe -File a.ps1 -Password ***\n        Engine Version = 5.1",
+            ),
+        ];
+        assert_masked_in_field_and_message(&cases);
+    }
+
+    #[test]
+    fn the_credential_masks_read_powershell_dashes_quotes_and_parameter_prefixes() {
+        let security = "Microsoft-Windows-Security-Auditing";
+        let powershell = "Microsoft-Windows-PowerShell";
+        let command = "CommandLine";
+        let script = "ScriptBlockText";
+        let line =
+            |text: &'static str, masked: &'static str| (4688, security, command, text, masked);
+        let block =
+            |text: &'static str, masked: &'static str| (4104, powershell, script, text, masked);
+        let cases = [
+            line(
+                "tool.exe \u{2013}Password hunter2 -x",
+                "tool.exe \u{2013}Password *** -x",
+            ),
+            line(
+                "tool.exe \u{2014}Password hunter2 -x",
+                "tool.exe \u{2014}Password *** -x",
+            ),
+            line(
+                "tool.exe \u{2015}Password hunter2 -x",
+                "tool.exe \u{2015}Password *** -x",
+            ),
+            line(
+                "tool.exe -Password \u{201C}hunter 2\u{201D} -x",
+                "tool.exe -Password *** -x",
+            ),
+            line(
+                "tool.exe -Password \u{2018}hunter 2\u{2019} -x",
+                "tool.exe -Password *** -x",
+            ),
+            line(
+                "tool.exe -Password \u{201E}hunter 2\u{201C} -x",
+                "tool.exe -Password *** -x",
+            ),
+            line(
+                "tool.exe -Password\u{A0}hunter2 -x",
+                "tool.exe -Password\u{A0}*** -x",
+            ),
+            line(
+                r#"tool.exe -Password "hun`"ter 2" -x"#,
+                "tool.exe -Password *** -x",
+            ),
+            line(
+                "tool.exe -Password 'it''s 2' -x",
+                "tool.exe -Password *** -x",
+            ),
+            line(r#"tool.exe -Password "open"#, "tool.exe -Password ***"),
+            line("tool.exe -Passw hunter2 -x", "tool.exe -Passw *** -x"),
+            line("tool.exe -PassThru -x", "tool.exe -PassThru -x"),
+            line(
+                r#"mysql "--password=hunter 2" db"#,
+                r#"mysql "--password=***" db"#,
+            ),
+            line(r#"mysql "--user=bob" db"#, r#"mysql "--user=bob" db"#),
+            block("$env:PGPASSWORD = 'hunter2'", "$env:PGPASSWORD = ***"),
+            block("$cred.Password = 'hunter2'", "$cred.Password = ***"),
+            block(
+                "$AdminPassword = \u{201C}hunter 2\u{201D}",
+                "$AdminPassword = ***",
+            ),
+            block(
+                "ConvertTo-SecureString -AsPlainText -Force -String 'hunter2'",
+                "ConvertTo-SecureString -AsPlainText -Force -String ***",
             ),
         ];
         assert_masked_in_field_and_message(&cases);
