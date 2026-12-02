@@ -127,8 +127,8 @@ fn default_sources(installed: &Path) -> Vec<Detected> {
                     filters: Vec::new(),
                 }),
                 reason: format!(
-                    "no {}, so the unified log through `log stream`, with \
-                     edge-integration-macos's predicate",
+                    "edge-integration-macos isn't installed ({} is absent), so the unified log \
+                     through `log stream`, with edge-integration-macos's predicate",
                     installed.display()
                 ),
             }];
