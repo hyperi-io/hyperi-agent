@@ -583,7 +583,7 @@
       "description": "File text encodings.",
       "oneOf": [
         {
-          "description": "From the byte order mark, else UTF-8.",
+          "description": "From the byte order mark, else UTF-16 when a NUL sits beside nearly every character, else UTF-8.",
           "type": "string",
           "const": "auto"
         },

@@ -4384,7 +4384,7 @@ Specific value: `"routes"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** From the byte order mark, else UTF-8.
+**Description:** From the byte order mark, else UTF-16 when a NUL sits beside nearly every character, else UTF-8.
 
 Specific value: `"auto"`
 

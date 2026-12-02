@@ -41,9 +41,12 @@ use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
-/// The longest journal entry, as one line of JSON, that is read. A longer one is dropped and a
-/// gap record sent, so no entry holds more memory than this.
-pub const MAX_ENTRY_BYTES: usize = 1 << 20;
+/// The longest journal entry, as one line of JSON, that is read.
+///
+/// A longer one is dropped and a gap record sent, so no entry holds more memory than this.
+/// `journalctl` prints a field with a control character or invalid UTF-8 as an array of byte
+/// values, about 4 bytes a byte, so this lets such a 1 MiB message through.
+pub const MAX_ENTRY_BYTES: usize = 4 << 20;
 
 /// How much of `journalctl`'s stderr is kept for an error message.
 const STDERR_KEEP: u64 = 2048;

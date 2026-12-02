@@ -119,7 +119,7 @@ pub enum Links {
 /// How file bytes become text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
-    /// From the byte order mark, else UTF-8.
+    /// From the byte order mark, else UTF-16 when a NUL sits beside nearly every character, else UTF-8.
     Auto,
     /// UTF-8.
     Utf8,
@@ -304,7 +304,23 @@ impl Text {
                 return (*text, text.bom().len() as u64);
             }
         }
-        (fixed.unwrap_or(Self::Utf8), 0)
+        let sniffed = fixed.is_none().then(|| Self::sniff_utf16(head)).flatten();
+        (fixed.or(sniffed).unwrap_or(Self::Utf8), 0)
+    }
+
+    /// UTF-16 with no byte order mark, told by the NUL byte beside each mostly ASCII character.
+    fn sniff_utf16(head: &[u8]) -> Option<Self> {
+        let pairs = head.as_chunks::<2>().0;
+        if pairs.len() < 4 {
+            return None;
+        }
+        let zeros = |i: usize| pairs.iter().filter(|pair| pair[i] == 0).count();
+        let (most, few) = (pairs.len() * 3 / 4, pairs.len() / 8);
+        match (zeros(0), zeros(1)) {
+            (even, odd) if odd >= most && even <= few => Some(Self::Utf16Le),
+            (even, odd) if even >= most && odd <= few => Some(Self::Utf16Be),
+            _ => None,
+        }
     }
 
     /// Byte index of the first newline character, searched on character boundaries only.
@@ -326,9 +342,38 @@ impl Text {
             Self::Utf16Le => &[b'\r', 0],
             Self::Utf16Be => &[0, b'\r'],
         };
-        if bytes.ends_with(cr) {
+        while bytes.ends_with(cr) {
             bytes.truncate(bytes.len() - cr.len());
         }
+    }
+
+    /// The length of the longest prefix of `bytes` within `limit` that ends on a character.
+    fn boundary(self, bytes: &[u8], limit: usize) -> usize {
+        let mut end = limit.min(bytes.len()) / self.unit() * self.unit();
+        if end == bytes.len() {
+            return end;
+        }
+        match self {
+            Self::Utf8 => {
+                let floor = end.saturating_sub(3);
+                while end > floor && bytes[end] & 0xC0 == 0x80 {
+                    end -= 1;
+                }
+            }
+            Self::Utf16Le | Self::Utf16Be if end >= 2 => {
+                let pair = [bytes[end - 2], bytes[end - 1]];
+                let unit = if self == Self::Utf16Le {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                };
+                if (0xD800..0xDC00).contains(&unit) {
+                    end -= 2;
+                }
+            }
+            Self::Utf16Le | Self::Utf16Be => {}
+        }
+        end
     }
 
     fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
@@ -341,10 +386,20 @@ impl Text {
                 .collect();
             Cow::Owned(String::from_utf16_lossy(&units))
         };
-        match self {
+        let text = match self {
             Self::Utf8 => String::from_utf8_lossy(bytes),
             Self::Utf16Le => units(u16::from_le_bytes),
             Self::Utf16Be => units(u16::from_be_bytes),
+        };
+        // A byte order mark past the head, where two files were joined, is not text.
+        match text {
+            Cow::Borrowed(s) => Cow::Borrowed(s.strip_prefix('\u{FEFF}').unwrap_or(s)),
+            Cow::Owned(mut s) => {
+                if s.starts_with('\u{FEFF}') {
+                    s.drain(..'\u{FEFF}'.len_utf8());
+                }
+                Cow::Owned(s)
+            }
         }
     }
 }
@@ -616,7 +671,7 @@ impl Pending {
         } else {
             self.full = true;
             self.truncated = true;
-            room.saturating_sub(newline.len()) / text.unit() * text.unit()
+            text.boundary(&line.bytes, room.saturating_sub(newline.len()))
         };
         if fits || room >= newline.len() {
             self.joined.extend_from_slice(newline);
@@ -659,7 +714,7 @@ impl Run {
         self.end = self.end.max(line.end);
         self.last_at = Instant::now();
         self.truncated |= line.truncated;
-        let take = content.len().min(limit.saturating_sub(self.content.len()));
+        let take = Text::Utf8.boundary(content, limit.saturating_sub(self.content.len()));
         let cut = take < content.len();
         self.truncated |= cut;
         self.content.extend_from_slice(&content[..take]);
@@ -1193,7 +1248,9 @@ impl Tail {
             }
             None => match dormant {
                 Some(end) if end <= size => align(end.max(bom), bom, text),
-                _ if first_scan && self.config.start == Start::Now => {
+                // A file shorter than a byte order mark may be growing into one, so it is read
+                // from the head and settled again.
+                _ if first_scan && self.config.start == Start::Now && size >= MAX_BOM as u64 => {
                     align(size.max(bom), bom, text)
                 }
                 _ => bom,
@@ -1604,7 +1661,7 @@ impl Shaper<'_> {
                 ..
             } = piece;
             let truncated = line.truncated || content.len() > limit;
-            content.truncate(limit);
+            content.truncate(Text::Utf8.boundary(&content, limit));
             return self.feed_line(
                 tracked,
                 Line {
@@ -1757,7 +1814,7 @@ impl Shaper<'_> {
         let mut bytes = tracked.partial[..whole].to_vec();
         tracked.text.strip_carriage_return(&mut bytes);
         let truncated = bytes.len() > limit;
-        bytes.truncate(limit);
+        bytes.truncate(tracked.text.boundary(&bytes, limit));
         let before = tracked.safe();
         tracked.consumed = end;
         tracked.partial.clear();
@@ -1780,13 +1837,15 @@ impl Shaper<'_> {
     fn record(&self, tracked: &mut Tracked, line: &Line) -> Result<Option<u64>, Closed> {
         let mut message = self.line_text(tracked).decode(&line.bytes);
         let format = &self.config.format;
-        if format.is_tabular() {
+        // A NUL run, as a preallocated or crashed log leaves, is padding, not text.
+        if message.contains('\0') {
             message.to_mut().retain(|c| c != '\0');
-            if message.trim().is_empty()
-                || format.takes_state(&message, &mut tracked.names, line.start == tracked.first)
-            {
-                return Ok(None);
-            }
+        }
+        if format.is_tabular()
+            && (message.trim().is_empty()
+                || format.takes_state(&message, &mut tracked.names, line.start == tracked.first))
+        {
+            return Ok(None);
         }
         self.stats.note_read();
         let mut packet = None;
@@ -1945,7 +2004,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
             continue;
         }
         let truncated = bytes.len() > limit;
-        bytes.truncate(limit);
+        bytes.truncate(text.boundary(&bytes, limit));
         lines.push(Line {
             start,
             end,
@@ -1957,7 +2016,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     tracked.partial.drain(..at);
     if tracked.partial.len() > limit && !tracked.skipping {
         let start = tracked.consumed;
-        let bytes = tracked.partial[..limit].to_vec();
+        let bytes = tracked.partial[..text.boundary(&tracked.partial, limit)].to_vec();
         lines.push(Line {
             start,
             end: start,
@@ -1968,6 +2027,18 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
         tracked.skipping = true;
     }
     if tracked.skipping {
+        // One stray byte in UTF-16, such as an ANSI append, puts every later newline on the
+        // other byte. A newline there ends the skip and lines the reads up again.
+        if unit == 2
+            && let Some(newline) = text.find_newline(tracked.partial.get(1..).unwrap_or_default())
+        {
+            let past = 1 + newline + unit;
+            tracked.consumed += past as u64;
+            tracked.partial.drain(..past);
+            tracked.skipping = false;
+            lines.extend(take_lines(tracked, max_line_bytes));
+            return lines;
+        }
         let whole = tracked.partial.len() / unit * unit;
         tracked.consumed += whole as u64;
         tracked.partial.drain(..whole);
@@ -2256,7 +2327,7 @@ const fn opened_as(_file: &File, _expected: &Path) -> io::Result<bool> {
 }
 
 /// Whether two Windows paths name the same file: `\\?\` and drive letter forms match, and
-/// ASCII letters match in either case, as NTFS does.
+/// letters match in either case, as NTFS does.
 #[cfg(not(unix))]
 fn same_path(a: &Path, b: &Path) -> bool {
     use std::path::Prefix;
@@ -2280,7 +2351,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
                     (a, b) => a == b,
                 }
             }
-            (Component::Normal(a), Component::Normal(b)) => a.eq_ignore_ascii_case(b),
+            (Component::Normal(a), Component::Normal(b)) => same_name_ignoring_case(a, b),
             (a, b) => a == b,
         }
     }
@@ -2972,6 +3043,21 @@ mod tests {
             (Encoding::Utf16Le, b"a\0b\0", Text::Utf16Le, 0),
             (Encoding::Utf16Le, b"\xFF\xFEa\0", Text::Utf16Le, 2),
             (Encoding::Utf8, b"\xFF\xFEa\0", Text::Utf8, 0),
+            (
+                Encoding::Auto,
+                b"l\0o\0g\0 \0l\0i\0n\0e\0",
+                Text::Utf16Le,
+                0,
+            ),
+            (
+                Encoding::Auto,
+                b"\0l\0o\0g\0 \0l\0i\0n\0e",
+                Text::Utf16Be,
+                0,
+            ),
+            (Encoding::Auto, b"a\0b\0", Text::Utf8, 0),
+            (Encoding::Auto, &[0; 16], Text::Utf8, 0),
+            (Encoding::Utf8, b"l\0o\0g\0 \0l\0i\0n\0e\0", Text::Utf8, 0),
         ];
         for (encoding, head, text, bom) in cases {
             assert_eq!(
@@ -2980,6 +3066,41 @@ mod tests {
                 "{encoding:?} {head:?}"
             );
         }
+    }
+
+    #[test]
+    fn lines_are_cut_on_a_character_and_lose_every_carriage_return_and_a_stray_bom() {
+        let le = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        // (layout, bytes, limit, length kept)
+        let cuts: &[(Text, Vec<u8>, usize, usize)] = &[
+            (Text::Utf8, "a\u{e9}".into(), 2, 1),
+            (Text::Utf8, "a\u{20ac}".into(), 3, 1),
+            (Text::Utf8, "a\u{1f600}".into(), 4, 1),
+            (Text::Utf8, "a\u{e9}".into(), 3, 3),
+            (Text::Utf8, "ab".into(), 1, 1),
+            (Text::Utf8, b"a\x80\x80\x80\x80\x80".to_vec(), 5, 2),
+            (Text::Utf16Le, le("a\u{1f600}"), 4, 2),
+            (Text::Utf16Le, le("a\u{1f600}"), 6, 6),
+            (Text::Utf16Le, le("ab"), 3, 2),
+        ];
+        for (text, bytes, limit, kept) in cuts {
+            assert_eq!(
+                text.boundary(bytes, *limit),
+                *kept,
+                "{text:?} {bytes:?} {limit}"
+            );
+        }
+        for (raw, wanted) in [("a\r\r", "a"), ("a\r", "a"), ("a\rb", "a\rb")] {
+            let mut bytes = raw.as_bytes().to_vec();
+            Text::Utf8.strip_carriage_return(&mut bytes);
+            assert_eq!(bytes, wanted.as_bytes(), "{raw:?}");
+        }
+        assert_eq!(
+            Text::Utf8.decode("\u{feff}#Fields: a".as_bytes()),
+            "#Fields: a"
+        );
+        assert_eq!(Text::Utf16Le.decode(&le("\u{feff}x")), "x");
+        assert_eq!(Text::Utf8.decode("a\u{feff}".as_bytes()), "a\u{feff}");
     }
 
     #[test]
@@ -3116,6 +3237,17 @@ mod tests {
             (r"\\?\D:\Logs\app.log", r"C:\Logs\app.log", false),
             (r"\\?\C:\Logs\sub\app.log", r"C:\Logs\app.log", false),
             (r"\\?\UNC\other\share\a.log", r"\\host\share\a.log", false),
+            (
+                "\\\\?\\C:\\Logs\\CAF\u{c9}.log",
+                "C:\\Logs\\caf\u{e9}.log",
+                true,
+            ),
+            ("\\\\?\\C:\\\u{424}\\a.log", "C:\\\u{444}\\a.log", true),
+            (
+                "\\\\?\\C:\\Logs\\caf\u{e9}.log",
+                "C:\\Logs\\cafe.log",
+                false,
+            ),
         ];
         for (opened, listed, same) in cases {
             assert_eq!(
@@ -3458,6 +3590,24 @@ mod tests {
         let lines = take_lines(&mut tracked, 4);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].bytes, b"next");
+    }
+
+    #[test]
+    fn a_stray_byte_in_utf16_is_skipped_past_and_the_newlines_line_up_again() {
+        let le = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let mut bytes = le("ok\n");
+        bytes.push(b'x');
+        bytes.extend(le("abcdefgh\nnext\n"));
+        let (_temp, mut tracked) = tracked_with(&bytes, Text::Utf16Le);
+        let lines = take_lines(&mut tracked, 8);
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|line| Text::Utf16Le.decode(&line.bytes).into_owned())
+            .collect();
+        assert_eq!(texts.first().map(String::as_str), Some("ok"));
+        assert_eq!(texts.last().map(String::as_str), Some("next"), "{texts:?}");
+        assert!(!tracked.skipping);
+        assert_eq!(tracked.consumed, bytes.len() as u64);
     }
 
     #[cfg(target_os = "linux")]

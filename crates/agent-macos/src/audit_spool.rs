@@ -619,9 +619,15 @@ fn list_segments(dir: &Path) -> io::Result<BTreeSet<String>> {
     Ok(names)
 }
 
-/// The event on one spool line, which must be a JSON object.
+/// The event on one spool line, which must be a JSON object. A byte order mark is passed over,
+/// and an invalid UTF-8 byte is read as U+FFFD.
 fn parse_line(line: &[u8]) -> Result<Value, String> {
-    match serde_json::from_slice(line) {
+    let line = line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line);
+    let parsed = serde_json::from_slice(line).or_else(|e| match std::str::from_utf8(line) {
+        Ok(_) => Err(e),
+        Err(_) => serde_json::from_str(&String::from_utf8_lossy(line)),
+    });
+    match parsed {
         Ok(event @ Value::Object(_)) => Ok(event),
         Ok(_) => Err("not a JSON object".into()),
         Err(e) => Err(format!("not JSON: {e}")),
@@ -886,6 +892,31 @@ mod tests {
             keys(&sent(&mut rx)),
             ["cursor_unreadable", "a", "b", "c", "d"]
         );
+    }
+
+    #[test]
+    fn a_spool_line_reads_past_a_byte_order_mark_and_an_invalid_byte() {
+        let cases: &[(&[u8], Result<Value, &str>)] = &[
+            (b"{\"key\":\"a\"}", Ok(serde_json::json!({"key": "a"}))),
+            (
+                b"\xEF\xBB\xBF{\"key\":\"a\"}",
+                Ok(serde_json::json!({"key": "a"})),
+            ),
+            (
+                b"{\"key\":\"caf\xE9\"}",
+                Ok(serde_json::json!({"key": "caf\u{fffd}"})),
+            ),
+            (b"[1]", Err("not a JSON object")),
+            (b"{not json", Err("not JSON")),
+            (b"{\xFF", Err("not JSON")),
+        ];
+        for (line, wanted) in cases {
+            match (parse_line(line), wanted) {
+                (Ok(event), Ok(wanted)) => assert_eq!(&event, wanted, "{line:?}"),
+                (Err(why), Err(wanted)) => assert!(why.contains(wanted), "{line:?}: {why}"),
+                (got, _) => panic!("{line:?}: {got:?}"),
+            }
+        }
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub use probe::{Probe, Unread};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};
-use crate::secret::{Readers, read_trusted_file};
+use crate::secret::{Readers, file_text, read_trusted_file};
 use definition::{
     ConfigFormat, ConfigLookup, Copies, Log, Lookup, OneOrMany, Os, Rule, Scalar, Selector, Skip,
 };
@@ -307,10 +307,10 @@ impl Catalogue {
     pub fn from_config(path: &Path) -> Result<Self, ConfigError> {
         let file = path.display().to_string();
         let bytes = read_trusted_file(path, Readers::Anyone)?;
-        let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
+        let text = file_text(bytes).ok_or_else(|| ConfigError::Invalid {
             file: file.clone(),
             key: String::new(),
-            message: "not UTF-8".into(),
+            message: "not UTF-8, or UTF-16 with a byte order mark".into(),
         })?;
         let named =
             scalo::yaml::from_str_reporting::<Named>(&text, &file, scalo::yaml::Profile::Config)?;
@@ -368,10 +368,10 @@ impl Catalogue {
         for path in read {
             let shown = path.display().to_string();
             let bytes = read_trusted_file(&path, Readers::Anyone)?;
-            let text = String::from_utf8(bytes).map_err(|_| ConfigError::Invalid {
+            let text = file_text(bytes).ok_or_else(|| ConfigError::Invalid {
                 file: shown.clone(),
                 key: String::new(),
-                message: "not UTF-8".into(),
+                message: "not UTF-8, or UTF-16 with a byte order mark".into(),
             })?;
             let definition = parse(&text, &shown)?;
             catalogue.add(definition, Origin::Site(path), Arc::from(text))?;
