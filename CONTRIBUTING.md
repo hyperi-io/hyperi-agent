@@ -76,6 +76,7 @@ hyperi-agent collects a host's log files, Event Log and journal, and delivers th
 - `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked`. `RUSTC_BOOTSTRAP=1` lets the pinned stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
 - `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
 - A passing Linux run proves nothing about Windows code: `cfg(windows)` paths compile on the Windows CI leg and nowhere else. `scripts/windows-check.sh <user@host>` runs both clippy passes and the agent-windows tests on a Windows host over ssh before you push.
+- `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on any Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.
 
 ### What tends to bite
 
