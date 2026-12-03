@@ -152,9 +152,9 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value client_identity (REG_SZ). Config key: sink.tls.client_identity.</string>
       <string id="SinkTlsProfile">TLS profile</string>
-      <string id="SinkTlsProfile_Help">The TLS profile: strong (TLS 1.3, and 1.2 on AES-256-GCM only), commercial (TLS 1.3 and every TLS 1.2 ECDHE suite) or cnsa2 (TLS 1.3, CNSA 2.0 suites). See &lt;https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md&gt;.
+      <string id="SinkTlsProfile_Help">The TLS profile: strong (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), commercial (TLS 1.3 and every TLS 1.2 ECDHE suite) or cnsa2 (TLS 1.3, CNSA 2.0 suites). See &lt;https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md&gt;.
 
-strong: TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless tls.profiles.strong.allow_tls12 is false.
+strong: TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when tls.profiles.strong.allow_tls12 is true.
 commercial: TLS 1.3 and 1.2 with every ECDHE AEAD suite.
 cnsa2: TLS 1.3 only, CNSA 2.0 suites and groups.
 
@@ -167,15 +167,15 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value profile (REG_SZ). 
       <string id="SinkTlsProfile_commercial">commercial</string>
       <string id="SinkTlsProfile_cnsa2">cnsa2</string>
       <string id="TlsProfilesStrongAllowTls12">Allow TLS 1.2 on the strong profile</string>
-      <string id="TlsProfilesStrongAllowTls12_Help">Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for strong and commercial. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total.
+      <string id="TlsProfilesStrongAllowTls12_Help">Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for strong and true for commercial. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total.
 
-On by default, on AES-256-GCM suites only, because some receivers offer no TLS 1.3. Takes effect at the next start.
+Off by default. When on, TLS 1.2 uses AES-256-GCM suites only, for receivers that offer no TLS 1.3. Takes effect at the next start.
 
 Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\tls\profiles\strong, value allow_tls12 (REG_SZ). Config key: tls.profiles.strong.allow_tls12.</string>
       <string id="TlsProfilesCommercialAllowTls12">Allow TLS 1.2 on the commercial profile</string>
-      <string id="TlsProfilesCommercialAllowTls12_Help">Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for strong and commercial. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total.
+      <string id="TlsProfilesCommercialAllowTls12_Help">Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for strong and true for commercial. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total.
 
 On by default. Takes effect at the next start.
 
@@ -318,9 +318,9 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value client_identity (REG_SZ). Config key: metrics.otlp.tls.client_identity.</string>
       <string id="MetricsOtlpTlsProfile">Metrics TLS profile</string>
-      <string id="MetricsOtlpTlsProfile_Help">The TLS profile: strong (TLS 1.3, and 1.2 on AES-256-GCM only), commercial (TLS 1.3 and every TLS 1.2 ECDHE suite) or cnsa2 (TLS 1.3, CNSA 2.0 suites). See &lt;https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md&gt;.
+      <string id="MetricsOtlpTlsProfile_Help">The TLS profile: strong (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), commercial (TLS 1.3 and every TLS 1.2 ECDHE suite) or cnsa2 (TLS 1.3, CNSA 2.0 suites). See &lt;https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md&gt;.
 
-strong: TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless tls.profiles.strong.allow_tls12 is false.
+strong: TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when tls.profiles.strong.allow_tls12 is true.
 commercial: TLS 1.3 and 1.2 with every ECDHE AEAD suite.
 cnsa2: TLS 1.3 only, CNSA 2.0 suites and groups.
 

@@ -1822,12 +1822,12 @@ Specific value: `"http"`
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -1887,7 +1887,7 @@ Specific value: `"http"`
 | **Default**               | `"strong"`         |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -1902,7 +1902,7 @@ Specific value: `"http"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
 
 Specific value: `"strong"`
 
@@ -2842,12 +2842,12 @@ on a record lets it through unchanged.
 
 **Description:** Trust and identity.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2907,7 +2907,7 @@ on a record lets it through unchanged.
 | **Default**               | `"strong"`         |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -2922,7 +2922,7 @@ on a record lets it through unchanged.
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
 
 Specific value: `"strong"`
 
@@ -3068,12 +3068,12 @@ on a record lets it through unchanged.
 
 **Description:** Trust and identity, for `tls`.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3133,7 +3133,7 @@ on a record lets it through unchanged.
 | **Default**               | `"strong"`         |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3148,7 +3148,7 @@ on a record lets it through unchanged.
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
 
 Specific value: `"strong"`
 
@@ -3307,12 +3307,12 @@ on a record lets it through unchanged.
 
 **Description:** Trust and identity, for an `https://` URL.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3372,7 +3372,7 @@ on a record lets it through unchanged.
 | **Default**               | `"strong"`         |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3387,7 +3387,7 @@ on a record lets it through unchanged.
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
 
 Specific value: `"strong"`
 
@@ -3614,12 +3614,12 @@ Specific value: `"http"`
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                            |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                    |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                             |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3679,7 +3679,7 @@ Specific value: `"http"`
 | **Default**               | `"strong"`         |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3694,7 +3694,7 @@ Specific value: `"http"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
 
 Specific value: `"strong"`
 
@@ -5819,9 +5819,9 @@ Specific value: `"block"`
 
 **Description:** One profile's settings.
 
-| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                            |
-| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| + [allow_tls12](#tls_profiles_cnsa2_anyOf_i0_allow_tls12 ) | No      | boolean | No         | -          | Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for \`strong\` and \`commercial\`. Each TLS 1.2 handshake is counted in \`tls_tls12_handshakes_total\`. |
+| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                              |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| + [allow_tls12](#tls_profiles_cnsa2_anyOf_i0_allow_tls12 ) | No      | boolean | No         | -          | Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for \`strong\` and true for \`commercial\`. Each TLS 1.2 handshake is counted in \`tls_tls12_handshakes_total\`. |
 
 ###### <a name="tls_profiles_cnsa2_anyOf_i0_allow_tls12"></a>13.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`
 
@@ -5830,7 +5830,7 @@ Specific value: `"block"`
 | **Type**     | `boolean` |
 | **Required** | Yes       |
 
-**Description:** Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for `strong` and `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
+**Description:** Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for `strong` and true for `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
 
 ##### <a name="tls_profiles_cnsa2_anyOf_i1"></a>13.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`
 
