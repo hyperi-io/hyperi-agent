@@ -12,13 +12,13 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RecordType};
 use reqwest::Url;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
+use scalo::tls::{CryptoProfile, KeyShare, ProfileSettings, TlsProfiles};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinSet;
@@ -67,15 +67,19 @@ impl Doh {
         Self::trusting(roots)
     }
 
-    /// A client trusting `roots` and nothing else.
+    /// A client on the `strong` profile, trusting `roots` and nothing else.
     ///
     /// # Errors
     ///
-    /// The TLS or HTTP client could not be built.
+    /// The TLS settings are refused, or the TLS or HTTP client could not be built.
     pub fn trusting(roots: RootCertStore) -> Result<Self, String> {
-        let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
-        let mut tls = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
+        let profile = ProfileSettings::new(
+            CryptoProfile::Strong,
+            &TlsProfiles::from_cascade()?,
+            KeyShare::default(),
+        );
+        let mut tls = ClientConfig::builder_with_provider(profile.provider())
+            .with_protocol_versions(profile.versions())
             .map_err(|e| e.to_string())?
             .with_root_certificates(roots)
             .with_no_client_auth();

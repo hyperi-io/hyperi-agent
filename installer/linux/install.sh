@@ -89,6 +89,22 @@ tarball() {
 	sh "${work}/postinstall.sh"
 }
 
+# The apk repo's signing key, base64 of its DER, carried for the same reason.
+apk_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA0+f0KfXJbAFX2YAEbTbcWHQG2auS9WAAmwA/9/cu1RiDKh8hfNUqanunGQvEQAhacHjxOvEN46RO3MVmKWqLJaxmxuBbpqIi99vUBzxqXXytlvvpxY93efkvVL+URzI+yP5gkGFe8+ecJthmdBbFRwUAIZXTE3PWk9wF2ZlVLY1ogebpnbHJJrinoUpnS3ygciUBllLE5PWApH8Vy2y7Vgfwcf4HhJiF0WvHo6jlC2LQBwnVTfbfalBCZx6pBn6IUOpkLA4d68zXFGdZCIghPozbp+OrGg9TxxI6GwxKXpFBawKyaaSTUqvHLQckRKMqGtDC4BhWzMmwhEL4rRr5XKQzVLv+wDhxTidJMPa9XlvTnlRc7OuGfXUn9RgutSYPPVzn4EgljqLfdo8gAGPilUlH0LjPfyNos6o2hxNsnUnahGPq2o1CTuTILxTp8c8FnIMrcLBps0Oj5HhVLg4EPjA+ndEqCAWsD7rtEcLhrDxSslh3YugiWdk4VYidrqkJUGfADRJ62mKg3VvLwFvuFrABtZ++dEbkYTj26n92LzYab2zeEeeKv3vANymfrDclGZJQ+PazYLk1k3Z/e7/yJisA/DlOd1Fes8No/kCfz2jKhzOpnnSIuf7RtcmNAFz09y+MeE2ju8dWoH8OwWEgi/hArmqdBcqBN1hzLDBLvPcCAwEAAQ==
+
+# Copies repo key $1 from ${keys} to $2 once it matches $3, the copy carried here. The same bytes
+# make the same base64, so the bodies of the armor or PEM compare as text.
+repo_key() {
+	get "${keys}/$1" "${work}/$1"
+	case "$1" in
+	*.asc) body=$(sed -e '1,/^$/d' -e '/^=/d' -e '/^-----/d' "${work}/$1") ;;
+	*) body=$(sed -e '/^-----/d' "${work}/$1") ;;
+	esac
+	[ "$(printf '%s' "${body}" | tr -d ' \r\n')" = "$(printf '%s' "$3" | tr -d ' \r\n')" ] ||
+		die "${keys}/$1 isn't the key this script carries"
+	cp "${work}/$1" "$2"
+}
+
 # HyperI's update key (installer/update-key.txt) as a DER public key, base64 encoded.
 # It's carried here, not fetched, so a changed download host can't swap it with the tarball.
 update_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgBmCZ303Sjgy4QCLrn8Yv0iWmnshhTJ+ijRWZigyD1cTwzbCTPi+zeAQeL4XynbmsK4ZVCjxN8tmkOYL9QBGAceUpi2tq5c/AdfPb2xezdYO7t5aXH9EQ9ZOg0+On/oPib2dIXIi/06IIz/zn9Wk35wAkrE2/WgLmRjKn4qDq0K7AdqZXDKhGGynNcV8KLTm0NysUw6xZfTpkr4rsJvY6tI6yYVES2/gUaVnDCpmlqsEBP3WBD2REhO92RgTaGzFQrmHDc0ch2BRjLUMtDkY87+HORCe06Yy9jATpNsqBs3nD+4Z/H3qzLqy+j/T+l1hmghlfVm2I73D4PsLNhyW/FEY6/zKosdSudd/FmxNZJiNJWD7EjnFoJaEFkiZd1WB1XA7xa0fIoXYyV3SeKzuXtojAxFpQs5YbBxevpXqQn3cOMl8EdOBPFVLDWn/gWt4VeuuFhYrALgb2jAd1F1CmhrfGUieJnYzPjqg2W6GDMOt2Ju10bXjaVeNpfds1lPixBI0ZKfPYqk3oD30SLx7i/iVf/B6deB1fvuTM4oT/ijHHQfhagJp2ab3LYA89afdwkp21Z4JIAzGmJah8kTDiFTIRRA86Xc3JHUB7BmG6Wm815wu2b/0KklVl2Hyql5Wn/dCmtyhd+ZYJ0fIkqomECAwEAAQ==
@@ -236,7 +252,7 @@ case " ${distro} " in
 		dpkg -i "${base}/hyperi-agent_${deb_arch}.deb"
 	else
 		mkdir -p /etc/apt/keyrings
-		get "${keys}/hyperi-packages.asc" /etc/apt/keyrings/hyperi-packages.asc
+		repo_key hyperi-packages.asc /etc/apt/keyrings/hyperi-packages.asc "${packaging_key}"
 		echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] ${repo}/apt ${suite} main" >/etc/apt/sources.list.d/hyperi-agent.list
 		apt-get update -qq
 		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hyperi-agent
@@ -249,10 +265,13 @@ case " ${distro} " in
 		echo "install.sh: this rpm can't verify the repo's signatures, so the tarball goes in instead" >&2
 		tarball
 	else
-		rpm --import "${keys}/hyperi-packages.asc"
+		mkdir -p /etc/pki/rpm-gpg
+		rpm_key=/etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+		repo_key hyperi-packages.asc "${rpm_key}" "${packaging_key}"
+		rpm --import "${rpm_key}"
 		# $basearch is the package manager's, not the shell's.
 		# shellcheck disable=SC2016
-		entry=$(printf '[hyperi-agent]\nname=hyperi-agent\nbaseurl=%s/rpm/%s/$basearch\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s/hyperi-packages.asc\n' "${repo}" "${channel}" "${keys}")
+		entry=$(printf '[hyperi-agent]\nname=hyperi-agent\nbaseurl=%s/rpm/%s/$basearch\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s\n' "${repo}" "${channel}" "${rpm_key}")
 		if command -v zypper >/dev/null; then
 			printf '%s\ntype=rpm-md\nautorefresh=1\n' "${entry}" >/etc/zypp/repos.d/hyperi-agent.repo
 			zypper --non-interactive --quiet install hyperi-agent
@@ -270,7 +289,7 @@ case " ${distro} " in
 	if ${local_pkgs}; then
 		apk add --allow-untrusted "${base}/hyperi-agent_${arch}.apk"
 	else
-		get "${keys}/hyperi-agent.rsa.pub" /etc/apk/keys/hyperi-agent.rsa.pub
+		repo_key hyperi-agent.rsa.pub /etc/apk/keys/hyperi-agent.rsa.pub "${apk_key}"
 		grep -qxF "${repo}/apk/${channel}" /etc/apk/repositories || echo "${repo}/apk/${channel}" >>/etc/apk/repositories
 		apk add -q --update-cache hyperi-agent
 	fi

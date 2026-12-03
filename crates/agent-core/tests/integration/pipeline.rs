@@ -745,10 +745,13 @@ mod spool {
 
         // A sync slower than the fill makes the spool full before its first sync reports, as
         // a slow disk does, and the cursor must still move to what that sync covers.
+        let sync = Duration::from_secs(2);
         let mut config = spooled(&fixture, 256);
         if let Some(spool) = config.spool.as_mut() {
-            spool.sync_interval = Duration::from_secs(2);
+            spool.sync_interval = sync;
         }
+        // The cursor waits a whole sync to move, so a stop is only a stop after more than one.
+        let still = sync + Duration::from_millis(500);
         let running = start(&fixture, &open, config, &stats);
         let held = || {
             stats
@@ -766,7 +769,7 @@ mod spool {
         let give_up = Instant::now() + WAIT;
         let mut stalled = fixture.stored_offsets();
         loop {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(still).await;
             let now = fixture.stored_offsets();
             if now == stalled {
                 break;
@@ -777,7 +780,7 @@ mod spool {
             );
             stalled = now;
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(still).await;
         assert_eq!(
             fixture.stored_offsets(),
             stalled,

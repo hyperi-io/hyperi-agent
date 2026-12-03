@@ -83,7 +83,7 @@ A fleet installs the agent with the tool that already manages its hosts, and set
 - Configuration Manager: an application with a Windows Installer deployment type made from the MSI.
 - Group Policy: assign the MSI to computers under Computer Configuration, Policies, Software Settings, Software installation, from a share the computer accounts can read. The ADMX settings go in the same GPO or another. A newer release's package set to upgrade the older one replaces it in place, as every release shares the UpgradeCode `D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC`.
 - Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` from the release's macOS folder as a root script. Where edge-integration-macos runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences, which its forwarder reads when it starts.
-- Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches.
+- Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches, and `install.sh` refuses it unless it matches the copy the script carries. Where the fleet tool can, carry the key in your own config rather than fetch it at install. The packaging key's fingerprint is `C08F3236AF2116E9AE2B9485A4930B5339C05336`.
 
 ```bash
 # Debian and Ubuntu
