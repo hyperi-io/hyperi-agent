@@ -10,6 +10,10 @@ An open source log and metrics agent for Windows, Linux and macOS that ships to 
 
 The agents from the big log platforms have all gone back to steering your data into their backends. This one hasn't, and an Apache-2.0 release stays open for good. It finds the services on a host, reads their logs from each service's config, holds batches on disk through an outage, and delivers at least once over HTTPS, syslog, gRPC or OTLP. It opens no listening port and never changes what the host logs. Point it where you like, and move it when you change your mind.
 
+![hyperi-agent on Linux finding a host's services, listing its catalogue, masking secrets and showing the record it ships](https://hyperi.io/wp-content/uploads/capture/hyperi-agent.b0178912.gif)
+
+More at <https://hyperi.io/open-source/hyperi-agent/>.
+
 > **Agents are a last resort.** Nobody running IT infrastructure wants yet another agent on every host. So we collect in this order, and drop to the next only where the one before cannot reach:
 >
 > 1. Agentless: what the platform already sends, set up centrally. Windows Event Forwarding, syslog.
