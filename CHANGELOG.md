@@ -3,6 +3,22 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.4](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.3...v0.3.4) (2026-12-04)
+
+### Bug Fixes
+
+* **core:** correct non-ASCII text parsing and Windows credential masking ([c68bf07](https://github.com/hyperi-io/hyperi-agent/commit/c68bf0763f2a402b39b0a5e648bbd039bb2c917e))
+* **core:** join quoted CSV newlines and stop CRI runs at bad lines ([6ef5564](https://github.com/hyperi-io/hyperi-agent/commit/6ef5564e56c14a67debda44acc136d190204c256))
+* **core:** keep systemd unit names out of the email scrub ([d32b978](https://github.com/hyperi-io/hyperi-agent/commit/d32b9789991fe3936dd646563a1e2eaa4f076964))
+* **core:** make the strong TLS profile TLS 1.3 only by default ([d400888](https://github.com/hyperi-io/hyperi-agent/commit/d4008886c347a51c312692f985ccf5f6679d9a8c))
+* **core:** send the unfinished batch when the agent stops ([d1fa410](https://github.com/hyperi-io/hyperi-agent/commit/d1fa4102f104a0c2cdcfce083b003cb875df17c8))
+* **core:** send what the sources queued when the agent stops ([05448f4](https://github.com/hyperi-io/hyperi-agent/commit/05448f4d25982bbc7e5fc8292a712ffb925909be))
+* **core:** use grippo 0.2 via scalo 2.14.57 ([b7587b7](https://github.com/hyperi-io/hyperi-agent/commit/b7587b72add2c1e277aa894051c01f0f01a32c4a))
+* **core:** use scalo profiles for route proof and DoH, check repo keys ([7386246](https://github.com/hyperi-io/hyperi-agent/commit/7386246d072466019199d36e54b1539dd76f4fb7))
+* **macos:** report missing edge-integration-macos in validate --explain ([0ddebea](https://github.com/hyperi-io/hyperi-agent/commit/0ddebeae627c95245d89f3d81d1806670f92cd95))
+* take scalo 2.14.68, its TLS profiles and grippo 0.3.1 ([ff2f13a](https://github.com/hyperi-io/hyperi-agent/commit/ff2f13ab037d337b25dbf3f6efdea0a83a6f48a9))
+* **windows:** name groups and rights in config errors ([1c6ae1a](https://github.com/hyperi-io/hyperi-agent/commit/1c6ae1a084ff043b85fe68a69b6280dfe9cc7e8b))
+
 ## [0.3.3](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.2...v0.3.3) (2026-12-01)
 
 ### Bug Fixes
