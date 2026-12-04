@@ -2134,16 +2134,16 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 **Description:** Secrets and personal data replaced in each record a source reads, before it is sent.
 
-| Property                                 | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                                                |
-| ---------------------------------------- | ------- | --------------- | ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [allow_values](#scrub_allow_values )   | No      | array           | No         | -                           | Values a scrub leaves alone, each counted as allowlisted: secrets, and with no \`rules\`, personal data too.                                                                                                                                                                     |
-| - [except_fields](#scrub_except_fields ) | No      | array of string | No         | -                           | Field paths never scrubbed, dotted under \`event\`, exact or ending \`.*\` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list. |
-| - [exclude_rules](#scrub_exclude_rules ) | No      | array of string | No         | -                           | Rules never run, by id: a gitleaks rule such as \`generic-api-key\`, a personal data check such as \`email\` or \`credit-card\`, or \`credential-field\` for credential field names and the credential pairs in free text.                                                       |
-| - [hash_key_file](#scrub_hash_key_file ) | No      | string or null  | No         | -                           | With \`redaction: hash\`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into \`scrub-hash-key\` under \`state_dir\`.       |
-| - [mode](#scrub_mode )                   | No      | object          | No         | In #/$defs/ScrubModeSection | What a scrub does to a record no \`scrub\` rule matches.                                                                                                                                                                                                                         |
-| - [pii](#scrub_pii )                     | No      | boolean         | No         | -                           | Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.                                                                                                                                   |
-| - [redaction](#scrub_redaction )         | No      | object          | No         | In #/$defs/RedactionSection | What replaces what is found.                                                                                                                                                                                                                                                     |
-| - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                         |
+| Property                                 | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                                                             |
+| ---------------------------------------- | ------- | --------------- | ---------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [allow_values](#scrub_allow_values )   | No      | array           | No         | -                           | Values a scrub leaves alone, each counted as allowlisted: secrets, and with no \`rules\`, personal data too.                                                                                                                                                                                  |
+| - [except_fields](#scrub_except_fields ) | No      | array of string | No         | -                           | Field paths never scrubbed, dotted under \`event\`, exact or ending \`.*\` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.              |
+| - [exclude_rules](#scrub_exclude_rules ) | No      | array of string | No         | -                           | Rules never run, by id: a gitleaks rule such as \`generic-api-key\`, a personal data check such as \`email\` or \`credit-card\`, or \`credential-field\` for credential field names and the credential pairs in free text.                                                                    |
+| - [hash_key_file](#scrub_hash_key_file ) | No      | string or null  | No         | -                           | With \`redaction: hash\`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into \`scrub-hash-key\` under \`state_dir\`. |
+| - [mode](#scrub_mode )                   | No      | object          | No         | In #/$defs/ScrubModeSection | What a scrub does to a record no \`scrub\` rule matches.                                                                                                                                                                                                                                      |
+| - [pii](#scrub_pii )                     | No      | boolean         | No         | -                           | Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.                                                                                                                                                |
+| - [redaction](#scrub_redaction )         | No      | object          | No         | In #/$defs/RedactionSection | What replaces what is found.                                                                                                                                                                                                                                                                  |
+| - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                                      |
 
 ### <a name="scrub_allow_values"></a>7.1. Property `AgentConfig > scrub > allow_values`
 
@@ -2178,11 +2178,11 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 **Description:** Values left alone: those a regex matches or a stopword is in.
 
-| Property                                            | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                                  |
-| --------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| - [regexes](#scrub_allow_values_items_regexes )     | No      | array of string | No         | -          | Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found.        |
-| - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check. |
-| - [stopwords](#scrub_allow_values_items_stopwords ) | No      | array of string | No         | -          | Words that leave a value alone when it holds one, in any case.                                                     |
+| Property                                            | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                           |
+| --------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| - [regexes](#scrub_allow_values_items_regexes )     | No      | array of string | No         | -          | Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found. |
+| - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.       |
+| - [stopwords](#scrub_allow_values_items_stopwords ) | No      | array of string | No         | -          | Words that leave a value alone when it holds one, in any case.                                              |
 
 ##### <a name="scrub_allow_values_items_regexes"></a>7.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`
 
@@ -2221,7 +2221,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Required** | No                |
 | **Default**  | `[]`              |
 
-**Description:** The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check.
+**Description:** The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2337,7 +2337,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** With `redaction: hash`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
+**Description:** With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
 
 ### <a name="scrub_mode"></a>7.5. Property `AgentConfig > scrub > mode`
 

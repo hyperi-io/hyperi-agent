@@ -1682,7 +1682,7 @@
         },
         "hash_key_file": {
           "title": "Scrub hash key file",
-          "description": "With redaction: hash: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
+          "description": "With redaction: hash: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
           "property_order": 34,
           "type": "string",
           "options": {

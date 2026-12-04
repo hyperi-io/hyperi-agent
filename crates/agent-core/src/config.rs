@@ -1229,7 +1229,7 @@ pub struct ScrubSection {
     pub pii: bool,
     /// What replaces what is found.
     pub redaction: RedactionSection,
-    /// With `redaction: hash`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
+    /// With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
     pub hash_key_file: Option<PathBuf>,
     /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.
     pub except_fields: Vec<String>,
@@ -1293,7 +1293,7 @@ pub struct AllowValuesSection {
     pub regexes: Vec<String>,
     /// Words that leave a value alone when it holds one, in any case.
     pub stopwords: Vec<String>,
-    /// The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check.
+    /// The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.
     pub rules: Vec<String>,
 }
 
@@ -2984,9 +2984,11 @@ impl AgentConfig {
                 message,
             };
             let text = read_secret_file(path).map_err(|e| invalid(e.to_string()))?;
+            let named = |why: &str| invalid(format!("`{}` {why}", path.display()));
             self.scrub.hash_key = Some(
                 crate::scrub::Key::new(text)
-                    .ok_or_else(|| invalid(format!("`{}` holds no key", path.display())))?,
+                    .map_err(|why| named(&why))?
+                    .ok_or_else(|| named("holds no key"))?,
             );
         }
         Ok(())
@@ -4517,7 +4519,7 @@ sink:
 
         // The scrub hash key is read the same way.
         let key = dir.path().join("scrub.key");
-        std::fs::write(&key, "site key\n").unwrap();
+        std::fs::write(&key, "the site's own key\n").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
         let text = GOOD.replace(
             "state_dir:",
@@ -4529,7 +4531,7 @@ sink:
         let config = load(&text).unwrap();
         assert!(config.scrub.hash_key.is_some());
         assert!(
-            !format!("{config:?}").contains("site key"),
+            !format!("{config:?}").contains("own key"),
             "the key in Debug"
         );
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -4540,6 +4542,12 @@ sink:
         let err = load(&text).unwrap_err().to_string();
         assert!(
             err.contains("scrub.hash_key_file") && err.contains("holds no key"),
+            "{err}"
+        );
+        std::fs::write(&key, "site key\n").unwrap();
+        let err = load(&text).unwrap_err().to_string();
+        assert!(
+            err.contains("scrub.hash_key_file") && err.contains("holds a key under 16 bytes"),
             "{err}"
         );
     }

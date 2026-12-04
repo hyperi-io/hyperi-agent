@@ -36,7 +36,7 @@ use bytes::Bytes;
 use file_id::FileId;
 use glob::{MatchOptions, Pattern};
 use regex::Regex;
-use scalo::grippo::charset::{Charset, Malformed, Transcoder};
+use scalo::grippo::charset::{Charset, OnMalformed, Transcoder};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -410,7 +410,7 @@ impl Text {
             // No code page writes U+FFFD, so one in the output is a byte that didn't decode.
             Self::CodePage(charset) => {
                 let mut out = Vec::with_capacity(bytes.len());
-                let decoded = Transcoder::new(charset, Malformed::Replace)
+                let decoded = Transcoder::new(charset, OnMalformed::Replace)
                     .push(bytes, true, &mut out)
                     .ok()
                     .and_then(|()| String::from_utf8(out).ok());

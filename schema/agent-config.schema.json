@@ -260,7 +260,7 @@
           }
         },
         "rules": {
-          "description": "The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check.",
+          "description": "The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.",
           "type": "array",
           "default": [],
           "items": {
@@ -1644,7 +1644,7 @@
           }
         },
         "hash_key_file": {
-          "description": "With `redaction: hash`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.",
+          "description": "With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.",
           "type": [
             "string",
             "null"

@@ -20,9 +20,7 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
-use agent_core::config::{
-    AgentConfig, FilterActionSection, LogLevel, MetricsSection, SinkSection, SourceSection,
-};
+use agent_core::config::{AgentConfig, LogLevel, MetricsSection, SinkSection, SourceSection};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
@@ -431,25 +429,12 @@ impl Setup {
     }
 
     /// The scrubbers the config describes, counting into `stats`, with an install's own hash
-    /// key kept in `key_dir`. Each mode a scrub rule in the config names is built now.
+    /// key kept in `key_dir`.
     fn scrubbers(&self, stats: &PipelineStats, key_dir: Option<&Path>) -> Result<Arc<Scrubbers>> {
-        let scrubbers = Scrubbers::new(&self.config.scrub, key_dir, Arc::clone(&stats.scrub))
+        Scrubbers::new(&self.config.scrub, key_dir, Arc::clone(&stats.scrub))
+            .map(Arc::new)
             .map_err(anyhow::Error::msg)
-            .context("building the scrubber")?;
-        let overrides = self.config.discover.overrides.values();
-        let rules = self
-            .chosen
-            .iter()
-            .flat_map(|(section, _)| section.filters())
-            .chain(self.config.sink.filters())
-            .chain(overrides.flat_map(|o| o.filters.iter().flatten()));
-        for rule in rules.filter(|r| r.action == FilterActionSection::Scrub) {
-            scrubbers
-                .prime(rule.mode.unwrap_or_default())
-                .map_err(anyhow::Error::msg)
-                .context("building the scrubber")?;
-        }
-        Ok(Arc::new(scrubbers))
+            .context("building the scrubber")
     }
 
     fn sources(
