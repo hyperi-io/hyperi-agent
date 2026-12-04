@@ -76,7 +76,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release-version }}
         run: |
-          uvx --python 3.14 hyperi-ci stamp-version "$env:RELEASE_VERSION" --no-stamp-cmd
+          uvx --python 3.15 hyperi-ci stamp-version "$env:RELEASE_VERSION" --no-stamp-cmd
           cargo update --workspace
 
       - name: Build the agent
