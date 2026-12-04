@@ -11,6 +11,49 @@ use std::time::Duration;
 
 use crate::common::{Fixture, WAIT, append, eventually, lines};
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_sends_the_batch_still_filling() {
+    use std::sync::Arc;
+
+    use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+    use agent_core::file_tail::FileTailSource;
+    use agent_core::pipeline::{PipelineConfig, PipelineStats};
+
+    let fixture = Fixture::new();
+    let written = lines("held", 0..5);
+    append(&fixture.log("app.log"), &written);
+    let sink = FileSink::new(NdjsonFile::new(
+        fixture.out(),
+        Rotation {
+            max_bytes: u64::MAX,
+            keep: 1,
+        },
+    ));
+    // A batch that neither fills nor times out goes only at the stop.
+    let config = PipelineConfig {
+        max_events: 500,
+        max_wait: Duration::from_secs(600),
+        ..crate::common::pipeline_config()
+    };
+    let stats = Arc::new(PipelineStats::default());
+    let source = Arc::new(FileTailSource::new(fixture.tail_config("*.log")));
+    let running = fixture.start_counting(vec![source], Arc::new(sink), config, Arc::clone(&stats));
+    let read = || {
+        stats
+            .sources
+            .find("logs")
+            .is_some_and(|source| source.snapshot("logs").read >= 5)
+    };
+    assert!(
+        eventually(WAIT, read).await,
+        "the source never read the lines"
+    );
+    assert!(fixture.delivered().is_empty(), "sent before the stop");
+
+    running.stop().await;
+    assert_eq!(fixture.delivered(), written);
+}
+
 /// Every written line was delivered at least once, and the first delivery of each came in
 /// the order it was written.
 fn assert_at_least_once_in_order(delivered: &[String], written: &[String]) {
