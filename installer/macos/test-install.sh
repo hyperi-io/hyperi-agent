@@ -119,8 +119,11 @@ first=$(agent_pid)
 wait_for "grep -q 'agent starting' /Library/Logs/HyperI/agent.log" "the agent writes agent.log itself"
 
 # A reinstall from a local folder skips the check, and replaces the running agent.
+starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)
 env HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
 wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${first} ]" "a reinstall restarts the daemon"
+# The reload below needs the new agent's start line, which it logs once its SIGHUP watch runs.
+wait_for "[ \$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log) -gt ${starts} ]" "the reinstalled agent has started"
 pid=$(agent_pid)
 [ "$(ps -o user= -p "${pid}" | tr -d ' ')" = root ] || fail "the agent does not run as root"
 /usr/local/bin/hyperi-agent --version | grep -q '^hyperi-agent ' || fail "the binary does not answer --version"
