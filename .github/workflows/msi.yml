@@ -160,6 +160,8 @@ jobs:
 
       - name: Install, upgrade and uninstall
         shell: powershell
+        # Under the job's limit, so a hang fails here and the next step keeps the installer logs.
+        timeout-minutes: 15
         run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
 
       - name: Keep the MSI and the installer logs
