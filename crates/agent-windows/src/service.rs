@@ -333,7 +333,9 @@ fn serve() -> Result<(), String> {
             );
         }
     }
-    // Before STOPPED, as the process may end as soon as it is reported.
+    // Before STOPPED, as the process may end as soon as it is reported. The log writer goes
+    // first, or its last lines reach a stderr already taken away.
+    agent_core::flush_log();
     drop(log);
     handle
         .set_service_status(status(ServiceState::Stopped, u32::from(result.is_err())))

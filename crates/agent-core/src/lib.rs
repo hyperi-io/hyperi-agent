@@ -56,3 +56,9 @@ mod throttle;
 
 /// The agent's version, from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Waits up to a second for the log lines written so far to reach stderr, before a process that
+/// ends right after takes stderr away.
+pub fn flush_log() {
+    scalo::logger::flush();
+}
