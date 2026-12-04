@@ -13,6 +13,13 @@ project:
   status: beta
 quality:
   enabled: true
+  dep_licenses:
+    mode: warn
+    overrides:
+      - name: aws-lc-fips-sys
+        version: "0.14.4"
+        licence: "ISC AND (Apache-2.0 OR ISC) AND OpenSSL"
+        reason: "Q191 A: its LICENSE and crate metadata; linked only by the fips feature, which no release builds, so look again before a FIPS build ships"
   # `all` would switch on the fips feature, which needs CMake and Go and builds the FIPS module.
   # The fips workflow builds and tests it.
   rust:
