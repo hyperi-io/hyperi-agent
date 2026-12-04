@@ -54,10 +54,13 @@ use crate::tap::{Stage, Tap};
 /// How long a stop gives the batch in hand, and then the sources, each.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
-/// How long a stop gives the batch still filling to be sent. One the sink does not take in
-/// time is read again at the next start, but a record with no position, such as the agent's
-/// own log events, is lost with it.
+/// How long a stop gives the batch still filling, and what the sources send as they stop, to be
+/// sent. One the sink does not take in time is read again at the next start, but a record with
+/// no position, such as the agent's own log events, is lost with it.
 const STOP_FLUSH: Duration = Duration::from_secs(2);
+
+/// How long the channel stays quiet before a stop stops taking from it.
+const STOP_QUIET: Duration = Duration::from_millis(50);
 
 /// How long a stop gives the spool's last sync, which stores the cursors of batches spilled
 /// since the one before.
@@ -757,7 +760,7 @@ impl<'p> Batcher<'p> {
             tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => {
-                    self.flush_at_stop().await;
+                    self.flush_at_stop(rx).await;
                     return;
                 }
                 Some((id, status)) = next_report(self.spooling.as_mut()) => {
@@ -921,26 +924,43 @@ impl<'p> Batcher<'p> {
             .store(oldest, Ordering::Relaxed);
     }
 
-    /// Resolves every record in the pending batch, then stores its cursors. Through the spool,
-    /// its cursors are stored once its piece reports.
-    /// Sends the batch still filling when the agent stops, within [`STOP_FLUSH`].
-    async fn flush_at_stop(&mut self) {
-        if self.pending.is_empty() {
-            return;
-        }
-        let records = self.pending_records;
-        if !matches!(
-            tokio::time::timeout(STOP_FLUSH, self.flush()).await,
+    /// Sends the records in hand when the agent stops, within [`STOP_FLUSH`].
+    async fn flush_at_stop(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
+        let deadline = tokio::time::Instant::now() + STOP_FLUSH;
+        // Half the time for what the sources send as they stop, so the last send keeps the rest.
+        let drained = matches!(
+            tokio::time::timeout(STOP_FLUSH / 2, self.drain(rx)).await,
             Ok(Ok(()))
-        ) {
+        );
+        let flushed = self.pending.is_empty()
+            || matches!(
+                tokio::time::timeout_at(deadline, self.flush()).await,
+                Ok(Ok(()))
+            );
+        if !(drained && flushed) {
             tracing::warn!(
                 local_only = true,
-                records,
-                "the batch in hand was not sent before the stop; its records are read again at the next start"
+                "records in hand were not all sent before the stop; they are read again at the next start"
             );
         }
     }
 
+    /// Takes what the sources send until the channel is quiet for [`STOP_QUIET`] or closes,
+    /// sending each batch that fills.
+    async fn drain(&mut self, rx: &mut mpsc::Receiver<Envelope>) -> Result<(), Stopped> {
+        while let Ok(Some(envelope)) = tokio::time::timeout(STOP_QUIET, rx.recv()).await {
+            self.accept(envelope).await;
+            if self.pending_records >= self.config.max_events
+                || self.pending_bytes >= self.config.max_bytes
+            {
+                self.flush().await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves every record in the pending batch, then stores its cursors. Through the spool,
+    /// its cursors are stored once its piece reports.
     async fn flush(&mut self) -> Result<(), Stopped> {
         let mut pending = std::mem::take(&mut self.pending);
         self.pending_records = 0;

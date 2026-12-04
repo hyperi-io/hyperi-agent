@@ -486,11 +486,26 @@ async fn a_cursor_moves_only_after_the_collector_takes_the_records() {
         );
 
         up.store(true, Ordering::SeqCst);
+        let arrived = eventually(Duration::from_secs(10), || {
+            collector.taken_messages().len() >= 20
+        })
+        .await;
+        // Each request as its file record count, `+` when taken, to tell no send from a refusal.
+        let requests: Vec<String> = collector
+            .seen()
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}{}",
+                    file_messages(&s.request).len(),
+                    if s.taken { "+" } else { "-" }
+                )
+            })
+            .collect();
         assert!(
-            eventually(Duration::from_secs(10), || collector.taken_messages().len()
-                >= 20)
-            .await,
-            "{protocol:?}: the records did not arrive once the collector took them"
+            arrived,
+            "{protocol:?}: the records did not arrive once the collector took them; requests: {}",
+            requests.join(" ")
         );
         running.stop().await;
         assert_eq!(
