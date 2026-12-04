@@ -65,6 +65,8 @@ permissions:
   packages: write
   issues: write
   pull-requests: write
+  # hyperi-ci's release tail signs with keyless cosign through GitHub OIDC.
+  id-token: write
 
 jobs:
   ci:
