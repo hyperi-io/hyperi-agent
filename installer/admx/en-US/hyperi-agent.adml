@@ -367,7 +367,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value mode (REG_SZ). Config
       <string id="ScrubRedaction_Help">What replaces what is found.
 
 mask: [&lt;RULE&gt;_REDACTED], such as [EMAIL_REDACTED].
-hash: [&lt;RULE&gt;_&lt;16 hex&gt;], from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+hash: [&lt;RULE&gt;_&lt;32 hex&gt;], from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same.
 
 Default: mask
 

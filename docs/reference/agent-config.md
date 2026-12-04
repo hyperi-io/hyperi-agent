@@ -2418,7 +2418,7 @@ Specific value: `"mask"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** `[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+**Description:** `[<RULE>_<32 hex>]`, from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same.
 
 Specific value: `"hash"`
 

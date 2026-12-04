@@ -1418,7 +1418,7 @@
           "const": "mask"
         },
         {
-          "description": "`[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.",
+          "description": "`[<RULE>_<32 hex>]`, from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same.",
           "type": "string",
           "const": "hash"
         }

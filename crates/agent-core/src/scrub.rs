@@ -19,7 +19,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use scalo::grippo::scrub::{
     AllowlistConfig, FIELD_RULE, GITLEAKS, HashKey, Kind, Layers, PII_RULES, Redaction, Report,
-    RuleConfig, ScrubError, ScrubScratch, Scrubber, ScrubberBuilder, SkipReason, Strictness,
+    RuleConfig, ScrubError, ScrubScratch, Scrubber, ScrubberBuilder, SkipTarget, Strictness,
 };
 use serde_json::Value;
 
@@ -108,8 +108,10 @@ impl Tally {
         let rules = scrubber
             .skipped()
             .iter()
-            .filter(|s| !matches!(s.reason, SkipReason::BadFieldPath))
-            .map(|s| s.rule.clone())
+            .filter_map(|s| match &s.target {
+                SkipTarget::Rule(id) => Some(id.clone()),
+                _ => None,
+            })
             .collect();
         *self.skipped.lock().unwrap_or_else(PoisonError::into_inner) = rules;
     }
@@ -548,7 +550,7 @@ mod tests {
     fn a_hash_token_is_the_same_wherever_the_key_is_and_differs_with_another() {
         let site = hashed("site key");
         assert!(site.starts_with("pushed with [GITHUB_PAT_"), "{site}");
-        assert_eq!(site.len(), "pushed with [GITHUB_PAT_] today".len() + 16);
+        assert_eq!(site.len(), "pushed with [GITHUB_PAT_] today".len() + 32);
         assert_eq!(hashed("site key"), site, "one key, one token");
         assert_ne!(hashed("another key"), site);
     }

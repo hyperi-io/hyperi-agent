@@ -429,7 +429,7 @@ mod tests {
         let scrub = |redacted: u64, allowlisted: u64| {
             serde_json::json!({ "records_changed": 0, "redacted": redacted, "observed": 0,
                 "allowlisted_value": allowlisted, "low_entropy": 0, "excepted_field": 0,
-                "skipped_rules": 0 })
+                "malformed": 0, "skipped_rules": 0 })
         };
         assert_eq!(beat.event["scrub"], scrub(0, 0));
 

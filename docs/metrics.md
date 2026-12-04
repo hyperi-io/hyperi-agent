@@ -103,6 +103,6 @@ The agent's series come from the counts the heartbeat reports, so a series and t
 | `source_gaps_total` | counter | | `source` | Gap records a source has sent, each marking records it could not read |
 | `held_deleted_bytes` | gauge | bytes | | Bytes held in deleted files that running sources still have open |
 | `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | | Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none |
-| `scrub_findings_total` | counter | | `rule`, `layer`, `kind` | What scrubbing found: `redacted`, `observed`, `allowlisted_value`, `excepted_field` or `low_entropy`, and 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks rule id, `credential-field` or a personal data check, so the series are bounded by the rule set |
+| `scrub_findings_total` | counter | | `rule`, `layer`, `kind` | What scrubbing found: `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy` or `malformed`, and 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks rule id, `credential-field` or a personal data check, so the series are bounded by the rule set |
 
 Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.

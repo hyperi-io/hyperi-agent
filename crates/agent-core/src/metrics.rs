@@ -318,7 +318,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: SCRUB_FINDINGS,
         instrument: Instrument::Counter,
         unit: None,
-        description: "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field or low_entropy. A rule the running config's scrubber left out counts 1 as skipped_rule",
+        description: "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field, low_entropy or malformed. A rule the running config's scrubber left out counts 1 as skipped_rule",
         labels: &["kind", "layer", "rule"],
         group: "app",
     },

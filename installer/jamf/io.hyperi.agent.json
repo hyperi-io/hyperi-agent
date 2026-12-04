@@ -1546,7 +1546,7 @@
         },
         "redaction": {
           "title": "Scrub redaction",
-          "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<16 hex>], from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same. Default: mask",
+          "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<32 hex>], from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same. Default: mask",
           "property_order": 33,
           "type": "string",
           "enum": [

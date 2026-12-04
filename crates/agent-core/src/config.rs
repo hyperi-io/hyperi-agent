@@ -1203,7 +1203,7 @@ pub enum RedactionSection {
     /// `[<RULE>_REDACTED]`, such as `[EMAIL_REDACTED]`.
     #[default]
     Mask,
-    /// `[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+    /// `[<RULE>_<32 hex>]`, from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same.
     Hash,
 }
 
