@@ -671,6 +671,7 @@ async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Resu
     if let Err(e) = &result {
         tracing::error!(error = %format!("{e:#}"), "the agent stopped with an error");
     }
+    agent_core::flush_log();
     drop(log);
     result
 }
