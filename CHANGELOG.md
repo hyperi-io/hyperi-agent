@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.5](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.4...v0.3.5) (2026-12-04)
+
+### Bug Fixes
+
+* keep the agent alive on SIGHUP at startup ([f8e3630](https://github.com/hyperi-io/hyperi-agent/commit/f8e3630602ad64c28ae5d6c5ba4464654586caad))
+* wait for the log writer before dropping stderr ([d03b0e2](https://github.com/hyperi-io/hyperi-agent/commit/d03b0e2b38d431d329ba109ed27e6be110abf1bd))
+
 ## [0.3.4](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.3...v0.3.4) (2026-12-04)
 
 ### Bug Fixes
