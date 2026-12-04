@@ -576,8 +576,11 @@ async fn the_endpoint_is_probed_after_the_configured_number_of_rejected_records(
     let running = fixture.start_with(
         fixture.tail_config("*.log"),
         Arc::new(sink(vec![endpoint(&receiver.url)])),
+        // A 200 seen after the attempt timeout is resent, so a loaded host would store a batch
+        // twice: the assertion below is exact.
         PipelineConfig {
             probe_after_rejects: 3,
+            attempt_timeout: Duration::from_secs(5),
             ..http_pipeline_config()
         },
     );

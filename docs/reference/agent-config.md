@@ -185,23 +185,24 @@
     - [8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
   - [8.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
     - [8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
-    - [8.2.2. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
-    - [8.2.3. Property `AgentConfig > sink > oneOf > item 1 > filters`](#sink_oneOf_i1_filters)
-      - [8.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
-    - [8.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
-    - [8.2.5. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
-      - [8.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.2.5.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.2.5.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.2.5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.2.5.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [8.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
-      - [8.2.6.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
-      - [8.2.6.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
-    - [8.2.7. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
+    - [8.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`](#sink_oneOf_i1_allow_insecure_transport)
+    - [8.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
+    - [8.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`](#sink_oneOf_i1_filters)
+      - [8.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
+    - [8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
+    - [8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
+      - [8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [8.2.6.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [8.2.6.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [8.2.6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [8.2.6.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
+      - [8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
+      - [8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
+    - [8.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
   - [8.3. Property `AgentConfig > sink > oneOf > item 2`](#sink_oneOf_i2)
     - [8.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`](#sink_oneOf_i2_connect_timeout_ms)
     - [8.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`](#sink_oneOf_i2_filters)
@@ -386,12 +387,9 @@
       - [13.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > ProfileOption`](#tls_profiles_cnsa2_anyOf_i0)
         - [13.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`](#tls_profiles_cnsa2_anyOf_i0_allow_tls12)
       - [13.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`](#tls_profiles_cnsa2_anyOf_i1)
-    - [13.1.2. Property `AgentConfig > tls > profiles > commercial`](#tls_profiles_commercial)
-      - [13.1.2.1. Property `AgentConfig > tls > profiles > commercial > anyOf > ProfileOption`](#tls_profiles_commercial_anyOf_i0)
-      - [13.1.2.2. Property `AgentConfig > tls > profiles > commercial > anyOf > item 1`](#tls_profiles_commercial_anyOf_i1)
-    - [13.1.3. Property `AgentConfig > tls > profiles > strong`](#tls_profiles_strong)
-      - [13.1.3.1. Property `AgentConfig > tls > profiles > strong > anyOf > ProfileOption`](#tls_profiles_strong_anyOf_i0)
-      - [13.1.3.2. Property `AgentConfig > tls > profiles > strong > anyOf > item 1`](#tls_profiles_strong_anyOf_i1)
+    - [13.1.2. Property `AgentConfig > tls > profiles > standard`](#tls_profiles_standard)
+      - [13.1.2.1. Property `AgentConfig > tls > profiles > standard > anyOf > ProfileOption`](#tls_profiles_standard_anyOf_i0)
+      - [13.1.2.2. Property `AgentConfig > tls > profiles > standard > anyOf > item 1`](#tls_profiles_standard_anyOf_i1)
 
 **Title:** AgentConfig
 
@@ -1812,22 +1810,22 @@ Specific value: `"http"`
 
 ##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
 
-|                           |                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------ |
-| **Type**                  | `object`                                                                             |
-| **Required**              | No                                                                                   |
-| **Additional properties** | Not allowed                                                                          |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                   |
+|                           |                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                               |
+| **Required**              | No                                                                                     |
+| **Additional properties** | Not allowed                                                                            |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                     |
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -1884,10 +1882,10 @@ Specific value: `"http"`
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"strong"`         |
+| **Default**               | `"standard"`       |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -1902,9 +1900,9 @@ Specific value: `"http"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
+**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
 
-Specific value: `"strong"`
+Specific value: `"standard"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>5.4.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
@@ -1913,9 +1911,9 @@ Specific value: `"strong"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
 
-Specific value: `"commercial"`
+Specific value: `"cnsa2"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>5.4.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
@@ -1924,9 +1922,9 @@ Specific value: `"commercial"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
 
-Specific value: `"cnsa2"`
+Specific value: `"cnsa2-strict"`
 
 #### <a name="metrics_otlp_anyOf_i1"></a>5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
 
@@ -2420,7 +2418,7 @@ Specific value: `"mask"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** `[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+**Description:** `[<RULE>_<32 hex>]`, from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same.
 
 Specific value: `"hash"`
 
@@ -2832,22 +2830,22 @@ on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i0_tls"></a>8.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`
 
-|                           |                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------ |
-| **Type**                  | `object`                                                                             |
-| **Required**              | No                                                                                   |
-| **Additional properties** | Not allowed                                                                          |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                   |
+|                           |                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                               |
+| **Required**              | No                                                                                     |
+| **Additional properties** | Not allowed                                                                            |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                     |
 
 **Description:** Trust and identity.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2904,10 +2902,10 @@ on a record lets it through unchanged.
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"strong"`         |
+| **Default**               | `"standard"`       |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -2922,9 +2920,9 @@ on a record lets it through unchanged.
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
+**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
 
-Specific value: `"strong"`
+Specific value: `"standard"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
@@ -2933,9 +2931,9 @@ Specific value: `"strong"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
 
-Specific value: `"commercial"`
+Specific value: `"cnsa2"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
@@ -2944,9 +2942,9 @@ Specific value: `"commercial"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
 
-Specific value: `"cnsa2"`
+Specific value: `"cnsa2-strict"`
 
 #### <a name="sink_oneOf_i0_type"></a>8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`
 
@@ -2967,15 +2965,16 @@ Specific value: `"http"`
 
 **Description:** Syslog over TLS or TCP.
 
-| Property                                                 | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                   |
-| -------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                          | \`host:port\`.                                                                                                      |
-| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.                                                                   |
-| - [filters](#sink_oneOf_i1_filters )                     | No      | array   | No         | -                          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
-| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480.                                                         |
-| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                                                                                    |
-| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                                                 |
-| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                          | -                                                                                                                   |
+| Property                                                               | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                   |
+| ---------------------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| + [address](#sink_oneOf_i1_address )                                   | No      | string  | No         | -                          | \`host:port\`.                                                                                                      |
+| - [allow_insecure_transport](#sink_oneOf_i1_allow_insecure_transport ) | No      | boolean | No         | -                          | Send plain \`tcp\` to an address other than this machine's. Off by default.                                         |
+| - [facility](#sink_oneOf_i1_facility )                                 | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.                                                                   |
+| - [filters](#sink_oneOf_i1_filters )                                   | No      | array   | No         | -                          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes )               | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480.                                                         |
+| - [tls](#sink_oneOf_i1_tls )                                           | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                                                                                    |
+| - [transport](#sink_oneOf_i1_transport )                               | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                                                 |
+| + [type](#sink_oneOf_i1_type )                                         | No      | const   | No         | -                          | -                                                                                                                   |
 
 #### <a name="sink_oneOf_i1_address"></a>8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
 
@@ -2986,7 +2985,17 @@ Specific value: `"http"`
 
 **Description:** `host:port`.
 
-#### <a name="sink_oneOf_i1_facility"></a>8.2.2. Property `AgentConfig > sink > oneOf > item 1 > facility`
+#### <a name="sink_oneOf_i1_allow_insecure_transport"></a>8.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Send plain `tcp` to an address other than this machine's. Off by default.
+
+#### <a name="sink_oneOf_i1_facility"></a>8.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`
 
 |              |           |
 | ------------ | --------- |
@@ -3002,7 +3011,7 @@ Specific value: `"http"`
 | **Minimum**  | &ge; 0  |
 | **Maximum**  | &le; 23 |
 
-#### <a name="sink_oneOf_i1_filters"></a>8.2.3. Property `AgentConfig > sink > oneOf > item 1 > filters`
+#### <a name="sink_oneOf_i1_filters"></a>8.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -3024,7 +3033,7 @@ Specific value: `"http"`
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i1_filters_items"></a>8.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
+##### <a name="sink_oneOf_i1_filters_items"></a>8.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -3041,7 +3050,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i1_max_message_bytes"></a>8.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
+#### <a name="sink_oneOf_i1_max_message_bytes"></a>8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -3056,26 +3065,26 @@ on a record lets it through unchanged.
 | ------------ | -------- |
 | **Minimum**  | &ge; 480 |
 
-#### <a name="sink_oneOf_i1_tls"></a>8.2.5. Property `AgentConfig > sink > oneOf > item 1 > tls`
+#### <a name="sink_oneOf_i1_tls"></a>8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
-|                           |                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------ |
-| **Type**                  | `object`                                                                             |
-| **Required**              | No                                                                                   |
-| **Additional properties** | Not allowed                                                                          |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                   |
+|                           |                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                               |
+| **Required**              | No                                                                                     |
+| **Additional properties** | Not allowed                                                                            |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                     |
 
 **Description:** Trust and identity, for `tls`.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3084,7 +3093,7 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3094,7 +3103,7 @@ on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3116,24 +3125,24 @@ on a record lets it through unchanged.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.6.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.5.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"strong"`         |
+| **Default**               | `"standard"`       |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3141,40 +3150,40 @@ on a record lets it through unchanged.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.5.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.6.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
+**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
 
-Specific value: `"strong"`
+Specific value: `"standard"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
-
-Specific value: `"commercial"`
-
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.5.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
 
 Specific value: `"cnsa2"`
 
-#### <a name="sink_oneOf_i1_transport"></a>8.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.6.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+
+Specific value: `"cnsa2-strict"`
+
+#### <a name="sink_oneOf_i1_transport"></a>8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -3191,7 +3200,7 @@ Specific value: `"cnsa2"`
 | [item 0](#sink_oneOf_i1_transport_oneOf_i0) |
 | [item 1](#sink_oneOf_i1_transport_oneOf_i1) |
 
-##### <a name="sink_oneOf_i1_transport_oneOf_i0"></a>8.2.6.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`
+##### <a name="sink_oneOf_i1_transport_oneOf_i0"></a>8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -3202,7 +3211,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"tls"`
 
-##### <a name="sink_oneOf_i1_transport_oneOf_i1"></a>8.2.6.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`
+##### <a name="sink_oneOf_i1_transport_oneOf_i1"></a>8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -3213,7 +3222,7 @@ Specific value: `"tls"`
 
 Specific value: `"tcp"`
 
-#### <a name="sink_oneOf_i1_type"></a>8.2.7. Property `AgentConfig > sink > oneOf > item 1 > type`
+#### <a name="sink_oneOf_i1_type"></a>8.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -3297,22 +3306,22 @@ on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i2_tls"></a>8.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
 
-|                           |                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------ |
-| **Type**                  | `object`                                                                             |
-| **Required**              | No                                                                                   |
-| **Additional properties** | Not allowed                                                                          |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                   |
+|                           |                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                               |
+| **Required**              | No                                                                                     |
+| **Additional properties** | Not allowed                                                                            |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                     |
 
 **Description:** Trust and identity, for an `https://` URL.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3369,10 +3378,10 @@ on a record lets it through unchanged.
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"strong"`         |
+| **Default**               | `"standard"`       |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3387,9 +3396,9 @@ on a record lets it through unchanged.
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
+**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
 
-Specific value: `"strong"`
+Specific value: `"standard"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.3.3.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
@@ -3398,9 +3407,9 @@ Specific value: `"strong"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
 
-Specific value: `"commercial"`
+Specific value: `"cnsa2"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.3.3.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
@@ -3409,9 +3418,9 @@ Specific value: `"commercial"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
 
-Specific value: `"cnsa2"`
+Specific value: `"cnsa2-strict"`
 
 #### <a name="sink_oneOf_i2_type"></a>8.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
 
@@ -3604,22 +3613,22 @@ Specific value: `"http"`
 
 #### <a name="sink_oneOf_i3_tls"></a>8.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`
 
-|                           |                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------ |
-| **Type**                  | `object`                                                                             |
-| **Required**              | No                                                                                   |
-| **Additional properties** | Not allowed                                                                          |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "strong"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                   |
+|                           |                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                               |
+| **Required**              | No                                                                                     |
+| **Additional properties** | Not allowed                                                                            |
+| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                     |
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                          |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                  |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                           |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`strong\` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), \`commercial\` (TLS 1.3 and every TLS 1.2 ECDHE suite) or \`cnsa2\` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3676,10 +3685,10 @@ Specific value: `"http"`
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"strong"`         |
+| **Default**               | `"standard"`       |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3694,9 +3703,9 @@ Specific value: `"http"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
+**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
 
-Specific value: `"strong"`
+Specific value: `"standard"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.4.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
@@ -3705,9 +3714,9 @@ Specific value: `"strong"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 and 1.2 with every ECDHE AEAD suite.
+**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
 
-Specific value: `"commercial"`
+Specific value: `"cnsa2"`
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.4.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
@@ -3716,9 +3725,9 @@ Specific value: `"commercial"`
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, CNSA 2.0 suites and groups.
+**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
 
-Specific value: `"cnsa2"`
+Specific value: `"cnsa2-strict"`
 
 #### <a name="sink_oneOf_i3_type"></a>8.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`
 
@@ -5761,13 +5770,13 @@ Specific value: `"block"`
 
 ## <a name="tls"></a>13. Property `AgentConfig > tls`
 
-|                           |                                                                     |
-| ------------------------- | ------------------------------------------------------------------- |
-| **Type**                  | `object`                                                            |
-| **Required**              | No                                                                  |
-| **Additional properties** | Not allowed                                                         |
-| **Default**               | `{"profiles": {"cnsa2": null, "commercial": null, "strong": null}}` |
-| **Defined in**            | #/$defs/TlsProfilesSection                                          |
+|                           |                                                   |
+| ------------------------- | ------------------------------------------------- |
+| **Type**                  | `object`                                          |
+| **Required**              | No                                                |
+| **Additional properties** | Not allowed                                       |
+| **Default**               | `{"profiles": {"cnsa2": null, "standard": null}}` |
+| **Defined in**            | #/$defs/TlsProfilesSection                        |
 
 **Description:** Settings each TLS profile takes, for every connection that names the profile.
 
@@ -5777,21 +5786,20 @@ Specific value: `"block"`
 
 ### <a name="tls_profiles"></a>13.1. Property `AgentConfig > tls > profiles`
 
-|                           |                                                       |
-| ------------------------- | ----------------------------------------------------- |
-| **Type**                  | `object`                                              |
-| **Required**              | No                                                    |
-| **Additional properties** | Not allowed                                           |
-| **Default**               | `{"cnsa2": null, "commercial": null, "strong": null}` |
-| **Defined in**            | #/$defs/TlsProfileOptions                             |
+|                           |                                     |
+| ------------------------- | ----------------------------------- |
+| **Type**                  | `object`                            |
+| **Required**              | No                                  |
+| **Additional properties** | Not allowed                         |
+| **Default**               | `{"cnsa2": null, "standard": null}` |
+| **Defined in**            | #/$defs/TlsProfileOptions           |
 
 **Description:** Per-profile settings. A profile left out keeps the agent's default.
 
-| Property                                  | Pattern | Type        | Deprecated | Definition | Title/Description                              |
-| ----------------------------------------- | ------- | ----------- | ---------- | ---------- | ---------------------------------------------- |
-| - [cnsa2](#tls_profiles_cnsa2 )           | No      | Combination | No         | -          | The \`cnsa2\` profile, which takes no TLS 1.2. |
-| - [commercial](#tls_profiles_commercial ) | No      | Combination | No         | -          | The \`commercial\` profile.                    |
-| - [strong](#tls_profiles_strong )         | No      | Combination | No         | -          | The \`strong\` profile.                        |
+| Property                              | Pattern | Type        | Deprecated | Definition | Title/Description                                                       |
+| ------------------------------------- | ------- | ----------- | ---------- | ---------- | ----------------------------------------------------------------------- |
+| - [cnsa2](#tls_profiles_cnsa2 )       | No      | Combination | No         | -          | The \`cnsa2\` profile, which takes no TLS 1.2.                          |
+| - [standard](#tls_profiles_standard ) | No      | Combination | No         | -          | The \`standard\` profile. A \`strong\` or \`commercial\` entry sets it. |
 
 #### <a name="tls_profiles_cnsa2"></a>13.1.1. Property `AgentConfig > tls > profiles > cnsa2`
 
@@ -5819,9 +5827,9 @@ Specific value: `"block"`
 
 **Description:** One profile's settings.
 
-| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                                                                                              |
-| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| + [allow_tls12](#tls_profiles_cnsa2_anyOf_i0_allow_tls12 ) | No      | boolean | No         | -          | Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for \`strong\` and true for \`commercial\`. Each TLS 1.2 handshake is counted in \`tls_tls12_handshakes_total\`. |
+| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                               |
+| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| + [allow_tls12](#tls_profiles_cnsa2_anyOf_i0_allow_tls12 ) | No      | boolean | No         | -          | Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in \`tls_tls12_handshakes_total\`. |
 
 ###### <a name="tls_profiles_cnsa2_anyOf_i0_allow_tls12"></a>13.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`
 
@@ -5830,7 +5838,7 @@ Specific value: `"block"`
 | **Type**     | `boolean` |
 | **Required** | Yes       |
 
-**Description:** Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for `strong` and true for `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
+**Description:** Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
 
 ##### <a name="tls_profiles_cnsa2_anyOf_i1"></a>13.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`
 
@@ -5839,7 +5847,7 @@ Specific value: `"block"`
 | **Type**     | `null` |
 | **Required** | No     |
 
-#### <a name="tls_profiles_commercial"></a>13.1.2. Property `AgentConfig > tls > profiles > commercial`
+#### <a name="tls_profiles_standard"></a>13.1.2. Property `AgentConfig > tls > profiles > standard`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -5847,14 +5855,14 @@ Specific value: `"block"`
 | **Required**              | No               |
 | **Additional properties** | Any type allowed |
 
-**Description:** The `commercial` profile.
+**Description:** The `standard` profile. A `strong` or `commercial` entry sets it.
 
-| Any of(Option)                                     |
-| -------------------------------------------------- |
-| [ProfileOption](#tls_profiles_commercial_anyOf_i0) |
-| [item 1](#tls_profiles_commercial_anyOf_i1)        |
+| Any of(Option)                                   |
+| ------------------------------------------------ |
+| [ProfileOption](#tls_profiles_standard_anyOf_i0) |
+| [item 1](#tls_profiles_standard_anyOf_i1)        |
 
-##### <a name="tls_profiles_commercial_anyOf_i0"></a>13.1.2.1. Property `AgentConfig > tls > profiles > commercial > anyOf > ProfileOption`
+##### <a name="tls_profiles_standard_anyOf_i0"></a>13.1.2.1. Property `AgentConfig > tls > profiles > standard > anyOf > ProfileOption`
 
 |                           |                                                             |
 | ------------------------- | ----------------------------------------------------------- |
@@ -5865,40 +5873,7 @@ Specific value: `"block"`
 
 **Description:** One profile's settings.
 
-##### <a name="tls_profiles_commercial_anyOf_i1"></a>13.1.2.2. Property `AgentConfig > tls > profiles > commercial > anyOf > item 1`
-
-|              |        |
-| ------------ | ------ |
-| **Type**     | `null` |
-| **Required** | No     |
-
-#### <a name="tls_profiles_strong"></a>13.1.3. Property `AgentConfig > tls > profiles > strong`
-
-|                           |                  |
-| ------------------------- | ---------------- |
-| **Type**                  | `combining`      |
-| **Required**              | No               |
-| **Additional properties** | Any type allowed |
-
-**Description:** The `strong` profile.
-
-| Any of(Option)                                 |
-| ---------------------------------------------- |
-| [ProfileOption](#tls_profiles_strong_anyOf_i0) |
-| [item 1](#tls_profiles_strong_anyOf_i1)        |
-
-##### <a name="tls_profiles_strong_anyOf_i0"></a>13.1.3.1. Property `AgentConfig > tls > profiles > strong > anyOf > ProfileOption`
-
-|                           |                                                             |
-| ------------------------- | ----------------------------------------------------------- |
-| **Type**                  | `object`                                                    |
-| **Required**              | No                                                          |
-| **Additional properties** | Not allowed                                                 |
-| **Same definition as**    | [tls_profiles_cnsa2_anyOf_i0](#tls_profiles_cnsa2_anyOf_i0) |
-
-**Description:** One profile's settings.
-
-##### <a name="tls_profiles_strong_anyOf_i1"></a>13.1.3.2. Property `AgentConfig > tls > profiles > strong > anyOf > item 1`
+##### <a name="tls_profiles_standard_anyOf_i1"></a>13.1.2.2. Property `AgentConfig > tls > profiles > standard > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |

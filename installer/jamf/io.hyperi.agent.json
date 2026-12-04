@@ -214,20 +214,20 @@
             },
             "profile": {
               "title": "TLS profile",
-              "description": "The TLS profile: strong (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), commercial (TLS 1.3 and every TLS 1.2 ECDHE suite) or cnsa2 (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. strong: TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when tls.profiles.strong.allow_tls12 is true. commercial: TLS 1.3 and 1.2 with every ECDHE AEAD suite. cnsa2: TLS 1.3 only, CNSA 2.0 suites and groups. Default: strong",
+              "description": "The TLS profile: standard (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), cnsa2 (CNSA 2.0 groups) or cnsa2-strict (ML-KEM-1024 and ML-DSA-87 alone). strong and commercial load as standard. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. standard: TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when tls.profiles.standard.allow_tls12 is true. cnsa2: TLS 1.3 only, ML-KEM-1024, SecP384r1MLKEM1024 or P-384 key exchange. cnsa2-strict: TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Default: standard",
               "property_order": 12,
               "type": "string",
               "enum": [
-                "strong",
-                "commercial",
-                "cnsa2"
+                "standard",
+                "cnsa2",
+                "cnsa2-strict"
               ],
               "options": {
                 "infoText": "Config key: sink.tls.profile",
                 "enum_titles": [
-                  "strong",
-                  "commercial",
-                  "cnsa2"
+                  "standard",
+                  "cnsa2",
+                  "cnsa2-strict"
                 ]
               }
             }
@@ -243,32 +243,17 @@
           "title": "Profiles",
           "type": "object",
           "properties": {
-            "strong": {
-              "title": "Strong",
+            "standard": {
+              "title": "Standard",
               "type": "object",
               "properties": {
                 "allow_tls12": {
-                  "title": "Allow TLS 1.2 on the strong profile",
-                  "description": "Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for strong and true for commercial. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total. Off by default. When on, TLS 1.2 uses AES-256-GCM suites only, for receivers that offer no TLS 1.3. Takes effect at the next start.",
+                  "title": "Allow TLS 1.2 on the standard profile",
+                  "description": "Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total. For receivers that offer no TLS 1.3. Takes effect at the next start.",
                   "property_order": 13,
                   "type": "boolean",
                   "options": {
-                    "infoText": "Config key: tls.profiles.strong.allow_tls12"
-                  }
-                }
-              }
-            },
-            "commercial": {
-              "title": "Commercial",
-              "type": "object",
-              "properties": {
-                "allow_tls12": {
-                  "title": "Allow TLS 1.2 on the commercial profile",
-                  "description": "Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for strong and true for commercial. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total. On by default. Takes effect at the next start.",
-                  "property_order": 14,
-                  "type": "boolean",
-                  "options": {
-                    "infoText": "Config key: tls.profiles.commercial.allow_tls12"
+                    "infoText": "Config key: tls.profiles.standard.allow_tls12"
                   }
                 }
               }
@@ -284,7 +269,7 @@
         "services": {
           "title": "Services to discover",
           "description": "none, all, or a list of catalogue ids. Default: none",
-          "property_order": 15,
+          "property_order": 14,
           "default": "none",
           "anyOf": [
             {
@@ -321,7 +306,7 @@
         "exclude": {
           "title": "Services to leave out",
           "description": "With all: the ids to leave out.",
-          "property_order": 16,
+          "property_order": 15,
           "type": "array",
           "items": {
             "type": "string"
@@ -333,7 +318,7 @@
         "definitions": {
           "title": "Extra service definitions",
           "description": "Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.",
-          "property_order": 17,
+          "property_order": 16,
           "type": "array",
           "items": {
             "type": "string"
@@ -347,7 +332,7 @@
     "sources": {
       "title": "Sources",
       "description": "What to read. Left out, the platform detects what this host has. Set here, the list replaces the config file's sources rather than adding to them.",
-      "property_order": 18,
+      "property_order": 17,
       "type": "array",
       "default": null,
       "items": {
@@ -1339,7 +1324,7 @@
         "tags": {
           "title": "Record tags",
           "description": "Stamped on every record as tags, such as a site or a role.",
-          "property_order": 19,
+          "property_order": 18,
           "type": "array",
           "items": {
             "type": "string"
@@ -1357,7 +1342,7 @@
         "heartbeat_secs": {
           "title": "Heartbeat interval",
           "description": "Seconds between heartbeat records. 0 turns them off. Default: 300",
-          "property_order": 20,
+          "property_order": 19,
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
@@ -1374,7 +1359,7 @@
         "enabled": {
           "title": "Send metrics",
           "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.",
-          "property_order": 21,
+          "property_order": 20,
           "type": "boolean",
           "options": {
             "infoText": "Config key: metrics.enabled"
@@ -1387,7 +1372,7 @@
             "enabled": {
               "title": "Measure the host",
               "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records. Default: true",
-              "property_order": 22,
+              "property_order": 21,
               "type": "boolean",
               "options": {
                 "infoText": "Config key: metrics.host.enabled"
@@ -1398,7 +1383,7 @@
         "interval_secs": {
           "title": "Metrics interval",
           "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10. Default: 60",
-          "property_order": 23,
+          "property_order": 22,
           "type": "integer",
           "minimum": 10,
           "maximum": 4294967295,
@@ -1413,7 +1398,7 @@
             "endpoint": {
               "title": "Metrics collector URL",
               "description": "The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base. Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: Group Policy rejects them, so set them in the config file.",
-              "property_order": 24,
+              "property_order": 23,
               "type": "string",
               "options": {
                 "infoText": "Config key: metrics.otlp.endpoint"
@@ -1422,7 +1407,7 @@
             "protocol": {
               "title": "Metrics collector protocol",
               "description": "grpc or http. grpc: OTLP over gRPC: LogsService/Export for logs, MetricsService/Export for metrics. http: OTLP over HTTP: POST /v1/logs and POST /v1/metrics, with a protobuf body. Default: grpc",
-              "property_order": 25,
+              "property_order": 24,
               "type": "string",
               "enum": [
                 "grpc",
@@ -1443,7 +1428,7 @@
                 "extra_ca": {
                   "title": "Extra trusted CA file for metrics",
                   "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. Takes at most one file.",
-                  "property_order": 26,
+                  "property_order": 25,
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -1455,7 +1440,7 @@
                 "exclusive": {
                   "title": "Trust only the metrics CA file",
                   "description": "Trust only extra_ca, which then needs at least one file. Default: false",
-                  "property_order": 27,
+                  "property_order": 26,
                   "type": "boolean",
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.exclusive"
@@ -1464,7 +1449,7 @@
                 "client_identity": {
                   "title": "Metrics client certificate file",
                   "description": "Absolute path of a PEM file with a client certificate chain and key. The file holds a private key, so only the agent's service account may read it.",
-                  "property_order": 28,
+                  "property_order": 27,
                   "type": "string",
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.client_identity"
@@ -1472,20 +1457,20 @@
                 },
                 "profile": {
                   "title": "Metrics TLS profile",
-                  "description": "The TLS profile: strong (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), commercial (TLS 1.3 and every TLS 1.2 ECDHE suite) or cnsa2 (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. strong: TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when tls.profiles.strong.allow_tls12 is true. commercial: TLS 1.3 and 1.2 with every ECDHE AEAD suite. cnsa2: TLS 1.3 only, CNSA 2.0 suites and groups. Default: strong",
-                  "property_order": 29,
+                  "description": "The TLS profile: standard (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), cnsa2 (CNSA 2.0 groups) or cnsa2-strict (ML-KEM-1024 and ML-DSA-87 alone). strong and commercial load as standard. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. standard: TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when tls.profiles.standard.allow_tls12 is true. cnsa2: TLS 1.3 only, ML-KEM-1024, SecP384r1MLKEM1024 or P-384 key exchange. cnsa2-strict: TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Default: standard",
+                  "property_order": 28,
                   "type": "string",
                   "enum": [
-                    "strong",
-                    "commercial",
-                    "cnsa2"
+                    "standard",
+                    "cnsa2",
+                    "cnsa2-strict"
                   ],
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.profile",
                     "enum_titles": [
-                      "strong",
-                      "commercial",
-                      "cnsa2"
+                      "standard",
+                      "cnsa2",
+                      "cnsa2-strict"
                     ]
                   }
                 }
@@ -1502,7 +1487,7 @@
         "enabled": {
           "title": "Let administrators watch records live",
           "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
-          "property_order": 30,
+          "property_order": 29,
           "type": "boolean",
           "options": {
             "infoText": "Config key: tap.enabled"
@@ -1517,7 +1502,7 @@
         "enabled": {
           "title": "Queue records on disk while the sink fails",
           "description": "Turns the queue on. It lives in spool under state_dir, and a healthy sink never writes to it. Default: false",
-          "property_order": 31,
+          "property_order": 30,
           "type": "boolean",
           "options": {
             "infoText": "Config key: spool.enabled"
@@ -1526,7 +1511,7 @@
         "max_mb": {
           "title": "Disk queue size",
           "description": "Most MiB the queue's files take on disk. At least 64. Default: 1024",
-          "property_order": 32,
+          "property_order": 31,
           "type": "integer",
           "minimum": 64,
           "maximum": 4294967295,
@@ -1543,7 +1528,7 @@
         "mode": {
           "title": "Scrub mode",
           "description": "What a scrub does to a record no scrub rule matches. enforce: What is found is replaced with a token. observe: What is found is counted, and the record is sent as it is. off: Nothing is looked for. Default: enforce",
-          "property_order": 33,
+          "property_order": 32,
           "type": "string",
           "enum": [
             "enforce",
@@ -1561,8 +1546,8 @@
         },
         "redaction": {
           "title": "Scrub redaction",
-          "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<16 hex>], from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same. Default: mask",
-          "property_order": 34,
+          "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<32 hex>], from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same. Default: mask",
+          "property_order": 33,
           "type": "string",
           "enum": [
             "mask",
@@ -1579,7 +1564,7 @@
         "hash_key_file": {
           "title": "Scrub hash key file",
           "description": "With redaction: hash: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
-          "property_order": 35,
+          "property_order": 34,
           "type": "string",
           "options": {
             "infoText": "Config key: scrub.hash_key_file"

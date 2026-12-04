@@ -14,7 +14,7 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 | `otlp` | OTLP logs to an OpenTelemetry collector, one export per batch, over gRPC or HTTP/protobuf |
 | `file` | NDJSON at a local path, for tests and air gaps |
 
-A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
+A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is refused the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
 A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it, and so does a TLS certificate the sink can't trust. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
@@ -36,7 +36,7 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
-`tls.profile` picks the TLS profile, `strong` by default: TLS 1.3 only, with post-quantum key exchange first. `tls.profiles.strong.allow_tls12: true` adds TLS 1.2 on AES-256-GCM suites, at the next start, for receivers that offer no 1.3, such as EdgeStream Hub's intakes. `commercial` takes every TLS 1.2 ECDHE suite and `cnsa2` takes TLS 1.3 alone. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`. The profiles are scalo's: https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md
+`tls.profile` picks the TLS profile, `standard` by default: TLS 1.3 only on AES-256-GCM, with post-quantum key exchange first. `tls.profiles.standard.allow_tls12: true` adds TLS 1.2 on AES-256-GCM suites, at the next start, for receivers that offer no 1.3, such as EdgeStream Hub's intakes. `cnsa2` takes the CNSA 2.0 groups alone, and `cnsa2-strict` ML-KEM-1024 and ML-DSA-87 certificates alone. `strong` and `commercial` from an older config load as `standard`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`. The profiles are scalo's: https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 

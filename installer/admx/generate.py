@@ -155,16 +155,10 @@ CHOICES = (
     ),
     Choice("sink.tls.profile", "SinkTls", "TLS profile", "Profile"),
     Choice(
-        "tls.profiles.strong.allow_tls12",
+        "tls.profiles.standard.allow_tls12",
         "Tls",
-        "Allow TLS 1.2 on the strong profile",
-        note="Off by default. When on, TLS 1.2 uses AES-256-GCM suites only, for receivers that offer no TLS 1.3. Takes effect at the next start.",
-    ),
-    Choice(
-        "tls.profiles.commercial.allow_tls12",
-        "Tls",
-        "Allow TLS 1.2 on the commercial profile",
-        note="On by default. Takes effect at the next start.",
+        "Allow TLS 1.2 on the standard profile",
+        note="For receivers that offer no TLS 1.3. Takes effect at the next start.",
     ),
     Choice(
         "discover.services",

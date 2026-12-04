@@ -52,7 +52,7 @@ scrub:
   mode: enforce        # observe counts and changes nothing, off scrubs nothing
   secrets: true
   pii: true
-  redaction: mask      # hash writes [<RULE>_<16 hex>], one token for one value
+  redaction: mask      # hash writes [<RULE>_<32 hex>], one token for one value
   exclude_rules: [generic-api-key]
   allow_values:
     - stopwords: [example]
@@ -74,6 +74,6 @@ The scrub runs last at each source, on a record its drops let through, after the
 
 `except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it: with no `rules`, a secret or personal data, and with `rules`, what those gitleaks rules find. `exclude_rules` takes gitleaks rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run. Policy and the environment set these as they set any key.
 
-`redaction: hash` writes a keyed HMAC-SHA256 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
+`redaction: hash` writes a keyed HMAC-SHA384 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
 
 The heartbeat's `scrub` totals what was found, and `scrub_findings_total` in [metrics.md](metrics.md) has it by rule, layer and kind. A rule that can't run on log text, such as one gated on a file path, counts as `skipped_rule`.

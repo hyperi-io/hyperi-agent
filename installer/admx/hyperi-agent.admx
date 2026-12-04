@@ -161,25 +161,19 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <enum id="SinkTlsProfile" valueName="profile" required="true">
-          <item displayName="$(string.SinkTlsProfile_strong)">
-            <value><string>strong</string></value>
-          </item>
-          <item displayName="$(string.SinkTlsProfile_commercial)">
-            <value><string>commercial</string></value>
+          <item displayName="$(string.SinkTlsProfile_standard)">
+            <value><string>standard</string></value>
           </item>
           <item displayName="$(string.SinkTlsProfile_cnsa2)">
             <value><string>cnsa2</string></value>
           </item>
+          <item displayName="$(string.SinkTlsProfile_cnsa2_strict)">
+            <value><string>cnsa2-strict</string></value>
+          </item>
         </enum>
       </elements>
     </policy>
-    <policy name="TlsProfilesStrongAllowTls12" class="Machine" displayName="$(string.TlsProfilesStrongAllowTls12)" explainText="$(string.TlsProfilesStrongAllowTls12_Help)" key="Software\Policies\HyperI\Agent\tls\profiles\strong" valueName="allow_tls12">
-      <parentCategory ref="Tls" />
-      <supportedOn ref="SUPPORTED_HyperIAgent" />
-      <enabledValue><string>true</string></enabledValue>
-      <disabledValue><string>false</string></disabledValue>
-    </policy>
-    <policy name="TlsProfilesCommercialAllowTls12" class="Machine" displayName="$(string.TlsProfilesCommercialAllowTls12)" explainText="$(string.TlsProfilesCommercialAllowTls12_Help)" key="Software\Policies\HyperI\Agent\tls\profiles\commercial" valueName="allow_tls12">
+    <policy name="TlsProfilesStandardAllowTls12" class="Machine" displayName="$(string.TlsProfilesStandardAllowTls12)" explainText="$(string.TlsProfilesStandardAllowTls12_Help)" key="Software\Policies\HyperI\Agent\tls\profiles\standard" valueName="allow_tls12">
       <parentCategory ref="Tls" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <enabledValue><string>true</string></enabledValue>
@@ -292,14 +286,14 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <enum id="MetricsOtlpTlsProfile" valueName="profile" required="true">
-          <item displayName="$(string.MetricsOtlpTlsProfile_strong)">
-            <value><string>strong</string></value>
-          </item>
-          <item displayName="$(string.MetricsOtlpTlsProfile_commercial)">
-            <value><string>commercial</string></value>
+          <item displayName="$(string.MetricsOtlpTlsProfile_standard)">
+            <value><string>standard</string></value>
           </item>
           <item displayName="$(string.MetricsOtlpTlsProfile_cnsa2)">
             <value><string>cnsa2</string></value>
+          </item>
+          <item displayName="$(string.MetricsOtlpTlsProfile_cnsa2_strict)">
+            <value><string>cnsa2-strict</string></value>
           </item>
         </enum>
       </elements>

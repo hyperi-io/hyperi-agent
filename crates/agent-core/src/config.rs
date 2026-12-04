@@ -1203,7 +1203,7 @@ pub enum RedactionSection {
     /// `[<RULE>_REDACTED]`, such as `[EMAIL_REDACTED]`.
     #[default]
     Mask,
-    /// `[<RULE>_<16 hex>]`, from a keyed HMAC-SHA256 of the value, so one value gives one token wherever the key is the same.
+    /// `[<RULE>_<32 hex>]`, from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same.
     Hash,
 }
 
@@ -1537,6 +1537,9 @@ pub struct SyslogSection {
     /// `tls` or `tcp`.
     #[serde(default)]
     pub transport: SyslogTransport,
+    /// Send plain `tcp` to an address other than this machine's. Off by default.
+    #[serde(default)]
+    pub allow_insecure_transport: bool,
     /// Trust and identity, for `tls`.
     #[serde(default)]
     pub tls: TlsSection,
@@ -1778,22 +1781,23 @@ pub struct TlsSection {
     pub exclusive: bool,
     /// Absolute path of a PEM file with a client certificate chain and key.
     pub client_identity: Option<PathBuf>,
-    /// The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+    /// The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
     #[serde(default)]
     pub profile: TlsProfile,
 }
 
 /// A TLS profile, by name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum TlsProfile {
-    /// TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
+    /// TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
     #[default]
-    Strong,
-    /// TLS 1.3 and 1.2 with every ECDHE AEAD suite.
-    Commercial,
-    /// TLS 1.3 only, CNSA 2.0 suites and groups.
+    #[serde(alias = "strong", alias = "commercial")]
+    Standard,
+    /// TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
     Cnsa2,
+    /// TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+    Cnsa2Strict,
 }
 
 impl TlsProfile {
@@ -1801,9 +1805,9 @@ impl TlsProfile {
     #[must_use]
     pub const fn to_scalo(self) -> scalo::crypto::CryptoProfile {
         match self {
-            Self::Strong => scalo::crypto::CryptoProfile::Strong,
-            Self::Commercial => scalo::crypto::CryptoProfile::Commercial,
+            Self::Standard => scalo::crypto::CryptoProfile::Standard,
             Self::Cnsa2 => scalo::crypto::CryptoProfile::Cnsa2,
+            Self::Cnsa2Strict => scalo::crypto::CryptoProfile::Cnsa2Strict,
         }
     }
 }
@@ -1821,10 +1825,9 @@ pub struct TlsProfilesSection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TlsProfileOptions {
-    /// The `strong` profile.
-    pub strong: Option<ProfileOption>,
-    /// The `commercial` profile.
-    pub commercial: Option<ProfileOption>,
+    /// The `standard` profile. A `strong` or `commercial` entry sets it.
+    #[serde(alias = "strong", alias = "commercial")]
+    pub standard: Option<ProfileOption>,
     /// The `cnsa2` profile, which takes no TLS 1.2.
     pub cnsa2: Option<ProfileOption>,
 }
@@ -1833,20 +1836,18 @@ pub struct TlsProfileOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileOption {
-    /// Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for `strong` and true for `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
+    /// Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
     pub allow_tls12: bool,
 }
 
-/// Each TLS profile's settings from `section`, over scalo's defaults: `strong` is TLS 1.3 only,
-/// `commercial` takes TLS 1.2 too.
+/// Each TLS profile's settings from `section`, over scalo's default of TLS 1.3 only.
 fn tls_profiles(section: TlsProfilesSection) -> scalo::crypto::TlsProfiles {
     use scalo::crypto::{CryptoProfile, TlsProfiles};
-    let allow = |option: Option<ProfileOption>, default| option.map_or(default, |o| o.allow_tls12);
+    let allow = |option: Option<ProfileOption>| option.is_some_and(|o| o.allow_tls12);
     let profiles = &section.profiles;
     TlsProfiles::default()
-        .with_tls12(CryptoProfile::Strong, allow(profiles.strong, false))
-        .with_tls12(CryptoProfile::Commercial, allow(profiles.commercial, true))
-        .with_tls12(CryptoProfile::Cnsa2, allow(profiles.cnsa2, false))
+        .with_tls12(CryptoProfile::Standard, allow(profiles.standard))
+        .with_tls12(CryptoProfile::Cnsa2, allow(profiles.cnsa2))
 }
 
 /// Sets each TLS profile's settings for the process from `section`. Only the first call counts,
@@ -2015,13 +2016,16 @@ fn wide(n: usize) -> u64 {
 
 /// Whether the URL's host is this machine: `localhost`, or a loopback address.
 fn is_loopback(url: &Url) -> bool {
-    url.host_str().is_some_and(|host| {
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        host.eq_ignore_ascii_case("localhost")
-            || host
-                .parse::<IpAddr>()
-                .is_ok_and(|ip| ip.to_canonical().is_loopback())
-    })
+    url.host_str().is_some_and(is_loopback_host)
+}
+
+/// Whether `host`, a name or an IP address, bracketed or not, is this machine.
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
 /// The prefix of environment variables that override the config file.
@@ -2833,14 +2837,26 @@ impl AgentConfig {
         sink: &str,
         s: &SyslogSection,
     ) -> Result<(), ConfigError> {
-        let ok_address = s
+        let Some((host, _)) = s
             .address
             .rsplit_once(':')
-            .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
-        if !ok_address {
+            .filter(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+        else {
             return Err(check.invalid(
                 format!("{sink}.address"),
                 format!("`{}` is not host:port", s.address),
+            ));
+        };
+        if s.transport == SyslogTransport::Tcp
+            && !s.allow_insecure_transport
+            && !is_loopback_host(host)
+        {
+            return Err(check.invalid(
+                format!("{sink}.transport"),
+                format!(
+                    "`{}`: plain TCP is for a loopback address. Use `transport: tls`, or set `allow_insecure_transport: true` for a network that protects the traffic",
+                    s.address
+                ),
             ));
         }
         if s.facility > MAX_FACILITY {
@@ -4435,7 +4451,7 @@ sink:
     }
 
     #[test]
-    fn a_sink_tls_profile_reaches_its_settings_and_strong_is_the_default() {
+    fn a_sink_tls_profile_reaches_its_settings_and_standard_is_the_default() {
         let profile = |extra: &str| {
             let config =
                 load(&GOOD.replace("  type: http\n", &format!("  type: http\n{extra}"))).unwrap();
@@ -4444,11 +4460,13 @@ sink:
             };
             http.tls.to_settings().profile
         };
-        assert_eq!(profile(""), TlsProfile::Strong);
+        assert_eq!(profile(""), TlsProfile::Standard);
         for (name, want) in [
-            ("strong", TlsProfile::Strong),
-            ("commercial", TlsProfile::Commercial),
+            ("standard", TlsProfile::Standard),
+            ("strong", TlsProfile::Standard),
+            ("commercial", TlsProfile::Standard),
             ("cnsa2", TlsProfile::Cnsa2),
+            ("cnsa2-strict", TlsProfile::Cnsa2Strict),
         ] {
             assert_eq!(
                 profile(&format!("  tls: {{ profile: {name} }}\n")),
@@ -4456,31 +4474,59 @@ sink:
                 "{name}"
             );
         }
-        let config = load(&format!(
-            "{GOOD}tls: {{ profiles: {{ strong: {{ allow_tls12: false }} }} }}\n"
-        ))
-        .unwrap();
-        assert_eq!(
-            config.tls.profiles.strong,
-            Some(ProfileOption { allow_tls12: false })
-        );
-        assert_eq!(config.tls.profiles.commercial, None);
 
-        // Unset, strong is TLS 1.3 only and commercial takes TLS 1.2, as in scalo.
+        // Unset, every profile is TLS 1.3 only, as in scalo.
         let defaults = tls_profiles(TlsProfilesSection::default());
         let tls12 = |profile: TlsProfile| defaults.options(profile.to_scalo()).allow_tls12;
-        assert!(!tls12(TlsProfile::Strong));
-        assert!(tls12(TlsProfile::Commercial));
+        assert!(!tls12(TlsProfile::Standard));
         assert!(!tls12(TlsProfile::Cnsa2));
-        let opted_in = load(&format!(
-            "{GOOD}tls: {{ profiles: {{ strong: {{ allow_tls12: true }} }} }}\n"
-        ))
-        .unwrap();
-        assert!(
-            tls_profiles(opted_in.tls)
-                .options(TlsProfile::Strong.to_scalo())
-                .allow_tls12
-        );
+
+        // A `strong` or `commercial` entry from an older config sets `standard`.
+        for name in ["standard", "strong", "commercial"] {
+            let opted_in = load(&format!(
+                "{GOOD}tls: {{ profiles: {{ {name}: {{ allow_tls12: true }} }} }}\n"
+            ))
+            .unwrap();
+            assert_eq!(
+                opted_in.tls.profiles.standard,
+                Some(ProfileOption { allow_tls12: true }),
+                "{name}"
+            );
+            assert!(
+                tls_profiles(opted_in.tls)
+                    .options(TlsProfile::Standard.to_scalo())
+                    .allow_tls12,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_tcp_syslog_goes_off_this_machine_only_when_allowed() {
+        let syslog = |sink: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            load(&format!("{head}sink: {{ type: syslog, {sink} }}\n"))
+        };
+        for sink in [
+            "address: 'collector.example:6514'",
+            "address: 'collector.example:6514', transport: tls",
+            "address: '127.0.0.1:514', transport: tcp",
+            "address: 'localhost:514', transport: tcp",
+            "address: '[::1]:514', transport: tcp",
+            "address: 'collector.example:514', transport: tcp, allow_insecure_transport: true",
+        ] {
+            syslog(sink).unwrap_or_else(|e| panic!("{sink} refused: {e}"));
+        }
+        for sink in [
+            "address: 'collector.example:514', transport: tcp",
+            "address: '10.0.0.5:514', transport: tcp",
+            "address: 'localhost.example.com:514', transport: tcp",
+            "address: '10.0.0.5:514', transport: tcp, allow_insecure_transport: false",
+        ] {
+            let err = syslog(sink).expect_err(sink).to_string();
+            assert!(err.contains("sink.transport"), "{sink}: {err}");
+            assert!(err.contains("allow_insecure_transport"), "{sink}: {err}");
+        }
     }
 
     #[test]

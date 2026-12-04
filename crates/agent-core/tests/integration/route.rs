@@ -388,10 +388,10 @@ async fn with_neither_proven_the_agent_holds_and_sends_nothing() {
 }
 
 /// The proof handshakes on the sink's own TLS profile: `cnsa2` refuses the collector's P-256
-/// certificate that `strong` accepts.
+/// certificate that `standard` accepts.
 #[tokio::test]
 async fn the_tls_proof_uses_the_sinks_profile() {
-    for (profile, proven) in [("strong", true), ("cnsa2", false)] {
+    for (profile, proven) in [("standard", true), ("cnsa2", false)] {
         let dir = tempfile::tempdir().unwrap();
         let collector = tls_server(dir.path(), "collector", "collector.test").await;
         let section: RoutesSection = serde_json::from_value(serde_json::json!({ "routes": [{
@@ -1098,7 +1098,7 @@ fn route_config_is_checked_at_load() {
             "sink:\n  type: routes\n  routes:\n    - {{ name: a, {fields} }}\n    - {{ name: b, proof: static, sink: {{ type: http, endpoints: [{{ url: 'https://b.test' }}] }} }}\n"
         )
     };
-    let syslog = "sink: { type: syslog, address: 'c.test:514', transport: tcp }";
+    let syslog = "sink: { type: syslog, address: 'c.test:514', transport: tcp, allow_insecure_transport: true }";
     let cases = [
         (
             route(&format!("pin: ['{pin}'], beacon: 6514, {syslog}")),
