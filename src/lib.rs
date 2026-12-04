@@ -144,6 +144,13 @@ impl Command {
             Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Level::WARN,
         }
     }
+
+    /// Whether SIGHUP reloads the config. For the other commands it ends the process, as a
+    /// closed terminal expects.
+    #[must_use]
+    pub const fn reloads_on_sighup(&self) -> bool {
+        matches!(self, Self::Run { .. })
+    }
 }
 
 /// `services` subcommands.
@@ -666,6 +673,27 @@ async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Resu
     }
     drop(log);
     result
+}
+
+/// Takes SIGHUP from its default, which ends the process, before anything slow runs. A SIGHUP
+/// before the reload watch starts is dropped: the config is still being read.
+///
+/// # Errors
+///
+/// The handler could not be installed.
+#[cfg(unix)]
+pub fn hold_sighup() -> std::io::Result<()> {
+    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).map(drop)
+}
+
+/// Windows has no SIGHUP.
+///
+/// # Errors
+///
+/// None.
+#[cfg(not(unix))]
+pub const fn hold_sighup() -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Asks for a reload each time the process gets SIGHUP.

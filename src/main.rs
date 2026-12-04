@@ -33,6 +33,13 @@ fn main() -> ExitCode {
     };
     hyperi_agent::run_to_exit(runtime, agent_core::pipeline::EXIT_GRACE, async {
         let args = hyperi_agent::Args::parse();
+        if args.command.reloads_on_sighup()
+            && let Err(e) = hyperi_agent::hold_sighup()
+        {
+            eprintln!(
+                "hyperi-agent: SIGHUP still ends the process until the reload watch starts: {e}"
+            );
+        }
         if let Err(e) = hyperi_agent::logging::init(args.command.default_log_level()) {
             eprintln!("logger: {e:#}");
         }
