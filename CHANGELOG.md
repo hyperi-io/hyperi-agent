@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.6](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.5...v0.3.6) (2026-12-04)
+
+### Bug Fixes
+
+* **file:** read legacy code-page log files ([d93603f](https://github.com/hyperi-io/hyperi-agent/commit/d93603fc4ab4439e1273f2fc304ba90debe3f29b))
+
 ## [0.3.5](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.4...v0.3.5) (2026-12-04)
 
 ### Bug Fixes
