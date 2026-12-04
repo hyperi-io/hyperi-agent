@@ -295,7 +295,10 @@ impl Descriptor {
         what: &str,
     ) -> Result<(), String> {
         if !trusted(&self.owner) {
-            return Err(format!("its owner {} can change its ACL", self.owner));
+            return Err(format!(
+                "its owner {} can change its ACL",
+                account(&self.owner)
+            ));
         }
         let Some(allowed) = &self.allowed else {
             return Err("it has no ACL, so everyone may change it".into());
@@ -304,8 +307,56 @@ impl Descriptor {
             .iter()
             .find(|(sid, mask)| mask & rights != 0 && !trusted(sid))
             .map_or(Ok(()), |(sid, mask)| {
-                Err(format!("{sid} may {what} it (rights {mask:#x})"))
+                Err(format!(
+                    "{} may {what} it ({})",
+                    account(sid),
+                    rights_named(mask & rights)
+                ))
             })
+    }
+}
+
+/// A SID as a reader knows it: a well-known group by its English name with the SID beside it,
+/// as the names `LookupAccountSidW` returns are localised. Any other SID as it is.
+fn account(sid: &str) -> String {
+    let name = match sid {
+        "S-1-1-0" => "Everyone",
+        "S-1-3-0" => "CREATOR OWNER",
+        "S-1-5-4" => "INTERACTIVE",
+        "S-1-5-7" => "ANONYMOUS LOGON",
+        "S-1-5-11" => "Authenticated Users",
+        "S-1-5-32-545" => "Users",
+        "S-1-5-32-546" => "Guests",
+        "S-1-5-32-547" => "Power Users",
+        _ => return sid.to_owned(),
+    };
+    format!("{name} ({sid})")
+}
+
+/// An access mask as the rights in it that the check cares about, in words.
+fn rights_named(mask: u32) -> String {
+    const NAMED: [(u32, &str); 11] = [
+        (GENERIC_ALL, "full control"),
+        (GENERIC_WRITE, "write"),
+        (GENERIC_READ, "read"),
+        (FILE_READ_DATA, "read data"),
+        (FILE_WRITE_DATA, "write data"),
+        (FILE_APPEND_DATA, "append data"),
+        (FILE_DELETE_CHILD, "delete what is in it"),
+        (FILE_WRITE_ATTRIBUTES, "write attributes"),
+        (DELETE, "delete"),
+        (WRITE_DAC, "change permissions"),
+        (WRITE_OWNER, "take ownership"),
+    ];
+    let words: Vec<&str> = NAMED
+        .iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .map(|(_, word)| *word)
+        .collect();
+    if words.is_empty() {
+        format!("rights {mask:#x}")
+    } else {
+        words.join(", ")
     }
 }
 
@@ -484,6 +535,41 @@ mod tests {
     use super::*;
 
     const SERVICE: &str = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915";
+
+    #[test]
+    fn a_refusal_names_the_group_and_the_rights_in_words() {
+        let cases = [
+            (
+                "S-1-5-11",
+                0x0013_01bf,
+                "Authenticated Users (S-1-5-11)",
+                "read data, write data, append data, write attributes, delete",
+            ),
+            ("S-1-1-0", GENERIC_ALL, "Everyone (S-1-1-0)", "full control"),
+            (
+                "S-1-5-32-545",
+                WRITE_DAC | WRITE_OWNER,
+                "Users (S-1-5-32-545)",
+                "change permissions, take ownership",
+            ),
+            (
+                "S-1-5-21-1-2-3-1002",
+                FILE_DELETE_CHILD,
+                "S-1-5-21-1-2-3-1002",
+                "delete what is in it",
+            ),
+            (
+                "S-1-5-11",
+                READ_CONTROL,
+                "Authenticated Users (S-1-5-11)",
+                "rights 0x20000",
+            ),
+        ];
+        for (sid, mask, name, words) in cases {
+            assert_eq!(account(sid), name, "{sid}");
+            assert_eq!(rights_named(mask), words, "{mask:#x}");
+        }
+    }
 
     #[test]
     fn trusts_the_fixed_readers_and_the_two_accounts_only() {
