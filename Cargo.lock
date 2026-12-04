@@ -1353,9 +1353,9 @@ dependencies = [
 
 [[package]]
 name = "grippo"
-version = "0.2.2"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f047c71a36463c30655c6d51916ab73e8c8195ec8ebda32971e56b2e6190ac08"
+checksum = "77edb14be0f9235a55ce8c0e65b3013bcd733bab811cf4f4e840d9486b56446c"
 dependencies = [
  "aho-corasick",
  "hmac",
@@ -2425,8 +2425,12 @@ dependencies = [
  "async-trait",
  "bytes",
  "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "opentelemetry",
  "reqwest",
+ "tokio",
 ]
 
 [[package]]
@@ -3476,9 +3480,9 @@ dependencies = [
 
 [[package]]
 name = "scalo"
-version = "2.14.58"
+version = "2.14.67"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bed0cfada6b0719337f4ec9d0508664bfeda572e0184628909efb8e5258aaeb"
+checksum = "8762d144c358287532b443e0b2f19fac3d90028ce2aa2ccd13d94215a5cdaa6e"
 dependencies = [
  "arc-swap",
  "backon",
@@ -3505,6 +3509,7 @@ dependencies = [
  "metrics-exporter-opentelemetry",
  "metrics-util",
  "opentelemetry",
+ "opentelemetry-http",
  "opentelemetry-otlp",
  "opentelemetry-proto",
  "opentelemetry-resource-detectors",

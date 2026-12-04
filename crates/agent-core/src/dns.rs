@@ -67,14 +67,14 @@ impl Doh {
         Self::trusting(roots)
     }
 
-    /// A client on the `strong` profile, trusting `roots` and nothing else.
+    /// A client on the `standard` profile, trusting `roots` and nothing else.
     ///
     /// # Errors
     ///
     /// The TLS settings are refused, or the TLS or HTTP client could not be built.
     pub fn trusting(roots: RootCertStore) -> Result<Self, String> {
         let profile = ProfileSettings::new(
-            CryptoProfile::Strong,
+            CryptoProfile::Standard,
             &TlsProfiles::from_cascade()?,
             KeyShare::default(),
         );

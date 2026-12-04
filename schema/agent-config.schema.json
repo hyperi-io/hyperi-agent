@@ -209,8 +209,7 @@
       "default": {
         "profiles": {
           "cnsa2": null,
-          "commercial": null,
-          "strong": null
+          "standard": null
         }
       }
     }
@@ -1248,7 +1247,7 @@
             "client_identity": null,
             "exclusive": false,
             "extra_ca": [],
-            "profile": "strong"
+            "profile": "standard"
           }
         }
       },
@@ -1381,7 +1380,7 @@
       "type": "object",
       "properties": {
         "allow_tls12": {
-          "description": "Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for `strong` and true for `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.",
+          "description": "Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.",
           "type": "boolean"
         }
       },
@@ -1730,7 +1729,7 @@
                 "client_identity": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "strong"
+                "profile": "standard"
               }
             },
             "type": {
@@ -1782,7 +1781,7 @@
                 "client_identity": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "strong"
+                "profile": "standard"
               }
             },
             "transport": {
@@ -1827,7 +1826,7 @@
                 "client_identity": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "strong"
+                "profile": "standard"
               }
             },
             "type": {
@@ -1898,7 +1897,7 @@
                 "client_identity": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "strong"
+                "profile": "standard"
               }
             },
             "type": {
@@ -2389,19 +2388,19 @@
       "description": "A TLS profile, by name.",
       "oneOf": [
         {
-          "description": "TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.",
+          "description": "TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.",
           "type": "string",
-          "const": "strong"
+          "const": "standard"
         },
         {
-          "description": "TLS 1.3 and 1.2 with every ECDHE AEAD suite.",
-          "type": "string",
-          "const": "commercial"
-        },
-        {
-          "description": "TLS 1.3 only, CNSA 2.0 suites and groups.",
+          "description": "TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.",
           "type": "string",
           "const": "cnsa2"
+        },
+        {
+          "description": "TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.",
+          "type": "string",
+          "const": "cnsa2-strict"
         }
       ]
     },
@@ -2420,19 +2419,8 @@
             }
           ]
         },
-        "commercial": {
-          "description": "The `commercial` profile.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProfileOption"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "strong": {
-          "description": "The `strong` profile.",
+        "standard": {
+          "description": "The `standard` profile. A `strong` or `commercial` entry sets it.",
           "anyOf": [
             {
               "$ref": "#/$defs/ProfileOption"
@@ -2454,8 +2442,7 @@
           "$ref": "#/$defs/TlsProfileOptions",
           "default": {
             "cnsa2": null,
-            "commercial": null,
-            "strong": null
+            "standard": null
           }
         }
       },
@@ -2486,9 +2473,9 @@
           }
         },
         "profile": {
-          "description": "The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.",
+          "description": "The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.",
           "$ref": "#/$defs/TlsProfile",
-          "default": "strong"
+          "default": "standard"
         }
       },
       "additionalProperties": false
