@@ -199,7 +199,13 @@ mod detect_tests {
         };
         let found = default_sources(&installed);
         assert_eq!(picked(&found), [("syslog".to_owned(), "unified_log")]);
-        assert!(found[0].reason.starts_with("no "), "{}", found[0].reason);
+        assert!(
+            found[0]
+                .reason
+                .starts_with("edge-integration-macos isn't installed"),
+            "{}",
+            found[0].reason
+        );
 
         std::fs::write(&installed, "2629e73\n").unwrap();
         let found = default_sources(&installed);
