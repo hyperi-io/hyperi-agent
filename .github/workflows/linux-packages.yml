@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-latest
+            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_RUST || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
             cdx-sha256: 2e4ef64a53c0a38d4b7d805c593b5f47ecd29821e98d81e484d03abaa0edb95f
           - arch: aarch64
             runner: ubuntu-24.04-arm
@@ -94,7 +94,7 @@ jobs:
   # nfpm packs every format and arch from the one spec, on one runner.
   package:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       channel: ${{ steps.pack.outputs.channel }}
@@ -158,7 +158,7 @@ jobs:
             boot: apk add -q openrc && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
             ready: test -f /ready
             init: --init
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
