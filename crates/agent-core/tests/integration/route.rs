@@ -387,6 +387,46 @@ async fn with_neither_proven_the_agent_holds_and_sends_nothing() {
     assert_eq!(rig.state("holds"), 1);
 }
 
+/// The proof handshakes on the sink's own TLS profile: `cnsa2` refuses the collector's P-256
+/// certificate that `strong` accepts.
+#[tokio::test]
+async fn the_tls_proof_uses_the_sinks_profile() {
+    for (profile, proven) in [("strong", true), ("cnsa2", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let collector = tls_server(dir.path(), "collector", "collector.test").await;
+        let section: RoutesSection = serde_json::from_value(serde_json::json!({ "routes": [{
+            "name": "only",
+            "proof": "verified",
+            "pin": [dir.path().join("collector.pem")],
+            "dns": { "fallback": [] },
+            "sink": {
+                "type": "syslog",
+                "address": "collector.test:6514",
+                "tls": { "profile": profile },
+            },
+        }]}))
+        .unwrap();
+        let recorder = Arc::new(Recorder::default());
+        let build = |_: &SinkSection, _: Option<Proven>| -> Result<Arc<dyn Sink>, String> {
+            Ok(Arc::clone(&recorder) as Arc<dyn Sink>)
+        };
+        let net = Arc::new(TestNet::default());
+        net.answer("collector.test", Some(collector.address));
+        let routed =
+            RoutedSink::new(&section, &build, Arc::clone(&net) as _, Timing::default()).unwrap();
+        let answer = send(&routed).await;
+        if proven {
+            assert_eq!(answer, Delivery::Delivered, "{profile}");
+        } else {
+            let Delivery::Retry { reason, .. } = answer else {
+                panic!("{profile}: sent without a proof: {answer:?}")
+            };
+            assert!(reason.contains("TLS proof"), "{profile}: {reason}");
+            assert_eq!(recorder.batches.load(Ordering::SeqCst), 0, "{profile}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_hijacked_dns_answer_fails_the_proof_and_the_route_holds() {
     let rig = Rig::new().await;
