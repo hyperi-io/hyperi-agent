@@ -185,23 +185,24 @@
     - [8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
   - [8.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
     - [8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
-    - [8.2.2. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
-    - [8.2.3. Property `AgentConfig > sink > oneOf > item 1 > filters`](#sink_oneOf_i1_filters)
-      - [8.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
-    - [8.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
-    - [8.2.5. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
-      - [8.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.2.5.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.2.5.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.2.5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.2.5.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [8.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
-      - [8.2.6.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
-      - [8.2.6.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
-    - [8.2.7. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
+    - [8.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`](#sink_oneOf_i1_allow_insecure_transport)
+    - [8.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
+    - [8.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`](#sink_oneOf_i1_filters)
+      - [8.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
+    - [8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
+    - [8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
+      - [8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [8.2.6.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [8.2.6.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [8.2.6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [8.2.6.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
+      - [8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
+      - [8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
+    - [8.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
   - [8.3. Property `AgentConfig > sink > oneOf > item 2`](#sink_oneOf_i2)
     - [8.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`](#sink_oneOf_i2_connect_timeout_ms)
     - [8.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`](#sink_oneOf_i2_filters)
@@ -2964,15 +2965,16 @@ Specific value: `"http"`
 
 **Description:** Syslog over TLS or TCP.
 
-| Property                                                 | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                   |
-| -------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| + [address](#sink_oneOf_i1_address )                     | No      | string  | No         | -                          | \`host:port\`.                                                                                                      |
-| - [facility](#sink_oneOf_i1_facility )                   | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.                                                                   |
-| - [filters](#sink_oneOf_i1_filters )                     | No      | array   | No         | -                          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
-| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes ) | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480.                                                         |
-| - [tls](#sink_oneOf_i1_tls )                             | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                                                                                    |
-| - [transport](#sink_oneOf_i1_transport )                 | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                                                 |
-| + [type](#sink_oneOf_i1_type )                           | No      | const   | No         | -                          | -                                                                                                                   |
+| Property                                                               | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                   |
+| ---------------------------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| + [address](#sink_oneOf_i1_address )                                   | No      | string  | No         | -                          | \`host:port\`.                                                                                                      |
+| - [allow_insecure_transport](#sink_oneOf_i1_allow_insecure_transport ) | No      | boolean | No         | -                          | Send plain \`tcp\` to an address other than this machine's. Off by default.                                         |
+| - [facility](#sink_oneOf_i1_facility )                                 | No      | integer | No         | -                          | Syslog facility, 0 to 23. Defaults to 16, local0.                                                                   |
+| - [filters](#sink_oneOf_i1_filters )                                   | No      | array   | No         | -                          | Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. |
+| - [max_message_bytes](#sink_oneOf_i1_max_message_bytes )               | No      | integer | No         | -                          | A longer message is rejected rather than cut. At least 480.                                                         |
+| - [tls](#sink_oneOf_i1_tls )                                           | No      | object  | No         | In #/$defs/TlsSection      | Trust and identity, for \`tls\`.                                                                                    |
+| - [transport](#sink_oneOf_i1_transport )                               | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                                                 |
+| + [type](#sink_oneOf_i1_type )                                         | No      | const   | No         | -                          | -                                                                                                                   |
 
 #### <a name="sink_oneOf_i1_address"></a>8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
 
@@ -2983,7 +2985,17 @@ Specific value: `"http"`
 
 **Description:** `host:port`.
 
-#### <a name="sink_oneOf_i1_facility"></a>8.2.2. Property `AgentConfig > sink > oneOf > item 1 > facility`
+#### <a name="sink_oneOf_i1_allow_insecure_transport"></a>8.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Send plain `tcp` to an address other than this machine's. Off by default.
+
+#### <a name="sink_oneOf_i1_facility"></a>8.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`
 
 |              |           |
 | ------------ | --------- |
@@ -2999,7 +3011,7 @@ Specific value: `"http"`
 | **Minimum**  | &ge; 0  |
 | **Maximum**  | &le; 23 |
 
-#### <a name="sink_oneOf_i1_filters"></a>8.2.3. Property `AgentConfig > sink > oneOf > item 1 > filters`
+#### <a name="sink_oneOf_i1_filters"></a>8.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -3021,7 +3033,7 @@ Specific value: `"http"`
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i1_filters_items"></a>8.2.3.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
+##### <a name="sink_oneOf_i1_filters_items"></a>8.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -3038,7 +3050,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i1_max_message_bytes"></a>8.2.4. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
+#### <a name="sink_oneOf_i1_max_message_bytes"></a>8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -3053,7 +3065,7 @@ on a record lets it through unchanged.
 | ------------ | -------- |
 | **Minimum**  | &ge; 480 |
 
-#### <a name="sink_oneOf_i1_tls"></a>8.2.5. Property `AgentConfig > sink > oneOf > item 1 > tls`
+#### <a name="sink_oneOf_i1_tls"></a>8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
 |                           |                                                                                        |
 | ------------------------- | -------------------------------------------------------------------------------------- |
@@ -3072,7 +3084,7 @@ on a record lets it through unchanged.
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
 | - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3081,7 +3093,7 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3091,7 +3103,7 @@ on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3113,14 +3125,14 @@ on a record lets it through unchanged.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.5.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.6.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.5.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -3138,7 +3150,7 @@ on a record lets it through unchanged.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.5.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.6.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -3149,7 +3161,7 @@ on a record lets it through unchanged.
 
 Specific value: `"standard"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -3160,7 +3172,7 @@ Specific value: `"standard"`
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.5.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.6.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -3171,7 +3183,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"cnsa2-strict"`
 
-#### <a name="sink_oneOf_i1_transport"></a>8.2.6. Property `AgentConfig > sink > oneOf > item 1 > transport`
+#### <a name="sink_oneOf_i1_transport"></a>8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -3188,7 +3200,7 @@ Specific value: `"cnsa2-strict"`
 | [item 0](#sink_oneOf_i1_transport_oneOf_i0) |
 | [item 1](#sink_oneOf_i1_transport_oneOf_i1) |
 
-##### <a name="sink_oneOf_i1_transport_oneOf_i0"></a>8.2.6.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`
+##### <a name="sink_oneOf_i1_transport_oneOf_i0"></a>8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -3199,7 +3211,7 @@ Specific value: `"cnsa2-strict"`
 
 Specific value: `"tls"`
 
-##### <a name="sink_oneOf_i1_transport_oneOf_i1"></a>8.2.6.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`
+##### <a name="sink_oneOf_i1_transport_oneOf_i1"></a>8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -3210,7 +3222,7 @@ Specific value: `"tls"`
 
 Specific value: `"tcp"`
 
-#### <a name="sink_oneOf_i1_type"></a>8.2.7. Property `AgentConfig > sink > oneOf > item 1 > type`
+#### <a name="sink_oneOf_i1_type"></a>8.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`
 
 |              |         |
 | ------------ | ------- |

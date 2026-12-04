@@ -1537,6 +1537,9 @@ pub struct SyslogSection {
     /// `tls` or `tcp`.
     #[serde(default)]
     pub transport: SyslogTransport,
+    /// Send plain `tcp` to an address other than this machine's. Off by default.
+    #[serde(default)]
+    pub allow_insecure_transport: bool,
     /// Trust and identity, for `tls`.
     #[serde(default)]
     pub tls: TlsSection,
@@ -2013,13 +2016,16 @@ fn wide(n: usize) -> u64 {
 
 /// Whether the URL's host is this machine: `localhost`, or a loopback address.
 fn is_loopback(url: &Url) -> bool {
-    url.host_str().is_some_and(|host| {
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        host.eq_ignore_ascii_case("localhost")
-            || host
-                .parse::<IpAddr>()
-                .is_ok_and(|ip| ip.to_canonical().is_loopback())
-    })
+    url.host_str().is_some_and(is_loopback_host)
+}
+
+/// Whether `host`, a name or an IP address, bracketed or not, is this machine.
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
 /// The prefix of environment variables that override the config file.
@@ -2831,14 +2837,26 @@ impl AgentConfig {
         sink: &str,
         s: &SyslogSection,
     ) -> Result<(), ConfigError> {
-        let ok_address = s
+        let Some((host, _)) = s
             .address
             .rsplit_once(':')
-            .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
-        if !ok_address {
+            .filter(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+        else {
             return Err(check.invalid(
                 format!("{sink}.address"),
                 format!("`{}` is not host:port", s.address),
+            ));
+        };
+        if s.transport == SyslogTransport::Tcp
+            && !s.allow_insecure_transport
+            && !is_loopback_host(host)
+        {
+            return Err(check.invalid(
+                format!("{sink}.transport"),
+                format!(
+                    "`{}`: plain TCP is for a loopback address. Use `transport: tls`, or set `allow_insecure_transport: true` for a network that protects the traffic",
+                    s.address
+                ),
             ));
         }
         if s.facility > MAX_FACILITY {
@@ -4480,6 +4498,34 @@ sink:
                     .allow_tls12,
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn plain_tcp_syslog_goes_off_this_machine_only_when_allowed() {
+        let syslog = |sink: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            load(&format!("{head}sink: {{ type: syslog, {sink} }}\n"))
+        };
+        for sink in [
+            "address: 'collector.example:6514'",
+            "address: 'collector.example:6514', transport: tls",
+            "address: '127.0.0.1:514', transport: tcp",
+            "address: 'localhost:514', transport: tcp",
+            "address: '[::1]:514', transport: tcp",
+            "address: 'collector.example:514', transport: tcp, allow_insecure_transport: true",
+        ] {
+            syslog(sink).unwrap_or_else(|e| panic!("{sink} refused: {e}"));
+        }
+        for sink in [
+            "address: 'collector.example:514', transport: tcp",
+            "address: '10.0.0.5:514', transport: tcp",
+            "address: 'localhost.example.com:514', transport: tcp",
+            "address: '10.0.0.5:514', transport: tcp, allow_insecure_transport: false",
+        ] {
+            let err = syslog(sink).expect_err(sink).to_string();
+            assert!(err.contains("sink.transport"), "{sink}: {err}");
+            assert!(err.contains("allow_insecure_transport"), "{sink}: {err}");
         }
     }
 

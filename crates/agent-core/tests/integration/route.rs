@@ -1098,7 +1098,7 @@ fn route_config_is_checked_at_load() {
             "sink:\n  type: routes\n  routes:\n    - {{ name: a, {fields} }}\n    - {{ name: b, proof: static, sink: {{ type: http, endpoints: [{{ url: 'https://b.test' }}] }} }}\n"
         )
     };
-    let syslog = "sink: { type: syslog, address: 'c.test:514', transport: tcp }";
+    let syslog = "sink: { type: syslog, address: 'c.test:514', transport: tcp, allow_insecure_transport: true }";
     let cases = [
         (
             route(&format!("pin: ['{pin}'], beacon: 6514, {syslog}")),

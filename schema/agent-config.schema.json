@@ -1751,6 +1751,11 @@
               "description": "`host:port`.",
               "type": "string"
             },
+            "allow_insecure_transport": {
+              "description": "Send plain `tcp` to an address other than this machine's. Off by default.",
+              "type": "boolean",
+              "default": false
+            },
             "facility": {
               "description": "Syslog facility, 0 to 23. Defaults to 16, local0.",
               "type": "integer",
