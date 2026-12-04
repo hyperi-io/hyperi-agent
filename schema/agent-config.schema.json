@@ -1381,7 +1381,7 @@
       "type": "object",
       "properties": {
         "allow_tls12": {
-          "description": "Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for `strong` and `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.",
+          "description": "Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for `strong` and true for `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.",
           "type": "boolean"
         }
       },
@@ -2389,7 +2389,7 @@
       "description": "A TLS profile, by name.",
       "oneOf": [
         {
-          "description": "TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.",
+          "description": "TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.",
           "type": "string",
           "const": "strong"
         },
@@ -2486,7 +2486,7 @@
           }
         },
         "profile": {
-          "description": "The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.",
+          "description": "The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.",
           "$ref": "#/$defs/TlsProfile",
           "default": "strong"
         }

@@ -158,7 +158,7 @@ CHOICES = (
         "tls.profiles.strong.allow_tls12",
         "Tls",
         "Allow TLS 1.2 on the strong profile",
-        note="On by default, on AES-256-GCM suites only, because some receivers offer no TLS 1.3. Takes effect at the next start.",
+        note="Off by default. When on, TLS 1.2 uses AES-256-GCM suites only, for receivers that offer no TLS 1.3. Takes effect at the next start.",
     ),
     Choice(
         "tls.profiles.commercial.allow_tls12",

@@ -1778,7 +1778,7 @@ pub struct TlsSection {
     pub exclusive: bool,
     /// Absolute path of a PEM file with a client certificate chain and key.
     pub client_identity: Option<PathBuf>,
-    /// The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+    /// The TLS profile: `strong` (TLS 1.3, and 1.2 on AES-256-GCM only where allowed), `commercial` (TLS 1.3 and every TLS 1.2 ECDHE suite) or `cnsa2` (TLS 1.3, CNSA 2.0 suites). See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
     #[serde(default)]
     pub profile: TlsProfile,
 }
@@ -1787,7 +1787,7 @@ pub struct TlsSection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsProfile {
-    /// TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only unless `tls.profiles.strong.allow_tls12` is false.
+    /// TLS 1.3, post-quantum key exchange first, and TLS 1.2 on AES-256-GCM only when `tls.profiles.strong.allow_tls12` is true.
     #[default]
     Strong,
     /// TLS 1.3 and 1.2 with every ECDHE AEAD suite.
@@ -1833,25 +1833,27 @@ pub struct TlsProfileOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileOption {
-    /// Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The agent's default is true for `strong` and `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
+    /// Negotiate TLS 1.2, on the profile's own TLS 1.2 suites, with a peer that has no TLS 1.3. The default is false for `strong` and true for `commercial`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
     pub allow_tls12: bool,
 }
 
-/// Sets each TLS profile's settings for the process from `section`.
-///
-/// `strong` and `commercial` take TLS 1.2 unless it says otherwise, since some receivers the
-/// agent ships to offer no TLS 1.3. Only the first call counts, so a change takes effect at the
-/// next start.
-pub fn set_tls_defaults(section: &TlsProfilesSection) {
+/// Each TLS profile's settings from `section`, over scalo's defaults: `strong` is TLS 1.3 only,
+/// `commercial` takes TLS 1.2 too.
+fn tls_profiles(section: TlsProfilesSection) -> scalo::crypto::TlsProfiles {
     use scalo::crypto::{CryptoProfile, TlsProfiles};
     let allow = |option: Option<ProfileOption>, default| option.map_or(default, |o| o.allow_tls12);
     let profiles = &section.profiles;
-    let defaults = TlsProfiles::default()
-        .with_tls12(CryptoProfile::Strong, allow(profiles.strong, true))
+    TlsProfiles::default()
+        .with_tls12(CryptoProfile::Strong, allow(profiles.strong, false))
         .with_tls12(CryptoProfile::Commercial, allow(profiles.commercial, true))
-        .with_tls12(CryptoProfile::Cnsa2, allow(profiles.cnsa2, false));
+        .with_tls12(CryptoProfile::Cnsa2, allow(profiles.cnsa2, false))
+}
+
+/// Sets each TLS profile's settings for the process from `section`. Only the first call counts,
+/// so a change takes effect at the next start.
+pub fn set_tls_defaults(section: &TlsProfilesSection) {
     // Config validation refuses settings scalo would, and a second call is a reload.
-    let _ = TlsProfiles::set_app_default(defaults);
+    let _ = scalo::crypto::TlsProfiles::set_app_default(tls_profiles(*section));
 }
 
 /// An NDJSON file sink.
@@ -4463,6 +4465,22 @@ sink:
             Some(ProfileOption { allow_tls12: false })
         );
         assert_eq!(config.tls.profiles.commercial, None);
+
+        // Unset, strong is TLS 1.3 only and commercial takes TLS 1.2, as in scalo.
+        let defaults = tls_profiles(TlsProfilesSection::default());
+        let tls12 = |profile: TlsProfile| defaults.options(profile.to_scalo()).allow_tls12;
+        assert!(!tls12(TlsProfile::Strong));
+        assert!(tls12(TlsProfile::Commercial));
+        assert!(!tls12(TlsProfile::Cnsa2));
+        let opted_in = load(&format!(
+            "{GOOD}tls: {{ profiles: {{ strong: {{ allow_tls12: true }} }} }}\n"
+        ))
+        .unwrap();
+        assert!(
+            tls_profiles(opted_in.tls)
+                .options(TlsProfile::Strong.to_scalo())
+                .allow_tls12
+        );
     }
 
     #[test]
