@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ubuntu-latest
+            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_RUST || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
             features: jemalloc,fips
             exe: target/release/hyperi-agent
           - os: windows

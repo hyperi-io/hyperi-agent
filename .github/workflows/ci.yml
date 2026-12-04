@@ -147,7 +147,7 @@ jobs:
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
     if: needs.ci.outputs.will-release == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -195,7 +195,7 @@ jobs:
   github-assets:
     needs: [ci, msi-release, linux-publish, macos-release]
     if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: write
