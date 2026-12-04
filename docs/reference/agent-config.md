@@ -286,6 +286,23 @@
         - [9.1.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 1`](#sources_items_oneOf_i0_encoding_oneOf_i1)
         - [9.1.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 2`](#sources_items_oneOf_i0_encoding_oneOf_i2)
         - [9.1.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 3`](#sources_items_oneOf_i0_encoding_oneOf_i3)
+        - [9.1.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 4`](#sources_items_oneOf_i0_encoding_oneOf_i4)
+        - [9.1.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 5`](#sources_items_oneOf_i0_encoding_oneOf_i5)
+        - [9.1.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 6`](#sources_items_oneOf_i0_encoding_oneOf_i6)
+        - [9.1.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 7`](#sources_items_oneOf_i0_encoding_oneOf_i7)
+        - [9.1.1.2.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 8`](#sources_items_oneOf_i0_encoding_oneOf_i8)
+        - [9.1.1.2.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 9`](#sources_items_oneOf_i0_encoding_oneOf_i9)
+        - [9.1.1.2.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 10`](#sources_items_oneOf_i0_encoding_oneOf_i10)
+        - [9.1.1.2.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 11`](#sources_items_oneOf_i0_encoding_oneOf_i11)
+        - [9.1.1.2.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 12`](#sources_items_oneOf_i0_encoding_oneOf_i12)
+        - [9.1.1.2.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 13`](#sources_items_oneOf_i0_encoding_oneOf_i13)
+        - [9.1.1.2.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 14`](#sources_items_oneOf_i0_encoding_oneOf_i14)
+        - [9.1.1.2.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 15`](#sources_items_oneOf_i0_encoding_oneOf_i15)
+        - [9.1.1.2.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 16`](#sources_items_oneOf_i0_encoding_oneOf_i16)
+        - [9.1.1.2.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 17`](#sources_items_oneOf_i0_encoding_oneOf_i17)
+        - [9.1.1.2.19. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 18`](#sources_items_oneOf_i0_encoding_oneOf_i18)
+        - [9.1.1.2.20. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 19`](#sources_items_oneOf_i0_encoding_oneOf_i19)
+        - [9.1.1.2.21. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 20`](#sources_items_oneOf_i0_encoding_oneOf_i20)
       - [9.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > exclude`](#sources_items_oneOf_i0_exclude)
         - [9.1.1.3.1. AgentConfig > sources > sources items > oneOf > item 0 > exclude > exclude items](#sources_items_oneOf_i0_exclude_items)
       - [9.1.1.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > filters`](#sources_items_oneOf_i0_filters)
@@ -4379,12 +4396,29 @@ Specific value: `"routes"`
 
 **Description:** How file contents are decoded.
 
-| One of(Option)                                      |
-| --------------------------------------------------- |
-| [item 0](#sources_items_oneOf_i0_encoding_oneOf_i0) |
-| [item 1](#sources_items_oneOf_i0_encoding_oneOf_i1) |
-| [item 2](#sources_items_oneOf_i0_encoding_oneOf_i2) |
-| [item 3](#sources_items_oneOf_i0_encoding_oneOf_i3) |
+| One of(Option)                                        |
+| ----------------------------------------------------- |
+| [item 0](#sources_items_oneOf_i0_encoding_oneOf_i0)   |
+| [item 1](#sources_items_oneOf_i0_encoding_oneOf_i1)   |
+| [item 2](#sources_items_oneOf_i0_encoding_oneOf_i2)   |
+| [item 3](#sources_items_oneOf_i0_encoding_oneOf_i3)   |
+| [item 4](#sources_items_oneOf_i0_encoding_oneOf_i4)   |
+| [item 5](#sources_items_oneOf_i0_encoding_oneOf_i5)   |
+| [item 6](#sources_items_oneOf_i0_encoding_oneOf_i6)   |
+| [item 7](#sources_items_oneOf_i0_encoding_oneOf_i7)   |
+| [item 8](#sources_items_oneOf_i0_encoding_oneOf_i8)   |
+| [item 9](#sources_items_oneOf_i0_encoding_oneOf_i9)   |
+| [item 10](#sources_items_oneOf_i0_encoding_oneOf_i10) |
+| [item 11](#sources_items_oneOf_i0_encoding_oneOf_i11) |
+| [item 12](#sources_items_oneOf_i0_encoding_oneOf_i12) |
+| [item 13](#sources_items_oneOf_i0_encoding_oneOf_i13) |
+| [item 14](#sources_items_oneOf_i0_encoding_oneOf_i14) |
+| [item 15](#sources_items_oneOf_i0_encoding_oneOf_i15) |
+| [item 16](#sources_items_oneOf_i0_encoding_oneOf_i16) |
+| [item 17](#sources_items_oneOf_i0_encoding_oneOf_i17) |
+| [item 18](#sources_items_oneOf_i0_encoding_oneOf_i18) |
+| [item 19](#sources_items_oneOf_i0_encoding_oneOf_i19) |
+| [item 20](#sources_items_oneOf_i0_encoding_oneOf_i20) |
 
 ###### <a name="sources_items_oneOf_i0_encoding_oneOf_i0"></a>9.1.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 0`
 
@@ -4429,6 +4463,193 @@ Specific value: `"utf-16le"`
 **Description:** UTF-16, big-endian.
 
 Specific value: `"utf-16be"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i4"></a>9.1.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 4`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Thai.
+
+Specific value: `"windows-874"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i5"></a>9.1.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 5`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Central European.
+
+Specific value: `"windows-1250"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i6"></a>9.1.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 6`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Cyrillic.
+
+Specific value: `"windows-1251"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i7"></a>9.1.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 7`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Western European, also read for `iso-8859-1`.
+
+Specific value: `"windows-1252"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i8"></a>9.1.1.2.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 8`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Greek.
+
+Specific value: `"windows-1253"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i9"></a>9.1.1.2.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 9`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Turkish.
+
+Specific value: `"windows-1254"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i10"></a>9.1.1.2.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 10`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Hebrew.
+
+Specific value: `"windows-1255"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i11"></a>9.1.1.2.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 11`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Arabic.
+
+Specific value: `"windows-1256"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i12"></a>9.1.1.2.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 12`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Baltic.
+
+Specific value: `"windows-1257"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i13"></a>9.1.1.2.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 13`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Vietnamese.
+
+Specific value: `"windows-1258"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i14"></a>9.1.1.2.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 14`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Japanese, Windows code page 932.
+
+Specific value: `"shift_jis"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i15"></a>9.1.1.2.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 15`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Japanese, EUC.
+
+Specific value: `"euc-jp"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i16"></a>9.1.1.2.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 16`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Korean, Windows code page 949.
+
+Specific value: `"euc-kr"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i17"></a>9.1.1.2.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 17`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Simplified Chinese, Windows code page 936.
+
+Specific value: `"gbk"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i18"></a>9.1.1.2.19. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 18`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Simplified Chinese, GB 18030.
+
+Specific value: `"gb18030"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i19"></a>9.1.1.2.20. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 19`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Traditional Chinese, Windows code page 950.
+
+Specific value: `"big5"`
+
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i20"></a>9.1.1.2.21. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 20`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Russian, KOI8-R.
+
+Specific value: `"koi8-r"`
 
 ##### <a name="sources_items_oneOf_i0_exclude"></a>9.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > exclude`
 

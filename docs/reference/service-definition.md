@@ -135,6 +135,23 @@
         - [9.1.3.1.2. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 1`](#logs_items_encoding_anyOf_i0_oneOf_i1)
         - [9.1.3.1.3. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 2`](#logs_items_encoding_anyOf_i0_oneOf_i2)
         - [9.1.3.1.4. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 3`](#logs_items_encoding_anyOf_i0_oneOf_i3)
+        - [9.1.3.1.5. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 4`](#logs_items_encoding_anyOf_i0_oneOf_i4)
+        - [9.1.3.1.6. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 5`](#logs_items_encoding_anyOf_i0_oneOf_i5)
+        - [9.1.3.1.7. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 6`](#logs_items_encoding_anyOf_i0_oneOf_i6)
+        - [9.1.3.1.8. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 7`](#logs_items_encoding_anyOf_i0_oneOf_i7)
+        - [9.1.3.1.9. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 8`](#logs_items_encoding_anyOf_i0_oneOf_i8)
+        - [9.1.3.1.10. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 9`](#logs_items_encoding_anyOf_i0_oneOf_i9)
+        - [9.1.3.1.11. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 10`](#logs_items_encoding_anyOf_i0_oneOf_i10)
+        - [9.1.3.1.12. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 11`](#logs_items_encoding_anyOf_i0_oneOf_i11)
+        - [9.1.3.1.13. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 12`](#logs_items_encoding_anyOf_i0_oneOf_i12)
+        - [9.1.3.1.14. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 13`](#logs_items_encoding_anyOf_i0_oneOf_i13)
+        - [9.1.3.1.15. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 14`](#logs_items_encoding_anyOf_i0_oneOf_i14)
+        - [9.1.3.1.16. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 15`](#logs_items_encoding_anyOf_i0_oneOf_i15)
+        - [9.1.3.1.17. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 16`](#logs_items_encoding_anyOf_i0_oneOf_i16)
+        - [9.1.3.1.18. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 17`](#logs_items_encoding_anyOf_i0_oneOf_i17)
+        - [9.1.3.1.19. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 18`](#logs_items_encoding_anyOf_i0_oneOf_i18)
+        - [9.1.3.1.20. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 19`](#logs_items_encoding_anyOf_i0_oneOf_i19)
+        - [9.1.3.1.21. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 20`](#logs_items_encoding_anyOf_i0_oneOf_i20)
       - [9.1.3.2. Property `Definition > logs > logs items > encoding > anyOf > item 1`](#logs_items_encoding_anyOf_i1)
     - [9.1.4. Property `Definition > logs > logs items > eventlog`](#logs_items_eventlog)
       - [9.1.4.1. Property `Definition > logs > logs items > eventlog > anyOf > EventLog`](#logs_items_eventlog_anyOf_i0)
@@ -1860,12 +1877,29 @@ fewer words becomes empty.
 
 **Description:** File text encodings.
 
-| One of(Option)                                   |
-| ------------------------------------------------ |
-| [item 0](#logs_items_encoding_anyOf_i0_oneOf_i0) |
-| [item 1](#logs_items_encoding_anyOf_i0_oneOf_i1) |
-| [item 2](#logs_items_encoding_anyOf_i0_oneOf_i2) |
-| [item 3](#logs_items_encoding_anyOf_i0_oneOf_i3) |
+| One of(Option)                                     |
+| -------------------------------------------------- |
+| [item 0](#logs_items_encoding_anyOf_i0_oneOf_i0)   |
+| [item 1](#logs_items_encoding_anyOf_i0_oneOf_i1)   |
+| [item 2](#logs_items_encoding_anyOf_i0_oneOf_i2)   |
+| [item 3](#logs_items_encoding_anyOf_i0_oneOf_i3)   |
+| [item 4](#logs_items_encoding_anyOf_i0_oneOf_i4)   |
+| [item 5](#logs_items_encoding_anyOf_i0_oneOf_i5)   |
+| [item 6](#logs_items_encoding_anyOf_i0_oneOf_i6)   |
+| [item 7](#logs_items_encoding_anyOf_i0_oneOf_i7)   |
+| [item 8](#logs_items_encoding_anyOf_i0_oneOf_i8)   |
+| [item 9](#logs_items_encoding_anyOf_i0_oneOf_i9)   |
+| [item 10](#logs_items_encoding_anyOf_i0_oneOf_i10) |
+| [item 11](#logs_items_encoding_anyOf_i0_oneOf_i11) |
+| [item 12](#logs_items_encoding_anyOf_i0_oneOf_i12) |
+| [item 13](#logs_items_encoding_anyOf_i0_oneOf_i13) |
+| [item 14](#logs_items_encoding_anyOf_i0_oneOf_i14) |
+| [item 15](#logs_items_encoding_anyOf_i0_oneOf_i15) |
+| [item 16](#logs_items_encoding_anyOf_i0_oneOf_i16) |
+| [item 17](#logs_items_encoding_anyOf_i0_oneOf_i17) |
+| [item 18](#logs_items_encoding_anyOf_i0_oneOf_i18) |
+| [item 19](#logs_items_encoding_anyOf_i0_oneOf_i19) |
+| [item 20](#logs_items_encoding_anyOf_i0_oneOf_i20) |
 
 ###### <a name="logs_items_encoding_anyOf_i0_oneOf_i0"></a>9.1.3.1.1. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 0`
 
@@ -1910,6 +1944,193 @@ Specific value: `"utf-16le"`
 **Description:** UTF-16, big-endian.
 
 Specific value: `"utf-16be"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i4"></a>9.1.3.1.5. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 4`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Thai.
+
+Specific value: `"windows-874"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i5"></a>9.1.3.1.6. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 5`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Central European.
+
+Specific value: `"windows-1250"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i6"></a>9.1.3.1.7. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 6`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Cyrillic.
+
+Specific value: `"windows-1251"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i7"></a>9.1.3.1.8. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 7`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Western European, also read for `iso-8859-1`.
+
+Specific value: `"windows-1252"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i8"></a>9.1.3.1.9. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 8`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Greek.
+
+Specific value: `"windows-1253"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i9"></a>9.1.3.1.10. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 9`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Turkish.
+
+Specific value: `"windows-1254"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i10"></a>9.1.3.1.11. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 10`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Hebrew.
+
+Specific value: `"windows-1255"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i11"></a>9.1.3.1.12. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 11`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Arabic.
+
+Specific value: `"windows-1256"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i12"></a>9.1.3.1.13. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 12`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Baltic.
+
+Specific value: `"windows-1257"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i13"></a>9.1.3.1.14. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 13`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Vietnamese.
+
+Specific value: `"windows-1258"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i14"></a>9.1.3.1.15. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 14`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Japanese, Windows code page 932.
+
+Specific value: `"shift_jis"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i15"></a>9.1.3.1.16. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 15`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Japanese, EUC.
+
+Specific value: `"euc-jp"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i16"></a>9.1.3.1.17. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 16`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Korean, Windows code page 949.
+
+Specific value: `"euc-kr"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i17"></a>9.1.3.1.18. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 17`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Simplified Chinese, Windows code page 936.
+
+Specific value: `"gbk"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i18"></a>9.1.3.1.19. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 18`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Simplified Chinese, GB 18030.
+
+Specific value: `"gb18030"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i19"></a>9.1.3.1.20. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 19`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Traditional Chinese, Windows code page 950.
+
+Specific value: `"big5"`
+
+###### <a name="logs_items_encoding_anyOf_i0_oneOf_i20"></a>9.1.3.1.21. Property `Definition > logs > logs items > encoding > anyOf > item 0 > oneOf > item 20`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** Russian, KOI8-R.
+
+Specific value: `"koi8-r"`
 
 ##### <a name="logs_items_encoding_anyOf_i1"></a>9.1.3.2. Property `Definition > logs > logs items > encoding > anyOf > item 1`
 
