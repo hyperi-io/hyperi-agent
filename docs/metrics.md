@@ -101,6 +101,7 @@ The agent's series come from the counts the heartbeat reports, so a series and t
 | `pipeline_memory_pauses_total` | counter | | | Times reading paused at that limit |
 | `source_errors_total` | counter | | `source` | Errors a source has hit, as the heartbeat counts them |
 | `source_gaps_total` | counter | | `source` | Gap records a source has sent, each marking records it could not read |
+| `source_undecodable_total` | counter | | `source` | Records a file source sent with bytes that didn't decode in the file's encoding, each written as U+FFFD |
 | `held_deleted_bytes` | gauge | bytes | | Bytes held in deleted files that running sources still have open |
 | `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | | Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none |
 | `scrub_findings_total` | counter | | `rule`, `layer`, `kind` | What scrubbing found: `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy` or `malformed`, and 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks rule id, `credential-field` or a personal data check, so the series are bounded by the rule set |

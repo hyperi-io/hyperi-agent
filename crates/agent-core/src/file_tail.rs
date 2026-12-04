@@ -36,6 +36,7 @@ use bytes::Bytes;
 use file_id::FileId;
 use glob::{MatchOptions, Pattern};
 use regex::Regex;
+use scalo::grippo::charset::{Charset, Malformed, Transcoder};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -127,6 +128,8 @@ pub enum Encoding {
     Utf16Le,
     /// UTF-16, big-endian.
     Utf16Be,
+    /// A legacy code page that writes `\n` as the byte 0x0A and never inside a character.
+    CodePage(Charset),
 }
 
 /// How a file is told apart from others.
@@ -260,12 +263,13 @@ enum Text {
     Utf8,
     Utf16Le,
     Utf16Be,
+    CodePage(Charset),
 }
 
 impl Text {
     const fn unit(self) -> usize {
         match self {
-            Self::Utf8 => 1,
+            Self::Utf8 | Self::CodePage(_) => 1,
             Self::Utf16Le | Self::Utf16Be => 2,
         }
     }
@@ -273,7 +277,7 @@ impl Text {
     /// A newline, as the file writes it.
     const fn newline(self) -> &'static [u8] {
         match self {
-            Self::Utf8 => b"\n",
+            Self::Utf8 | Self::CodePage(_) => b"\n",
             Self::Utf16Le => &[b'\n', 0],
             Self::Utf16Be => &[0, b'\n'],
         }
@@ -284,6 +288,7 @@ impl Text {
             Self::Utf8 => &[0xEF, 0xBB, 0xBF],
             Self::Utf16Le => &[0xFF, 0xFE],
             Self::Utf16Be => &[0xFE, 0xFF],
+            Self::CodePage(_) => &[],
         }
     }
 
@@ -294,6 +299,7 @@ impl Text {
             Encoding::Utf8 => Some(Self::Utf8),
             Encoding::Utf16Le => Some(Self::Utf16Le),
             Encoding::Utf16Be => Some(Self::Utf16Be),
+            Encoding::CodePage(charset) => return (Self::CodePage(charset), 0),
         };
         let candidates: &[Self] = match fixed {
             Some(ref text) => std::slice::from_ref(text),
@@ -326,7 +332,7 @@ impl Text {
     /// Byte index of the first newline character, searched on character boundaries only.
     fn find_newline(self, bytes: &[u8]) -> Option<usize> {
         match self {
-            Self::Utf8 => bytes.iter().position(|&b| b == b'\n'),
+            Self::Utf8 | Self::CodePage(_) => bytes.iter().position(|&b| b == b'\n'),
             Self::Utf16Le => (0..bytes.len() / 2)
                 .map(|i| i * 2)
                 .find(|&i| bytes[i] == b'\n' && bytes[i + 1] == 0),
@@ -338,7 +344,7 @@ impl Text {
 
     fn strip_carriage_return(self, bytes: &mut Vec<u8>) {
         let cr: &[u8] = match self {
-            Self::Utf8 => b"\r",
+            Self::Utf8 | Self::CodePage(_) => b"\r",
             Self::Utf16Le => &[b'\r', 0],
             Self::Utf16Be => &[0, b'\r'],
         };
@@ -371,28 +377,54 @@ impl Text {
                     end -= 2;
                 }
             }
-            Self::Utf16Le | Self::Utf16Be => {}
+            // A multi-byte code page character cut here decodes as one U+FFFD.
+            Self::Utf16Le | Self::Utf16Be | Self::CodePage(_) => {}
         }
         end
     }
 
     fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
-        let units = |to_u16: fn([u8; 2]) -> u16| -> Cow<'_, str> {
+        self.decode_checked(bytes).0
+    }
+
+    /// The text, and whether bytes in it didn't decode and were written as U+FFFD.
+    fn decode_checked(self, bytes: &[u8]) -> (Cow<'_, str>, bool) {
+        let units = |to_u16: fn([u8; 2]) -> u16| -> (Cow<'_, str>, bool) {
             let units: Vec<u16> = bytes
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|pair| to_u16(*pair))
                 .collect();
-            Cow::Owned(String::from_utf16_lossy(&units))
+            let lossy = bytes.len() % 2 == 1 || String::from_utf16(&units).is_err();
+            (Cow::Owned(String::from_utf16_lossy(&units)), lossy)
         };
-        let text = match self {
-            Self::Utf8 => String::from_utf8_lossy(bytes),
+        let (text, lossy) = match self {
+            Self::Utf8 => {
+                let text = String::from_utf8_lossy(bytes);
+                let lossy = matches!(text, Cow::Owned(_));
+                (text, lossy)
+            }
             Self::Utf16Le => units(u16::from_le_bytes),
             Self::Utf16Be => units(u16::from_be_bytes),
+            // No code page writes U+FFFD, so one in the output is a byte that didn't decode.
+            Self::CodePage(charset) => {
+                let mut out = Vec::with_capacity(bytes.len());
+                let decoded = Transcoder::new(charset, Malformed::Replace)
+                    .push(bytes, true, &mut out)
+                    .ok()
+                    .and_then(|()| String::from_utf8(out).ok());
+                decoded.map_or_else(
+                    || (String::from_utf8_lossy(bytes), true),
+                    |text| {
+                        let lossy = text.contains('\u{FFFD}');
+                        (Cow::Owned(text), lossy)
+                    },
+                )
+            }
         };
         // A byte order mark past the head, where two files were joined, is not text.
-        match text {
+        let text = match text {
             Cow::Borrowed(s) => Cow::Borrowed(s.strip_prefix('\u{FEFF}').unwrap_or(s)),
             Cow::Owned(mut s) => {
                 if s.starts_with('\u{FEFF}') {
@@ -400,7 +432,8 @@ impl Text {
                 }
                 Cow::Owned(s)
             }
-        }
+        };
+        (text, lossy)
     }
 }
 
@@ -1621,7 +1654,11 @@ impl Shaper<'_> {
         let raw = if tracked.text == Text::Utf8 {
             std::mem::take(&mut line.bytes)
         } else {
-            tracked.text.decode(&line.bytes).into_owned().into_bytes()
+            let (text, lossy) = tracked.text.decode_checked(&line.bytes);
+            if lossy {
+                self.stats.note_undecodable();
+            }
+            text.into_owned().into_bytes()
         };
         match catch_parse("container", || format.piece(&raw)).and_then(|piece| piece) {
             Ok(piece) => self.feed_piece(tracked, &line, piece),
@@ -1869,7 +1906,10 @@ impl Shaper<'_> {
     /// directive, blank or filtered out. Returns the offset it was sent up to, which stops at
     /// the first line or container line still held.
     fn record(&self, tracked: &mut Tracked, line: &Line) -> Result<Option<u64>, Closed> {
-        let mut message = self.line_text(tracked).decode(&line.bytes);
+        let (mut message, lossy) = self.line_text(tracked).decode_checked(&line.bytes);
+        if lossy {
+            self.stats.note_undecodable();
+        }
         let format = &self.config.format;
         // A NUL run, as a preallocated or crashed log leaves, is padding, not text.
         if message.contains('\0') {
@@ -3100,6 +3140,58 @@ mod tests {
                 "{encoding:?} {head:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_code_page_decodes_and_says_when_a_byte_did_not() {
+        let page = |label| Text::CodePage(Charset::for_label(label).expect(label));
+        // (layout, bytes, text, whether a byte didn't decode)
+        let cases: &[(Text, &[u8], &str, bool)] = &[
+            (
+                page("windows-1252"),
+                b"caf\xE9 \x80 \x93ok\x94",
+                "caf\u{e9} \u{20ac} \u{201c}ok\u{201d}",
+                false,
+            ),
+            (page("windows-1252"), b"\x81", "\u{81}", false),
+            (
+                page("windows-1251"),
+                b"\xCF\xF0\xE8\xE2\xE5\xF2",
+                "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}",
+                false,
+            ),
+            (
+                page("shift_jis"),
+                b"\x83\x65\x83\x58\x83\x67",
+                "\u{30c6}\u{30b9}\u{30c8}",
+                false,
+            ),
+            (page("shift_jis"), b"ab\x83", "ab\u{fffd}", true),
+            (page("gbk"), b"\xC4\xE3\xBA\xC3", "\u{4f60}\u{597d}", false),
+            (page("windows-1252"), b"", "", false),
+            (Text::Utf8, b"caf\xC3\xA9", "caf\u{e9}", false),
+            (Text::Utf8, b"caf\xE9", "caf\u{fffd}", true),
+            (Text::Utf16Le, b"a\0b\0", "ab", false),
+            (Text::Utf16Le, b"a\0\0\xD8", "a\u{fffd}", true),
+            (Text::Utf16Le, b"a\0b", "a", true),
+        ];
+        for (text, bytes, want, lossy) in cases {
+            let (got, was_lossy) = text.decode_checked(bytes);
+            assert_eq!(
+                (got.as_ref(), was_lossy),
+                (*want, *lossy),
+                "{text:?} {bytes:?}"
+            );
+        }
+        let windows = page("windows-1252");
+        assert_eq!(
+            Text::settle(
+                Encoding::CodePage(Charset::for_label("windows-1252").expect("label")),
+                b"\xEF\xBB\xBFa"
+            ),
+            (windows, 0)
+        );
+        assert_eq!(windows.find_newline(b"a\x93\nb"), Some(2));
     }
 
     #[test]

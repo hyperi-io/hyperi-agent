@@ -62,6 +62,7 @@ const MEMORY_PAUSED: &str = "pipeline_memory_paused";
 const MEMORY_PAUSES: &str = "pipeline_memory_pauses_total";
 const SOURCE_ERRORS: &str = "source_errors_total";
 const SOURCE_GAPS: &str = "source_gaps_total";
+const SOURCE_UNDECODABLE: &str = "source_undecodable_total";
 const HELD_DELETED: &str = "held_deleted_bytes";
 const CERT_EXPIRY: &str = "tls_client_cert_expiry_timestamp_seconds";
 const SCRUB_FINDINGS: &str = "scrub_findings_total";
@@ -295,6 +296,14 @@ const DESCRIPTORS: &[Descriptor] = &[
         instrument: Instrument::Counter,
         unit: None,
         description: "Gap records a source has sent, each marking records it could not read",
+        labels: &["source"],
+        group: "app",
+    },
+    Descriptor {
+        name: SOURCE_UNDECODABLE,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Records a file source sent with bytes that didn't decode in the file's encoding, each written as U+FFFD",
         labels: &["source"],
         group: "app",
     },
@@ -857,6 +866,8 @@ pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
             .absolute(source.dropped);
         metrics::counter!(SOURCE_ERRORS, "source" => source.name.clone()).absolute(source.errors);
         metrics::counter!(SOURCE_GAPS, "source" => source.name.clone()).absolute(source.gaps);
+        metrics::counter!(SOURCE_UNDECODABLE, "source" => source.name.clone())
+            .absolute(source.undecodable);
         metrics::gauge!(SOURCE_QUEUE_DEPTH, "source" => source.name).set(as_value(source.depth));
     }
     metrics::gauge!(HELD_DELETED).set(as_value(stats.sources.held_deleted_bytes()));
@@ -1589,6 +1600,7 @@ mod tests {
         app.note_error("read failed");
         app.note_gap();
         app.note_gap();
+        app.note_undecodable();
         app.set_held_deleted_bytes(4096);
         stats.sources.source("idle");
         stats.record_delivery(5);
@@ -1634,6 +1646,8 @@ mod tests {
                 "source_gaps_total{source=idle}  0",
                 "source_queue_depth{source=app}  0",
                 "source_queue_depth{source=idle}  0",
+                "source_undecodable_total{source=app}  1",
+                "source_undecodable_total{source=idle}  0",
             ]
         );
     }

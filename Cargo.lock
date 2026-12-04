@@ -1390,6 +1390,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4573c7fb76ca327480149197e40bfa5bb3059624c44fe1505193cfe88a23eaf8"
 dependencies = [
  "aho-corasick",
+ "encoding_rs",
  "hmac",
  "iban_validate",
  "memchr",

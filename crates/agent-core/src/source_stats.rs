@@ -41,6 +41,7 @@ pub struct SourceStats {
     dropped: AtomicU64,
     errors: AtomicU64,
     gaps: AtomicU64,
+    undecodable: AtomicU64,
     /// Records sent into the pipeline's channel and not yet taken out of it. Signed because
     /// the receiver can count a record before the sender's add is visible to a reader.
     queued: AtomicI64,
@@ -63,6 +64,11 @@ impl SourceStats {
     /// Counts a gap record the source sent.
     pub fn note_gap(&self) {
         self.gaps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a record with bytes that didn't decode in its encoding, sent as U+FFFD.
+    pub fn note_undecodable(&self) {
+        self.undecodable.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Counts an error and keeps its text, cut to [`MAX_ERROR_BYTES`], as the last one.
@@ -119,6 +125,7 @@ impl SourceStats {
             dropped: self.dropped.load(Ordering::Relaxed),
             errors: self.errors.load(Ordering::Acquire),
             gaps: self.gaps.load(Ordering::Relaxed),
+            undecodable: self.undecodable.load(Ordering::Relaxed),
             depth: u64::try_from(self.queued.load(Ordering::Relaxed)).unwrap_or(0),
             last_error: self
                 .last_error
@@ -127,6 +134,14 @@ impl SourceStats {
                 .clone(),
         }
     }
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// `text`, cut to [`MAX_ERROR_BYTES`] on a character boundary, with `...` marking a cut.
@@ -154,6 +169,9 @@ pub struct SourceSnapshot {
     pub errors: u64,
     /// Gap records sent.
     pub gaps: u64,
+    /// Records with bytes that didn't decode in the source's encoding, left out when none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub undecodable: u64,
     /// Records sent into the pipeline's channel and not yet taken out of it.
     pub depth: u64,
     /// The last error's text, when there has been one.
@@ -281,10 +299,11 @@ mod tests {
 
     #[test]
     fn each_count_moves_alone() {
-        let steps: [Step; 5] = [
+        let steps: [Step; 6] = [
             ("read", SourceStats::note_read),
             ("dropped", SourceStats::note_dropped),
             ("gaps", SourceStats::note_gap),
+            ("undecodable", SourceStats::note_undecodable),
             ("errors", |s| s.note_error("e")),
             ("depth", |s| {
                 s.queued.fetch_add(1, Ordering::Relaxed);
@@ -294,9 +313,15 @@ mod tests {
             let stats = SourceStats::default();
             step(&stats);
             let json = serde_json::to_value(stats.snapshot("n")).unwrap();
-            for key in ["read", "dropped", "errors", "gaps", "depth"] {
-                assert_eq!(json[key], u64::from(key == field), "{field} moved {key}");
+            for key in ["read", "dropped", "errors", "gaps", "undecodable", "depth"] {
+                let count = json[key].as_u64().unwrap_or(0);
+                assert_eq!(count, u64::from(key == field), "{field} moved {key}");
             }
+            assert_eq!(
+                json.get("undecodable").is_some(),
+                field == "undecodable",
+                "undecodable is left out at 0"
+            );
         }
     }
 

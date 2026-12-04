@@ -248,6 +248,16 @@
       "group": "app"
     },
     {
+      "name": "source_undecodable_total",
+      "type": "counter",
+      "description": "Records a file source sent with bytes that didn't decode in the file's encoding, each written as U+FFFD",
+      "unit": "",
+      "labels": [
+        "source"
+      ],
+      "group": "app"
+    },
+    {
       "name": "held_deleted_bytes",
       "type": "gauge",
       "description": "Bytes held in deleted files that running sources still have open, which the disk can't free",

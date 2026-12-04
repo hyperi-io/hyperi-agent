@@ -600,6 +600,91 @@
           "description": "UTF-16, big-endian.",
           "type": "string",
           "const": "utf-16be"
+        },
+        {
+          "description": "Thai.",
+          "type": "string",
+          "const": "windows-874"
+        },
+        {
+          "description": "Central European.",
+          "type": "string",
+          "const": "windows-1250"
+        },
+        {
+          "description": "Cyrillic.",
+          "type": "string",
+          "const": "windows-1251"
+        },
+        {
+          "description": "Western European, also read for `iso-8859-1`.",
+          "type": "string",
+          "const": "windows-1252"
+        },
+        {
+          "description": "Greek.",
+          "type": "string",
+          "const": "windows-1253"
+        },
+        {
+          "description": "Turkish.",
+          "type": "string",
+          "const": "windows-1254"
+        },
+        {
+          "description": "Hebrew.",
+          "type": "string",
+          "const": "windows-1255"
+        },
+        {
+          "description": "Arabic.",
+          "type": "string",
+          "const": "windows-1256"
+        },
+        {
+          "description": "Baltic.",
+          "type": "string",
+          "const": "windows-1257"
+        },
+        {
+          "description": "Vietnamese.",
+          "type": "string",
+          "const": "windows-1258"
+        },
+        {
+          "description": "Japanese, Windows code page 932.",
+          "type": "string",
+          "const": "shift_jis"
+        },
+        {
+          "description": "Japanese, EUC.",
+          "type": "string",
+          "const": "euc-jp"
+        },
+        {
+          "description": "Korean, Windows code page 949.",
+          "type": "string",
+          "const": "euc-kr"
+        },
+        {
+          "description": "Simplified Chinese, Windows code page 936.",
+          "type": "string",
+          "const": "gbk"
+        },
+        {
+          "description": "Simplified Chinese, GB 18030.",
+          "type": "string",
+          "const": "gb18030"
+        },
+        {
+          "description": "Traditional Chinese, Windows code page 950.",
+          "type": "string",
+          "const": "big5"
+        },
+        {
+          "description": "Russian, KOI8-R.",
+          "type": "string",
+          "const": "koi8-r"
         }
       ]
     },

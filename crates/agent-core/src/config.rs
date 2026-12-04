@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use regex::Regex;
 use reqwest::{Certificate, Url};
+use scalo::grippo::charset::Charset;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -1030,6 +1031,83 @@ pub enum EncodingSection {
     /// UTF-16, big-endian.
     #[serde(rename = "utf-16be")]
     Utf16Be,
+    /// Thai.
+    #[serde(rename = "windows-874")]
+    Windows874,
+    /// Central European.
+    #[serde(rename = "windows-1250")]
+    Windows1250,
+    /// Cyrillic.
+    #[serde(rename = "windows-1251")]
+    Windows1251,
+    /// Western European, also read for `iso-8859-1`.
+    #[serde(rename = "windows-1252")]
+    Windows1252,
+    /// Greek.
+    #[serde(rename = "windows-1253")]
+    Windows1253,
+    /// Turkish.
+    #[serde(rename = "windows-1254")]
+    Windows1254,
+    /// Hebrew.
+    #[serde(rename = "windows-1255")]
+    Windows1255,
+    /// Arabic.
+    #[serde(rename = "windows-1256")]
+    Windows1256,
+    /// Baltic.
+    #[serde(rename = "windows-1257")]
+    Windows1257,
+    /// Vietnamese.
+    #[serde(rename = "windows-1258")]
+    Windows1258,
+    /// Japanese, Windows code page 932.
+    #[serde(rename = "shift_jis")]
+    ShiftJis,
+    /// Japanese, EUC.
+    #[serde(rename = "euc-jp")]
+    EucJp,
+    /// Korean, Windows code page 949.
+    #[serde(rename = "euc-kr")]
+    EucKr,
+    /// Simplified Chinese, Windows code page 936.
+    #[serde(rename = "gbk")]
+    Gbk,
+    /// Simplified Chinese, GB 18030.
+    #[serde(rename = "gb18030")]
+    Gb18030,
+    /// Traditional Chinese, Windows code page 950.
+    #[serde(rename = "big5")]
+    Big5,
+    /// Russian, KOI8-R.
+    #[serde(rename = "koi8-r")]
+    Koi8R,
+}
+
+impl EncodingSection {
+    /// The WHATWG Encoding Standard label of a code page, `None` for the Unicode encodings.
+    const fn code_page(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Auto | Self::Utf8 | Self::Utf16Le | Self::Utf16Be => return None,
+            Self::Windows874 => "windows-874",
+            Self::Windows1250 => "windows-1250",
+            Self::Windows1251 => "windows-1251",
+            Self::Windows1252 => "windows-1252",
+            Self::Windows1253 => "windows-1253",
+            Self::Windows1254 => "windows-1254",
+            Self::Windows1255 => "windows-1255",
+            Self::Windows1256 => "windows-1256",
+            Self::Windows1257 => "windows-1257",
+            Self::Windows1258 => "windows-1258",
+            Self::ShiftJis => "shift_jis",
+            Self::EucJp => "euc-jp",
+            Self::EucKr => "euc-kr",
+            Self::Gbk => "gbk",
+            Self::Gb18030 => "gb18030",
+            Self::Big5 => "big5",
+            Self::Koi8R => "koi8-r",
+        })
+    }
 }
 
 /// File identity.
@@ -3067,6 +3145,10 @@ impl FileSection {
                 EncodingSection::Utf8 => Encoding::Utf8,
                 EncodingSection::Utf16Le => Encoding::Utf16Le,
                 EncodingSection::Utf16Be => Encoding::Utf16Be,
+                code_page => code_page
+                    .code_page()
+                    .and_then(Charset::for_label)
+                    .map_or(Encoding::Utf8, Encoding::CodePage),
             },
             identity: match self.identity {
                 IdentitySection::Auto => Identity::Auto,
@@ -3357,6 +3439,38 @@ sink:
             };
             file.to_tail_config(&host, &agent)
         };
+
+        let pages = [
+            "windows-874",
+            "windows-1250",
+            "windows-1251",
+            "windows-1252",
+            "windows-1253",
+            "windows-1254",
+            "windows-1255",
+            "windows-1256",
+            "windows-1257",
+            "windows-1258",
+            "shift_jis",
+            "euc-jp",
+            "euc-kr",
+            "gbk",
+            "gb18030",
+            "big5",
+            "koi8-r",
+        ];
+        for page in pages {
+            let Encoding::CodePage(charset) = tail(&format!("encoding: {page}")).encoding else {
+                panic!("{page} is not a code page")
+            };
+            assert!(
+                charset.name().eq_ignore_ascii_case(page),
+                "{page} read as {}",
+                charset.name()
+            );
+        }
+        assert_eq!(tail("encoding: utf-16le").encoding, Encoding::Utf16Le);
+        assert!(load(&GOOD.replace("'^debug']", "'^debug']\n    encoding: iso-2022-jp")).is_err());
 
         let plain = tail("poll_ms: 1000");
         assert!(plain.multiline.is_none());
