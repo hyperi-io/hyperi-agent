@@ -30,8 +30,20 @@ function Check([bool] $ok, [string] $what) {
     Write-Host "ok: $what"
 }
 
+# Runs `$file` and waits at most `$seconds`, so a hung installer fails the step with its name.
+function Invoke-Bounded([string] $file, [string[]] $arguments, [int] $seconds, [string] $what, [hashtable] $extra = @{}) {
+    $p = Start-Process $file -ArgumentList $arguments -PassThru @extra
+    # Windows PowerShell reads ExitCode as null unless the handle was taken before the exit.
+    $null = $p.Handle
+    if (-not $p.WaitForExit($seconds * 1000)) {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        throw "FAILED: $what did not finish within $seconds s"
+    }
+    $p
+}
+
 function Msiexec([string] $verb, [string] $msi, [string] $log, [string[]] $properties = @()) {
-    $p = Start-Process msiexec.exe -ArgumentList (@("/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"") + $properties) -Wait -PassThru
+    $p = Invoke-Bounded msiexec.exe (@("/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"") + $properties) 600 "msiexec /$verb ($log)"
     if ($p.ExitCode -ne 0) {
         Get-Content $log -Tail 60
         throw "msiexec /$verb $msi exited $($p.ExitCode)"
@@ -105,9 +117,10 @@ foreach ($name in $ShippedOff) {
     Check (ChannelOn $name) "the install enabled $name (was $($OriginalOn[$name]))"
 }
 # What the agent itself says of the installed config, for a failure below.
-$ErrorActionPreference = 'Continue'
-& $Bin validate --config (Join-Path $Data 'agent.yaml') 2>&1 | ForEach-Object { Write-Host "validate: $_" }
-$ErrorActionPreference = 'Stop'
+$validateOut = Join-Path $env:TEMP 'hyperi-agent-validate.txt'
+$redirect = @{ NoNewWindow = $true; RedirectStandardOutput = $validateOut; RedirectStandardError = "$validateOut.err" }
+$null = Invoke-Bounded $Bin @('validate', '--config', "`"$(Join-Path $Data 'agent.yaml')`"") 60 'hyperi-agent validate' $redirect
+Get-Content $validateOut, "$validateOut.err" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "validate: $_" }
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the install'
 $svc = Get-CimInstance Win32_Service -Filter "Name='$Service'"
 Check ($svc.StartName -eq $Account) "it runs as $Account (found $($svc.StartName))"
@@ -205,7 +218,7 @@ foreach ($name in $Channels) {
 }
 
 # An older MSI is refused over a newer agent, unless ALLOWDOWNGRADE=1, which keeps the config.
-$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'downgrade-refused.log') -Wait -PassThru
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'downgrade-refused.log') 600 'msiexec /i (downgrade-refused.log)'
 Check ($p.ExitCode -eq 1603) "an older MSI over a newer agent fails (exit $($p.ExitCode))"
 Check (Select-String -Path 'downgrade-refused.log' -SimpleMatch -Pattern 'A newer HyperI Agent is already installed' -Quiet) 'the log says a newer agent is installed'
 Msiexec 'i' $First 'downgrade.log' @('ALLOWDOWNGRADE=1')
@@ -219,7 +232,7 @@ $FirstVersion = [regex]::Match((Split-Path $First -Leaf), '\d+\.\d+\.\d+').Value
 $ConfigKeep = Join-Path $env:SystemDrive 'hyperi-agent-config.keep'
 Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $ConfigKeep
 Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
-$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails.log', 'ENDPOINT=http://intake.example/ingest') -Wait -PassThru
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails.log', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (upgrade-fails.log)'
 Check ($p.ExitCode -eq 1603) "an upgrade that fails part way exits 1603 (exit $($p.ExitCode))"
 Check ((Get-AgentVersion) -eq $FirstVersion) "the failed upgrade left $FirstVersion installed (found $(Get-AgentVersion))"
 Check (Test-Path $Bin) 'the failed upgrade left the binary'
@@ -237,7 +250,7 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs onc
 # registration, which runs after InstallFiles.
 $configHash = (Get-FileHash (Join-Path $Data 'agent.yaml')).Hash
 $taskBefore = [bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)
-$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails-configured.log', 'ADDLOCAL=Agent,UpdateTask', 'UPDATERING=abc') -Wait -PassThru
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails-configured.log', 'ADDLOCAL=Agent,UpdateTask', 'UPDATERING=abc') 600 'msiexec /i (upgrade-fails-configured.log)'
 Check ($p.ExitCode -eq 1603) "an upgrade whose update task fails exits 1603 (exit $($p.ExitCode))"
 Check (Select-String -Path 'upgrade-fails-configured.log' -SimpleMatch -Pattern 'UPDATERING is abc' -Quiet) 'the upgrade failed at the update task'
 Check ((Get-Service $Service).Status -eq 'Running') 'the rolled-back upgrade left the configured service running'
@@ -277,7 +290,7 @@ function Invoke-Diskpart([string[]] $commands) {
 Invoke-Diskpart @("create vdisk file=`"$smallDisk`" maximum=100 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=HyperISmall', "assign letter=$smallLetter")
 try {
     WaitFor { Test-Path ('{0}:\' -f $smallLetter) } 30 "the 100 MB drive $smallLetter is mounted"
-    $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) -Wait -PassThru
+    $p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) 600 'msiexec /i (install-low-space.log)'
     Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
     $said = "Volume: '${smallLetter}:'; required space: 204,800 KB"
     Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern $said -Quiet) "the log names the drive and the 200 MB it needs ($said)"
@@ -539,7 +552,7 @@ $listener.Stop()
 
 # An endpoint the agent would refuse fails the install and leaves no config behind.
 Remove-Item -LiteralPath $Config
-$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ENDPOINT=http://intake.example/ingest') -Wait -PassThru
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (install-bad-endpoint.log)'
 Check ($p.ExitCode -eq 1603) "a plain http ENDPOINT fails the install (exit $($p.ExitCode))"
 Check (-not (Test-Path $Config)) 'the failed install wrote no config'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the failed install left no service'
