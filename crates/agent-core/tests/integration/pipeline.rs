@@ -249,7 +249,8 @@ async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
 }
 
 /// Disk-full faults. `/dev/full` accepts an open and fails every write with ENOSPC, so a
-/// symlink to it where the agent writes is a full disk at that file.
+/// symlink to it where the agent writes is a full disk at that file. The cursor store won't
+/// write through a link, so for it a folder in its temp file's place stands in for the fault.
 #[cfg(target_os = "linux")]
 mod disk_full {
     use std::fs;
@@ -269,6 +270,11 @@ mod disk_full {
         std::os::unix::fs::symlink("/dev/full", link).unwrap();
     }
 
+    /// A folder where the store writes its temp file, which fails every commit until removed.
+    fn block(temp: &Path) {
+        fs::create_dir_all(temp).unwrap();
+    }
+
     fn cursor_file(fixture: &Fixture) -> PathBuf {
         fixture.dir.path().join("state/cursors/cursors.json")
     }
@@ -277,9 +283,11 @@ mod disk_full {
         fixture.dir.path().join("state/cursors/cursors.tmp")
     }
 
-    /// Delivers 20 lines and stops cleanly, so their cursor is stored, then fills the cursor
-    /// disk and starts again. Returns the stored cursors as the full disk found them.
-    async fn run_into_a_full_cursor_disk(fixture: &Fixture) -> (Vec<u8>, crate::common::Running) {
+    /// Delivers 20 lines and stops cleanly, so their cursor is stored, then blocks the cursor
+    /// store and starts again. Returns the stored cursors as the failing store found them.
+    async fn run_into_a_failing_cursor_store(
+        fixture: &Fixture,
+    ) -> (Vec<u8>, crate::common::Running) {
         logs::capture();
         let log = fixture.log("app.log");
         append(&log, &lines("a", 0..20));
@@ -288,7 +296,7 @@ mod disk_full {
         running.stop().await;
         let stored = fs::read(cursor_file(fixture)).unwrap();
 
-        full(&cursor_temp(fixture));
+        block(&cursor_temp(fixture));
         let running = fixture.start(fixture.tail_config("*.log"));
         append(&log, &lines("b", 0..40));
         assert!(eventually(WAIT, || fixture.delivered().len() >= 60).await);
@@ -303,13 +311,14 @@ mod disk_full {
             1,
             "one line for six failed commits: {failures:?}"
         );
-        assert!(failures[0].contains("No space left"), "{failures:?}");
+        assert!(failures[0].contains("Is a directory"), "{failures:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_full_cursor_disk_keeps_delivering_keeps_old_cursors_and_logs_once_then_recovers() {
+    async fn a_failing_cursor_store_keeps_delivering_keeps_old_cursors_and_logs_once_then_recovers()
+    {
         let fixture = Fixture::new();
-        let (stored, running) = run_into_a_full_cursor_disk(&fixture).await;
+        let (stored, running) = run_into_a_failing_cursor_store(&fixture).await;
 
         assert_eq!(
             fs::read(cursor_file(&fixture)).unwrap(),
@@ -318,7 +327,7 @@ mod disk_full {
         );
         assert_error_logged_once(&fixture);
 
-        fs::remove_file(cursor_temp(&fixture)).unwrap();
+        fs::remove_dir(cursor_temp(&fixture)).unwrap();
         append(&fixture.log("app.log"), &lines("c", 0..20));
         let marker = fixture.dir.path().display().to_string();
         assert!(
@@ -342,11 +351,11 @@ mod disk_full {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_crash_on_a_full_cursor_disk_replays_only_what_was_not_committed() {
+    async fn a_crash_on_a_failing_cursor_store_replays_only_what_was_not_committed() {
         let fixture = Fixture::new();
-        let (_, running) = run_into_a_full_cursor_disk(&fixture).await;
+        let (_, running) = run_into_a_failing_cursor_store(&fixture).await;
         running.kill().await;
-        fs::remove_file(cursor_temp(&fixture)).unwrap();
+        fs::remove_dir(cursor_temp(&fixture)).unwrap();
 
         let running = fixture.start(fixture.tail_config("*.log"));
         assert!(eventually(WAIT, || fixture.delivered().len() >= 100).await);

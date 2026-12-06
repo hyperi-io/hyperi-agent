@@ -17,10 +17,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::catalogue::{Catalogue, Origin};
 use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride, SourceSection};
-use crate::cursor::StreamId;
+use crate::cursor::{Cursors, StreamId};
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
 
@@ -298,6 +299,18 @@ impl ServicesSource {
     }
 }
 
+/// A discovered source running, the section it was built from and its own stop.
+struct Child {
+    task: JoinHandle<Result<(), SourceError>>,
+    section: serde_json::Value,
+    stop: CancellationToken,
+}
+
+/// A section as data, compared to tell whether a service's logs changed between scans.
+fn shape(section: &SourceSection) -> serde_json::Value {
+    serde_json::to_value(section).unwrap_or_default()
+}
+
 impl Source for ServicesSource {
     fn name(&self) -> &'static str {
         "discover"
@@ -318,7 +331,7 @@ impl Source for ServicesSource {
         let taken = Arc::clone(&self.taken);
         let rescan = self.rescan;
         tokio::spawn(async move {
-            let mut children: HashMap<String, JoinHandle<Result<(), SourceError>>> = HashMap::new();
+            let mut children: HashMap<String, Child> = HashMap::new();
             // The children's own stop, so one that fails takes the others down with it.
             let stop = ctx.shutdown.child_token();
             loop {
@@ -326,11 +339,11 @@ impl Source for ServicesSource {
                 // positions acknowledged since, which this source's own start cannot know.
                 let stopped = children
                     .iter()
-                    .find(|(_, child)| child.is_finished())
+                    .find(|(_, child)| child.task.is_finished())
                     .map(|(name, _)| name.clone());
                 if let Some(name) = stopped {
                     let why = match children.remove(&name) {
-                        Some(child) => match child.await {
+                        Some(child) => match child.task.await {
                             Ok(Ok(())) => "stopped without being asked to".to_owned(),
                             Ok(Err(e)) => e.message,
                             Err(e) => format!("ended abnormally: {e}"),
@@ -340,7 +353,7 @@ impl Source for ServicesSource {
                     ctx.registry.source(&name).note_error(&why);
                     stop.cancel();
                     for (_, child) in children {
-                        let _ = child.await;
+                        let _ = child.task.await;
                     }
                     return Err(SourceError {
                         source_name: name,
@@ -351,28 +364,62 @@ impl Source for ServicesSource {
                 let report = tokio::task::spawn_blocking(move || find_all(&services, &section))
                     .await
                     .unwrap_or_default();
-                for found in report.found {
-                    let name = found.section.name().to_owned();
-                    if children.contains_key(&name) || taken.contains(&name) {
+                let wanted: HashMap<String, Detected> = report
+                    .found
+                    .into_iter()
+                    .map(|found| (found.section.name().to_owned(), found))
+                    .filter(|(name, _)| !taken.contains(name))
+                    .collect();
+                let ended: Vec<String> = children
+                    .iter()
+                    .filter(|(name, child)| {
+                        wanted
+                            .get(*name)
+                            .is_none_or(|found| shape(&found.section) != child.section)
+                    })
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for name in ended {
+                    if let Some(child) = children.remove(&name) {
+                        let why = if wanted.contains_key(&name) {
+                            "its logs changed"
+                        } else {
+                            "its service is gone"
+                        };
+                        tracing::info!(source = %name, "stopping a discovered source: {why}");
+                        child.stop.cancel();
+                        let _ = child.task.await;
+                    }
+                }
+                for (name, found) in wanted {
+                    if children.contains_key(&name) {
                         continue;
                     }
                     match build(&found.section) {
                         Ok(source) => {
                             tracing::info!(source = %name, reason = %found.reason, "reading a discovered service");
+                            let mut cursors: Cursors = ctx
+                                .cursors
+                                .iter()
+                                .filter(|(stream, _)| source.owns(stream))
+                                .map(|(s, c)| (s.clone(), c.clone()))
+                                .collect();
+                            cursors.extend(ctx.stored.matching(|stream| source.owns(stream)));
+                            let own = stop.child_token();
                             let child_ctx = SourceCtx {
-                                cursors: ctx
-                                    .cursors
-                                    .iter()
-                                    .filter(|(stream, _)| source.owns(stream))
-                                    .map(|(s, c)| (s.clone(), c.clone()))
-                                    .collect(),
+                                cursors,
                                 stored: ctx.stored.clone(),
                                 out: ctx.out.clone(),
-                                shutdown: stop.clone(),
+                                shutdown: own.clone(),
                                 start_no: ctx.start_no,
                                 registry: Arc::clone(&ctx.registry),
                             };
-                            children.insert(name, source.spawn(child_ctx));
+                            let child = Child {
+                                task: source.spawn(child_ctx),
+                                section: shape(&found.section),
+                                stop: own,
+                            };
+                            children.insert(name, child);
                         }
                         Err(why) => {
                             tracing::warn!(source = %name, %why, "discovered source cannot be built");
@@ -385,7 +432,7 @@ impl Source for ServicesSource {
                 }
             }
             for (_, child) in children {
-                let _ = child.await;
+                let _ = child.task.await;
             }
             Ok(())
         })

@@ -18,8 +18,8 @@ use super::conf::{
     name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings, yaml_settings,
 };
 use super::definition::{
-    ConfigFormat, ConfigLookup, Copies, Definition, EventLog, InstallCheck, Is, Log, Lookup,
-    OneOrMany, Os, Selector, Skip, Variables,
+    ConfigFormat, ConfigLookup, Copies, Definition, EventLog, HostName, InstallCheck, Is, Log,
+    Lookup, OneOrMany, Os, Selector, Skip, Variables,
 };
 use super::found::{Found, dollar_variable, glob_pattern, percent_variable, whole_segment};
 use super::probe::{OwnedBy, Probe};
@@ -680,6 +680,10 @@ impl Scope<'_> {
             Selector::Path(template) => one(Some(self.render(template, Insert::Raw, None)?)),
             Selector::Env(name) => one(self.probe.var(name)),
             Selector::Const(text) => one(Some(text.text())),
+            Selector::Host(part) => one(self.probe.host_name().map(|name| match part {
+                HostName::Name => name,
+                HostName::Short => name.split('.').next().unwrap_or_default().to_owned(),
+            })),
             Selector::Value(name) => {
                 return Ok(self
                     .value(name)?
@@ -991,6 +995,13 @@ impl Scope<'_> {
                 variables: rule.variables.or(value.variables),
                 ..value
             };
+            if let Some(extension) = &rule.extension
+                && !Path::new(&read.text)
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains('.'))
+            {
+                read.text.push_str(extension);
+            }
             if let Some(bases) = &rule.relative_to {
                 match self.anchor(&read.text, bases) {
                     Ok(text) => read.text = text,

@@ -99,6 +99,10 @@ impl Host for FsHost {
         std::env::var(name).ok()
     }
 
+    fn host_name(&self) -> Option<String> {
+        agent_core::platform::system_host_name()
+    }
+
     fn unit_file(&self, name: &str) -> Option<PathBuf> {
         UNIT_DIRS
             .iter()

@@ -27,7 +27,7 @@ use agent_core::source::Source;
 use crate::common::{Fixture, agent, append, eventually, host, pipeline_config};
 
 /// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
-/// each, a `log_dir = <dir>` line in that config naming where its logs go, and a
+/// each, `log_dir = <dir>` lines in that config naming where its logs go, and a
 /// `refused = <why>` line per path the config names that the service would not read.
 struct DirService {
     root: PathBuf,
@@ -63,11 +63,15 @@ impl Service for DirService {
 
     fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
         let text = fs::read_to_string(config).map_err(|e| e.to_string())?;
-        let dir = text
+        let paths: Vec<String> = text
             .lines()
-            .find_map(|l| l.strip_prefix("log_dir = "))
-            .ok_or_else(|| "no log_dir line".to_owned())?;
-        let mut file = FileSection::new("", vec![format!("{dir}/*.log")]);
+            .filter_map(|l| l.strip_prefix("log_dir = "))
+            .map(|dir| format!("{dir}/*.log"))
+            .collect();
+        if paths.is_empty() {
+            return Err("no log_dir line".to_owned());
+        }
+        let mut file = FileSection::new("", paths);
         file.start = StartSection::Oldest;
         // Fingerprinting, the Windows default, waits for 1024 bytes and these logs are shorter.
         file.identity = IdentitySection::Native;
@@ -237,12 +241,11 @@ fn selection_none_all_exclude_and_a_service_for_another_os() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
-    let fixture = Fixture::new();
-    let root = fixture.dir.path().join("svc");
-    fs::create_dir_all(root.join("logs")).unwrap();
-    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.clone() })];
+/// `DirService` at `root`, rescanned every 50 ms, read into `fixture`'s file sink.
+fn discovering(root: &Path) -> ServicesSource {
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService {
+        root: root.to_owned(),
+    })];
     let build: BuildSource = Arc::new(|section: &SourceSection| match section {
         SourceSection::File(file) => {
             let source: Arc<dyn Source> =
@@ -251,13 +254,70 @@ async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
         }
         _ => Err("not in this test".into()),
     });
-    let discovered = ServicesSource::new(
+    ServicesSource::new(
         services,
         listed(),
         Duration::from_millis(50),
         build,
         HashSet::new(),
-    );
+    )
+}
+
+fn run(fixture: &Fixture, discovered: ServicesSource) -> crate::common::Running {
+    let sink = FileSink::new(NdjsonFile::new(
+        fixture.out(),
+        Rotation {
+            max_bytes: u64::MAX,
+            keep: 1,
+        },
+    ));
+    fixture.start_sources(
+        vec![Arc::new(discovered)],
+        Arc::new(sink),
+        pipeline_config(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rescan_restarts_a_service_whose_logs_changed_and_stops_one_that_went() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    let (one, two) = (root.join("one"), root.join("two"));
+    fs::create_dir_all(&one).unwrap();
+    fs::create_dir_all(&two).unwrap();
+    let conf = |dirs: &[&Path]| -> String {
+        use std::fmt::Write as _;
+        dirs.iter().fold(String::new(), |mut text, dir| {
+            let _ = writeln!(text, "log_dir = {}", dir.display());
+            text
+        })
+    };
+    fs::write(root.join("default.conf"), conf(&[&one])).unwrap();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    append(&one.join("app.log"), &["first".into()]);
+    let running = run(&fixture, discovering(&root));
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered() == ["first"]).await);
+    // Let the first line's cursor be stored, so the restart starts after it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    fs::write(root.join("default.conf"), conf(&[&one, &two])).unwrap();
+    append(&two.join("app.log"), &["second".into()]);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+
+    fs::write(root.join("installed"), "").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    append(&one.join("app.log"), &["after it went".into()]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), vec!["first", "second"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    fs::create_dir_all(root.join("logs")).unwrap();
+    let discovered = discovering(&root);
     // A child of any source type keeps its cursors, and another source's do not come with it.
     for (stream, owned) in [
         ("file:testsvc-app:fp-1", true),
@@ -273,18 +333,7 @@ async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
             "{stream}"
         );
     }
-    let sink = FileSink::new(NdjsonFile::new(
-        fixture.out(),
-        Rotation {
-            max_bytes: u64::MAX,
-            keep: 1,
-        },
-    ));
-    let running = fixture.start_sources(
-        vec![Arc::new(discovered)],
-        Arc::new(sink),
-        pipeline_config(),
-    );
+    let running = run(&fixture, discovered);
 
     tokio::time::sleep(Duration::from_millis(200)).await;
     append(

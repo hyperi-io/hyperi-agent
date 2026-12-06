@@ -8,8 +8,8 @@
 # Only the server's groups are read, and a later setting replaces an earlier one. The server
 # counts as installed only when its unit is present, because mysql-common ships my.cnf to client
 # hosts. A systemd-run mysqld or mariadbd with no log_error is read from the journal. A relative
-# file name is read against datadir, /var/lib/mysql by default. The default file names are built
-# from the host name and so are reported as not found.
+# file name is read against datadir, /var/lib/mysql by default. Unnamed logs take MariaDB's
+# log_basename, else the short host name, as mysqld does.
 
 id: mysql
 name: MySQL and MariaDB
@@ -25,24 +25,29 @@ config:
 format: ini
 values:
   datadir: { setting: datadir, section: &groups [mysqld, server, mariadb, mariadbd], default: /var/lib/mysql }
+  host: { host: short }
+  base: { setting: log_basename, section: *groups, default: "{host}", relative_to: "{datadir}" }
+  error_default: { setting: log_basename, section: *groups, default: stderr }
 logs:
   - part: error
-    each: { setting: log_error, section: *groups, default: stderr }
+    each: { setting: log_error, section: *groups, default: "{error_default}" }
     rules:
       - { match: stderr, journal: true }
-      - { match: "", skip: "has no file name, so it is named from the host name" }
-      - { file: "{value}", relative_to: "{datadir}" }
+      - { match: "", file: "{base}.err" }
+      - { file: "{value}", relative_to: "{datadir}", extension: .err }
   - part: general
     when:
       - { setting: general_log, section: *groups, is: enabled }
       - { setting: log_output, section: *groups, default: FILE, contains: FILE }
     each: { setting: general_log_file, section: *groups, default: "" }
-    rules: &file
-      - { match: "", skip: "is not set, so the file is named from the host name" }
+    rules:
+      - { match: "", file: "{base}.log" }
       - { file: "{value}", relative_to: "{datadir}" }
   - part: slow
     when:
       - { setting: slow_query_log, section: *groups, is: enabled }
       - { setting: log_output, section: *groups, default: FILE, contains: FILE }
     each: { setting: slow_query_log_file, section: *groups, default: "" }
-    rules: *file
+    rules:
+      - { match: "", file: "{base}-slow.log" }
+      - { file: "{value}", relative_to: "{datadir}" }

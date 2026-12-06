@@ -25,7 +25,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,9 +33,8 @@ use std::time::Duration;
 use agent_core::config::{HyperiAuditSection, HyperiAuditStream};
 use agent_core::cursor::{Cursor, StreamId, replace_private_file};
 use agent_core::lines::{Line, read_capped_line};
-use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
-use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
-use agent_core::source_stats::SourceStats;
+use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
 use bytes::Bytes;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -61,6 +60,13 @@ const POLL: Duration = Duration::from_secs(2);
 /// The output name the integration's `outputs=hyperi-agent` waits on, in its cursor file names.
 const OUTPUT: &str = "hyperi-agent";
 
+/// Where the integration's `config_get` reads a setting: managed preferences, then its config
+/// file of `KEY=value` lines.
+const SETTINGS: [&str; 2] = [
+    "/Library/Managed Preferences/io.hyperi.audit.plist",
+    "/Library/Application Support/HyperI/audit/config",
+];
+
 /// The cursor layout, first in every cursor so a later layout can be told apart.
 const FORMAT: &str = "1";
 
@@ -75,6 +81,8 @@ pub struct SpoolConfig {
     pub stream: HyperiAuditStream,
     /// The integration's state folder, which holds `spool` and `cursor`.
     pub dir: PathBuf,
+    /// The integration's settings: its managed preferences, then its config file.
+    pub settings: [PathBuf; 2],
     /// How often the spool is listed.
     pub poll: Duration,
     /// The clock the integration names segments by.
@@ -93,6 +101,7 @@ impl SpoolConfig {
             name: section.name.clone(),
             stream: section.stream,
             dir: PathBuf::from(STATE_DIR),
+            settings: SETTINGS.map(PathBuf::from),
             poll: POLL,
             clock: Arc::new(|| OffsetDateTime::now_utc().unix_timestamp()),
             host: host.clone(),
@@ -201,19 +210,9 @@ impl Position {
     }
 }
 
-/// Why a run stopped.
-#[derive(Debug)]
-enum Halt {
-    /// The pipeline closed: not an error, the source stops.
-    Closed,
-    /// The source needs a restart.
-    Failed(String),
-}
-
 struct Run {
     config: Arc<SpoolConfig>,
-    stream: StreamId,
-    stats: Arc<SourceStats>,
+    emit: Emitter,
     ctx: SourceCtx,
     position: Position,
     /// Segments listed and not yet read to their end, so one deleted unread is reported.
@@ -229,9 +228,14 @@ struct Run {
 impl Run {
     fn new(config: Arc<SpoolConfig>, stream: StreamId, ctx: SourceCtx) -> Self {
         Self {
-            stats: ctx.registry.source(&config.name),
+            emit: Emitter::new(
+                "hyperi_audit",
+                &config.name,
+                stream,
+                (&config.host, &config.agent),
+                &ctx,
+            ),
             config,
-            stream,
             ctx,
             position: Position::oldest(),
             unread: BTreeSet::new(),
@@ -242,16 +246,21 @@ impl Run {
     }
 
     fn run(mut self, handle: &Handle) -> Result<(), SourceError> {
-        match self.follow(handle) {
-            Ok(()) | Err(Halt::Closed) => Ok(()),
-            Err(Halt::Failed(message)) => Err(SourceError {
-                source_name: self.config.name.clone(),
-                message,
-            }),
-        }
+        let ran = self.follow(handle);
+        Halt::end(ran, &self.config.name)
     }
 
     fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
+        let outputs = integration_outputs(&self.config.settings);
+        if !outputs.iter().any(|output| output == OUTPUT) {
+            let text = format!(
+                "edge-integration-macos's outputs are `{}`, which leave out {OUTPUT}, so its \
+                 forwarder deletes segments the agent has not read",
+                outputs.join(",")
+            );
+            tracing::warn!(source = %self.config.name, "{text}");
+            self.emit.stats.note_error(&text);
+        }
         self.start()?;
         loop {
             self.poll()?;
@@ -277,7 +286,7 @@ impl Run {
     /// Fixes the starting point of a stream with no cursor and sends it as a position marker,
     /// and sends a gap record for a stored cursor that holds no position.
     fn starting_position(&self) -> Result<Position, Halt> {
-        let Some(stored) = self.ctx.cursors.get(&self.stream) else {
+        let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
             let position = Position::oldest();
             self.send(None, &position)?;
             return Ok(position);
@@ -286,7 +295,7 @@ impl Run {
             return Ok(position);
         }
         let text = String::from_utf8_lossy(&stored.0).into_owned();
-        let gap = self.gap_record(
+        let gap = self.emit.gap(
             "cursor_unreadable",
             &format!(
                 "possible gap in the spool: the stored cursor {text} holds no spool position, so \
@@ -325,7 +334,7 @@ impl Run {
                     self.missing = true;
                     let text = format!("{} is missing: nothing to read yet", dir.display());
                     tracing::warn!(source = %self.config.name, "{text}");
-                    self.stats.note_error(&text);
+                    self.emit.stats.note_error(&text);
                 }
                 return Ok(());
             }
@@ -368,7 +377,7 @@ impl Run {
             } else {
                 0
             };
-            let gap = self.gap_record(
+            let gap = self.emit.gap(
                 "spool_segment_deleted",
                 &format!(
                     "possible gap in the spool: segment {name} was deleted after {read} bytes were \
@@ -427,11 +436,11 @@ impl Run {
             if !settled {
                 return Ok(false);
             }
-            self.stats.note_read();
-            self.stats.note_dropped();
+            self.emit.stats.note_read();
+            self.emit.stats.note_dropped();
             let at = self.position.offset;
             self.position.offset = length;
-            let gap = self.gap_record(
+            let gap = self.emit.gap(
                 "segment_cut_off",
                 &format!(
                     "a spool line was dropped: segment {name} ends {tail} bytes into a line, after \
@@ -451,19 +460,19 @@ impl Run {
     }
 
     fn line(&self, segment: &str, at: u64, line: &[u8]) -> Result<(), Halt> {
-        self.stats.note_read();
+        self.emit.stats.note_read();
         let event = match parse_line(line) {
             Ok(event) => event,
             Err(why) => {
                 let text = format!("skipping line at byte {at} of {segment}: {why}");
                 tracing::warn!(source = %self.config.name, "{text}");
-                self.stats.note_dropped();
-                self.stats.note_error(&text);
+                self.emit.stats.note_dropped();
+                self.emit.stats.note_error(&text);
                 return Ok(());
             }
         };
         if is_own(&event) {
-            self.stats.note_dropped();
+            self.emit.stats.note_dropped();
             return Ok(());
         }
         let record = self.record(segment, at, event);
@@ -471,9 +480,9 @@ impl Run {
     }
 
     fn oversize(&self, segment: &str, at: u64) -> Result<(), Halt> {
-        self.stats.note_read();
-        self.stats.note_dropped();
-        let gap = self.gap_record(
+        self.emit.stats.note_read();
+        self.emit.stats.note_dropped();
+        let gap = self.emit.gap(
             "line_too_long",
             &format!(
                 "a spool line over {MAX_LINE_BYTES} bytes was dropped at byte {at} of {segment}"
@@ -485,66 +494,18 @@ impl Run {
     }
 
     fn record(&self, segment: &str, at: u64, event: Value) -> Record {
-        let host = &self.config.host;
         let time = event
             .get("time")
             .and_then(Value::as_str)
             .and_then(|t| OffsetDateTime::parse(t, &Rfc3339).ok());
-        Record {
-            id: derive_id(&[
-                record::id_scope(host).as_bytes(),
-                self.stream.0.as_bytes(),
-                segment.as_bytes(),
-                at.to_string().as_bytes(),
-            ]),
-            time,
-            collected: OffsetDateTime::now_utc(),
-            host: host.clone(),
-            agent: self.config.agent.clone(),
-            source: self.source_info(),
-            labels: Labels::default(),
-            sequence: None,
-            event,
-        }
-    }
-
-    /// A record saying records may have been lost at `lost`, which with the reason gives it an
-    /// id, so a replayed gap keeps it. The keys of `detail` join the event's.
-    fn gap_record(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
-        record::gap_record(
-            derive_id(&[
-                record::id_scope(&self.config.host).as_bytes(),
-                self.stream.0.as_bytes(),
-                b"gap",
-                reason.as_bytes(),
-                lost.as_bytes(),
-            ]),
-            &self.config.host,
-            &self.config.agent,
-            self.source_info(),
-            message,
-            reason,
-            detail,
-        )
-    }
-
-    fn source_info(&self) -> SourceInfo {
-        SourceInfo {
-            kind: "hyperi_audit".into(),
-            name: self.config.name.clone(),
-        }
+        let id = self
+            .emit
+            .id(&[segment.as_bytes(), at.to_string().as_bytes()]);
+        self.emit.record(id, time, event)
     }
 
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
-        let envelope = Envelope {
-            stream: self.stream.clone(),
-            record,
-            cursor: position.encode(),
-            start_no: self.ctx.start_no,
-        };
-        self.stats
-            .send_blocking(&self.ctx.out, envelope)
-            .map_err(|_| Halt::Closed)
+        self.emit.send(record, position.encode())
     }
 
     /// Writes the newest segment the pipeline has stored as read whole to the integration's
@@ -553,7 +514,7 @@ impl Run {
         let Some(stored) = self
             .ctx
             .stored
-            .get(&self.stream)
+            .get(&self.emit.stream)
             .and_then(|cursor| Position::decode(&cursor))
         else {
             return;
@@ -573,7 +534,7 @@ impl Run {
         let dir = self.config.dir.join("cursor");
         let name = format!("{OUTPUT}.{}", self.config.stream.as_str());
         let file = dir.join(&name);
-        if fs::read_to_string(&file).is_ok_and(|text| text.trim_end() == done) {
+        if read_capped(&file, 256).is_ok_and(|text| text.trim_end() == done) {
             return;
         }
         match replace_private_file(&dir, &name, format!("{done}\n").as_bytes()) {
@@ -582,12 +543,55 @@ impl Run {
                 if !self.cursor_file_failing {
                     let text = format!("cannot write {}: {e}", file.display());
                     tracing::warn!(source = %self.config.name, "{text}");
-                    self.stats.note_error(&text);
+                    self.emit.stats.note_error(&text);
                 }
                 self.cursor_file_failing = true;
             }
         }
     }
+}
+
+/// The integration's `outputs`, read as its `config_get` reads them from `[managed, config]`,
+/// else its default, `syslog`.
+fn integration_outputs([managed, config]: &[PathBuf; 2]) -> Vec<String> {
+    let from_managed = || {
+        let out = std::process::Command::new("/usr/bin/plutil")
+            .env_clear()
+            .args(["-extract", "outputs", "raw", "-o", "-"])
+            .arg(managed)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let from_config = || {
+        read_capped(config, 64 << 10)
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("outputs=").map(str::to_owned))
+    };
+    let value = managed
+        .is_file()
+        .then(from_managed)
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .or_else(from_config)
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "syslog".to_owned());
+    value
+        .split([',', ' '])
+        .filter(|output| !output.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The first `limit` bytes of a text file.
+fn read_capped(path: &Path, limit: u64) -> io::Result<String> {
+    let mut text = String::new();
+    File::open(path)?.take(limit).read_to_string(&mut text)?;
+    Ok(text)
 }
 
 /// Waits `wait`, or less when `shutdown` comes first. False on shutdown.
@@ -641,6 +645,7 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
 
     use agent_core::cursor::{Cursors, StoredCursors};
+    use agent_core::source::Envelope;
     use tokio::sync::mpsc;
 
     use super::*;
@@ -693,6 +698,10 @@ mod tests {
                 name: "audit".into(),
                 stream: HyperiAuditStream::Audit,
                 dir: self.dir.path().to_owned(),
+                settings: [
+                    self.dir.path().join("managed.plist"),
+                    self.dir.path().join("config"),
+                ],
                 poll: Duration::from_millis(10),
                 clock: Arc::new(move || clock.load(Ordering::Relaxed)),
                 host: Host {
@@ -855,7 +864,11 @@ mod tests {
             let (mut run, mut rx) = h.run(Cursors::new());
             run.poll().unwrap();
             assert_eq!(keys(&sent(&mut rx)), read, "{segments:?} at {minute}");
-            assert_eq!(run.stats.snapshot("audit").errors, 0, ".last is left alone");
+            assert_eq!(
+                run.emit.stats.snapshot("audit").errors,
+                0,
+                ".last is left alone"
+            );
         }
     }
 
@@ -937,7 +950,7 @@ mod tests {
         let (mut run, mut rx) = h.run(Cursors::new());
         run.poll().unwrap();
         assert_eq!(keys(&sent(&mut rx)), ["a", "line_too_long", "b"]);
-        let counts = run.stats.snapshot("audit");
+        let counts = run.emit.stats.snapshot("audit");
         assert_eq!((counts.read, counts.dropped, counts.errors), (6, 4, 2));
     }
 
@@ -981,7 +994,7 @@ mod tests {
         run.poll().unwrap();
         run.poll().unwrap();
         assert_eq!(keys(&sent(&mut rx)), Vec::<String>::new());
-        assert_eq!(run.stats.snapshot("audit").errors, 1);
+        assert_eq!(run.emit.stats.snapshot("audit").errors, 1);
     }
 
     #[test]
@@ -1124,6 +1137,55 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn the_integration_outputs_are_read_as_its_config_get_reads_them() {
+        let plist = |outputs: &str| {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+                 <key>outputs</key><string>{outputs}</string></dict></plist>\n"
+            )
+        };
+        // (managed preferences, config file, outputs read)
+        let cases: [(Option<String>, Option<&str>, &[&str]); 5] = [
+            (None, None, &["syslog"]),
+            (
+                None,
+                Some("receiver_address=x\noutputs=syslog,hyperi-agent\n"),
+                &["syslog", "hyperi-agent"],
+            ),
+            (None, Some("outputs=\n"), &["syslog"]),
+            (
+                Some(plist("hyperi-agent")),
+                Some("outputs=https\n"),
+                &["hyperi-agent"],
+            ),
+            (
+                Some(plist("")),
+                Some("outputs=https hyperi-agent\n"),
+                &["https", "hyperi-agent"],
+            ),
+        ];
+        for (managed, config, want) in cases {
+            // Managed preferences are read through macOS's plutil.
+            if managed.is_some() && !cfg!(target_os = "macos") {
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let settings = [dir.path().join("managed.plist"), dir.path().join("config")];
+            if let Some(text) = &managed {
+                fs::write(&settings[0], text).unwrap();
+            }
+            if let Some(text) = config {
+                fs::write(&settings[1], text).unwrap();
+            }
+            assert_eq!(
+                integration_outputs(&settings),
+                want,
+                "{managed:?} {config:?}"
+            );
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn the_running_source_reads_as_segments_finish_and_writes_what_is_stored() {
         let h = Harness::new();
@@ -1133,6 +1195,10 @@ mod tests {
             name: "audit".into(),
             stream: HyperiAuditStream::Audit,
             dir: h.dir.path().to_owned(),
+            settings: [
+                h.dir.path().join("managed.plist"),
+                h.dir.path().join("config"),
+            ],
             poll: Duration::from_millis(10),
             clock: Arc::new(move || clock.load(Ordering::Relaxed)),
             host: Host {

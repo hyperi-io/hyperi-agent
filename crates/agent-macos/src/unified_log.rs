@@ -14,6 +14,8 @@
 //! time and id of the last record sent. After a restart `log show` reads from a second before that
 //! time up to the moment the new `log stream` opened, and skips what came before that record but
 //! the few milliseconds `log stream` can deliver out of order. A record read twice keeps its id.
+//! A stored time more than a second ahead of the clock, as after the clock steps back, sends a
+//! gap record and reads from now.
 //!
 //! `log` reports records it dropped as a `lossEvent`, which is sent as the integration sends it,
 //! with a gap record ahead of it. The agent's own records are dropped: its TLS checks log through
@@ -22,25 +24,23 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, BufReader, Read};
-use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
+use std::io::BufReader;
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::Arc;
 
+use agent_core::child::Running;
 use agent_core::config::{StartSection, UnifiedLogSection};
 use agent_core::cursor::{Cursor, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
-use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
-use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
-use agent_core::source_stats::SourceStats;
+use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
 use bytes::Bytes;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
-use tokio_util::sync::CancellationToken;
 
 use crate::is_own;
 
@@ -50,9 +50,6 @@ pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo
 
 /// The longest record, as one line of JSON, that is read. A longer one is dropped with a gap.
 pub const MAX_RECORD_BYTES: usize = 1 << 20;
-
-/// How much of `log`'s stderr is kept for an error message.
-const STDERR_KEEP: u64 = 2048;
 
 /// The stored cursor of a stream that reads from the oldest record the log holds.
 const OLDEST: &[u8] = b"oldest";
@@ -141,7 +138,7 @@ impl UnifiedLogSource {
     ///
     /// Returns [`BuildError::Invalid`] naming the program when it cannot be run.
     pub fn try_new(config: UnifiedLogConfig) -> Result<Self, BuildError> {
-        if let Err(e) = Command::new(&config.program)
+        if let Err(e) = log_command(&config.program)
             .arg("help")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -176,8 +173,13 @@ impl Source for UnifiedLogSource {
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
         let run = Run {
             config: Arc::clone(&self.config),
-            stream: self.stream.clone(),
-            stats: ctx.registry.source(&self.config.name),
+            emit: Emitter::new(
+                "unified_log",
+                &self.config.name,
+                self.stream.clone(),
+                (&self.config.host, &self.config.agent),
+                &ctx,
+            ),
             ctx,
             last: RefCell::new(Position::Oldest),
         };
@@ -226,15 +228,6 @@ impl Position {
     }
 }
 
-/// Why a run stopped before `log`'s output ended.
-#[derive(Debug)]
-enum Halt {
-    /// The pipeline closed: not an error, the source stops.
-    Closed,
-    /// The source needs a restart.
-    Failed(String),
-}
-
 /// What `log show` read in the overlap: the ids of records near the moment `log stream` opened,
 /// which the stream may send again.
 struct Overlap {
@@ -255,8 +248,7 @@ struct Resume {
 
 struct Run {
     config: Arc<UnifiedLogConfig>,
-    stream: StreamId,
-    stats: Arc<SourceStats>,
+    emit: Emitter,
     ctx: SourceCtx,
     /// The position last sent, or stored before a restart, which a dropped record keeps.
     last: RefCell<Position>,
@@ -264,13 +256,7 @@ struct Run {
 
 impl Run {
     fn run(self, handle: &Handle) -> Result<(), SourceError> {
-        match self.follow(handle) {
-            Ok(()) | Err(Halt::Closed) => Ok(()),
-            Err(Halt::Failed(message)) => Err(SourceError {
-                source_name: self.config.name.clone(),
-                message,
-            }),
-        }
+        Halt::end(self.follow(handle), &self.config.name)
     }
 
     fn follow(&self, handle: &Handle) -> Result<(), Halt> {
@@ -317,7 +303,7 @@ impl Run {
     /// Fixes the starting point of a stream with no cursor and sends it as a position marker.
     /// Returns where `log show` catches up from, if it does.
     fn starting_position(&self) -> Result<Option<Position>, Halt> {
-        let Some(stored) = self.ctx.cursors.get(&self.stream) else {
+        let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
             let position = match self.config.start {
                 StartSection::Now => Position::After(micros(OffsetDateTime::now_utc()), None),
                 StartSection::Oldest => Position::Oldest,
@@ -326,12 +312,36 @@ impl Run {
             return Ok((position == Position::Oldest).then_some(position));
         };
         match Position::decode(stored) {
+            Ok(Position::After(after, _))
+                if after.saturating_sub(1_000_000) > micros(OffsetDateTime::now_utc()) =>
+            {
+                // `log show` can't start past its end, and the records logged since the clock
+                // stepped back sort before the last record sent.
+                let now = micros(OffsetDateTime::now_utc());
+                let gap = self.emit.gap(
+                    "clock_stepped_back",
+                    &format!(
+                        "possible gap in the unified log: the last record sent, at {}, is ahead \
+                         of the clock at {}, so records logged since the clock stepped back are \
+                         not read",
+                        log_time(after),
+                        log_time(now)
+                    ),
+                    &after.to_string(),
+                    serde_json::json!({
+                        "last_sent_time": log_time(after),
+                        "lost_before_time": log_time(now),
+                    }),
+                );
+                self.send(Some(gap), &Position::After(now, None))?;
+                Ok(None)
+            }
             Ok(position) => {
                 self.last.replace(position.clone());
                 Ok(Some(position))
             }
             Err(text) => {
-                let gap = self.gap_record(
+                let gap = self.emit.gap(
                     "cursor_unreadable",
                     &format!(
                         "possible gap in the unified log: the stored cursor {text} holds no time, \
@@ -409,7 +419,12 @@ impl Run {
     }
 
     fn start(&self, args: &[String], handle: &Handle) -> Result<Running, Halt> {
-        Running::spawn(&self.config.program, args, &self.ctx.shutdown, handle).map_err(|e| {
+        Running::spawn(
+            log_command(&self.config.program).args(args),
+            &self.ctx.shutdown,
+            handle,
+        )
+        .map_err(|e| {
             Halt::Failed(format!(
                 "cannot run `{}`: {e}",
                 self.config.program.to_string_lossy()
@@ -464,9 +479,9 @@ impl Run {
             Err(why) => {
                 let text = format!("skipping a record log printed: {why}");
                 tracing::warn!(source = %self.config.name, "{text}");
-                self.stats.note_read();
-                self.stats.note_dropped();
-                self.stats.note_error(&text);
+                self.emit.stats.note_read();
+                self.emit.stats.note_dropped();
+                self.emit.stats.note_error(&text);
                 return Ok(());
             }
         };
@@ -502,15 +517,15 @@ impl Run {
         {
             overlap.ids.insert(id.clone());
         }
-        self.stats.note_read();
+        self.emit.stats.note_read();
         if is_own(&entry.event) {
-            self.stats.note_dropped();
+            self.emit.stats.note_dropped();
             return Ok(());
         }
         let position = Position::After(entry.micros, Some(id.clone()));
         if entry.loss {
             let message = entry.event["message"].as_str().unwrap_or("records lost");
-            let gap = self.gap_record(
+            let gap = self.emit.gap(
                 "unified_log_loss",
                 &format!("possible gap in the unified log: log reported {message}"),
                 &id,
@@ -518,38 +533,22 @@ impl Run {
             );
             self.send(Some(gap), &position)?;
         }
-        let record = Record {
-            id,
-            time: Some(entry.time),
-            collected: OffsetDateTime::now_utc(),
-            host: self.config.host.clone(),
-            agent: self.config.agent.clone(),
-            source: self.source_info(),
-            labels: Labels::default(),
-            sequence: None,
-            event: entry.event,
-        };
+        let record = self.emit.record(id, Some(entry.time), entry.event);
         self.send(Some(record), &position)
     }
 
     /// From the fields that place a record in the log, which `log stream` and `log show` print
     /// alike, so a record both read keeps one id.
     fn id(&self, entry: &Entry) -> String {
-        let parts: Vec<&[u8]> = [
-            record::id_scope(&self.config.host).as_bytes(),
-            self.stream.0.as_bytes(),
-        ]
-        .into_iter()
-        .chain(entry.place.iter().map(String::as_bytes))
-        .collect();
-        derive_id(&parts)
+        let place: Vec<&[u8]> = entry.place.iter().map(String::as_bytes).collect();
+        self.emit.id(&place)
     }
 
     fn oversize(&self) -> Result<(), Halt> {
-        self.stats.note_read();
-        self.stats.note_dropped();
+        self.emit.stats.note_read();
+        self.emit.stats.note_dropped();
         let now = micros(OffsetDateTime::now_utc());
-        let gap = self.gap_record(
+        let gap = self.emit.gap(
             "record_too_long",
             &format!("a unified log record over {MAX_RECORD_BYTES} bytes was dropped"),
             &now.to_string(),
@@ -560,143 +559,19 @@ impl Run {
         self.send(Some(gap), &position)
     }
 
-    /// A record saying records may have been lost at `lost`, which with the reason gives it an
-    /// id, so a replayed gap keeps it. The keys of `detail` join the event's.
-    fn gap_record(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
-        record::gap_record(
-            derive_id(&[
-                record::id_scope(&self.config.host).as_bytes(),
-                self.stream.0.as_bytes(),
-                b"gap",
-                reason.as_bytes(),
-                lost.as_bytes(),
-            ]),
-            &self.config.host,
-            &self.config.agent,
-            self.source_info(),
-            message,
-            reason,
-            detail,
-        )
-    }
-
-    fn source_info(&self) -> SourceInfo {
-        SourceInfo {
-            kind: "unified_log".into(),
-            name: self.config.name.clone(),
-        }
-    }
-
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
         self.last.replace(position.clone());
-        let envelope = Envelope {
-            stream: self.stream.clone(),
-            record,
-            cursor: position.encode(),
-            start_no: self.ctx.start_no,
-        };
-        self.stats
-            .send_blocking(&self.ctx.out, envelope)
-            .map_err(|_| Halt::Closed)
+        self.emit.send(record, position.encode())
     }
 }
 
-/// A running `log`, killed at shutdown.
-struct Running {
-    child: Arc<Mutex<Child>>,
-    stdout: BufReader<ChildStdout>,
-    diagnostics: thread::JoinHandle<String>,
-    done: tokio::sync::oneshot::Sender<()>,
-    watcher: thread::JoinHandle<()>,
-}
-
-impl Running {
-    fn spawn(
-        program: &OsStr,
-        args: &[String],
-        shutdown: &CancellationToken,
-        handle: &Handle,
-    ) -> io::Result<Self> {
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other("log gave no output pipe"));
-        };
-        let diagnostics = thread::spawn(move || keep_stderr(stderr));
-        let child = Arc::new(Mutex::new(child));
-        // A thread of its own, not a runtime task: a runtime that is shutting down drops its
-        // tasks, and the child must still be killed so its reader can end.
-        let (done, finished) = tokio::sync::oneshot::channel::<()>();
-        let watcher = {
-            let (child, shutdown, handle) = (Arc::clone(&child), shutdown.clone(), handle.clone());
-            thread::spawn(move || {
-                handle.block_on(async move {
-                    tokio::select! {
-                        () = shutdown.cancelled() => kill(&child),
-                        _ = finished => {}
-                    }
-                });
-            })
-        };
-        Ok(Self {
-            child,
-            stdout: BufReader::with_capacity(64 << 10, stdout),
-            diagnostics,
-            done,
-            watcher,
-        })
-    }
-
-    /// Stops the child and says how it ended.
-    fn finish(self) -> Ended {
-        let _ = self.done.send(());
-        let _ = self.watcher.join();
-        kill(&self.child);
-        let status = self
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .wait();
-        let stderr = self.diagnostics.join().unwrap_or_default();
-        let success = status.as_ref().is_ok_and(std::process::ExitStatus::success);
-        let status = status.map_or_else(
-            |e| format!("could not be waited on: {e}"),
-            |status| status.to_string(),
-        );
-        let text = if stderr.is_empty() {
-            status
-        } else {
-            format!("{status}: {stderr}")
-        };
-        Ended { success, text }
-    }
-}
-
-/// How a child ended.
-struct Ended {
-    /// It exited with status 0.
-    success: bool,
-    /// Its status, with the start of its stderr.
-    text: String,
-}
-
-fn kill(child: &Mutex<Child>) {
-    let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
-}
-
-/// The first [`STDERR_KEEP`] bytes of what the child wrote. The rest is read and thrown away,
-/// so the child never blocks on a full pipe.
-fn keep_stderr(mut stderr: ChildStderr) -> String {
-    let mut kept = Vec::new();
-    let _ = (&mut stderr).take(STDERR_KEEP).read_to_end(&mut kept);
-    let _ = io::copy(&mut stderr, &mut io::sink());
-    String::from_utf8_lossy(&kept).trim().to_owned()
+/// `program` with none of the agent's environment, which holds its own config values.
+fn log_command(program: &OsStr) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    command
 }
 
 fn micros(at: OffsetDateTime) -> i64 {
@@ -821,7 +696,9 @@ fn rfc3339(stamp: &str) -> String {
 #[cfg(test)]
 mod tests {
     use agent_core::cursor::{Cursors, StoredCursors};
+    use agent_core::source::Envelope;
     use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 
@@ -850,18 +727,24 @@ mod tests {
     fn run(config: UnifiedLogConfig, cursors: Cursors) -> (Run, mpsc::Receiver<Envelope>) {
         // Room for every record a held catch-up can release at once.
         let (out, receiver) = mpsc::channel(HELD_MAX + 64);
+        let ctx = SourceCtx {
+            cursors,
+            stored: StoredCursors::default(),
+            out,
+            shutdown: CancellationToken::new(),
+            start_no: 1,
+            registry: Arc::default(),
+        };
         let run = Run {
-            stream: StreamId(format!("unified_log:{}", config.name)),
+            emit: Emitter::new(
+                "unified_log",
+                &config.name,
+                StreamId(format!("unified_log:{}", config.name)),
+                (&config.host, &config.agent),
+                &ctx,
+            ),
             config: Arc::new(config),
-            stats: Arc::default(),
-            ctx: SourceCtx {
-                cursors,
-                stored: StoredCursors::default(),
-                out,
-                shutdown: CancellationToken::new(),
-                start_no: 1,
-                registry: Arc::default(),
-            },
+            ctx,
             last: RefCell::new(Position::Oldest),
         };
         (run, receiver)
@@ -1026,7 +909,7 @@ mod tests {
             Ok(Position::After(1_795_141_988_811_699, Some(sshd)))
         );
         // The broken object line is read, dropped and counted as an error.
-        let counts = run.stats.snapshot("syslog");
+        let counts = run.emit.stats.snapshot("syslog");
         assert_eq!(
             (counts.read, counts.dropped, counts.gaps, counts.errors),
             (4, 2, 1, 1)
@@ -1135,6 +1018,34 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_behind_the_last_record_sent_reads_from_now_after_a_gap() {
+        let stream = StreamId("unified_log:syslog".into());
+        let now = micros(OffsetDateTime::now_utc());
+        for (ahead, gap) in [(60_000_000, true), (500_000, false)] {
+            let stored = Position::After(now + ahead, Some("9f2c".into()));
+            let (run, mut rx) = run(config(), Cursors::from([(stream.clone(), stored.encode())]));
+            let from = run.starting_position().unwrap();
+            let envelopes = sent(&mut rx);
+            if !gap {
+                assert_eq!(from, Some(stored), "within a second, {ahead} us");
+                assert!(envelopes.is_empty());
+                continue;
+            }
+            assert_eq!(from, None, "no catch-up from a time ahead of the clock");
+            let [envelope] = envelopes.as_slice() else {
+                panic!("one gap, not {envelopes:?}")
+            };
+            let event = &envelope.record.as_ref().unwrap().event;
+            assert_eq!(event["reason"], "clock_stepped_back");
+            assert_eq!(event["last_sent_time"], log_time(now + ahead));
+            let Ok(Position::After(at, None)) = Position::decode(&envelope.cursor) else {
+                panic!("the cursor moves to the time now: {:?}", envelope.cursor)
+            };
+            assert!((now..now + 5_000_000).contains(&at), "{at}");
+        }
+    }
+
+    #[test]
     fn a_record_too_long_keeps_the_last_position_not_the_time_now() {
         let stored = Position::After(1_000_000, Some("9f2c".into()));
         let stream = StreamId("unified_log:syslog".into());
@@ -1193,13 +1104,14 @@ mod tests {
     }
 
     /// A stand-in for `log` that prints `show.ndjson` for `show`, and the banner then
-    /// `stream.ndjson` for `stream`, noting each call's arguments.
+    /// `stream.ndjson` for `stream`, noting each call's arguments and the names in its
+    /// environment.
     #[cfg(unix)]
     fn fake_log(dir: &std::path::Path) -> OsString {
         use std::os::unix::fs::PermissionsExt;
         let script = dir.join("log");
         let text = format!(
-            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\ncase \"$1\" in\n  help) exit 64 ;;\n  show) cat '{d}/show.ndjson' ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.ndjson'; exec sleep 30 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\ncase \"$1\" in\n  help) exit 64 ;;\n  show) cat '{d}/show.ndjson' ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.ndjson'; exec sleep 30 ;;\nesac\n",
             d = dir.display()
         );
         std::fs::write(&script, text).unwrap();
@@ -1277,6 +1189,17 @@ mod tests {
             .map(|c| c.split(' ').next().unwrap())
             .collect();
         assert_eq!(calls, ["help", "stream", "show"], "the stream opens first");
+        // The shell sets PWD, SHLVL and `_` itself.
+        let env = std::fs::read_to_string(dir.path().join("env")).unwrap();
+        let passed: Vec<&str> = env
+            .lines()
+            .filter(|name| !["PATH", "PWD", "OLDPWD", "SHLVL", "_"].contains(name))
+            .collect();
+        assert_eq!(
+            passed,
+            Vec::<&str>::new(),
+            "the agent's environment stays behind"
+        );
     }
 
     #[cfg(unix)]
@@ -1330,7 +1253,9 @@ mod on_macos {
     use std::time::Duration;
 
     use agent_core::cursor::{Cursors, StoredCursors};
+    use agent_core::source::Envelope;
     use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 

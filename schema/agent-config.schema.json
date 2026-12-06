@@ -525,7 +525,7 @@
           "default": {}
         },
         "rescan_secs": {
-          "description": "Seconds between looks for services installed since the last. At least 10.",
+          "description": "Seconds between looks for services installed, changed or removed since the last. At least 10.",
           "type": "integer",
           "format": "uint64",
           "default": 300,

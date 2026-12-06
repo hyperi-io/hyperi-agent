@@ -549,7 +549,7 @@ pub struct DiscoverSection {
     pub services: ServiceSelection,
     /// With `all`: the ids to leave out.
     pub exclude: Vec<String>,
-    /// Seconds between looks for services installed since the last. At least 10.
+    /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
     pub rescan_secs: u64,
     /// Per service: a config file or log paths that replace what discovery reads.
