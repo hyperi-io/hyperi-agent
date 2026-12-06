@@ -12,10 +12,11 @@ use std::io::Read;
 use std::path::Path;
 
 use agent_core::catalogue::Unread;
+use agent_core::file_tail::decode_text;
 use agent_core::secret::check_trusted_path;
 use windows_registry::{Key, LOCAL_MACHINE, USERS};
 
-use super::{Machine, decode_text};
+use super::Machine;
 
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 4 << 20;

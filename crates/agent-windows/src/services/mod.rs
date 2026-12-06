@@ -84,30 +84,6 @@ pub(crate) fn file_log(part: &str, patterns: Vec<String>) -> LogSource {
     }
 }
 
-/// A text file's characters: UTF-16 by its byte order mark, otherwise UTF-8.
-#[must_use]
-pub fn decode_text(bytes: &[u8]) -> String {
-    let units = |rest: &[u8], little: bool| -> Vec<u16> {
-        rest.as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| {
-                if little {
-                    u16::from_le_bytes(*pair)
-                } else {
-                    u16::from_be_bytes(*pair)
-                }
-            })
-            .collect()
-    };
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&units(rest, true)),
-        [0xFE, 0xFF, rest @ ..] => String::from_utf16_lossy(&units(rest, false)),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,16 +131,5 @@ mod tests {
     fn a_trailing_slash_is_dropped_before_a_join() {
         assert_eq!(join(r"D:\logs\", "x.log"), r"D:\logs\x.log");
         assert_eq!(join(r"D:\logs/", "x.log"), r"D:\logs\x.log");
-    }
-
-    #[test]
-    fn text_is_decoded_by_its_byte_order_mark() {
-        let utf16: Vec<u8> = [0xFF, 0xFE]
-            .into_iter()
-            .chain("hi".encode_utf16().flat_map(u16::to_le_bytes))
-            .collect();
-        assert_eq!(decode_text(&utf16), "hi");
-        assert_eq!(decode_text(b"\xEF\xBB\xBFhi"), "hi");
-        assert_eq!(decode_text(b"hi"), "hi");
     }
 }
