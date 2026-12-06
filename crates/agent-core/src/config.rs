@@ -2213,9 +2213,14 @@ impl AgentConfig {
         // scalo's `get_app_env` reads the global cascade, which the first call sets up and the
         // typed read below would build with no default environment. A reload keeps the first.
         let _ = scalo::config::setup(policy_options(Some(managed_source())));
-        let mut config =
-            scalo::config::load_typed_managed::<Self>(Some(&file), ENV_PREFIX, &managed_source())
-                .map_err(invalid)?;
+        // The text the trust check read, so the file is never reopened by path.
+        let mut config = scalo::config::load_typed_managed_text::<Self>(
+            &text,
+            &file,
+            ENV_PREFIX,
+            &managed_source(),
+        )
+        .map_err(invalid)?;
         // Serde reads a sink leniently, so the keys policy and the environment set are checked
         // against the sink type they leave, theirs or the file's.
         let overrides =

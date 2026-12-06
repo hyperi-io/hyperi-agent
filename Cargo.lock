@@ -3532,9 +3532,9 @@ dependencies = [
 
 [[package]]
 name = "scalo"
-version = "2.14.68"
+version = "2.14.70"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cc3dbad5ed67067f723b85647afa868237e603fa09dc38e5f2d59cbf1e12ba8"
+checksum = "f15befcebe1e0e68dfd5399800dbfcf83401a3b9463e4745b7fec828b529ad27"
 dependencies = [
  "arc-swap",
  "backon",
@@ -3604,6 +3604,7 @@ dependencies = [
  "tracing-throttle",
  "windows",
  "windows-registry 0.100.0",
+ "zeroize",
  "zstd",
 ]
 

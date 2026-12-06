@@ -24,7 +24,7 @@ use reqwest::header::{HeaderMap, RETRY_AFTER};
 use scalo::compression::{Codec, Compression};
 use scalo::framing::FramingConfig;
 use scalo::sensitive::SensitiveString;
-use scalo::tls::{ClientTlsConfig, TrustChoice};
+use scalo::tls::{ClientIdentityPem, ClientTlsConfig, TrustChoice};
 use scalo::transport::{
     HttpAuth, HttpEndpoint, HttpTransport, HttpTransportConfig, PayloadFormat, ProxyConfig,
     Record as WireRecord, RecordMeta, SendResult, TransportSender as _,
@@ -166,15 +166,20 @@ pub struct TlsSettings {
 
 impl TlsSettings {
     /// scalo's client TLS for these settings, once every named file passes the trust check.
+    /// The client identity goes to scalo as the bytes checked, so the file is read once.
     /// Without `exclusive`, the OS verifier applies its own policy, and on Windows and macOS
     /// fetches a root the store lacks, with `extra_ca` added.
     pub(crate) fn to_scalo(&self) -> Result<ClientTlsConfig, SecretFileError> {
         for path in &self.extra_ca {
             read_trusted_file(path, Readers::Anyone)?;
         }
-        if let Some(identity) = &self.client_identity {
-            read_trusted_file(identity, Readers::OwnerOnly)?;
-        }
+        let identity = match &self.client_identity {
+            Some(path) => {
+                let pem = read_trusted_file(path, Readers::OwnerOnly)?;
+                Some(ClientIdentityPem::new(certificates(&pem), pem))
+            }
+            None => None,
+        };
         Ok(ClientTlsConfig {
             profile: self.profile.to_scalo(),
             trust: if self.exclusive {
@@ -183,11 +188,29 @@ impl TlsSettings {
                 TrustChoice::Platform
             },
             ca_paths: self.extra_ca.clone(),
-            client_cert_path: self.client_identity.clone(),
-            client_key_path: self.client_identity.clone(),
+            client_identity_pem: identity,
             ..ClientTlsConfig::default()
         })
     }
+}
+
+/// The `CERTIFICATE` blocks of `pem`, so the private key stays only in the buffer scalo wipes.
+fn certificates(pem: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in pem.split_inclusive(|&b| b == b'\n') {
+        let text = line.trim_ascii();
+        if text == b"-----BEGIN CERTIFICATE-----" {
+            inside = true;
+        }
+        if inside {
+            out.extend_from_slice(line);
+        }
+        if text == b"-----END CERTIFICATE-----" {
+            inside = false;
+        }
+    }
+    out
 }
 
 /// HTTP sink settings.
@@ -443,6 +466,27 @@ mod tests {
     use reqwest::header::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn an_identity_file_gives_its_certificates_and_keeps_its_key_out() {
+        let cert =
+            |n: u8| format!("-----BEGIN CERTIFICATE-----\nC{n}\n-----END CERTIFICATE-----\n");
+        let key = "-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----\n";
+        let crlf = cert(3).replace('\n', "\r\n");
+        let cases = [
+            (
+                format!("{}{}{key}", cert(1), cert(2)),
+                format!("{}{}", cert(1), cert(2)),
+            ),
+            (format!("{key}{}", cert(1)), cert(1)),
+            (format!("{crlf}{key}"), crlf),
+            (key.to_owned(), String::new()),
+        ];
+        for (file, want) in cases {
+            let got = certificates(file.as_bytes());
+            assert_eq!(String::from_utf8(got).unwrap(), want, "{file:?}");
+        }
+    }
 
     #[test]
     fn retry_after_reads_seconds_and_ignores_dates() {
