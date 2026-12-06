@@ -1863,8 +1863,37 @@ mod tests {
         }
     }
 
+    /// Log lines written on the test's thread, which a current-thread runtime runs tasks on.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Logged {
+        fn holds(&self, text: &str) -> bool {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+        }
+    }
+
     #[tokio::test]
     async fn a_cursor_the_store_failed_to_commit_never_shows_as_stored() {
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let _logging = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
         let dir = tempfile::tempdir().unwrap();
         let cursors = dir.path().join("cursors");
         // A folder where the store writes its temp file fails every commit.
@@ -1904,7 +1933,10 @@ mod tests {
             within_five_seconds(|| stats.snapshot().delivered == 1).await,
             "the first record was not delivered"
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            within_five_seconds(|| logged.holds("cursors not stored")).await,
+            "the commit did not fail"
+        );
         assert_eq!(view(), None, "delivered but not stored");
         assert!(
             !CursorStore::open(&cursors)

@@ -73,6 +73,18 @@ impl StoredCursors {
             .get(stream)
             .cloned()
     }
+
+    /// The stored cursors of the streams `keep` takes.
+    #[must_use]
+    pub fn matching(&self, keep: impl Fn(&StreamId) -> bool) -> Cursors {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(stream, _)| keep(stream))
+            .map(|(stream, cursor)| (stream.clone(), cursor.clone()))
+            .collect()
+    }
 }
 
 /// Errors from the cursor store.
@@ -410,11 +422,16 @@ fn read_stored(path: &Path) -> Option<(StreamId, Cursor)> {
     Some((stored.stream, Cursor(Bytes::from(raw))))
 }
 
+/// `body` in a new file at `path`. One left there is removed first, and a link or other file
+/// that comes back in between fails the create, so the file is never one planted there.
 fn write_synced(path: &Path, body: &[u8]) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut file = private_file_options()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .open(path)?;
     file.write_all(body)?;
     file.sync_all()
@@ -796,6 +813,36 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(mode(&file), 0o600, "cursor file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temp_file_left_as_a_link_or_open_to_others_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        fs::write(&target, "kept").unwrap();
+        let state = dir.path().join("state");
+        create_private_dir(&state).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        for plant in ["link", "open"] {
+            let temp = state.join("key.tmp");
+            if plant == "link" {
+                std::os::unix::fs::symlink(&target, &temp).unwrap();
+            } else {
+                fs::write(&temp, "old").unwrap();
+                fs::set_permissions(&temp, fs::Permissions::from_mode(0o666)).unwrap();
+            }
+            replace_private_file(&state, "key", b"new").unwrap();
+            assert_eq!(
+                fs::read_to_string(state.join("key")).unwrap(),
+                "new",
+                "{plant}"
+            );
+            assert_eq!(mode(&state.join("key")), 0o600, "{plant}");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "kept", "{plant}");
+        }
     }
 
     #[cfg(unix)]

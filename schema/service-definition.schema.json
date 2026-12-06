@@ -663,6 +663,21 @@
         }
       ]
     },
+    "HostName": {
+      "description": "How much of the host's name a `host` lookup reads.",
+      "oneOf": [
+        {
+          "description": "The whole name.",
+          "type": "string",
+          "const": "name"
+        },
+        {
+          "description": "Up to the first `.`.",
+          "type": "string",
+          "const": "short"
+        }
+      ]
+    },
     "InstallCheck": {
       "description": "A step 1 probe: true or false.",
       "oneOf": [
@@ -950,7 +965,7 @@
       ]
     },
     "Lookup": {
-      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,\n`registry_dword`, `env`, `const`, `path` or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
+      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,\n`registry_dword`, `env`, `const`, `path`, `value` or `host`. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
       "type": "object",
       "properties": {
         "const": {
@@ -1021,6 +1036,17 @@
           "description": "Fill in `$name` and `${name}` from the config's own settings.",
           "type": "boolean",
           "default": false
+        },
+        "host": {
+          "description": "The host's name as the system gives it: `name` whole, or `short`, up to its first `.`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostName"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "is": {
           "description": "In a `when`: the value is `on` (on, yes, true or 1), `off`, `enabled`, `set`, `unset` or\n`existing` (a file or folder this host has).",
@@ -1226,6 +1252,13 @@
       "description": "Maps a value to an outcome. Exactly one of `file`, `journal` and `skip`.",
       "type": "object",
       "properties": {
+        "extension": {
+          "description": "With `file`: added to a value whose file name has no `.`, as mysqld names its error log.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "file": {
           "description": "Read the files this template names.",
           "type": [

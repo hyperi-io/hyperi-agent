@@ -84,6 +84,11 @@ pub trait Probe: Send + Sync {
     /// An environment variable of the agent's process.
     fn var(&self, name: &str) -> Option<String>;
 
+    /// The host's name as `gethostname` gives it. Defaults to `None`.
+    fn host_name(&self) -> Option<String> {
+        None
+    }
+
     /// The file of the systemd unit `name`, as systemd's own search order finds it.
     fn unit_file(&self, _name: &str) -> Option<PathBuf> {
         None
@@ -174,6 +179,10 @@ impl Probe for OwnedBy {
 
     fn var(&self, name: &str) -> Option<String> {
         self.inner.var(name)
+    }
+
+    fn host_name(&self) -> Option<String> {
+        self.inner.host_name()
     }
 
     fn unit_file(&self, name: &str) -> Option<PathBuf> {

@@ -23,18 +23,17 @@
 //! saying what was lost.
 
 use std::ffi::OsString;
-use std::io::{self, BufReader, Read};
-use std::process::{Child, ChildStderr, ChildStdout, Command, Output, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
+use std::io::{self, BufReader};
+use std::process::{ChildStdout, Command, Output, Stdio};
+use std::sync::Arc;
 
+use agent_core::child::Running;
 use agent_core::config::{JournaldSection, StartSection};
 use agent_core::cursor::{Cursor, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
-use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
-use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
-use agent_core::source_stats::SourceStats;
+use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
 use bytes::Bytes;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -47,9 +46,6 @@ use tokio::task::JoinHandle;
 /// `journalctl` prints a field with a control character or invalid UTF-8 as an array of byte
 /// values, about 4 bytes a byte, so this lets such a 1 MiB message through.
 pub const MAX_ENTRY_BYTES: usize = 4 << 20;
-
-/// How much of `journalctl`'s stderr is kept for an error message.
-const STDERR_KEEP: u64 = 2048;
 
 /// The stored cursor of a stream that reads from the oldest entry.
 const OLDEST: &[u8] = b"oldest";
@@ -178,8 +174,13 @@ impl Source for JournaldSource {
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
         let run = Run {
             config: Arc::clone(&self.config),
-            stream: self.stream.clone(),
-            stats: ctx.registry.source(&self.config.name),
+            emit: Emitter::new(
+                "journald",
+                &self.config.name,
+                self.stream.clone(),
+                (&self.config.host, &self.config.agent),
+                &ctx,
+            ),
             ctx,
             position: Position::Oldest,
             audit_lost: None,
@@ -225,20 +226,9 @@ impl Position {
     }
 }
 
-/// Why a run stopped before the journal's output ended.
-#[derive(Debug)]
-enum Halt {
-    /// The pipeline closed: not an error, the source stops.
-    Closed,
-    /// The source needs a restart.
-    Failed(String),
-}
-
 struct Run {
     config: Arc<JournaldConfig>,
-    stream: StreamId,
-    /// What the source reports to the heartbeat.
-    stats: Arc<SourceStats>,
+    emit: Emitter,
     ctx: SourceCtx,
     /// After the last entry sent.
     position: Position,
@@ -248,13 +238,8 @@ struct Run {
 
 impl Run {
     fn run(mut self, handle: &Handle) -> Result<(), SourceError> {
-        match self.follow(handle) {
-            Ok(()) | Err(Halt::Closed) => Ok(()),
-            Err(Halt::Failed(message)) => Err(SourceError {
-                source_name: self.config.name.clone(),
-                message,
-            }),
-        }
+        let ran = self.follow(handle);
+        Halt::end(ran, &self.config.name)
     }
 
     fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
@@ -265,59 +250,25 @@ impl Run {
         if let Position::After(cursor) = &self.position {
             command.arg(format!("--after-cursor={cursor}"));
         }
-        command
-            .args(match_arguments(&self.config.matches))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|e| self.cannot_run(&e))?;
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Halt::Failed("journalctl gave no output pipe".into()));
-        };
-        let diagnostics = thread::spawn(move || keep_stderr(stderr));
-        let child = Arc::new(Mutex::new(child));
-
-        // A thread of its own, not a runtime task: a runtime that is shutting down drops its
-        // tasks, and the child must still be killed so the reader below can end.
-        let (done, finished) = tokio::sync::oneshot::channel::<()>();
-        let watcher = {
-            let child = Arc::clone(&child);
-            let shutdown = self.ctx.shutdown.clone();
-            let handle = handle.clone();
-            thread::spawn(move || {
-                handle.block_on(async move {
-                    tokio::select! {
-                        () = shutdown.cancelled() => kill(&child),
-                        _ = finished => {}
-                    }
-                });
-            })
-        };
-        let outcome = self.forward(stdout);
-        let _ = done.send(());
-        let _ = watcher.join();
-        kill(&child);
-        let status = child.lock().unwrap_or_else(PoisonError::into_inner).wait();
-        let stderr = diagnostics.join().unwrap_or_default();
-
+        command.args(match_arguments(&self.config.matches));
+        let mut running = Running::spawn(&mut command, &self.ctx.shutdown, handle)
+            .map_err(|e| self.cannot_run(&e))?;
+        let outcome = self.forward(&mut running.stdout);
+        let ended = running.finish();
         outcome?;
         if self.ctx.shutdown.is_cancelled() {
             return Ok(());
         }
-        let status = status.map_or_else(
-            |e| format!("could not be waited on: {e}"),
-            |status| status.to_string(),
-        );
         Err(Halt::Failed(format!(
-            "journalctl ended with {status}: {stderr}"
+            "journalctl ended with {}",
+            ended.text
         )))
     }
 
     /// Where reading starts. Fixes the starting point of a stream with no cursor and sends it
     /// as a position marker, and sends a gap record for a cursor the journal no longer holds.
     fn starting_position(&self) -> Result<Position, Halt> {
-        let Some(stored) = self.ctx.cursors.get(&self.stream) else {
+        let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
             let position = match self.config.start {
                 StartSection::Now => self
                     .journal_tail()?
@@ -337,7 +288,7 @@ impl Run {
             Ok(Position::Oldest) => return Ok(Position::Oldest),
             Err(text) => text,
         };
-        let gap = self.gap_record(
+        let gap = self.emit.gap(
             "cursor_missing",
             &format!("possible gap in the journal: the stored cursor {lost} is no longer held"),
             &lost,
@@ -394,11 +345,10 @@ impl Run {
     }
 
     /// Sends every entry `stdout` carries, until it closes.
-    fn forward(&mut self, stdout: ChildStdout) -> Result<(), Halt> {
-        let mut reader = BufReader::with_capacity(64 << 10, stdout);
+    fn forward(&mut self, reader: &mut BufReader<ChildStdout>) -> Result<(), Halt> {
         let mut line = Vec::new();
         loop {
-            match read_capped_line(&mut reader, &mut line, MAX_ENTRY_BYTES) {
+            match read_capped_line(reader, &mut line, MAX_ENTRY_BYTES) {
                 Ok(Line::End) => return Ok(()),
                 Ok(Line::Complete) => self.entry(&line)?,
                 Ok(Line::TooLong) => self.oversize()?,
@@ -415,14 +365,15 @@ impl Run {
                     source = %self.config.name,
                     "skipping a line journalctl printed: {why}"
                 );
-                self.stats.note_read();
-                self.stats.note_dropped();
-                self.stats
+                self.emit.stats.note_read();
+                self.emit.stats.note_dropped();
+                self.emit
+                    .stats
                     .note_error(&format!("skipping a line journalctl printed: {why}"));
                 return Ok(());
             }
         };
-        self.stats.note_read();
+        self.emit.stats.note_read();
         let record = self.record(&entry);
         if let Some(gap) = self.upstream_gap(&entry) {
             // Sent at the position before the entry, so a crash between the two replays both and
@@ -471,7 +422,7 @@ impl Run {
                 )
             }
         };
-        let mut gap = self.gap_record(reason, &message, &entry.cursor, detail);
+        let mut gap = self.emit.gap(reason, &message, &entry.cursor, detail);
         if let Some(fields) = gap.event.as_object_mut() {
             fields.insert("lost_before_cursor".into(), entry.cursor.clone().into());
             fields.retain(|_, value| !value.is_null());
@@ -499,10 +450,10 @@ impl Run {
     }
 
     fn oversize(&self) -> Result<(), Halt> {
-        self.stats.note_read();
-        self.stats.note_dropped();
+        self.emit.stats.note_read();
+        self.emit.stats.note_dropped();
         let after = self.position.text();
-        let gap = self.gap_record(
+        let gap = self.emit.gap(
             "entry_too_long",
             &format!("a journal entry over {MAX_ENTRY_BYTES} bytes was dropped after {after}"),
             after,
@@ -512,61 +463,15 @@ impl Run {
     }
 
     fn record(&self, entry: &Entry) -> Record {
-        let host = &self.config.host;
-        Record {
-            id: derive_id(&[
-                record::id_scope(host).as_bytes(),
-                self.stream.0.as_bytes(),
-                entry.cursor.as_bytes(),
-            ]),
-            time: entry.time,
-            collected: OffsetDateTime::now_utc(),
-            host: host.clone(),
-            agent: self.config.agent.clone(),
-            source: self.source_info(),
-            labels: Labels::default(),
-            sequence: None,
-            event: entry.event.clone(),
-        }
-    }
-
-    /// A record saying entries may have been lost at the position `lost`, which with the reason
-    /// gives it an id, so a replayed gap keeps it. The keys of `detail` join the event's.
-    fn gap_record(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
-        record::gap_record(
-            derive_id(&[
-                record::id_scope(&self.config.host).as_bytes(),
-                self.stream.0.as_bytes(),
-                b"gap",
-                reason.as_bytes(),
-                lost.as_bytes(),
-            ]),
-            &self.config.host,
-            &self.config.agent,
-            self.source_info(),
-            message,
-            reason,
-            detail,
+        self.emit.record(
+            self.emit.id(&[entry.cursor.as_bytes()]),
+            entry.time,
+            entry.event.clone(),
         )
     }
 
-    fn source_info(&self) -> SourceInfo {
-        SourceInfo {
-            kind: "journald".into(),
-            name: self.config.name.clone(),
-        }
-    }
-
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
-        let envelope = Envelope {
-            stream: self.stream.clone(),
-            record,
-            cursor: position.encode(),
-            start_no: self.ctx.start_no,
-        };
-        self.stats
-            .send_blocking(&self.ctx.out, envelope)
-            .map_err(|_| Halt::Closed)
+        self.emit.send(record, position.encode())
     }
 }
 
@@ -576,19 +481,6 @@ fn failed(output: &Output) -> Halt {
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     ))
-}
-
-fn kill(child: &Mutex<Child>) {
-    let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
-}
-
-/// The first [`STDERR_KEEP`] bytes of what the child wrote. The rest is read and thrown away,
-/// so the child never blocks on a full pipe.
-fn keep_stderr(mut stderr: ChildStderr) -> String {
-    let mut kept = Vec::new();
-    let _ = (&mut stderr).take(STDERR_KEEP).read_to_end(&mut kept);
-    let _ = io::copy(&mut stderr, &mut io::sink());
-    String::from_utf8_lossy(&kept).trim().to_owned()
 }
 
 /// `journalctl` arguments for `matches`, joined with `+` so an entry fits any of them.
@@ -945,18 +837,24 @@ mod tests {
             filters: Vec::new(),
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
+        let ctx = SourceCtx {
+            cursors: agent_core::cursor::Cursors::new(),
+            stored: agent_core::cursor::StoredCursors::default(),
+            out,
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            start_no: 1,
+            registry: std::sync::Arc::default(),
+        };
         let run = Run {
             config: Arc::new(JournaldConfig::from_section(&section, &host, &agent)),
-            stream: StreamId("journald:journal".into()),
-            stats: Arc::default(),
-            ctx: SourceCtx {
-                cursors: agent_core::cursor::Cursors::new(),
-                stored: agent_core::cursor::StoredCursors::default(),
-                out,
-                shutdown: tokio_util::sync::CancellationToken::new(),
-                start_no: 1,
-                registry: std::sync::Arc::default(),
-            },
+            emit: Emitter::new(
+                "journald",
+                "journal",
+                StreamId("journald:journal".into()),
+                (&host, &agent),
+                &ctx,
+            ),
+            ctx,
             position,
             audit_lost: None,
         };

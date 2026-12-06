@@ -220,7 +220,7 @@ pub enum ConfigFormat {
 /// A selector, what is done with what it reads, and in a `when`, the test.
 ///
 /// Exactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,
-/// `registry_dword`, `env`, `const`, `path` or `value`. A `setting` name matches without regard to case, `-`, `_` and spaces,
+/// `registry_dword`, `env`, `const`, `path`, `value` or `host`. A `setting` name matches without regard to case, `-`, `_` and spaces,
 /// and a `section` name without regard to case.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +253,8 @@ pub struct Lookup {
     pub path: Option<String>,
     /// A named value.
     pub value: Option<String>,
+    /// The host's name as the system gives it: `name` whole, or `short`, up to its first `.`.
+    pub host: Option<HostName>,
     /// Used when the selector reads nothing. It may be a template.
     pub default: Option<Scalar>,
     /// With `directive` or `setting`: used when the config sets none, the default the config
@@ -290,6 +292,16 @@ pub struct Lookup {
     pub contains: Option<String>,
     /// In a `when`: the value is unset or not this, without regard to case.
     pub not: Option<Scalar>,
+}
+
+/// How much of the host's name a `host` lookup reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HostName {
+    /// The whole name.
+    Name,
+    /// Up to the first `.`.
+    Short,
 }
 
 /// What `is` tests.
@@ -464,6 +476,8 @@ pub struct Rule {
     pub quiet_skip: Option<String>,
     /// Variables in the value become `*` in `file`.
     pub variables: Option<Variables>,
+    /// With `file`: added to a value whose file name has no `.`, as mysqld names its error log.
+    pub extension: Option<String>,
 }
 
 /// Why a value is not read.
@@ -497,6 +511,8 @@ pub enum Selector<'a> {
     Path(&'a str),
     /// A named value.
     Value(&'a str),
+    /// The host's name.
+    Host(HostName),
 }
 
 impl Selector<'_> {
@@ -513,6 +529,7 @@ impl Selector<'_> {
             | Self::Path(name)
             | Self::Value(name) => (*name).to_owned(),
             Self::Const(text) => text.text(),
+            Self::Host(_) => "host".to_owned(),
         }
     }
 }
@@ -541,11 +558,12 @@ impl Lookup {
             self.constant.as_ref().map(Selector::Const),
             self.path.as_deref().map(Selector::Path),
             self.value.as_deref().map(Selector::Value),
+            self.host.map(Selector::Host),
         ];
         let mut given = given.into_iter().flatten();
         match (given.next(), given.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_matching, registry_dword, env, const, path, value".into()),
+            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_matching, registry_dword, env, const, path, value, host".into()),
             (Some(_), Some(_)) => Err("names more than one selector".into()),
         }
     }

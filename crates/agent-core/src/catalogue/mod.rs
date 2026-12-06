@@ -649,7 +649,8 @@ fn check_lookup(
             | Selector::RegistryDword(_)
             | Selector::Env(_)
             | Selector::Const(_)
-            | Selector::Path(_),
+            | Selector::Path(_)
+            | Selector::Host(_),
             ..,
         )
         | (Selector::Value(_), _, Use::When | Use::Each) => {}

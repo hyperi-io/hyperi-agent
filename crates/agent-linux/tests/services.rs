@@ -58,11 +58,17 @@ const UNIT_DIR: &str = "/usr/lib/systemd/system";
 #[derive(Default, Clone)]
 struct Fs {
     files: std::collections::BTreeMap<String, String>,
+    name: Option<String>,
 }
 
 impl Fs {
     fn file(mut self, path: &str, text: &str) -> Self {
         self.files.insert(path.into(), text.into());
+        self
+    }
+
+    fn named(mut self, name: &str) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -111,6 +117,10 @@ impl Host for Fs {
 
     fn var(&self, _name: &str) -> Option<String> {
         None
+    }
+
+    fn host_name(&self) -> Option<String> {
+        self.name.clone()
     }
 
     fn unit_file(&self, name: &str) -> Option<PathBuf> {
@@ -935,6 +945,78 @@ fn mysql_reads_a_relative_log_against_datadir_or_its_default() {
             .host();
         let logs = logs_of(svc(&host, "mysql").as_ref());
         assert_eq!(shape(&logs), [("error", strings(&[want]))], "{datadir}");
+    }
+}
+
+#[test]
+fn mysql_names_unnamed_logs_as_mysqld_does() {
+    /// The unit, the host name, the config and each part and file found.
+    type Case = (
+        &'static str,
+        &'static str,
+        String,
+        &'static [(&'static str, &'static str)],
+    );
+    let all = "general_log = 1\nslow_query_log = 1\n";
+    let cases: [Case; 5] = [
+        (
+            "mysql.service",
+            "db1.example.com",
+            format!("[mysqld]\nlog_error\n{all}"),
+            &[
+                ("error", "/var/lib/mysql/db1.err"),
+                ("general", "/var/lib/mysql/db1.log"),
+                ("slow", "/var/lib/mysql/db1-slow.log"),
+            ],
+        ),
+        (
+            "mysql.service",
+            "db1",
+            format!("[mysqld]\ndatadir = /data\nlog_error = mysql-error\n{all}"),
+            &[
+                ("error", "/data/mysql-error.err"),
+                ("general", "/data/db1.log"),
+                ("slow", "/data/db1-slow.log"),
+            ],
+        ),
+        (
+            "mysql.service",
+            "db1",
+            "[mysqld]\nlog_error = /var/log/mysql/error.log\n".to_owned(),
+            &[("error", "/var/log/mysql/error.log")],
+        ),
+        (
+            "mariadb.service",
+            "db1.example.com",
+            format!("[mariadb]\nlog_basename = mdb\n{all}"),
+            &[
+                ("error", "/var/lib/mysql/mdb.err"),
+                ("general", "/var/lib/mysql/mdb.log"),
+                ("slow", "/var/lib/mysql/mdb-slow.log"),
+            ],
+        ),
+        (
+            "mariadb.service",
+            "db1",
+            "[mariadb]\nlog_basename = /var/log/mysql/mdb\ngeneral_log = 1\n".to_owned(),
+            &[
+                ("error", "/var/log/mysql/mdb.err"),
+                ("general", "/var/log/mysql/mdb.log"),
+            ],
+        ),
+    ];
+    for (unit, name, conf, want) in cases {
+        let host = Fs::default()
+            .unit(unit, "")
+            .file("/etc/my.cnf", &conf)
+            .named(name)
+            .host();
+        let logs = logs_of(svc(&host, "mysql").as_ref());
+        let want: Vec<(&str, Vec<String>)> = want
+            .iter()
+            .map(|(part, file)| (*part, strings(&[file])))
+            .collect();
+        assert_eq!(shape(&logs), want, "{name}: {conf}");
     }
 }
 

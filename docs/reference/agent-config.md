@@ -770,7 +770,7 @@ Specific value: `"sql"`
 | - [definitions](#discover_definitions ) | No      | array of string | No         | -                           | Service definition files, absolute paths or globs, read beside \`services.d/*.yaml\` in<br />the config's folder. Each is held to the config's trust check. |
 | - [exclude](#discover_exclude )         | No      | array of string | No         | -                           | With \`all\`: the ids to leave out.                                                                                                                         |
 | - [overrides](#discover_overrides )     | No      | object          | No         | -                           | Per service: a config file or log paths that replace what discovery reads.                                                                                  |
-| - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed since the last. At least 10.                                                                                   |
+| - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed, changed or removed since the last. At least 10.                                                               |
 | - [services](#discover_services )       | No      | object          | No         | In #/$defs/ServiceSelection | \`none\`, \`all\`, or a list of catalogue ids.                                                                                                              |
 
 ### <a name="discover_definitions"></a>3.1. Property `AgentConfig > discover > definitions`
@@ -1176,7 +1176,7 @@ one. `filters` replaces it too, and wins.
 | **Format**   | `uint64`  |
 | **Default**  | `300`     |
 
-**Description:** Seconds between looks for services installed since the last. At least 10.
+**Description:** Seconds between looks for services installed, changed or removed since the last. At least 10.
 
 | Restrictions |         |
 | ------------ | ------- |

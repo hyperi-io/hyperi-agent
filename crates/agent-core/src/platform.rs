@@ -283,7 +283,15 @@ pub trait Platform: Send + Sync {
 /// This host's short name, or `unknown` when the OS will not say.
 #[must_use]
 pub fn host_name() -> String {
-    hostname::get().map_or_else(|_| "unknown".into(), |n| n.to_string_lossy().into_owned())
+    system_host_name().unwrap_or_else(|| "unknown".into())
+}
+
+/// The host's name as `gethostname` gives it, or `None` when the call fails.
+#[must_use]
+pub fn system_host_name() -> Option<String> {
+    hostname::get()
+        .ok()
+        .map(|n| n.to_string_lossy().into_owned())
 }
 
 impl UnsupportedSource {

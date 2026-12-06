@@ -10,13 +10,15 @@
 
 use std::sync::Arc;
 
+use serde_json::Value;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
-use crate::record::Record;
-use crate::source_stats::SourceRegistry;
+use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::source_stats::{SourceRegistry, SourceStats};
 
 /// What a source sends into the pipeline.
 ///
@@ -77,4 +79,135 @@ pub trait Source: Send + Sync + 'static {
 
     /// Starts reading. Returns `Ok` after shutdown, `Err` when it needs a restart.
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>>;
+}
+
+/// Why a source reading on a thread of its own stopped.
+#[derive(Debug)]
+pub enum Halt {
+    /// The pipeline closed: not an error, the source stops.
+    Closed,
+    /// The source needs a restart.
+    Failed(String),
+}
+
+impl Halt {
+    /// `ran` as the pipeline takes it: a closed pipeline ends the source cleanly.
+    ///
+    /// # Errors
+    ///
+    /// A [`Halt::Failed`] run, as `source_name`'s error.
+    pub fn end(ran: Result<(), Self>, source_name: &str) -> Result<(), SourceError> {
+        match ran {
+            Ok(()) | Err(Self::Closed) => Ok(()),
+            Err(Self::Failed(message)) => Err(SourceError {
+                source_name: source_name.to_owned(),
+                message,
+            }),
+        }
+    }
+}
+
+/// One stream's records on their way to the pipeline, stamped with the source that read them.
+pub struct Emitter {
+    /// The stream every record and cursor belongs to.
+    pub stream: StreamId,
+    /// What the source reports to the heartbeat.
+    pub stats: Arc<SourceStats>,
+    kind: &'static str,
+    name: String,
+    host: Host,
+    agent: AgentInfo,
+    out: mpsc::Sender<Envelope>,
+    start_no: u32,
+}
+
+impl Emitter {
+    /// The source of type `kind` named `name` reading `stream`, as `ctx` started it.
+    #[must_use]
+    pub fn new(
+        kind: &'static str,
+        name: &str,
+        stream: StreamId,
+        stamps: (&Host, &AgentInfo),
+        ctx: &SourceCtx,
+    ) -> Self {
+        Self {
+            stream,
+            stats: ctx.registry.source(name),
+            kind,
+            name: name.to_owned(),
+            host: stamps.0.clone(),
+            agent: stamps.1.clone(),
+            out: ctx.out.clone(),
+            start_no: ctx.start_no,
+        }
+    }
+
+    /// The id of what `parts` place in this stream, the same each time it is read.
+    #[must_use]
+    pub fn id(&self, parts: &[&[u8]]) -> String {
+        let head = [
+            record::id_scope(&self.host).as_bytes(),
+            self.stream.0.as_bytes(),
+        ];
+        let all: Vec<&[u8]> = head.into_iter().chain(parts.iter().copied()).collect();
+        derive_id(&all)
+    }
+
+    /// A record of `event`, read now.
+    #[must_use]
+    pub fn record(&self, id: String, time: Option<OffsetDateTime>, event: Value) -> Record {
+        Record {
+            id,
+            time,
+            collected: OffsetDateTime::now_utc(),
+            host: self.host.clone(),
+            agent: self.agent.clone(),
+            source: self.source_info(),
+            labels: Labels::default(),
+            sequence: None,
+            event,
+        }
+    }
+
+    /// A record saying records may have been lost at `lost`, which with the reason gives it an
+    /// id, so a replayed gap keeps it. The keys of `detail` join the event's.
+    #[must_use]
+    pub fn gap(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
+        record::gap_record(
+            self.id(&[b"gap", reason.as_bytes(), lost.as_bytes()]),
+            &self.host,
+            &self.agent,
+            self.source_info(),
+            message,
+            reason,
+            detail,
+        )
+    }
+
+    /// The source's type and name, as each record carries them.
+    #[must_use]
+    pub fn source_info(&self) -> SourceInfo {
+        SourceInfo {
+            kind: self.kind.into(),
+            name: self.name.clone(),
+        }
+    }
+
+    /// Sends `record` at `cursor`, waiting while the pipeline is full.
+    ///
+    /// # Errors
+    ///
+    /// [`Halt::Closed`] once the pipeline has closed.
+    pub fn send(&self, record: Option<Record>, cursor: Cursor) -> Result<(), Halt> {
+        let envelope = Envelope {
+            stream: self.stream.clone(),
+            record,
+            cursor,
+            start_no: self.start_no,
+        };
+        self.stats
+            .send_blocking(&self.out, envelope)
+            .map_err(|_| Halt::Closed)
+    }
 }
