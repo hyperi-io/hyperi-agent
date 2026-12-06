@@ -208,7 +208,9 @@ pub fn fields(data: &[u8]) {
     };
     let text = String::from_utf8_lossy(rest);
     if !text.contains('"') {
-        let plain: Vec<String> = text.split(',').map(str::to_owned).collect();
+        // A line end at the end of the text is no part of the last field.
+        let line = text.trim_end_matches(['\n', '\r']);
+        let plain: Vec<String> = line.split(',').map(str::to_owned).collect();
         assert_eq!(split_csv(&text), Ok(plain));
     }
     let mut names = format.initial_names();

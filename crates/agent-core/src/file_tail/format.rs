@@ -12,9 +12,11 @@
 //! The field names a stream has seen are part of its cursor, so a file resumed past its
 //! header still knows them.
 
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, LazyLock};
 
 use bytes::Bytes;
+use scalo::grippo::format::csv::{Csv, CsvConfig, CsvError};
 use serde_json::{Map, Value};
 
 use super::container::{self, Piece};
@@ -239,7 +241,7 @@ impl Format {
                     }
                 })
                 .collect(),
-            Self::Csv { .. } => split_csv(text).map_err(str::to_owned)?,
+            Self::Csv { .. } => split_csv(text)?,
         };
         if values.len() != names.list.len() {
             return Err(format!(
@@ -268,49 +270,39 @@ fn keep(kind: Kind, list: Vec<String>) -> Option<Names> {
     names
 }
 
-/// Why a record with a quote left open does not split.
-pub(super) const UNCLOSED_QUOTE: &str = "a quoted field is not closed";
+/// grippo's CSV reader, quotes strict, the byte order mark left to the tailer.
+static CSV: LazyLock<Result<Csv, String>> = LazyLock::new(|| {
+    let mut config = CsvConfig::default();
+    config.strip_bom = false;
+    Csv::new(config).map_err(|e| e.to_string())
+});
+
+fn split(text: &str) -> Result<Vec<Cow<'_, str>>, String> {
+    let csv = CSV.as_ref().map_err(Clone::clone)?;
+    let mut values = csv
+        .split_values(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    // An empty line is one empty field, as a one-column header reads it.
+    if values.is_empty() {
+        values.push(Cow::Borrowed(""));
+    }
+    Ok(values)
+}
 
 /// One RFC 4180 record. A quoted field may hold commas, doubled quotes and newlines. A quote
 /// inside an unquoted field is kept as it is.
-pub(super) fn split_csv(text: &str) -> Result<Vec<String>, &'static str> {
-    let mut fields = Vec::new();
-    let mut chars = text.chars().peekable();
-    loop {
-        let mut field = String::new();
-        if chars.next_if_eq(&'"').is_some() {
-            loop {
-                match chars.next() {
-                    None => return Err(UNCLOSED_QUOTE),
-                    Some('"') if chars.next_if_eq(&'"').is_some() => field.push('"'),
-                    Some('"') => break,
-                    Some(c) => field.push(c),
-                }
-            }
-            match chars.next() {
-                None => {
-                    fields.push(field);
-                    return Ok(fields);
-                }
-                Some(',') => fields.push(field),
-                Some(_) => return Err("text follows a closing quote"),
-            }
-        } else {
-            loop {
-                match chars.next() {
-                    None => {
-                        fields.push(field);
-                        return Ok(fields);
-                    }
-                    Some(',') => {
-                        fields.push(field);
-                        break;
-                    }
-                    Some(c) => field.push(c),
-                }
-            }
-        }
-    }
+pub(super) fn split_csv(text: &str) -> Result<Vec<String>, String> {
+    Ok(split(text)?.into_iter().map(Cow::into_owned).collect())
+}
+
+/// Whether `text` ends inside a quoted field, so the record goes on in the next line.
+pub(super) fn unclosed(text: &str) -> bool {
+    CSV.as_ref().is_ok_and(|csv| {
+        matches!(
+            csv.split_values(text.as_bytes()),
+            Err(CsvError::Unclosed { .. })
+        )
+    })
 }
 
 #[cfg(test)]
@@ -330,11 +322,13 @@ mod tests {
             ("\"\"", Ok(vec![""])),
             ("\"open", Err("a quoted field is not closed")),
             ("\"ab\"c,d", Err("text follows a closing quote")),
+            ("", Ok(vec![""])),
         ];
         for (text, want) in cases {
-            let want: Result<Vec<String>, &str> = want
+            let want: Result<Vec<String>, String> = want
                 .clone()
-                .map(|v| v.into_iter().map(str::to_owned).collect());
+                .map(|v| v.into_iter().map(str::to_owned).collect())
+                .map_err(str::to_owned);
             assert_eq!(split_csv(text), want, "{text:?}");
         }
     }

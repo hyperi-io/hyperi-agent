@@ -1781,10 +1781,7 @@ impl Shaper<'_> {
     /// quote closes, the record fills, or no line comes in the wait.
     fn feed_csv_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
         let text = self.line_text(tracked);
-        let open = |bytes: &[u8]| {
-            bytes.contains(&b'"')
-                && format::split_csv(&text.decode(bytes)) == Err(format::UNCLOSED_QUOTE)
-        };
+        let open = |bytes: &[u8]| bytes.contains(&b'"') && format::unclosed(&text.decode(bytes));
         match tracked.pending.as_mut() {
             Some(pending) => {
                 let limit = line_limit(self.config.max_line_bytes, text.unit());
