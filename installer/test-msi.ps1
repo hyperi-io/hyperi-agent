@@ -350,8 +350,9 @@ function Start-UpdateTask {
     return $before
 }
 
-# Task Scheduler on Windows Server 2022 drops a start made soon after the last run, so a task that
-# has not run in 15 s is started again. A retry only fires while LastRunTime is unchanged.
+# Task Scheduler on Windows Server 2022 drops a start made within about a minute of the task's last
+# run, whatever its settings, so a task that has not run in 15 s is started again. A retry only
+# fires while LastRunTime is unchanged.
 function Wait-UpdateTask($before) {
     $script:restart = (Get-Date).AddSeconds(15)
     WaitFor {
