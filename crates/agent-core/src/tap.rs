@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use scalo::expression::{ProfileConfig, build_context, compile_with_config};
+use scalo::expression::{ProfileConfig, compile_with_config};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Semaphore, broadcast};
@@ -214,11 +214,9 @@ fn compile(expression: &str) -> Result<Matcher, String> {
     };
     let program = compile_with_config(expression, &profile).map_err(|e| format!("filter: {e}"))?;
     Ok(Box::new(move |fields| {
-        build_context(fields).is_ok_and(|context| {
-            program
-                .execute(&context)
-                .is_ok_and(|matched| matched == true.into())
-        })
+        program
+            .evaluate(fields)
+            .is_ok_and(|matched| matched == serde_json::Value::Bool(true))
     }))
 }
 
