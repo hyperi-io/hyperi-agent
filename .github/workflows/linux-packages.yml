@@ -52,7 +52,7 @@ jobs:
 
       - name: Install uv
         if: inputs.release-version != ''
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
       # As msi.yml does: the tag is on the commit before hyperi-ci's version bump.
       - name: Stamp the released version
