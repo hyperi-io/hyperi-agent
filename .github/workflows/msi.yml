@@ -51,6 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+          persist-credentials: false
 
       # scalo's gRPC build needs protoc, as hyperi-ci's Windows test leg installs it.
       - name: Install protoc
@@ -95,18 +96,19 @@ jobs:
           $imports | Where-Object { $_ -match '\.dll' } | ForEach-Object { Write-Host "imports $($_.Trim())" }
           if ($imports -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw 'hyperi-agent.exe needs the Visual C++ runtime' }
 
-      # A self-hosted runner may have no NuGet source and no .dotnet\tools on the PATH, which the
-      # tool install, the extension downloads and the later wix steps need.
+      # A runner may have no NuGet source, which the tool install and the extension downloads need.
+      # --tool-path puts wix where the PATH entry points: under a service account, dotnet's global
+      # tools folder is not $env:USERPROFILE\.dotnet\tools.
       - name: Install WiX
         shell: pwsh
         run: |
           if (-not (dotnet nuget list source | Select-String -SimpleMatch 'api.nuget.org')) {
             dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org
           }
-          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools = Join-Path $env:RUNNER_TEMP 'dotnet-tools'
           $env:PATH = "$tools;$env:PATH"
           Add-Content -Path $env:GITHUB_PATH -Value $tools
-          dotnet tool install --global wix --version 7.0.1
+          dotnet tool install --tool-path $tools wix --version 7.0.1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           wix extension add -acceptEula wix7 --global WixToolset.Util.wixext/7.0.1
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -234,6 +236,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+          persist-credentials: false
 
       - name: Install uv
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
