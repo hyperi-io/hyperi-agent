@@ -30,4 +30,4 @@ concurrency:
 
 jobs:
   msi:
-    uses: ./.github/workflows/msi.yml
+    uses: ./.github/workflows/msi.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form

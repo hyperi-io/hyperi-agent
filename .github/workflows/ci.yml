@@ -61,16 +61,19 @@ name: CI
     - cron: '2 14 * * *'
 
 permissions:
-  contents: write
-  packages: write
-  issues: write
-  pull-requests: write
-  # hyperi-ci's release tail signs with keyless cosign through GitHub OIDC.
-  id-token: write
+  contents: read
 
 jobs:
   ci:
-    uses: hyperi-io/hyperi-ci/.github/workflows/rust-ci.yml@main
+    # hyperi-ci's release tail tags, publishes and comments with these.
+    permissions:
+      contents: write
+      packages: write
+      issues: write
+      pull-requests: write
+      # hyperi-ci's release tail signs with keyless cosign through GitHub OIDC.
+      id-token: write
+    uses: hyperi-io/hyperi-ci/.github/workflows/rust-ci.yml@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
     with:
       tag: ${{ inputs.tag || '' }}
       from-head: ${{ inputs.from-head || '' }}
@@ -97,13 +100,13 @@ jobs:
   # installer or Windows code.
   msi:
     if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/msi.yml
+    uses: ./.github/workflows/msi.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
 
   # A run that released builds the MSI from its tag and publishes it with the update feed.
   msi-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
-    uses: ./.github/workflows/msi.yml
+    uses: ./.github/workflows/msi.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
     secrets:
@@ -115,13 +118,13 @@ jobs:
   # Outside hyperi-ci: the static Linux binaries and their packages, installed in containers.
   linux-packages:
     if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/linux-packages.yml
+    uses: ./.github/workflows/linux-packages.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
 
   # A run that released builds the packages from its tag and tests them.
   linux-packages-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
-    uses: ./.github/workflows/linux-packages.yml
+    uses: ./.github/workflows/linux-packages.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
 
@@ -133,7 +136,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: hyperi-io/hyperi-ci/.github/workflows/linux-repo.yml@main
+    uses: hyperi-io/hyperi-ci/.github/workflows/linux-repo.yml@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
     with:
       artifact: linux-packages-${{ needs.ci.outputs.next-version }}
       channel: ${{ needs.linux-packages-release.outputs.channel }}
@@ -182,7 +185,7 @@ jobs:
   macos-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
-    uses: ./.github/workflows/macos.yml
+    uses: ./.github/workflows/macos.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
     with:
       release-version: ${{ needs.ci.outputs.next-version }}
     secrets:
@@ -201,6 +204,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@591c8a22f0c630943f94d4fdfe83d7e38538f3a3 # main
@@ -225,4 +230,4 @@ jobs:
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:
     if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/fips.yml
+    uses: ./.github/workflows/fips.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
