@@ -351,15 +351,15 @@ function Start-UpdateTask {
 }
 
 # Task Scheduler on Windows Server 2022 drops a start made soon after the last run, so a task that
-# has not run in 90 s is started again.
+# has not run in 15 s is started again. A retry only fires while LastRunTime is unchanged.
 function Wait-UpdateTask($before) {
-    $script:restart = (Get-Date).AddSeconds(90)
+    $script:restart = (Get-Date).AddSeconds(15)
     WaitFor {
         $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
         if ($info.LastRunTime -eq $before -and (Get-Date) -gt $script:restart) {
             Write-Host 'retry: starting the task again'
             Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
-            $script:restart = (Get-Date).AddSeconds(90)
+            $script:restart = (Get-Date).AddSeconds(15)
         }
         $info.LastRunTime -ne $before -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
     } 900 'the update task ran'
