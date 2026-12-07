@@ -629,7 +629,7 @@ mod tests {
             ),
             (
                 ScrubSection {
-                    exclude_rules: vec!["au-tfn".into(), "phone".into()],
+                    exclude_rules: vec!["github-pat".into(), "phone".into()],
                     ..ScrubSection::default()
                 },
                 Some("exclude_rules[1]"),
