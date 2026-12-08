@@ -32,6 +32,14 @@ quality:
       ids:
         - RUSTSEC-2026-0543
       reason: "chrono is unmaintained, with no fixed release, and no vulnerability is listed. It reaches the agent only through scalo and scalo's cel and file-rotate. scalo-rs#502 moves scalo itself to jiff."
+    - tool: osv-scanner
+      ids:
+        - RUSTSEC-2026-0555
+      reason: "chrono-tz is unmaintained, with no fixed release, and no vulnerability is listed. It reaches the agent only through scalo's cel, whose chrono feature grippo 0.4.0 drops."
+    - tool: osv-scanner
+      ids:
+        - RUSTSEC-2024-0436
+      reason: "paste is unmaintained, with no fixed release, and no vulnerability is listed. It is a build-time macro crate that pwd-grp 1.0.2, the latest release, depends on."
 test:
   enabled: true
   rust:

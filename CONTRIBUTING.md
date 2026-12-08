@@ -49,7 +49,7 @@ Maintainers follow Conventional Commits and the hooks enforce it. External contr
 
 ## Security disclosures
 
-Do NOT open a public issue or PR for a security vulnerability. Email it to security@hyperi.io.
+Do NOT open a public issue or PR for a security vulnerability. Email it to <security@hyperi.io>.
 
 ## Context
 

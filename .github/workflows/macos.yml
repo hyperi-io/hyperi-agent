@@ -60,6 +60,7 @@ jobs:
 
       - name: Install uv
         if: inputs.release-version != ''
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
       # As msi.yml does: the tag is on the commit before hyperi-ci's version bump.

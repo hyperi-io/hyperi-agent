@@ -31,6 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
       # A pull request checks the copies against the release they name. The daily run checks them

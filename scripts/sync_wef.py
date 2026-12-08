@@ -34,6 +34,7 @@ def fetch(url: str) -> bytes:
         raise ValueError(f"{url} is not a GitHub URL")
     headers = {"User-Agent": "hyperi-agent-sync-wef"}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
         return response.read()
 
