@@ -108,7 +108,6 @@ def downloads(version: str) -> str:
             "macOS",
             [
                 ("Apple silicon", f"hyperi-agent-{v}-macos-aarch64.tar.gz"),
-                ("Intel", f"hyperi-agent-{v}-macos-x86_64.tar.gz"),
             ],
         ),
         (

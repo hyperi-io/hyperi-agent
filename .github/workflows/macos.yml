@@ -30,21 +30,15 @@ permissions:
   contents: read
 
 jobs:
-  # One binary per arch, each built and installed natively, with no secrets.
+  # Apple silicon only, built and installed natively, with no secrets.
   build:
     strategy:
-      fail-fast: false
       matrix:
         include:
           - arch: aarch64
             lipo: arm64
-            runner: macos-26
             cdx-sha256: 4c39e13494d51c9d7f63e2923e7afdb5648a7a806a9ed7684dbe3786d2e2d1da
-          - arch: x86_64
-            lipo: x86_64
-            runner: macos-26-intel
-            cdx-sha256: 5f14c5123796e278a7a655686162ef7158421836658540270bddfc481e51641c
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_MACOS || 'macos-26' }}
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
