@@ -39,6 +39,7 @@ def fetch(url: str) -> bytes:
     # downloads.hyperi.io answers 403 to urllib's default User-Agent.
     headers = {"User-Agent": "hyperi-agent-release"}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
         return response.read()
 
