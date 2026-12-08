@@ -202,16 +202,6 @@
       "default": {
         "enabled": true
       }
-    },
-    "tls": {
-      "description": "Settings each TLS profile takes, for every connection that names the profile.",
-      "$ref": "#/$defs/TlsProfilesSection",
-      "default": {
-        "profiles": {
-          "cnsa2": null,
-          "standard": null
-        }
-      }
     }
   },
   "additionalProperties": false,
@@ -1264,6 +1254,20 @@
         "start"
       ]
     },
+    "Names": {
+      "description": "One name, a comma-separated list, or a list.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "OtlpProtocolSection": {
       "description": "How an OTLP collector is reached.",
       "oneOf": [
@@ -1330,9 +1334,10 @@
           "$ref": "#/$defs/TlsSection",
           "default": {
             "client_identity": null,
+            "exception": null,
             "exclusive": false,
             "extra_ca": [],
-            "profile": "standard"
+            "profile": "cnsa2"
           }
         }
       },
@@ -1459,20 +1464,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "ProfileOption": {
-      "description": "One profile's settings.",
-      "type": "object",
-      "properties": {
-        "allow_tls12": {
-          "description": "Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.",
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "allow_tls12"
-      ]
     },
     "ProofLevel": {
       "description": "How a route is proven, strongest first.",
@@ -1812,9 +1803,10 @@
               "$ref": "#/$defs/TlsSection",
               "default": {
                 "client_identity": null,
+                "exception": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "standard"
+                "profile": "cnsa2"
               }
             },
             "type": {
@@ -1869,9 +1861,10 @@
               "$ref": "#/$defs/TlsSection",
               "default": {
                 "client_identity": null,
+                "exception": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "standard"
+                "profile": "cnsa2"
               }
             },
             "transport": {
@@ -1914,9 +1907,10 @@
               "$ref": "#/$defs/TlsSection",
               "default": {
                 "client_identity": null,
+                "exception": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "standard"
+                "profile": "cnsa2"
               }
             },
             "type": {
@@ -1985,9 +1979,10 @@
               "$ref": "#/$defs/TlsSection",
               "default": {
                 "client_identity": null,
+                "exception": null,
                 "exclusive": false,
                 "extra_ca": [],
-                "profile": "standard"
+                "profile": "cnsa2"
               }
             },
             "type": {
@@ -2474,69 +2469,88 @@
       },
       "additionalProperties": false
     },
+    "TlsExceptionSchema": {
+      "description": "The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the\nprofile for one sink. Each axis adds names after the profile's own.",
+      "type": "object",
+      "properties": {
+        "ciphers": {
+          "description": "Cipher suites, by IANA name.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "groups": {
+          "description": "Key exchange groups, such as `x25519` or `secp256r1`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the receiver can't meet the profile, logged at start.",
+          "type": "string"
+        },
+        "signatures": {
+          "description": "Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "versions": {
+          "description": "TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reason"
+      ]
+    },
     "TlsProfile": {
       "description": "A TLS profile, by name.",
       "oneOf": [
         {
-          "description": "TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.",
-          "type": "string",
-          "const": "standard"
-        },
-        {
-          "description": "TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.",
+          "description": "TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.",
           "type": "string",
           "const": "cnsa2"
         },
         {
-          "description": "TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.",
+          "description": "TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.",
           "type": "string",
           "const": "cnsa2-strict"
+        },
+        {
+          "description": "`cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.",
+          "type": "string",
+          "const": "public-web"
         }
       ]
-    },
-    "TlsProfileOptions": {
-      "description": "Settings for each profile.",
-      "type": "object",
-      "properties": {
-        "cnsa2": {
-          "description": "The `cnsa2` profile, which takes no TLS 1.2.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProfileOption"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "standard": {
-          "description": "The `standard` profile. A `strong` or `commercial` entry sets it.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProfileOption"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "TlsProfilesSection": {
-      "description": "The `tls` section: settings for each profile.",
-      "type": "object",
-      "properties": {
-        "profiles": {
-          "description": "Per-profile settings. A profile left out keeps the agent's default.",
-          "$ref": "#/$defs/TlsProfileOptions",
-          "default": {
-            "cnsa2": null,
-            "standard": null
-          }
-        }
-      },
-      "additionalProperties": false
     },
     "TlsSection": {
       "description": "Trust and identity.",
@@ -2547,6 +2561,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "exception": {
+          "description": "What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TlsExceptionSchema"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "exclusive": {
@@ -2563,9 +2588,9 @@
           }
         },
         "profile": {
-          "description": "The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.",
+          "description": "The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.",
           "$ref": "#/$defs/TlsProfile",
-          "default": "standard"
+          "default": "cnsa2"
         }
       },
       "additionalProperties": false

@@ -597,7 +597,7 @@ async fn a_forwarded_record_names_its_own_host() {
 async fn tls_collector(client_pem: Option<&str>) -> (String, Log, String) {
     use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 
-    let issued = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let issued = crate::common::self_signed(vec!["localhost".to_owned()]);
     let cert_pem = issued.cert.pem();
     let mut tls = ServerTlsConfig::new().identity(Identity::from_pem(
         &cert_pem,
@@ -637,7 +637,7 @@ fn write_private(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_collector_over_tls_is_trusted_by_its_ca_file_and_asked_for_the_client_identity() {
-    let client = rcgen::generate_simple_self_signed(vec!["client".to_owned()]).unwrap();
+    let client = crate::common::self_signed(vec!["client".to_owned()]);
     let client_cert = client.cert.pem();
     let (url, log, ca_pem) = tls_collector(Some(&client_cert)).await;
     let dir = tempfile::tempdir().unwrap();
@@ -647,7 +647,7 @@ async fn a_collector_over_tls_is_trusted_by_its_ca_file_and_asked_for_the_client
         "client.pem",
         &format!("{client_cert}{}", client.signing_key.serialize_pem()),
     );
-    let other = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let other = crate::common::self_signed(vec!["localhost".to_owned()]);
     let wrong_ca = write_private(dir.path(), "wrong.pem", &other.cert.pem());
 
     let sink_with = |tls: TlsSettings| {

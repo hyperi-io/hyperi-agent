@@ -24,7 +24,7 @@ use reqwest::header::{HeaderMap, RETRY_AFTER};
 use scalo::compression::{Codec, Compression};
 use scalo::framing::FramingConfig;
 use scalo::sensitive::SensitiveString;
-use scalo::tls::{ClientIdentityPem, ClientTlsConfig, TrustChoice};
+use scalo::tls::{ClientIdentityPem, ClientTlsConfig, TlsException, TrustChoice};
 use scalo::transport::{
     HttpAuth, HttpEndpoint, HttpTransport, HttpTransportConfig, PayloadFormat, ProxyConfig,
     Record as WireRecord, RecordMeta, SendResult, TransportSender as _,
@@ -162,6 +162,8 @@ pub struct TlsSettings {
     pub client_identity: Option<PathBuf>,
     /// The TLS profile.
     pub profile: TlsProfile,
+    /// What the connection adds to the profile for a receiver that can't meet it.
+    pub exception: Option<TlsException>,
 }
 
 impl TlsSettings {
@@ -182,6 +184,7 @@ impl TlsSettings {
         };
         Ok(ClientTlsConfig {
             profile: self.profile.to_scalo(),
+            exception: self.exception.clone(),
             trust: if self.exclusive {
                 TrustChoice::Bundle
             } else {

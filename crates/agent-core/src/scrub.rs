@@ -462,7 +462,7 @@ pub fn check(section: &ScrubSection) -> Result<(), (String, String)> {
                     FIELD_RULE,
                     "takes no value allowlist: leave its fields alone with `except_fields`",
                 ),
-                ScrubError::GlobalAllowlist { reason, .. } => (
+                ScrubError::Allowlist { reason, .. } => (
                     format!("allow_values[{i}].regexes"),
                     format!("a regex doesn't compile: {reason}"),
                 ),

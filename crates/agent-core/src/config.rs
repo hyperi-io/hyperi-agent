@@ -123,9 +123,10 @@ pub struct AgentConfig {
     /// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
     #[serde(default)]
     pub metrics: MetricsSection,
-    /// Settings each TLS profile takes, for every connection that names the profile.
-    #[serde(default)]
-    pub tls: TlsProfilesSection,
+    /// Retired, and refused at load: TLS 1.2 is a sink's `tls.exception`.
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
+    pub tls: Option<serde_json::Value>,
     /// Where to send it.
     pub sink: SinkSection,
     /// The service definitions, built in and the site's own, read when the file is loaded.
@@ -1668,11 +1669,15 @@ impl TlsSection {
             exclusive: self.exclusive,
             client_identity: self.client_identity.clone(),
             profile: self.profile,
+            exception: self.exception.clone(),
         }
     }
 
     const fn is_default(&self) -> bool {
-        self.extra_ca.is_empty() && !self.exclusive && self.client_identity.is_none()
+        self.extra_ca.is_empty()
+            && !self.exclusive
+            && self.client_identity.is_none()
+            && self.exception.is_none()
     }
 }
 
@@ -1859,80 +1864,85 @@ pub struct TlsSection {
     pub exclusive: bool,
     /// Absolute path of a PEM file with a client certificate chain and key.
     pub client_identity: Option<PathBuf>,
-    /// The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+    /// The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
     #[serde(default)]
     pub profile: TlsProfile,
+    /// What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+    #[schemars(with = "Option<TlsExceptionSchema>")]
+    pub exception: Option<scalo::tls::TlsException>,
 }
 
 /// A TLS profile, by name.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TlsProfile {
-    /// TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
+    /// TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
     #[default]
-    #[serde(alias = "strong", alias = "commercial")]
-    Standard,
-    /// TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
     Cnsa2,
-    /// TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+    /// TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
     Cnsa2Strict,
+    /// `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+    PublicWeb,
 }
 
 impl TlsProfile {
+    const NAMES: [&str; 3] = ["cnsa2", "cnsa2-strict", "public-web"];
+
     /// scalo's profile of this name.
     #[must_use]
-    pub const fn to_scalo(self) -> scalo::crypto::CryptoProfile {
+    pub const fn to_scalo(self) -> scalo::tls::CryptoProfile {
         match self {
-            Self::Standard => scalo::crypto::CryptoProfile::Standard,
-            Self::Cnsa2 => scalo::crypto::CryptoProfile::Cnsa2,
-            Self::Cnsa2Strict => scalo::crypto::CryptoProfile::Cnsa2Strict,
+            Self::Cnsa2 => scalo::tls::CryptoProfile::Cnsa2,
+            Self::Cnsa2Strict => scalo::tls::CryptoProfile::Cnsa2Strict,
+            Self::PublicWeb => scalo::tls::CryptoProfile::PublicWeb,
         }
     }
 }
 
-/// The `tls` section: settings for each profile.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TlsProfilesSection {
-    /// Per-profile settings. A profile left out keeps the agent's default.
-    #[serde(default)]
-    pub profiles: TlsProfileOptions,
+impl<'de> Deserialize<'de> for TlsProfile {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        match name.as_str() {
+            "cnsa2" => Ok(Self::Cnsa2),
+            "cnsa2-strict" => Ok(Self::Cnsa2Strict),
+            "public-web" => Ok(Self::PublicWeb),
+            "standard" | "strong" | "commercial" | "prod" | "devtest" | "highsec" => {
+                Err(serde::de::Error::custom(format!(
+                    "TLS profile `{name}` is retired: use `cnsa2`, the default, and give a receiver that can't meet it a `tls.exception`"
+                )))
+            }
+            _ => Err(serde::de::Error::unknown_variant(&name, &Self::NAMES)),
+        }
+    }
 }
 
-/// Settings for each profile.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TlsProfileOptions {
-    /// The `standard` profile. A `strong` or `commercial` entry sets it.
-    #[serde(alias = "strong", alias = "commercial")]
-    pub standard: Option<ProfileOption>,
-    /// The `cnsa2` profile, which takes no TLS 1.2.
-    pub cnsa2: Option<ProfileOption>,
+/// The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
+/// profile for one sink. Each axis adds names after the profile's own.
+#[derive(JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[expect(dead_code, reason = "read only by schemars")]
+struct TlsExceptionSchema {
+    /// Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
+    name: String,
+    /// Why the receiver can't meet the profile, logged at start.
+    reason: String,
+    /// TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
+    versions: Option<Names>,
+    /// Cipher suites, by IANA name.
+    ciphers: Option<Names>,
+    /// Key exchange groups, such as `x25519` or `secp256r1`.
+    groups: Option<Names>,
+    /// Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
+    signatures: Option<Names>,
 }
 
-/// One profile's settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileOption {
-    /// Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
-    pub allow_tls12: bool,
-}
-
-/// Each TLS profile's settings from `section`, over scalo's default of TLS 1.3 only.
-fn tls_profiles(section: TlsProfilesSection) -> scalo::crypto::TlsProfiles {
-    use scalo::crypto::{CryptoProfile, TlsProfiles};
-    let allow = |option: Option<ProfileOption>| option.is_some_and(|o| o.allow_tls12);
-    let profiles = &section.profiles;
-    TlsProfiles::default()
-        .with_tls12(CryptoProfile::Standard, allow(profiles.standard))
-        .with_tls12(CryptoProfile::Cnsa2, allow(profiles.cnsa2))
-}
-
-/// Sets each TLS profile's settings for the process from `section`. Only the first call counts,
-/// so a change takes effect at the next start.
-pub fn set_tls_defaults(section: &TlsProfilesSection) {
-    // Config validation refuses settings scalo would, and a second call is a reload.
-    let _ = scalo::crypto::TlsProfiles::set_app_default(tls_profiles(*section));
+/// One name, a comma-separated list, or a list.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "read only by schemars")]
+enum Names {
+    One(String),
+    Many(Vec<String>),
 }
 
 /// An NDJSON file sink.
@@ -2041,6 +2051,14 @@ impl Checker<'_> {
         self.ca_files(&format!("{key}.extra_ca"), &tls.extra_ca)?;
         if let Some(identity) = &tls.client_identity {
             self.absolute(&format!("{key}.client_identity"), identity)?;
+        }
+        if let Some(exception) = &tls.exception {
+            scalo::tls::ProfileSettings::new(
+                tls.profile.to_scalo(),
+                scalo::tls::KeyShare::default(),
+            )
+            .with_exception(exception)
+            .map_err(|e| self.invalid(format!("{key}.exception"), e.to_string()))?;
         }
         Ok(())
     }
@@ -2381,10 +2399,10 @@ impl AgentConfig {
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
         self.validate_metrics(&check)?;
-        if self.tls.profiles.cnsa2.is_some_and(|o| o.allow_tls12) {
+        if self.tls.is_some() {
             return Err(check.invalid(
-                "tls.profiles.cnsa2.allow_tls12",
-                "cnsa2 is TLS 1.3 only, so it takes no TLS 1.2",
+                "tls",
+                "retired: a sink that needs TLS 1.2 sets `tls.exception` with `versions: tls12`",
             ));
         }
         if let Some(eps) = self.collection.budget.eps {
@@ -4060,8 +4078,33 @@ sink:
                 "sink.endpoints[0].url: `http://hub.example/ingest` sends the credentials in clear",
             ),
             (
-                &format!("{GOOD}tls: {{ profiles: {{ cnsa2: {{ allow_tls12: true }} }} }}\n"),
-                "tls.profiles.cnsa2.allow_tls12: cnsa2 is TLS 1.3 only",
+                &format!("{GOOD}tls: {{ profiles: {{ standard: {{ allow_tls12: true }} }} }}\n"),
+                "tls: retired: a sink that needs TLS 1.2 sets `tls.exception`",
+            ),
+            (
+                &GOOD.replace("  type: http\n", "  type: http\n  tls: { profile: standard }\n"),
+                "TLS profile `standard` is retired",
+            ),
+            (
+                &GOOD.replace(
+                    "  type: http\n",
+                    "  type: http\n  tls: { profile: cnsa2-strict, exception: { name: hub, reason: r, versions: tls12 } }\n",
+                ),
+                "sink.tls.exception",
+            ),
+            (
+                &GOOD.replace(
+                    "  type: http\n",
+                    "  type: http\n  tls: { exception: { name: hub, reason: r, groups: no-such-group } }\n",
+                ),
+                "no-such-group",
+            ),
+            (
+                &GOOD.replace(
+                    "  type: http\n",
+                    "  type: http\n  tls: { exception: { name: hub, versions: tls12 } }\n",
+                ),
+                "reason",
             ),
             (
                 &GOOD.replace("  type: http\n", "  type: http\n  tls: { profile: fips }\n"),
@@ -4578,54 +4621,53 @@ sink:
     }
 
     #[test]
-    fn a_sink_tls_profile_reaches_its_settings_and_standard_is_the_default() {
-        let profile = |extra: &str| {
+    fn a_sink_tls_profile_and_exception_reach_its_settings_and_cnsa2_is_the_default() {
+        let settings = |extra: &str| {
             let config =
                 load(&GOOD.replace("  type: http\n", &format!("  type: http\n{extra}"))).unwrap();
             let SinkSection::Http(http) = &config.sink else {
                 panic!("not an http sink")
             };
-            http.tls.to_settings().profile
+            http.tls.to_settings()
         };
-        assert_eq!(profile(""), TlsProfile::Standard);
+        assert_eq!(settings("").profile, TlsProfile::Cnsa2);
+        assert!(settings("").exception.is_none());
         for (name, want) in [
-            ("standard", TlsProfile::Standard),
-            ("strong", TlsProfile::Standard),
-            ("commercial", TlsProfile::Standard),
             ("cnsa2", TlsProfile::Cnsa2),
             ("cnsa2-strict", TlsProfile::Cnsa2Strict),
+            ("public-web", TlsProfile::PublicWeb),
         ] {
             assert_eq!(
-                profile(&format!("  tls: {{ profile: {name} }}\n")),
+                settings(&format!("  tls: {{ profile: {name} }}\n")).profile,
                 want,
                 "{name}"
             );
         }
-
-        // Unset, every profile is TLS 1.3 only, as in scalo.
-        let defaults = tls_profiles(TlsProfilesSection::default());
-        let tls12 = |profile: TlsProfile| defaults.options(profile.to_scalo()).allow_tls12;
-        assert!(!tls12(TlsProfile::Standard));
-        assert!(!tls12(TlsProfile::Cnsa2));
-
-        // A `strong` or `commercial` entry from an older config sets `standard`.
-        for name in ["standard", "strong", "commercial"] {
-            let opted_in = load(&format!(
-                "{GOOD}tls: {{ profiles: {{ {name}: {{ allow_tls12: true }} }} }}\n"
-            ))
-            .unwrap();
-            assert_eq!(
-                opted_in.tls.profiles.standard,
-                Some(ProfileOption { allow_tls12: true }),
-                "{name}"
+        for name in [
+            "standard",
+            "strong",
+            "commercial",
+            "prod",
+            "devtest",
+            "highsec",
+        ] {
+            let refused = GOOD.replace(
+                "  type: http\n",
+                &format!("  type: http\n  tls: {{ profile: {name} }}\n"),
             );
-            assert!(
-                tls_profiles(opted_in.tls)
-                    .options(TlsProfile::Standard.to_scalo())
-                    .allow_tls12,
-                "{name}"
-            );
+            assert!(load(&refused).is_err(), "{name}");
         }
+
+        let hub = settings(
+            "  tls: { exception: { name: esh-intake, reason: TLS 1.2 only, versions: tls12 } }\n",
+        );
+        let exception = hub.exception.unwrap();
+        assert_eq!(exception.name(), "esh-intake");
+        assert_eq!(exception.reason(), "TLS 1.2 only");
+        assert_eq!(
+            exception.names(scalo::tls::ExceptionAxis::Versions),
+            ["tls12"]
+        );
     }
 
     #[test]

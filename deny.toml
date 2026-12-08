@@ -33,6 +33,11 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "webpki-roots"
 allow = ["CDLA-Permissive-2.0"]
 
+# Boost-licensed xxHash, which grippo hashes with.
+[[licenses.exceptions]]
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

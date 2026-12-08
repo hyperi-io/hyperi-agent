@@ -214,48 +214,126 @@
             },
             "profile": {
               "title": "TLS profile",
-              "description": "The TLS profile: standard (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), cnsa2 (CNSA 2.0 groups) or cnsa2-strict (ML-KEM-1024 and ML-DSA-87 alone). strong and commercial load as standard. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. standard: TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when tls.profiles.standard.allow_tls12 is true. cnsa2: TLS 1.3 only, ML-KEM-1024, SecP384r1MLKEM1024 or P-384 key exchange. cnsa2-strict: TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Default: standard",
+              "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
               "property_order": 12,
               "type": "string",
               "enum": [
-                "standard",
                 "cnsa2",
-                "cnsa2-strict"
+                "cnsa2-strict",
+                "public-web"
               ],
               "options": {
                 "infoText": "Config key: sink.tls.profile",
                 "enum_titles": [
-                  "standard",
                   "cnsa2",
-                  "cnsa2-strict"
+                  "cnsa2-strict",
+                  "public-web"
                 ]
               }
-            }
-          }
-        }
-      }
-    },
-    "tls": {
-      "title": "Tls",
-      "type": "object",
-      "properties": {
-        "profiles": {
-          "title": "Profiles",
-          "type": "object",
-          "properties": {
-            "standard": {
-              "title": "Standard",
-              "type": "object",
-              "properties": {
-                "allow_tls12": {
-                  "title": "Allow TLS 1.2 on the standard profile",
-                  "description": "Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in tls_tls12_handshakes_total. For receivers that offer no TLS 1.3. Takes effect at the next start.",
-                  "property_order": 13,
-                  "type": "boolean",
-                  "options": {
-                    "infoText": "Config key: tls.profiles.standard.allow_tls12"
+            },
+            "exception": {
+              "title": "TLS exception",
+              "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
+              "property_order": 13,
+              "anyOf": [
+                {
+                  "description": "The schema of tls.exception, which scalo's TlsException reads: a named widening of the profile for one sink. Each axis adds names after the profile's own.",
+                  "type": "object",
+                  "properties": {
+                    "ciphers": {
+                      "description": "Cipher suites, by IANA name.",
+                      "anyOf": [
+                        {
+                          "description": "One name, a comma-separated list, or a list.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        {}
+                      ]
+                    },
+                    "groups": {
+                      "description": "Key exchange groups, such as x25519 or secp256r1.",
+                      "anyOf": [
+                        {
+                          "description": "One name, a comma-separated list, or a list.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        {}
+                      ]
+                    },
+                    "name": {
+                      "description": "Labels the sink's handshakes in tls_client_handshakes_total: letters, digits, ., _ and -, at most 63.",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "Why the receiver can't meet the profile, logged at start.",
+                      "type": "string"
+                    },
+                    "signatures": {
+                      "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
+                      "anyOf": [
+                        {
+                          "description": "One name, a comma-separated list, or a list.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        {}
+                      ]
+                    },
+                    "versions": {
+                      "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
+                      "anyOf": [
+                        {
+                          "description": "One name, a comma-separated list, or a list.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        {}
+                      ]
+                    }
                   }
-                }
+                },
+                {}
+              ],
+              "options": {
+                "infoText": "Config key: sink.tls.exception"
               }
             }
           }
@@ -1576,21 +1654,126 @@
                 },
                 "profile": {
                   "title": "Metrics TLS profile",
-                  "description": "The TLS profile: standard (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), cnsa2 (CNSA 2.0 groups) or cnsa2-strict (ML-KEM-1024 and ML-DSA-87 alone). strong and commercial load as standard. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. standard: TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when tls.profiles.standard.allow_tls12 is true. cnsa2: TLS 1.3 only, ML-KEM-1024, SecP384r1MLKEM1024 or P-384 key exchange. cnsa2-strict: TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Default: standard",
+                  "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
                   "property_order": 28,
                   "type": "string",
                   "enum": [
-                    "standard",
                     "cnsa2",
-                    "cnsa2-strict"
+                    "cnsa2-strict",
+                    "public-web"
                   ],
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.profile",
                     "enum_titles": [
-                      "standard",
                       "cnsa2",
-                      "cnsa2-strict"
+                      "cnsa2-strict",
+                      "public-web"
                     ]
+                  }
+                },
+                "exception": {
+                  "title": "Metrics TLS exception",
+                  "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
+                  "property_order": 29,
+                  "anyOf": [
+                    {
+                      "description": "The schema of tls.exception, which scalo's TlsException reads: a named widening of the profile for one sink. Each axis adds names after the profile's own.",
+                      "type": "object",
+                      "properties": {
+                        "ciphers": {
+                          "description": "Cipher suites, by IANA name.",
+                          "anyOf": [
+                            {
+                              "description": "One name, a comma-separated list, or a list.",
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              ]
+                            },
+                            {}
+                          ]
+                        },
+                        "groups": {
+                          "description": "Key exchange groups, such as x25519 or secp256r1.",
+                          "anyOf": [
+                            {
+                              "description": "One name, a comma-separated list, or a list.",
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              ]
+                            },
+                            {}
+                          ]
+                        },
+                        "name": {
+                          "description": "Labels the sink's handshakes in tls_client_handshakes_total: letters, digits, ., _ and -, at most 63.",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "Why the receiver can't meet the profile, logged at start.",
+                          "type": "string"
+                        },
+                        "signatures": {
+                          "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
+                          "anyOf": [
+                            {
+                              "description": "One name, a comma-separated list, or a list.",
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              ]
+                            },
+                            {}
+                          ]
+                        },
+                        "versions": {
+                          "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
+                          "anyOf": [
+                            {
+                              "description": "One name, a comma-separated list, or a list.",
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              ]
+                            },
+                            {}
+                          ]
+                        }
+                      }
+                    },
+                    {}
+                  ],
+                  "options": {
+                    "infoText": "Config key: metrics.otlp.tls.exception"
                   }
                 }
               }
@@ -1606,7 +1789,7 @@
         "enabled": {
           "title": "Let administrators watch records live",
           "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
-          "property_order": 29,
+          "property_order": 30,
           "type": "boolean",
           "options": {
             "infoText": "Config key: tap.enabled"
@@ -1621,7 +1804,7 @@
         "enabled": {
           "title": "Queue records on disk while the sink fails",
           "description": "Turns the queue on. It lives in spool under state_dir, and a healthy sink never writes to it. Default: false",
-          "property_order": 30,
+          "property_order": 31,
           "type": "boolean",
           "options": {
             "infoText": "Config key: spool.enabled"
@@ -1630,7 +1813,7 @@
         "max_mb": {
           "title": "Disk queue size",
           "description": "Most MiB the queue's files take on disk. At least 64. Default: 1024",
-          "property_order": 31,
+          "property_order": 32,
           "type": "integer",
           "minimum": 64,
           "maximum": 4294967295,
@@ -1647,7 +1830,7 @@
         "mode": {
           "title": "Scrub mode",
           "description": "What a scrub does to a record no scrub rule matches. enforce: What is found is replaced with a token. observe: What is found is counted, and the record is sent as it is. off: Nothing is looked for. Default: enforce",
-          "property_order": 32,
+          "property_order": 33,
           "type": "string",
           "enum": [
             "enforce",
@@ -1666,7 +1849,7 @@
         "redaction": {
           "title": "Scrub redaction",
           "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<32 hex>], from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same. Default: mask",
-          "property_order": 33,
+          "property_order": 34,
           "type": "string",
           "enum": [
             "mask",
@@ -1683,7 +1866,7 @@
         "hash_key_file": {
           "title": "Scrub hash key file",
           "description": "With redaction: hash: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
-          "property_order": 34,
+          "property_order": 35,
           "type": "string",
           "options": {
             "infoText": "Config key: scrub.hash_key_file"

@@ -137,15 +137,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "android_system_properties"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "annotate-snippets"
 version = "0.12.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -574,15 +565,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d7008e7aec1c7ea461e0c670b9d2aaf8fc8049ab10de26647a2065c7c9c5446"
 dependencies = [
  "antlr4rust",
- "base64 0.22.1",
- "chrono",
- "chrono-tz",
  "lazy_static",
  "nom",
  "pastey",
  "regex",
  "serde",
- "serde_json",
  "thiserror",
 ]
 
@@ -616,28 +603,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "iana-time-zone",
- "num-traits",
- "serde",
- "windows-link 0.2.1",
-]
-
-[[package]]
-name = "chrono-tz"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
-dependencies = [
- "chrono",
- "phf",
 ]
 
 [[package]]
@@ -1385,14 +1350,19 @@ dependencies = [
 
 [[package]]
 name = "grippo"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4573c7fb76ca327480149197e40bfa5bb3059624c44fe1505193cfe88a23eaf8"
+checksum = "fd5051f2bce0c474e61b1369aad0ba5067a06d1b8c06d0dd9a017daaa94fdcdb"
 dependencies = [
+ "ahash",
  "aho-corasick",
+ "cel",
  "encoding_rs",
  "hmac",
  "iban_validate",
+ "jiff",
+ "jiff-core",
+ "jiff-tzdb",
  "memchr",
  "regex-automata",
  "regex-syntax",
@@ -1405,6 +1375,7 @@ dependencies = [
  "tracing",
  "unicode-security",
  "wide",
+ "xxhash-rust",
  "zeroize",
 ]
 
@@ -1655,30 +1626,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "winresource",
-]
-
-[[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -2665,24 +2612,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phf"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
-dependencies = [
- "phf_shared",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
 name = "pin-project"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3532,9 +3461,9 @@ dependencies = [
 
 [[package]]
 name = "scalo"
-version = "2.14.70"
+version = "2.14.74"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f15befcebe1e0e68dfd5399800dbfcf83401a3b9463e4745b7fec828b529ad27"
+checksum = "40d9d9be41aa0b5085400e405d4c783a46cfa5252c17a2e6a1057a3487f0b780"
 dependencies = [
  "arc-swap",
  "backon",
@@ -3550,6 +3479,7 @@ dependencies = [
  "futures-util",
  "grippo",
  "http",
+ "httpdate",
  "hyper-util",
  "ipnet",
  "ipnet-trie",
@@ -3867,12 +3797,6 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
-
-[[package]]
-name = "siphasher"
-version = "1.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "sketches-ddsketch"
@@ -5313,6 +5237,12 @@ dependencies = [
  "thiserror",
  "time",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yansi"

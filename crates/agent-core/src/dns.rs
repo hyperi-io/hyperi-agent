@@ -18,7 +18,7 @@ use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RecordType};
 use reqwest::Url;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
-use scalo::tls::{CryptoProfile, KeyShare, ProfileSettings, TlsProfiles};
+use scalo::tls::{CryptoProfile, KeyShare, ProfileSettings};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinSet;
@@ -67,19 +67,16 @@ impl Doh {
         Self::trusting(roots)
     }
 
-    /// A client on the `standard` profile, trusting `roots` and nothing else.
+    /// A client on the `public-web` profile, which public resolvers' CA chains need, trusting
+    /// `roots` and nothing else.
     ///
     /// # Errors
     ///
-    /// The TLS settings are refused, or the TLS or HTTP client could not be built.
+    /// The TLS or HTTP client could not be built.
     pub fn trusting(roots: RootCertStore) -> Result<Self, String> {
-        let profile = ProfileSettings::new(
-            CryptoProfile::Standard,
-            &TlsProfiles::from_cascade()?,
-            KeyShare::default(),
-        );
+        let profile = ProfileSettings::new(CryptoProfile::PublicWeb, KeyShare::default());
         let mut tls = ClientConfig::builder_with_provider(profile.provider())
-            .with_protocol_versions(profile.versions())
+            .with_protocol_versions(&profile.versions())
             .map_err(|e| e.to_string())?
             .with_root_certificates(roots)
             .with_no_client_auth();

@@ -39,9 +39,6 @@
     <category name="Spool" displayName="$(string.Category_Spool)">
       <parentCategory ref="HyperIAgent" />
     </category>
-    <category name="Tls" displayName="$(string.Category_Tls)">
-      <parentCategory ref="HyperIAgent" />
-    </category>
     <category name="Scrub" displayName="$(string.Category_Scrub)">
       <parentCategory ref="HyperIAgent" />
     </category>
@@ -161,23 +158,24 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <enum id="SinkTlsProfile" valueName="profile" required="true">
-          <item displayName="$(string.SinkTlsProfile_standard)">
-            <value><string>standard</string></value>
-          </item>
           <item displayName="$(string.SinkTlsProfile_cnsa2)">
             <value><string>cnsa2</string></value>
           </item>
           <item displayName="$(string.SinkTlsProfile_cnsa2_strict)">
             <value><string>cnsa2-strict</string></value>
           </item>
+          <item displayName="$(string.SinkTlsProfile_public_web)">
+            <value><string>public-web</string></value>
+          </item>
         </enum>
       </elements>
     </policy>
-    <policy name="TlsProfilesStandardAllowTls12" class="Machine" displayName="$(string.TlsProfilesStandardAllowTls12)" explainText="$(string.TlsProfilesStandardAllowTls12_Help)" key="Software\Policies\HyperI\Agent\tls\profiles\standard" valueName="allow_tls12">
-      <parentCategory ref="Tls" />
+    <policy name="SinkTlsException" class="Machine" displayName="$(string.SinkTlsException)" explainText="$(string.SinkTlsException_Help)" key="Software\Policies\HyperI\Agent\sink\tls" presentation="$(presentation.SinkTlsException)">
+      <parentCategory ref="SinkTls" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />
-      <enabledValue><string>true</string></enabledValue>
-      <disabledValue><string>false</string></disabledValue>
+      <elements>
+        <text id="SinkTlsException" valueName="exception" required="true" maxLength="4096" />
+      </elements>
     </policy>
     <policy name="DiscoverServices" class="Machine" displayName="$(string.DiscoverServices)" explainText="$(string.DiscoverServices_Help)" key="Software\Policies\HyperI\Agent\discover" presentation="$(presentation.DiscoverServices)">
       <parentCategory ref="Discovery" />
@@ -286,16 +284,23 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <enum id="MetricsOtlpTlsProfile" valueName="profile" required="true">
-          <item displayName="$(string.MetricsOtlpTlsProfile_standard)">
-            <value><string>standard</string></value>
-          </item>
           <item displayName="$(string.MetricsOtlpTlsProfile_cnsa2)">
             <value><string>cnsa2</string></value>
           </item>
           <item displayName="$(string.MetricsOtlpTlsProfile_cnsa2_strict)">
             <value><string>cnsa2-strict</string></value>
           </item>
+          <item displayName="$(string.MetricsOtlpTlsProfile_public_web)">
+            <value><string>public-web</string></value>
+          </item>
         </enum>
+      </elements>
+    </policy>
+    <policy name="MetricsOtlpTlsException" class="Machine" displayName="$(string.MetricsOtlpTlsException)" explainText="$(string.MetricsOtlpTlsException_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp\tls" presentation="$(presentation.MetricsOtlpTlsException)">
+      <parentCategory ref="MetricsTls" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="MetricsOtlpTlsException" valueName="exception" required="true" maxLength="4096" />
       </elements>
     </policy>
     <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">

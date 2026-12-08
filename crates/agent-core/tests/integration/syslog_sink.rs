@@ -87,7 +87,7 @@ async fn closing_receiver() -> (String, Received, Arc<AtomicUsize>) {
 
 /// A TLS syslog receiver for `localhost`, and its certificate as PEM.
 async fn tls_receiver() -> (String, Received, String) {
-    let issued = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let issued = crate::common::self_signed(vec!["localhost".to_owned()]);
     let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(issued.signing_key.serialize_der()));
     let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let config = ServerConfig::builder_with_provider(provider)
