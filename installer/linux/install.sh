@@ -187,10 +187,9 @@ macos() {
 		return
 	fi
 	umask 022
-	# Rosetta reports an Intel shell on Apple silicon.
-	arch=x86_64
-	[ "$(sysctl -in hw.optional.arm64)" = 1 ] && arch=aarch64
-	name="hyperi-agent-macos-${arch}.tar.gz"
+	# Asks the hardware, as Rosetta reports an Intel shell on Apple silicon.
+	[ "$(sysctl -in hw.optional.arm64)" = 1 ] || die "hyperi-agent runs on Apple silicon Macs only"
+	name="hyperi-agent-macos-aarch64.tar.gz"
 	fetch "${name}" "${work}/hyperi-agent.tar.gz"
 	${local_pkgs} || verify_macos
 	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"

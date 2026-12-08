@@ -6,7 +6,7 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-# Run as root on a Mac without the agent: test-install.sh <folder holding hyperi-agent-macos-<arch>.tar.gz>.
+# Run as root on an Apple silicon Mac without the agent: test-install.sh <folder holding hyperi-agent-macos-aarch64.tar.gz>.
 # The signature cases sign with throwaway RSA keys in place of HyperI's update key.
 set -eu
 
@@ -16,9 +16,7 @@ installer="${here}/../linux/install.sh"
 label=io.hyperi.agent
 config="/Library/Application Support/HyperI/Agent/agent.yaml"
 ssl=/usr/bin/openssl
-arch=x86_64
-[ "$(sysctl -in hw.optional.arm64)" = 1 ] && arch=aarch64
-name="hyperi-agent-macos-${arch}.tar.gz"
+name="hyperi-agent-macos-aarch64.tar.gz"
 work=$(mktemp -d)
 log=/var/log/hyperi-agent-test.log
 out=/var/log/hyperi-agent-test/out.ndjson
