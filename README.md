@@ -14,12 +14,6 @@ The agents from the big log platforms have all gone back to steering your data i
 
 More at <https://hyperi.io/open-source/hyperi-agent/>.
 
-> **Agents are a last resort.** Nobody running IT infrastructure wants yet another agent on every host. So we collect in this order, and drop to the next only where the one before cannot reach:
->
-> 1. Agentless: what the platform already sends, set up centrally. Windows Event Forwarding, syslog.
-> 2. Platform-native, opinionated and automated: the platform's own logging, configured and deployed by us. Sysmon and the Windows audit policy (edge-integration-windows), auditd and rsyslog (edge-integration-linux), Endpoint Security and the unified log (edge-integration-macos).
-> 3. An agent, for what neither reaches: hosts outside a domain, log files, and channels WEF cannot carry, such as DNS server analytic logging. Ours is hyperi-agent. Third-party agents a site already runs, such as Elastic Beats, are taken natively too.
-
 ## What it does
 
 - Tails log files by glob, and resumes each file where it left off after a restart or a crash.
