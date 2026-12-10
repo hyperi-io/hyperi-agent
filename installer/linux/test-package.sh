@@ -58,6 +58,9 @@ log=/var/log/hyperi-agent-test.log
 echo "only root reads this" >"${log}"
 chmod 0600 "${log}"
 printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >/etc/hyperi-agent/agent.yaml
+# As a tool running under umask 000 leaves them, which the install tightens.
+chmod 0777 /etc/hyperi-agent
+chmod 0666 /etc/hyperi-agent/agent.yaml
 if [ -d /run/systemd/system ]; then
 	# A short watchdog, so the test outlasts it.
 	mkdir -p /run/systemd/system/hyperi-agent.service.d
@@ -90,6 +93,9 @@ HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install failed"
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }' \
 	"the service runs after the install"
+modes="$(stat -c %a /etc/hyperi-agent) $(stat -c %a /etc/hyperi-agent/agent.yaml)"
+[ "${modes}" = "755 644" ] || fail "the install left the config's folder and file at ${modes}, not 755 644"
+echo "ok: the install took group and world write off the site's config"
 pid=$(agent_pid)
 grep -q '^Uid:.*[[:space:]]0[[:space:]]' "/proc/${pid}/status" && fail "the agent runs as root"
 grep -q '^CapAmb:[[:space:]]*0000000000000004$' "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
