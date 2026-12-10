@@ -23,11 +23,11 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_RUST || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
             features: jemalloc,fips
             exe: target/release/hyperi-agent
           - os: windows
-            runner: ${{ vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
             features: fips
             exe: target/release/hyperi-agent.exe
     runs-on: ${{ matrix.runner }}

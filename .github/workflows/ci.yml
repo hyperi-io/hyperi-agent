@@ -95,8 +95,8 @@ jobs:
       CI_TOOLS_APP_PRIVATE_KEY: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
       HYPERCI_BLOCKED_WORDS: ${{ secrets.HYPERCI_BLOCKED_WORDS }}
 
-  # Outside hyperi-ci: the Windows installer, built and installed on the runner GH_RUNNER_WINDOWS
-  # names, else GitHub-hosted windows-2025. msi-pr.yml runs it for a pull request that changes
+  # Outside hyperi-ci: the Windows installer, built and installed on the org runner map's Windows
+  # runner. msi-pr.yml runs it for a pull request that changes
   # installer or Windows code.
   msi:
     if: github.event_name != 'pull_request'
@@ -150,7 +150,7 @@ jobs:
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
     if: needs.ci.outputs.will-release == 'true'
-    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -198,7 +198,7 @@ jobs:
   github-assets:
     needs: [ci, msi-release, linux-publish, macos-release]
     if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
-    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 15
     permissions:
       contents: write
