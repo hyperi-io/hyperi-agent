@@ -30,6 +30,8 @@ fi
 
 # The config is the site's, placed by its deployment tool, so the service starts only once it is there.
 config=/etc/hyperi-agent/agent.yaml
+# The agent refuses a config others can write, as one made under umask 000 would be.
+if [ -d /etc/hyperi-agent ]; then chmod -R go-w /etc/hyperi-agent; fi
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
 	systemctl enable hyperi-agent.service
