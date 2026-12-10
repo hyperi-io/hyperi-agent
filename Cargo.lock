@@ -1617,7 +1617,6 @@ dependencies = [
  "mimalloc",
  "scalo",
  "serde_json",
- "sha2",
  "tempfile",
  "tikv-jemallocator",
  "time",

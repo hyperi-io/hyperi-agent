@@ -91,5 +91,4 @@ hyperi-agent collects a host's log files, Event Log and journal, and delivers th
 
 - Depends on scalo-rs: the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, the CEL filter engine, the memory guard, the gRPC Vector client and the OTLP transport come from the `scalo` crate, in the version range `Cargo.toml` pins.
 - Depends on hyperi-ci: `.github/workflows/ci.yml` calls hyperi-ci's reusable `rust-ci.yml`, configured by `.hyperi-ci.yaml`.
-- Shares the "Agents are a last resort" README banner with edge-integration-windows, edge-integration-linux and edge-integration-macos. `tests/smoke.rs` fails if this copy drifts.
 - Sends JSON batches to an HTTPS intake, such as EdgeStream Hub's. Nothing depends on this repo: dfe-infra's `suite.yaml` has no edge to it.
