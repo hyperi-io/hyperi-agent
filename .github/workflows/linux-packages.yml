@@ -19,6 +19,11 @@ name: Linux packages
         description: "The release channel from .hyperi-ci.yaml: release, beta or alpha."
         value: ${{ jobs.package.outputs.channel }}
   workflow_dispatch:
+    inputs:
+      test-runner:
+        type: string
+        default: ""
+        description: "A runner label for the install tests, to trial one. Empty takes the default."
 
 permissions:
   contents: read
@@ -162,7 +167,7 @@ jobs:
             ready: test -f /ready
             init: --init
     # A full VM: ARC pods can't boot a service manager with ambient caps in a nested container.
-    runs-on: ${{ github.event.repository.private && 'namespace-profile-hyperi-amd64-4x8' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.test-runner || (github.event.repository.private && 'namespace-profile-hyperi-amd64-4x8' || 'ubuntu-latest') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

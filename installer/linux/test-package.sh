@@ -22,6 +22,11 @@ fail() {
 		systemctl --no-pager --failed >&2 || true
 		journalctl -u hyperi-agent --no-pager | tail -n 30 >&2
 	fi
+	# OpenRC sends the agent's output to a syslog the container doesn't run, so ask it directly.
+	if id hyperi-agent >/dev/null 2>&1 && [ -x /usr/bin/hyperi-agent ]; then
+		echo "the agent, run in the foreground as its user for 5 s:" >&2
+		su -s /bin/sh -c 'timeout 5 /usr/bin/hyperi-agent run' hyperi-agent 2>&1 | tail -n 30 >&2 || true
+	fi
 	exit 1
 }
 
@@ -78,7 +83,7 @@ else
 	echo "skip: apk runs pre-install after it unpacks, so the space check is not tested on Alpine"
 fi
 
-HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh"
+HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install failed"
 # systemd holds a Type=notify unit at activating until the agent sends READY=1.
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }' \
