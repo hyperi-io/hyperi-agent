@@ -102,13 +102,33 @@
       - [5.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`](#metrics_otlp_anyOf_i0_timeout_ms)
       - [5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`](#metrics_otlp_anyOf_i0_tls)
         - [5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-        - [5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-        - [5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-          - [5.4.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-        - [5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-          - [5.4.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-          - [5.4.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-          - [5.4.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+        - [5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+          - [5.4.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+            - [5.4.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+              - [5.4.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+                - [5.4.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+                - [5.4.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                  - [5.4.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+              - [5.4.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+            - [5.4.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+              - [5.4.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+              - [5.4.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+            - [5.4.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+            - [5.4.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+            - [5.4.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+              - [5.4.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+              - [5.4.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+            - [5.4.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+              - [5.4.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+              - [5.4.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+          - [5.4.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+        - [5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+        - [5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+          - [5.4.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+        - [5.4.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+          - [5.4.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+          - [5.4.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+          - [5.4.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
 - [6. Property `AgentConfig > pipeline`](#pipeline)
   - [6.1. Property `AgentConfig > pipeline > allow_complex_filters`](#pipeline_allow_complex_filters)
@@ -175,13 +195,33 @@
     - [8.1.7. Property `AgentConfig > sink > oneOf > item 0 > proxy`](#sink_oneOf_i0_proxy)
     - [8.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`](#sink_oneOf_i0_tls)
       - [8.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+      - [8.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [8.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [8.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [8.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [8.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [8.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [8.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [8.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [8.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [8.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [8.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [8.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [8.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [8.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [8.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [8.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [8.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [8.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [8.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [8.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [8.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [8.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [8.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [8.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [8.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [8.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [8.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
   - [8.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
     - [8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
@@ -192,13 +232,33 @@
     - [8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
     - [8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
       - [8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.2.6.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.2.6.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.2.6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.2.6.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+      - [8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [8.2.6.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [8.2.6.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [8.2.6.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [8.2.6.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [8.2.6.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [8.2.6.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [8.2.6.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [8.2.6.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [8.2.6.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [8.2.6.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [8.2.6.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [8.2.6.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [8.2.6.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [8.2.6.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [8.2.6.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [8.2.6.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [8.2.6.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [8.2.6.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [8.2.6.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [8.2.6.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [8.2.6.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [8.2.6.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [8.2.6.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [8.2.6.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
       - [8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
       - [8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
@@ -209,13 +269,33 @@
       - [8.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection](#sink_oneOf_i2_filters_items)
     - [8.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`](#sink_oneOf_i2_tls)
       - [8.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.3.3.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.3.3.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.3.3.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.3.3.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+      - [8.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [8.3.3.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [8.3.3.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [8.3.3.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [8.3.3.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [8.3.3.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [8.3.3.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [8.3.3.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [8.3.3.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [8.3.3.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [8.3.3.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [8.3.3.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [8.3.3.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [8.3.3.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [8.3.3.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [8.3.3.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [8.3.3.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [8.3.3.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [8.3.3.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [8.3.3.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [8.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [8.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [8.3.3.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [8.3.3.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [8.3.3.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [8.3.3.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [8.3.3.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [8.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
     - [8.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
   - [8.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
@@ -232,13 +312,33 @@
     - [8.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`](#sink_oneOf_i3_timeout_ms)
     - [8.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`](#sink_oneOf_i3_tls)
       - [8.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.4.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.4.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.4.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.4.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+      - [8.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [8.4.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [8.4.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [8.4.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [8.4.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [8.4.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [8.4.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [8.4.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [8.4.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [8.4.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [8.4.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [8.4.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [8.4.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [8.4.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [8.4.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [8.4.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [8.4.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [8.4.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [8.4.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [8.4.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [8.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [8.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [8.4.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [8.4.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [8.4.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [8.4.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [8.4.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
     - [8.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
   - [8.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
     - [8.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`](#sink_oneOf_i4_filters)
@@ -398,15 +498,6 @@
 - [11. Property `AgentConfig > state_dir`](#state_dir)
 - [12. Property `AgentConfig > tap`](#tap)
   - [12.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
-- [13. Property `AgentConfig > tls`](#tls)
-  - [13.1. Property `AgentConfig > tls > profiles`](#tls_profiles)
-    - [13.1.1. Property `AgentConfig > tls > profiles > cnsa2`](#tls_profiles_cnsa2)
-      - [13.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > ProfileOption`](#tls_profiles_cnsa2_anyOf_i0)
-        - [13.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`](#tls_profiles_cnsa2_anyOf_i0_allow_tls12)
-      - [13.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`](#tls_profiles_cnsa2_anyOf_i1)
-    - [13.1.2. Property `AgentConfig > tls > profiles > standard`](#tls_profiles_standard)
-      - [13.1.2.1. Property `AgentConfig > tls > profiles > standard > anyOf > ProfileOption`](#tls_profiles_standard_anyOf_i0)
-      - [13.1.2.2. Property `AgentConfig > tls > profiles > standard > anyOf > item 1`](#tls_profiles_standard_anyOf_i1)
 
 **Title:** AgentConfig
 
@@ -418,21 +509,20 @@
 
 **Description:** The whole config file.
 
-| Property                     | Pattern | Type           | Deprecated | Definition                    | Title/Description                                                                                                                                                                                                                                             |
-| ---------------------------- | ------- | -------------- | ---------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection       | How the agent names itself in records.                                                                                                                                                                                                                        |
-| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection  | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                             |
-| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection    | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                                    |
-| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection         | The agent's own log.                                                                                                                                                                                                                                          |
-| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection     | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                                   |
-| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection    | Batching and retry tuning.                                                                                                                                                                                                                                    |
-| - [scrub](#scrub )           | No      | object         | No         | In #/$defs/ScrubSection       | Secrets and personal data replaced in each record a source reads, before it is sent.                                                                                                                                                                          |
-| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection        | Where to send it.                                                                                                                                                                                                                                             |
-| - [sources](#sources )       | No      | array or null  | No         | -                             | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                              |
-| - [spool](#spool )           | No      | object         | No         | In #/$defs/SpoolSection       | A queue on disk that holds batches while the sink fails, so the sources keep reading.                                                                                                                                                                         |
-| - [state_dir](#state_dir )   | No      | string or null | No         | -                             | Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
-| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection         | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                                    |
-| - [tls](#tls )               | No      | object         | No         | In #/$defs/TlsProfilesSection | Settings each TLS profile takes, for every connection that names the profile.                                                                                                                                                                                 |
+| Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                                                                                                                                                                             |
+| ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                                                                                                                                                                                        |
+| - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                             |
+| - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                                    |
+| - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                                          |
+| - [metrics](#metrics )       | No      | object         | No         | In #/$defs/MetricsSection    | What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.                                                                                                                   |
+| - [pipeline](#pipeline )     | No      | object         | No         | In #/$defs/PipelineSection   | Batching and retry tuning.                                                                                                                                                                                                                                    |
+| - [scrub](#scrub )           | No      | object         | No         | In #/$defs/ScrubSection      | Secrets and personal data replaced in each record a source reads, before it is sent.                                                                                                                                                                          |
+| + [sink](#sink )             | No      | object         | No         | In #/$defs/SinkSection       | Where to send it.                                                                                                                                                                                                                                             |
+| - [sources](#sources )       | No      | array or null  | No         | -                            | What to read. Left out, the platform detects what this host has.                                                                                                                                                                                              |
+| - [spool](#spool )           | No      | object         | No         | In #/$defs/SpoolSection      | A queue on disk that holds batches while the sink fails, so the sources keep reading.                                                                                                                                                                         |
+| - [state_dir](#state_dir )   | No      | string or null | No         | -                            | Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps \`last-good-config.yaml\` and the Windows \`agent.log\` whatever this says. |
+| - [tap](#tap )               | No      | object         | No         | In #/$defs/TapSection        | The live local view, \`hyperi-agent tap\`.                                                                                                                                                                                                                    |
 
 ## <a name="agent"></a>1. Property `AgentConfig > agent`
 
@@ -1827,22 +1917,23 @@ Specific value: `"http"`
 
 ##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
 
-|                           |                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                               |
-| **Required**              | No                                                                                     |
-| **Additional properties** | Not allowed                                                                            |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                     |
+|                           |                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                               |
+| **Required**              | No                                                                                                     |
+| **Additional properties** | Not allowed                                                                                            |
+| **Default**               | `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                                     |
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                      |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                   |
+| - [exception](#metrics_otlp_anyOf_i0_tls_exception )             | No      | Combination     | No         | -                     | What this sink adds to \`cnsa2\` or \`public-web\` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                           |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
 ###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -1853,7 +1944,238 @@ Specific value: `"http"`
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+
+| Any of(Option)                                                      |
+| ------------------------------------------------------------------- |
+| [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>5.4.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+
+|                           |                            |
+| ------------------------- | -------------------------- |
+| **Type**                  | `object`                   |
+| **Required**              | No                         |
+| **Additional properties** | Not allowed                |
+| **Defined in**            | #/$defs/TlsExceptionSchema |
+
+**Description:** The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
+profile for one sink. Each axis adds names after the profile's own.
+
+| Property                                                                  | Pattern | Type        | Deprecated | Definition | Title/Description                                                                                                     |
+| ------------------------------------------------------------------------- | ------- | ----------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| - [ciphers](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers )       | No      | Combination | No         | -          | Cipher suites, by IANA name.                                                                                          |
+| - [groups](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups )         | No      | Combination | No         | -          | Key exchange groups, such as \`x25519\` or \`secp256r1\`.                                                             |
+| + [name](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name )             | No      | string      | No         | -          | Labels the sink's handshakes in \`tls_client_handshakes_total\`: letters, digits, \`.\`, \`_\` and \`-\`, at most 63. |
+| + [reason](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason )         | No      | string      | No         | -          | Why the receiver can't meet the profile, logged at start.                                                             |
+| - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
+| - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>5.4.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Cipher suites, by IANA name.
+
+| Any of(Option)                                                           |
+| ------------------------------------------------------------------------ |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>5.4.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+| **Defined in**            | #/$defs/Names    |
+
+**Description:** One name, a comma-separated list, or a list.
+
+| Any of(Option)                                                                    |
+| --------------------------------------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>5.4.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>5.4.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                               | Description |
+| --------------------------------------------------------------------------------------------- | ----------- |
+| [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>5.4.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>5.4.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>5.4.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Key exchange groups, such as `x25519` or `secp256r1`.
+
+| Any of(Option)                                                          |
+| ----------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>5.4.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>5.4.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>5.4.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>5.4.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Why the receiver can't meet the profile, logged at start.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>5.4.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
+
+| Any of(Option)                                                              |
+| --------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>5.4.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>5.4.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>5.4.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
+
+| Any of(Option)                                                            |
+| ------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>5.4.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>5.4.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>5.4.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -1863,7 +2185,7 @@ Specific value: `"http"`
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1885,24 +2207,24 @@ Specific value: `"http"`
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>5.4.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>5.4.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>5.4.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"standard"`       |
+| **Default**               | `"cnsa2"`          |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -1910,38 +2232,38 @@ Specific value: `"http"`
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>5.4.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>5.4.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
-
-Specific value: `"standard"`
-
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>5.4.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>5.4.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>5.4.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
 
 Specific value: `"cnsa2-strict"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>5.4.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+
+Specific value: `"public-web"`
 
 #### <a name="metrics_otlp_anyOf_i1"></a>5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
 
@@ -2134,16 +2456,16 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 **Description:** Secrets and personal data replaced in each record a source reads, before it is sent.
 
-| Property                                 | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                                                |
-| ---------------------------------------- | ------- | --------------- | ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [allow_values](#scrub_allow_values )   | No      | array           | No         | -                           | Values a scrub leaves alone, each counted as allowlisted: secrets, and with no \`rules\`, personal data too.                                                                                                                                                                     |
-| - [except_fields](#scrub_except_fields ) | No      | array of string | No         | -                           | Field paths never scrubbed, dotted under \`event\`, exact or ending \`.*\` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list. |
-| - [exclude_rules](#scrub_exclude_rules ) | No      | array of string | No         | -                           | Rules never run, by id: a gitleaks rule such as \`generic-api-key\`, a personal data check such as \`email\` or \`credit-card\`, or \`credential-field\` for credential field names and the credential pairs in free text.                                                       |
-| - [hash_key_file](#scrub_hash_key_file ) | No      | string or null  | No         | -                           | With \`redaction: hash\`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into \`scrub-hash-key\` under \`state_dir\`.       |
-| - [mode](#scrub_mode )                   | No      | object          | No         | In #/$defs/ScrubModeSection | What a scrub does to a record no \`scrub\` rule matches.                                                                                                                                                                                                                         |
-| - [pii](#scrub_pii )                     | No      | boolean         | No         | -                           | Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.                                                                                                                                   |
-| - [redaction](#scrub_redaction )         | No      | object          | No         | In #/$defs/RedactionSection | What replaces what is found.                                                                                                                                                                                                                                                     |
-| - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                         |
+| Property                                 | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                                                             |
+| ---------------------------------------- | ------- | --------------- | ---------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [allow_values](#scrub_allow_values )   | No      | array           | No         | -                           | Values a scrub leaves alone, each counted as allowlisted: secrets, and with no \`rules\`, personal data too.                                                                                                                                                                                  |
+| - [except_fields](#scrub_except_fields ) | No      | array of string | No         | -                           | Field paths never scrubbed, dotted under \`event\`, exact or ending \`.*\` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.              |
+| - [exclude_rules](#scrub_exclude_rules ) | No      | array of string | No         | -                           | Rules never run, by id: a gitleaks rule such as \`generic-api-key\`, a personal data check such as \`email\` or \`credit-card\`, or \`credential-field\` for credential field names and the credential pairs in free text.                                                                    |
+| - [hash_key_file](#scrub_hash_key_file ) | No      | string or null  | No         | -                           | With \`redaction: hash\`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into \`scrub-hash-key\` under \`state_dir\`. |
+| - [mode](#scrub_mode )                   | No      | object          | No         | In #/$defs/ScrubModeSection | What a scrub does to a record no \`scrub\` rule matches.                                                                                                                                                                                                                                      |
+| - [pii](#scrub_pii )                     | No      | boolean         | No         | -                           | Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.                                                                                                                                                |
+| - [redaction](#scrub_redaction )         | No      | object          | No         | In #/$defs/RedactionSection | What replaces what is found.                                                                                                                                                                                                                                                                  |
+| - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                                      |
 
 ### <a name="scrub_allow_values"></a>7.1. Property `AgentConfig > scrub > allow_values`
 
@@ -2178,11 +2500,11 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 **Description:** Values left alone: those a regex matches or a stopword is in.
 
-| Property                                            | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                                  |
-| --------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| - [regexes](#scrub_allow_values_items_regexes )     | No      | array of string | No         | -          | Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found.        |
-| - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check. |
-| - [stopwords](#scrub_allow_values_items_stopwords ) | No      | array of string | No         | -          | Words that leave a value alone when it holds one, in any case.                                                     |
+| Property                                            | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                           |
+| --------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| - [regexes](#scrub_allow_values_items_regexes )     | No      | array of string | No         | -          | Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found. |
+| - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.       |
+| - [stopwords](#scrub_allow_values_items_stopwords ) | No      | array of string | No         | -          | Words that leave a value alone when it holds one, in any case.                                              |
 
 ##### <a name="scrub_allow_values_items_regexes"></a>7.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`
 
@@ -2221,7 +2543,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Required** | No                |
 | **Default**  | `[]`              |
 
-**Description:** The gitleaks rules these apply to, by id. Empty applies them to every gitleaks rule and every personal data check.
+**Description:** The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2337,7 +2659,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Required** | No               |
 | **Default**  | `null`           |
 
-**Description:** With `redaction: hash`: an absolute path to a file holding the key, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
+**Description:** With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
 
 ### <a name="scrub_mode"></a>7.5. Property `AgentConfig > scrub > mode`
 
@@ -2847,22 +3169,23 @@ on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i0_tls"></a>8.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`
 
-|                           |                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                               |
-| **Required**              | No                                                                                     |
-| **Additional properties** | Not allowed                                                                            |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                     |
+|                           |                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                               |
+| **Required**              | No                                                                                                     |
+| **Additional properties** | Not allowed                                                                                            |
+| **Default**               | `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                                     |
 
 **Description:** Trust and identity.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                      |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                   |
+| - [exception](#metrics_otlp_anyOf_i0_tls_exception )             | No      | Combination     | No         | -                     | What this sink adds to \`cnsa2\` or \`public-web\` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                           |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -2873,7 +3196,238 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+
+| Any of(Option)                                                      |
+| ------------------------------------------------------------------- |
+| [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+
+|                           |                            |
+| ------------------------- | -------------------------- |
+| **Type**                  | `object`                   |
+| **Required**              | No                         |
+| **Additional properties** | Not allowed                |
+| **Defined in**            | #/$defs/TlsExceptionSchema |
+
+**Description:** The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
+profile for one sink. Each axis adds names after the profile's own.
+
+| Property                                                                  | Pattern | Type        | Deprecated | Definition | Title/Description                                                                                                     |
+| ------------------------------------------------------------------------- | ------- | ----------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| - [ciphers](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers )       | No      | Combination | No         | -          | Cipher suites, by IANA name.                                                                                          |
+| - [groups](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups )         | No      | Combination | No         | -          | Key exchange groups, such as \`x25519\` or \`secp256r1\`.                                                             |
+| + [name](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name )             | No      | string      | No         | -          | Labels the sink's handshakes in \`tls_client_handshakes_total\`: letters, digits, \`.\`, \`_\` and \`-\`, at most 63. |
+| + [reason](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason )         | No      | string      | No         | -          | Why the receiver can't meet the profile, logged at start.                                                             |
+| - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
+| - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Cipher suites, by IANA name.
+
+| Any of(Option)                                                           |
+| ------------------------------------------------------------------------ |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+| **Defined in**            | #/$defs/Names    |
+
+**Description:** One name, a comma-separated list, or a list.
+
+| Any of(Option)                                                                    |
+| --------------------------------------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                               | Description |
+| --------------------------------------------------------------------------------------------- | ----------- |
+| [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Key exchange groups, such as `x25519` or `secp256r1`.
+
+| Any of(Option)                                                          |
+| ----------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Why the receiver can't meet the profile, logged at start.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
+
+| Any of(Option)                                                              |
+| --------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
+
+| Any of(Option)                                                            |
+| ------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -2883,7 +3437,7 @@ on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2905,24 +3459,24 @@ on a record lets it through unchanged.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.1.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"standard"`       |
+| **Default**               | `"cnsa2"`          |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -2930,38 +3484,38 @@ on a record lets it through unchanged.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.1.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
-
-Specific value: `"standard"`
-
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.1.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.1.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
 
 Specific value: `"cnsa2-strict"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+
+Specific value: `"public-web"`
 
 #### <a name="sink_oneOf_i0_type"></a>8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`
 
@@ -3084,22 +3638,23 @@ on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i1_tls"></a>8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
-|                           |                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                               |
-| **Required**              | No                                                                                     |
-| **Additional properties** | Not allowed                                                                            |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                     |
+|                           |                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                               |
+| **Required**              | No                                                                                                     |
+| **Additional properties** | Not allowed                                                                                            |
+| **Default**               | `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                                     |
 
 **Description:** Trust and identity, for `tls`.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                      |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                   |
+| - [exception](#metrics_otlp_anyOf_i0_tls_exception )             | No      | Combination     | No         | -                     | What this sink adds to \`cnsa2\` or \`public-web\` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                           |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3110,7 +3665,238 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+
+| Any of(Option)                                                      |
+| ------------------------------------------------------------------- |
+| [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.2.6.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+
+|                           |                            |
+| ------------------------- | -------------------------- |
+| **Type**                  | `object`                   |
+| **Required**              | No                         |
+| **Additional properties** | Not allowed                |
+| **Defined in**            | #/$defs/TlsExceptionSchema |
+
+**Description:** The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
+profile for one sink. Each axis adds names after the profile's own.
+
+| Property                                                                  | Pattern | Type        | Deprecated | Definition | Title/Description                                                                                                     |
+| ------------------------------------------------------------------------- | ------- | ----------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| - [ciphers](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers )       | No      | Combination | No         | -          | Cipher suites, by IANA name.                                                                                          |
+| - [groups](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups )         | No      | Combination | No         | -          | Key exchange groups, such as \`x25519\` or \`secp256r1\`.                                                             |
+| + [name](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name )             | No      | string      | No         | -          | Labels the sink's handshakes in \`tls_client_handshakes_total\`: letters, digits, \`.\`, \`_\` and \`-\`, at most 63. |
+| + [reason](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason )         | No      | string      | No         | -          | Why the receiver can't meet the profile, logged at start.                                                             |
+| - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
+| - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.2.6.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Cipher suites, by IANA name.
+
+| Any of(Option)                                                           |
+| ------------------------------------------------------------------------ |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.2.6.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+| **Defined in**            | #/$defs/Names    |
+
+**Description:** One name, a comma-separated list, or a list.
+
+| Any of(Option)                                                                    |
+| --------------------------------------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.2.6.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.2.6.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                               | Description |
+| --------------------------------------------------------------------------------------------- | ----------- |
+| [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.2.6.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.2.6.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.2.6.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Key exchange groups, such as `x25519` or `secp256r1`.
+
+| Any of(Option)                                                          |
+| ----------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.2.6.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.2.6.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.2.6.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.2.6.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Why the receiver can't meet the profile, logged at start.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.2.6.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
+
+| Any of(Option)                                                              |
+| --------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.2.6.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.2.6.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.2.6.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
+
+| Any of(Option)                                                            |
+| ------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.2.6.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.2.6.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.2.6.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3120,7 +3906,7 @@ on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3142,24 +3928,24 @@ on a record lets it through unchanged.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.6.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.6.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.6.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"standard"`       |
+| **Default**               | `"cnsa2"`          |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3167,38 +3953,38 @@ on a record lets it through unchanged.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.6.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.6.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
-
-Specific value: `"standard"`
-
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.6.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.6.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
 
 Specific value: `"cnsa2-strict"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.6.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+
+Specific value: `"public-web"`
 
 #### <a name="sink_oneOf_i1_transport"></a>8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`
 
@@ -3323,22 +4109,23 @@ on a record lets it through unchanged.
 
 #### <a name="sink_oneOf_i2_tls"></a>8.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
 
-|                           |                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                               |
-| **Required**              | No                                                                                     |
-| **Additional properties** | Not allowed                                                                            |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                     |
+|                           |                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                               |
+| **Required**              | No                                                                                                     |
+| **Additional properties** | Not allowed                                                                                            |
+| **Default**               | `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                                     |
 
 **Description:** Trust and identity, for an `https://` URL.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                      |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                   |
+| - [exception](#metrics_otlp_anyOf_i0_tls_exception )             | No      | Combination     | No         | -                     | What this sink adds to \`cnsa2\` or \`public-web\` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                           |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3349,7 +4136,238 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+
+| Any of(Option)                                                      |
+| ------------------------------------------------------------------- |
+| [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.3.3.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+
+|                           |                            |
+| ------------------------- | -------------------------- |
+| **Type**                  | `object`                   |
+| **Required**              | No                         |
+| **Additional properties** | Not allowed                |
+| **Defined in**            | #/$defs/TlsExceptionSchema |
+
+**Description:** The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
+profile for one sink. Each axis adds names after the profile's own.
+
+| Property                                                                  | Pattern | Type        | Deprecated | Definition | Title/Description                                                                                                     |
+| ------------------------------------------------------------------------- | ------- | ----------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| - [ciphers](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers )       | No      | Combination | No         | -          | Cipher suites, by IANA name.                                                                                          |
+| - [groups](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups )         | No      | Combination | No         | -          | Key exchange groups, such as \`x25519\` or \`secp256r1\`.                                                             |
+| + [name](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name )             | No      | string      | No         | -          | Labels the sink's handshakes in \`tls_client_handshakes_total\`: letters, digits, \`.\`, \`_\` and \`-\`, at most 63. |
+| + [reason](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason )         | No      | string      | No         | -          | Why the receiver can't meet the profile, logged at start.                                                             |
+| - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
+| - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.3.3.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Cipher suites, by IANA name.
+
+| Any of(Option)                                                           |
+| ------------------------------------------------------------------------ |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.3.3.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+| **Defined in**            | #/$defs/Names    |
+
+**Description:** One name, a comma-separated list, or a list.
+
+| Any of(Option)                                                                    |
+| --------------------------------------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.3.3.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.3.3.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                               | Description |
+| --------------------------------------------------------------------------------------------- | ----------- |
+| [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.3.3.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.3.3.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.3.3.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Key exchange groups, such as `x25519` or `secp256r1`.
+
+| Any of(Option)                                                          |
+| ----------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.3.3.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.3.3.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.3.3.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.3.3.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Why the receiver can't meet the profile, logged at start.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.3.3.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
+
+| Any of(Option)                                                              |
+| --------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.3.3.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.3.3.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.3.3.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
+
+| Any of(Option)                                                            |
+| ------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.3.3.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.3.3.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.3.3.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3359,7 +4377,7 @@ on a record lets it through unchanged.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3381,24 +4399,24 @@ on a record lets it through unchanged.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.3.3.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.3.3.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.3.3.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"standard"`       |
+| **Default**               | `"cnsa2"`          |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3406,38 +4424,38 @@ on a record lets it through unchanged.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.3.3.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.3.3.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
-
-Specific value: `"standard"`
-
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.3.3.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.3.3.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.3.3.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
 
 Specific value: `"cnsa2-strict"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.3.3.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+
+Specific value: `"public-web"`
 
 #### <a name="sink_oneOf_i2_type"></a>8.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
 
@@ -3630,22 +4648,23 @@ Specific value: `"http"`
 
 #### <a name="sink_oneOf_i3_tls"></a>8.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`
 
-|                           |                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| **Type**                  | `object`                                                                               |
-| **Required**              | No                                                                                     |
-| **Additional properties** | Not allowed                                                                            |
-| **Default**               | `{"client_identity": null, "exclusive": false, "extra_ca": [], "profile": "standard"}` |
-| **Defined in**            | #/$defs/TlsSection                                                                     |
+|                           |                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Type**                  | `object`                                                                                               |
+| **Required**              | No                                                                                                     |
+| **Additional properties** | Not allowed                                                                                            |
+| **Default**               | `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}` |
+| **Defined in**            | #/$defs/TlsSection                                                                                     |
 
 **Description:** Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
 
-| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                                                                                                                                                        |
-| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                                                                                                                                                                |
-| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                                                                                                                                                         |
-| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`standard\` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), \`cnsa2\` (CNSA 2.0 groups) or \`cnsa2-strict\` (ML-KEM-1024 and ML-DSA-87 alone). \`strong\` and \`commercial\` load as \`standard\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. |
+| Property                                                         | Pattern | Type            | Deprecated | Definition            | Title/Description                                                                                                                                                      |
+| ---------------------------------------------------------------- | ------- | --------------- | ---------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [client_identity](#metrics_otlp_anyOf_i0_tls_client_identity ) | No      | string or null  | No         | -                     | Absolute path of a PEM file with a client certificate chain and key.                                                                                                   |
+| - [exception](#metrics_otlp_anyOf_i0_tls_exception )             | No      | Combination     | No         | -                     | What this sink adds to \`cnsa2\` or \`public-web\` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. |
+| - [exclusive](#metrics_otlp_anyOf_i0_tls_exclusive )             | No      | boolean         | No         | -                     | Trust only \`extra_ca\`, which then needs at least one file.                                                                                                           |
+| - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
+| - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
 ##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
@@ -3656,7 +4675,238 @@ Specific value: `"http"`
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+
+| Any of(Option)                                                      |
+| ------------------------------------------------------------------- |
+| [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.4.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+
+|                           |                            |
+| ------------------------- | -------------------------- |
+| **Type**                  | `object`                   |
+| **Required**              | No                         |
+| **Additional properties** | Not allowed                |
+| **Defined in**            | #/$defs/TlsExceptionSchema |
+
+**Description:** The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
+profile for one sink. Each axis adds names after the profile's own.
+
+| Property                                                                  | Pattern | Type        | Deprecated | Definition | Title/Description                                                                                                     |
+| ------------------------------------------------------------------------- | ------- | ----------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| - [ciphers](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers )       | No      | Combination | No         | -          | Cipher suites, by IANA name.                                                                                          |
+| - [groups](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups )         | No      | Combination | No         | -          | Key exchange groups, such as \`x25519\` or \`secp256r1\`.                                                             |
+| + [name](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name )             | No      | string      | No         | -          | Labels the sink's handshakes in \`tls_client_handshakes_total\`: letters, digits, \`.\`, \`_\` and \`-\`, at most 63. |
+| + [reason](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason )         | No      | string      | No         | -          | Why the receiver can't meet the profile, logged at start.                                                             |
+| - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
+| - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.4.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Cipher suites, by IANA name.
+
+| Any of(Option)                                                           |
+| ------------------------------------------------------------------------ |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.4.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+| **Defined in**            | #/$defs/Names    |
+
+**Description:** One name, a comma-separated list, or a list.
+
+| Any of(Option)                                                                    |
+| --------------------------------------------------------------------------------- |
+| [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.4.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.4.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of string` |
+| **Required** | No                |
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be                                                               | Description |
+| --------------------------------------------------------------------------------------------- | ----------- |
+| [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.4.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.4.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.4.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Key exchange groups, such as `x25519` or `secp256r1`.
+
+| Any of(Option)                                                          |
+| ----------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.4.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.4.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.4.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.4.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | Yes      |
+
+**Description:** Why the receiver can't meet the profile, logged at start.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.4.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
+
+| Any of(Option)                                                              |
+| --------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.4.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.4.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.4.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `combining`      |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
+
+| Any of(Option)                                                            |
+| ------------------------------------------------------------------------- |
+| [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
+| [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.4.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+
+|                           |                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Type**                  | `combining`                                                                                                                     |
+| **Required**              | No                                                                                                                              |
+| **Additional properties** | Any type allowed                                                                                                                |
+| **Same definition as**    | [metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0) |
+
+**Description:** One name, a comma-separated list, or a list.
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.4.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.4.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+
+|              |        |
+| ------------ | ------ |
+| **Type**     | `null` |
+| **Required** | No     |
+
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3666,7 +4916,7 @@ Specific value: `"http"`
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3688,24 +4938,24 @@ Specific value: `"http"`
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.4.8.3.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.4.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.4.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
 | **Type**                  | `combining`        |
 | **Required**              | No                 |
 | **Additional properties** | Any type allowed   |
-| **Default**               | `"standard"`       |
+| **Default**               | `"cnsa2"`          |
 | **Defined in**            | #/$defs/TlsProfile |
 
-**Description:** The TLS profile: `standard` (TLS 1.3 on AES-256-GCM, post-quantum key exchange first), `cnsa2` (CNSA 2.0 groups) or `cnsa2-strict` (ML-KEM-1024 and ML-DSA-87 alone). `strong` and `commercial` load as `standard`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
+**Description:** The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
 
 | One of(Option)                                        |
 | ----------------------------------------------------- |
@@ -3713,38 +4963,38 @@ Specific value: `"http"`
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.4.8.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.4.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 on AES-256-GCM, post-quantum key exchange first, and TLS 1.2 only when `tls.profiles.standard.allow_tls12` is true.
-
-Specific value: `"standard"`
-
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.4.8.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
-
-|              |         |
-| ------------ | ------- |
-| **Type**     | `const` |
-| **Required** | No      |
-
-**Description:** TLS 1.3 only, ML-KEM-1024, `SecP384r1MLKEM1024` or P-384 key exchange.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 then `SecP384r1MLKEM1024` then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.4.8.4.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.4.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
 | **Type**     | `const` |
 | **Required** | No      |
 
-**Description:** TLS 1.3 only, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone.
+**Description:** TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
 
 Specific value: `"cnsa2-strict"`
+
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.4.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+
+|              |         |
+| ------------ | ------- |
+| **Type**     | `const` |
+| **Required** | No      |
+
+**Description:** `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+
+Specific value: `"public-web"`
 
 #### <a name="sink_oneOf_i3_type"></a>8.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`
 
@@ -5988,118 +7238,6 @@ Specific value: `"block"`
 | **Default**  | `true`    |
 
 **Description:** Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
-
-## <a name="tls"></a>13. Property `AgentConfig > tls`
-
-|                           |                                                   |
-| ------------------------- | ------------------------------------------------- |
-| **Type**                  | `object`                                          |
-| **Required**              | No                                                |
-| **Additional properties** | Not allowed                                       |
-| **Default**               | `{"profiles": {"cnsa2": null, "standard": null}}` |
-| **Defined in**            | #/$defs/TlsProfilesSection                        |
-
-**Description:** Settings each TLS profile takes, for every connection that names the profile.
-
-| Property                     | Pattern | Type   | Deprecated | Definition                   | Title/Description                                                   |
-| ---------------------------- | ------- | ------ | ---------- | ---------------------------- | ------------------------------------------------------------------- |
-| - [profiles](#tls_profiles ) | No      | object | No         | In #/$defs/TlsProfileOptions | Per-profile settings. A profile left out keeps the agent's default. |
-
-### <a name="tls_profiles"></a>13.1. Property `AgentConfig > tls > profiles`
-
-|                           |                                     |
-| ------------------------- | ----------------------------------- |
-| **Type**                  | `object`                            |
-| **Required**              | No                                  |
-| **Additional properties** | Not allowed                         |
-| **Default**               | `{"cnsa2": null, "standard": null}` |
-| **Defined in**            | #/$defs/TlsProfileOptions           |
-
-**Description:** Per-profile settings. A profile left out keeps the agent's default.
-
-| Property                              | Pattern | Type        | Deprecated | Definition | Title/Description                                                       |
-| ------------------------------------- | ------- | ----------- | ---------- | ---------- | ----------------------------------------------------------------------- |
-| - [cnsa2](#tls_profiles_cnsa2 )       | No      | Combination | No         | -          | The \`cnsa2\` profile, which takes no TLS 1.2.                          |
-| - [standard](#tls_profiles_standard ) | No      | Combination | No         | -          | The \`standard\` profile. A \`strong\` or \`commercial\` entry sets it. |
-
-#### <a name="tls_profiles_cnsa2"></a>13.1.1. Property `AgentConfig > tls > profiles > cnsa2`
-
-|                           |                  |
-| ------------------------- | ---------------- |
-| **Type**                  | `combining`      |
-| **Required**              | No               |
-| **Additional properties** | Any type allowed |
-
-**Description:** The `cnsa2` profile, which takes no TLS 1.2.
-
-| Any of(Option)                                |
-| --------------------------------------------- |
-| [ProfileOption](#tls_profiles_cnsa2_anyOf_i0) |
-| [item 1](#tls_profiles_cnsa2_anyOf_i1)        |
-
-##### <a name="tls_profiles_cnsa2_anyOf_i0"></a>13.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > ProfileOption`
-
-|                           |                       |
-| ------------------------- | --------------------- |
-| **Type**                  | `object`              |
-| **Required**              | No                    |
-| **Additional properties** | Not allowed           |
-| **Defined in**            | #/$defs/ProfileOption |
-
-**Description:** One profile's settings.
-
-| Property                                                   | Pattern | Type    | Deprecated | Definition | Title/Description                                                                                                                                               |
-| ---------------------------------------------------------- | ------- | ------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| + [allow_tls12](#tls_profiles_cnsa2_anyOf_i0_allow_tls12 ) | No      | boolean | No         | -          | Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in \`tls_tls12_handshakes_total\`. |
-
-###### <a name="tls_profiles_cnsa2_anyOf_i0_allow_tls12"></a>13.1.1.1.1. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 0 > allow_tls12`
-
-|              |           |
-| ------------ | --------- |
-| **Type**     | `boolean` |
-| **Required** | Yes       |
-
-**Description:** Negotiate TLS 1.2, on AES-256-GCM suites, with a peer that has no TLS 1.3. Off by default. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`.
-
-##### <a name="tls_profiles_cnsa2_anyOf_i1"></a>13.1.1.2. Property `AgentConfig > tls > profiles > cnsa2 > anyOf > item 1`
-
-|              |        |
-| ------------ | ------ |
-| **Type**     | `null` |
-| **Required** | No     |
-
-#### <a name="tls_profiles_standard"></a>13.1.2. Property `AgentConfig > tls > profiles > standard`
-
-|                           |                  |
-| ------------------------- | ---------------- |
-| **Type**                  | `combining`      |
-| **Required**              | No               |
-| **Additional properties** | Any type allowed |
-
-**Description:** The `standard` profile. A `strong` or `commercial` entry sets it.
-
-| Any of(Option)                                   |
-| ------------------------------------------------ |
-| [ProfileOption](#tls_profiles_standard_anyOf_i0) |
-| [item 1](#tls_profiles_standard_anyOf_i1)        |
-
-##### <a name="tls_profiles_standard_anyOf_i0"></a>13.1.2.1. Property `AgentConfig > tls > profiles > standard > anyOf > ProfileOption`
-
-|                           |                                                             |
-| ------------------------- | ----------------------------------------------------------- |
-| **Type**                  | `object`                                                    |
-| **Required**              | No                                                          |
-| **Additional properties** | Not allowed                                                 |
-| **Same definition as**    | [tls_profiles_cnsa2_anyOf_i0](#tls_profiles_cnsa2_anyOf_i0) |
-
-**Description:** One profile's settings.
-
-##### <a name="tls_profiles_standard_anyOf_i1"></a>13.1.2.2. Property `AgentConfig > tls > profiles > standard > anyOf > item 1`
-
-|              |        |
-| ------------ | ------ |
-| **Type**     | `null` |
-| **Required** | No     |
 
 ----------------------------------------------------------------------------------------------------------------------------
 Generated using [json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans)

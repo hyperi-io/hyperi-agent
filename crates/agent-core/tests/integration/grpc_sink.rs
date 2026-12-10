@@ -143,7 +143,7 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
 async fn tls_receiver() -> (String, Arc<AtomicUsize>, String) {
     use tonic::transport::{Identity, Server, ServerTlsConfig};
 
-    let issued = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let issued = crate::common::self_signed(vec!["localhost".to_owned()]);
     let cert_pem = issued.cert.pem();
     let tls = ServerTlsConfig::new().identity(Identity::from_pem(
         &cert_pem,
@@ -173,7 +173,7 @@ async fn tls_receiver() -> (String, Arc<AtomicUsize>, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn extra_ca_adds_to_the_host_roots_and_exclusive_trusts_only_the_listed_ones() {
     let (url, events, cert_pem) = tls_receiver().await;
-    let other = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let other = crate::common::self_signed(vec!["localhost".to_owned()]);
     let dir = tempfile::tempdir().unwrap();
     let pem = |name: &str, text: &str| {
         let path = dir.path().join(name);

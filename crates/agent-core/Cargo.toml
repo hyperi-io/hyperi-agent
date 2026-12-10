@@ -36,7 +36,7 @@ reqwest.workspace = true
 rustls-platform-verifier.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "expression", "grippo-decode-text", "grippo-scrub", "grippo-scrub-json", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "yaml"] }
+scalo = { workspace = true, features = ["config", "expression", "grippo-decode-text", "grippo-format-csv", "grippo-scrub", "grippo-scrub-json", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_ignored.workspace = true

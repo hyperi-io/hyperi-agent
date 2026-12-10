@@ -15,11 +15,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use scalo::grippo::scrub::{
-    AllowlistConfig, FIELD_RULE, GITLEAKS, HashKey, Kind, Layers, PII_RULES, Redaction, Report,
-    RuleConfig, ScrubError, ScrubScratch, Scrubber, ScrubberBuilder, SkipTarget, Strictness,
+    AllowlistConfig, FIELD_RULE, FindKind, GITLEAKS, HashKey, Layers, MIN_HASH_KEY, PII_RULES,
+    PolicyBuilder, Redaction, Report, RuleConfig, ScrubError, ScrubRules, ScrubScratch, Scrubber,
+    SkipTarget, Strictness,
 };
 use serde_json::Value;
 
@@ -44,9 +45,17 @@ pub struct Key(HashKey);
 
 impl Key {
     /// The key a key file holds, or `None` when it holds nothing.
-    #[must_use]
-    pub fn new(text: String) -> Option<Self> {
-        HashKey::new(text.into_bytes()).map(Self)
+    ///
+    /// # Errors
+    ///
+    /// A key under [`MIN_HASH_KEY`] bytes, which a search of every shorter key would find.
+    pub fn new(text: String) -> Result<Option<Self>, String> {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        HashKey::new(text.into_bytes())
+            .map(|key| Some(Self(key)))
+            .ok_or_else(|| format!("holds a key under {MIN_HASH_KEY} bytes"))
     }
 }
 
@@ -104,8 +113,8 @@ impl Tally {
         }
     }
 
-    fn set_skipped(&self, scrubber: &Scrubber) {
-        let rules = scrubber
+    fn set_skipped(&self, rules: &ScrubRules) {
+        let rules = rules
             .skipped()
             .iter()
             .filter_map(|s| match &s.target {
@@ -152,7 +161,7 @@ impl Tally {
             self.changed.load(Ordering::Relaxed).into(),
         );
         let rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
-        for kind in Kind::ALL {
+        for kind in FindKind::ALL {
             let total: u64 = rows
                 .values()
                 .flat_map(|counts| counts.iter())
@@ -183,42 +192,17 @@ impl Tally {
     }
 }
 
-/// What every build of one config's scrubber takes.
-struct Spec {
-    config: RuleConfig,
-    layers: Layers,
-    without: Vec<String>,
-    /// The value allowlists for every rule.
-    allow: Vec<AllowlistConfig>,
-    except: Vec<String>,
-    /// What `enforce` writes.
-    redaction: Redaction,
+/// One config's two policies over one compile of its rules.
+struct Policies {
+    enforce: Scrubber,
+    observe: Scrubber,
 }
 
-impl Spec {
-    fn build(&self, redaction: Redaction) -> Result<Scrubber, String> {
-        let builder = Scrubber::builder()
-            .layers(self.layers)
-            .redaction(redaction)
-            .except_fields(&self.except)
-            .without_rules(&self.without);
-        self.allow
-            .iter()
-            .cloned()
-            .fold(builder, ScrubberBuilder::allow)
-            .build(&self.config)
-            .map_err(|e| e.to_string())
-    }
-}
-
-/// The scrubbers one config builds: its default mode's at once, the other the first time a
-/// scrub rule asks for it.
+/// The scrubbers one config builds.
 pub struct Scrubbers {
     mode: ScrubModeSection,
     /// None when neither secrets nor personal data are scrubbed.
-    spec: Option<Spec>,
-    enforce: OnceLock<Option<Scrubber>>,
-    observe: OnceLock<Option<Scrubber>>,
+    policies: Option<Policies>,
     tally: Arc<Tally>,
 }
 
@@ -226,17 +210,14 @@ impl fmt::Debug for Scrubbers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Scrubbers")
             .field("mode", &self.mode)
-            .field("on", &self.spec.is_some())
+            .field("on", &self.policies.is_some())
             .finish_non_exhaustive()
     }
 }
 
-/// One filter's buffers for each mode's scrubber, reused across records.
+/// One filter's scan buffers and report, reused across records and shared by both modes.
 #[derive(Debug, Default)]
-pub struct Work {
-    enforce: Option<(ScrubScratch, Report)>,
-    observe: Option<(ScrubScratch, Report)>,
-}
+pub struct Work(Option<(ScrubScratch, Report)>);
 
 impl Scrubbers {
     /// The scrubbers `section` describes, counting into `tally`.
@@ -247,60 +228,42 @@ impl Scrubbers {
     ///
     /// # Errors
     ///
-    /// Why the key could not be read or kept, or why the default mode's scrubber did not build.
+    /// Why the key could not be read or kept, or why the rules or a policy did not build.
     pub fn new(
         section: &ScrubSection,
         key_dir: Option<&Path>,
         tally: Arc<Tally>,
     ) -> Result<Self, String> {
-        let spec = match layers(section) {
+        let policies = match layers(section) {
             None => None,
-            Some(layers) => Some(Spec {
-                config: rule_config(section)?,
-                layers,
-                without: section.exclude_rules.clone(),
-                allow: section
-                    .allow_values
-                    .iter()
-                    .filter(|allow| allow.rules.is_empty())
-                    .map(allowlist)
-                    .collect(),
-                except: section
-                    .except_fields
-                    .iter()
-                    .map(|path| below_event(path).unwrap_or(path).to_owned())
-                    .collect(),
-                redaction: match section.redaction {
+            Some(layers) => {
+                let rules = ScrubRules::builder()
+                    .layers(layers)
+                    .without_rules(&section.exclude_rules)
+                    .build(shipped()?)
+                    .map_err(|e| e.to_string())?;
+                tally.set_skipped(&rules);
+                let enforce = match section.redaction {
                     RedactionSection::Mask => Redaction::Mask,
                     RedactionSection::Hash => Redaction::Hash(hash_key(section, key_dir)?.0),
-                },
-            }),
+                };
+                let build = |redaction| {
+                    policy(&rules, section)
+                        .redaction(redaction)
+                        .build()
+                        .map_err(|e| e.to_string())
+                };
+                Some(Policies {
+                    enforce: build(enforce)?,
+                    observe: build(Redaction::Observe)?,
+                })
+            }
         };
-        let scrubbers = Self {
+        Ok(Self {
             mode: section.mode,
-            spec,
-            enforce: OnceLock::new(),
-            observe: OnceLock::new(),
+            policies,
             tally,
-        };
-        scrubbers.prime(section.mode)?;
-        Ok(scrubbers)
-    }
-
-    /// Builds `mode`'s scrubber now, so a scrub rule's first record doesn't wait for it.
-    ///
-    /// # Errors
-    ///
-    /// Why the scrubber did not build.
-    pub fn prime(&self, mode: ScrubModeSection) -> Result<(), String> {
-        if let (Some(spec), Some(slot)) = (&self.spec, self.slot(mode))
-            && slot.get().is_none()
-        {
-            let built = spec.build(self.redaction(mode))?;
-            self.tally.set_skipped(&built);
-            let _ = slot.set(Some(built));
-        }
-        Ok(())
+        })
     }
 
     /// `scrub.mode`, the mode of a record no scrub rule decides.
@@ -312,57 +275,39 @@ impl Scrubbers {
     /// Whether a record scrubbed in `mode` is looked at.
     #[must_use]
     pub const fn scrubs(&self, mode: ScrubModeSection) -> bool {
-        self.spec.is_some() && !matches!(mode, ScrubModeSection::Off)
-    }
-
-    const fn slot(&self, mode: ScrubModeSection) -> Option<&OnceLock<Option<Scrubber>>> {
-        match mode {
-            ScrubModeSection::Enforce => Some(&self.enforce),
-            ScrubModeSection::Observe => Some(&self.observe),
-            ScrubModeSection::Off => None,
-        }
-    }
-
-    fn redaction(&self, mode: ScrubModeSection) -> Redaction {
-        match (mode, &self.spec) {
-            (ScrubModeSection::Enforce, Some(spec)) => spec.redaction.clone(),
-            _ => Redaction::Observe,
-        }
-    }
-
-    /// `mode`'s scrubber, built on first use. A build that fails is logged once, and records
-    /// in that mode are then sent as they are.
-    fn scrubber(&self, mode: ScrubModeSection) -> Option<&Scrubber> {
-        let spec = self.spec.as_ref()?;
-        self.slot(mode)?
-            .get_or_init(|| match spec.build(self.redaction(mode)) {
-                Ok(built) => {
-                    self.tally.set_skipped(&built);
-                    Some(built)
-                }
-                Err(error) => {
-                    tracing::error!(%error, ?mode, "the scrubber did not build; records in this mode are sent unscrubbed");
-                    None
-                }
-            })
-            .as_ref()
+        self.policies.is_some() && !matches!(mode, ScrubModeSection::Off)
     }
 
     /// Scrubs `event` in `mode`, counting what it found.
     pub fn scrub(&self, mode: ScrubModeSection, event: &mut Value, work: &mut Work) {
-        let Some(scrubber) = self.scrubber(mode) else {
+        let Some(policies) = &self.policies else {
             return;
         };
-        let slot = match mode {
-            ScrubModeSection::Enforce => &mut work.enforce,
-            ScrubModeSection::Observe => &mut work.observe,
+        let scrubber = match mode {
+            ScrubModeSection::Enforce => &policies.enforce,
+            ScrubModeSection::Observe => &policies.observe,
             ScrubModeSection::Off => return,
         };
-        let (scratch, report) = slot.get_or_insert_with(|| (scrubber.scratch(), scrubber.report()));
+        let (scratch, report) = work
+            .0
+            .get_or_insert_with(|| (scrubber.scratch(), scrubber.report()));
         report.clear();
-        scrubber.scrub_value(event, scratch, report);
+        scrubber.scrub_in_place_with(event, scratch, report);
         self.tally.add(report);
     }
+}
+
+/// The policy `section` sets over `rules`, before its redaction.
+fn policy(rules: &ScrubRules, section: &ScrubSection) -> PolicyBuilder {
+    let except = (section.except_fields.iter()).map(|path| below_event(path).unwrap_or(path));
+    let start = rules.policy().except_fields(except);
+    section.allow_values.iter().fold(start, |policy, allow| {
+        if allow.rules.is_empty() {
+            policy.allow(allowlist(allow))
+        } else {
+            policy.allow_rules(&allow.rules, allowlist(allow))
+        }
+    })
 }
 
 /// The layers `section` turns on, or `None` for none.
@@ -376,21 +321,6 @@ fn layers(section: &ScrubSection) -> Option<Layers> {
         add(Layers::PII);
     }
     on
-}
-
-/// The shipped rules with the value allowlists `section` gives particular rules.
-fn rule_config(section: &ScrubSection) -> Result<RuleConfig, String> {
-    let mut config = shipped()?.clone();
-    for allow in &section.allow_values {
-        for rule in config
-            .rules
-            .iter_mut()
-            .filter(|r| allow.rules.contains(&r.id))
-        {
-            rule.allowlists.push(allowlist(allow));
-        }
-    }
-    Ok(config)
 }
 
 /// `allow` as the scrubber takes it.
@@ -412,7 +342,7 @@ fn hash_key(section: &ScrubSection, key_dir: Option<&Path>) -> Result<Key, Strin
         return Ok(key.clone());
     }
     let Some(dir) = key_dir else {
-        return Key::new(random_hex()?).ok_or_else(|| "no key was generated".to_owned());
+        return Key::new(random_hex()?)?.ok_or_else(|| "no key was generated".to_owned());
     };
     let path = dir.join(KEY_FILE);
     let read = || read_secret_file(&path).map_err(|e| e.to_string());
@@ -421,7 +351,8 @@ fn hash_key(section: &ScrubSection, key_dir: Option<&Path>) -> Result<Key, Strin
     } else {
         String::new()
     };
-    if let Some(key) = Key::new(text) {
+    let kept = |text| Key::new(text).map_err(|why| format!("{} {why}", path.display()));
+    if let Some(key) = kept(text)? {
         return Ok(key);
     }
     let fresh = random_hex()?;
@@ -431,7 +362,7 @@ fn hash_key(section: &ScrubSection, key_dir: Option<&Path>) -> Result<Key, Strin
             path.display()
         )
     })?;
-    Key::new(read()?).ok_or_else(|| format!("{} holds no key", path.display()))
+    kept(read()?)?.ok_or_else(|| format!("{} holds no key", path.display()))
 }
 
 /// 256 random bits from the TLS provider's generator, as hex.
@@ -456,16 +387,21 @@ fn random_hex() -> Result<String, String> {
 ///
 /// The first field path, value allowlist or excluded rule that the scrubber can't take.
 pub fn check(section: &ScrubSection) -> Result<(), (String, String)> {
+    let built = |e: ScrubError| (String::new(), e.to_string());
+    let fields = ScrubRules::builder()
+        .layers(Layers::FIELD)
+        .strictness(Strictness::Strict)
+        .build(&RuleConfig::default())
+        .map_err(built)?;
     for (i, path) in section.except_fields.iter().enumerate() {
         let key = || format!("except_fields[{i}]");
         let Some(below) = below_event(path) else {
             return Err((key(), format!("`{path}` is not under `event.`")));
         };
-        Scrubber::builder()
-            .layers(Layers::FIELD)
-            .strictness(Strictness::Strict)
+        fields
+            .policy()
             .except_fields([below])
-            .build(&RuleConfig::default())
+            .build()
             .map_err(|_| {
                 (
                     key(),
@@ -478,19 +414,26 @@ pub fn check(section: &ScrubSection) -> Result<(), (String, String)> {
     if section.exclude_rules.is_empty() && section.allow_values.is_empty() {
         return Ok(());
     }
-    let shipped = shipped().map_err(|e| (String::new(), e))?;
-    let gitleaks = |id: &str| shipped.rules.iter().any(|r| r.id == id);
-    for (i, id) in section.exclude_rules.iter().enumerate() {
-        if id != FIELD_RULE && !gitleaks(id) && !PII_RULES.contains(&id.as_str()) {
-            return Err((
+    // No config rule is compiled: the build checks the ids against the shipped config.
+    let rules = ScrubRules::builder()
+        .only_rules(Vec::<String>::new())
+        .without_rules(&section.exclude_rules)
+        .build(shipped().map_err(|e| (String::new(), e))?)
+        .map_err(|e| {
+            let Some(id) = first_unknown(&e) else {
+                return built(e);
+            };
+            let i = (section.exclude_rules.iter())
+                .position(|rule| *rule == id)
+                .unwrap_or_default();
+            (
                 format!("exclude_rules[{i}]"),
                 format!(
                     "`{id}` is not a rule: give a gitleaks rule id such as `generic-api-key`, a personal data check ({}), or `{FIELD_RULE}`",
                     PII_RULES.join(", ")
                 ),
-            ));
-        }
-    }
+            )
+        })?;
     for (i, allow) in section.allow_values.iter().enumerate() {
         if allow.regexes.is_empty() && allow.stopwords.is_empty() {
             return Err((
@@ -498,29 +441,44 @@ pub fn check(section: &ScrubSection) -> Result<(), (String, String)> {
                 "holds no `regexes` or `stopwords`".to_owned(),
             ));
         }
-        if let Some((j, id)) = allow.rules.iter().enumerate().find(|(_, id)| !gitleaks(id)) {
-            return Err((
-                format!("allow_values[{i}].rules[{j}]"),
-                format!(
-                    "`{id}` is not a gitleaks rule: `rules` takes gitleaks rule ids, and an entry with no `rules` spares personal data too"
+        let policy = if allow.rules.is_empty() {
+            rules.policy().allow(allowlist(allow))
+        } else {
+            rules.policy().allow_rules(&allow.rules, allowlist(allow))
+        };
+        policy.build().map_err(|e| {
+            let rule = |id: &str, why: &str| {
+                let j = allow.rules.iter().position(|r| r == id).unwrap_or_default();
+                (format!("allow_values[{i}].rules[{j}]"), format!("`{id}` {why}"))
+            };
+            if let Some(id) = first_unknown(&e) {
+                return rule(
+                    &id,
+                    "is not a rule: `rules` takes gitleaks rule ids and personal data checks, and an entry with no `rules` covers them all",
+                );
+            }
+            match e {
+                ScrubError::FieldRuleAllowlist => rule(
+                    FIELD_RULE,
+                    "takes no value allowlist: leave its fields alone with `except_fields`",
                 ),
-            ));
-        }
-        Scrubber::builder()
-            .layers(Layers::SECRET)
-            .allow(allowlist(allow))
-            .build(&RuleConfig::default())
-            .map_err(|e| {
-                let why = match e {
-                    ScrubError::GlobalAllowlist { reason } => {
-                        format!("a regex doesn't compile: {reason}")
-                    }
-                    other => other.to_string(),
-                };
-                (format!("allow_values[{i}].regexes"), why)
-            })?;
+                ScrubError::Allowlist { reason, .. } => (
+                    format!("allow_values[{i}].regexes"),
+                    format!("a regex doesn't compile: {reason}"),
+                ),
+                other => (format!("allow_values[{i}].regexes"), other.to_string()),
+            }
+        })?;
     }
     Ok(())
+}
+
+/// The first rule id a build didn't know, when that is why it failed.
+fn first_unknown(e: &ScrubError) -> Option<String> {
+    match e {
+        ScrubError::UnknownRules { unknown } => unknown.first().map(|u| u.id.clone()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -533,7 +491,7 @@ mod tests {
     fn hashed(key: &str) -> String {
         let section = ScrubSection {
             redaction: RedactionSection::Hash,
-            hash_key: Key::new(key.to_owned()),
+            hash_key: Key::new(key.to_owned()).unwrap(),
             pii: false,
             ..ScrubSection::default()
         };
@@ -548,11 +506,11 @@ mod tests {
 
     #[test]
     fn a_hash_token_is_the_same_wherever_the_key_is_and_differs_with_another() {
-        let site = hashed("site key");
+        let site = hashed("the site's own key");
         assert!(site.starts_with("pushed with [GITHUB_PAT_"), "{site}");
         assert_eq!(site.len(), "pushed with [GITHUB_PAT_] today".len() + 32);
-        assert_eq!(hashed("site key"), site, "one key, one token");
-        assert_ne!(hashed("another key"), site);
+        assert_eq!(hashed("the site's own key"), site, "one key, one token");
+        assert_ne!(hashed("another site's key"), site);
     }
 
     #[test]
@@ -563,6 +521,23 @@ mod tests {
         scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
         let after = json!({ "_SYSTEMD_UNIT": "user@1000.service",
             "MESSAGE": "Started getty@tty1.service, mailed [EMAIL_REDACTED]" });
+        assert_eq!(event, after);
+    }
+
+    #[test]
+    fn a_value_allowlist_for_a_personal_data_check_spares_only_what_it_matches() {
+        let section = ScrubSection {
+            allow_values: vec![AllowValuesSection {
+                regexes: vec!["@corp[.]internal$".into()],
+                stopwords: Vec::new(),
+                rules: vec!["email".into()],
+            }],
+            ..ScrubSection::default()
+        };
+        let scrubbers = Scrubbers::new(&section, None, Arc::default()).unwrap();
+        let mut event = json!({ "MESSAGE": "mailed ops@corp.internal and bob@example.com" });
+        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        let after = json!({ "MESSAGE": "mailed ops@corp.internal and [EMAIL_REDACTED]" });
         assert_eq!(event, after);
     }
 
@@ -596,8 +571,8 @@ mod tests {
         assert_ne!(replaced, kept, "an emptied file gets a new key");
 
         let site = ScrubSection {
-            hash_key: Key::new("from config".into()),
-            ..section
+            hash_key: Key::new("from the config file".into()).unwrap(),
+            ..section.clone()
         };
         hash_key(&site, Some(dir.path())).unwrap();
         assert_eq!(
@@ -606,6 +581,11 @@ mod tests {
             "a key from the config leaves the install's own alone"
         );
         assert_eq!(format!("{first:?}"), "Key(<redacted>)");
+
+        std::fs::write(&file, "short key\n").unwrap();
+        let err = hash_key(&section, Some(dir.path())).unwrap_err();
+        assert!(err.ends_with("holds a key under 16 bytes"), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "short key\n");
     }
 
     #[test]
@@ -621,7 +601,11 @@ mod tests {
             (
                 ScrubSection {
                     exclude_rules: vec!["github-pat".into(), "email".into(), FIELD_RULE.into()],
-                    allow_values: vec![allow(&["^ghp_0+$"], &["github-pat"]), allow(&["x"], &[])],
+                    allow_values: vec![
+                        allow(&["^ghp_0+$"], &["github-pat"]),
+                        allow(&["x"], &[]),
+                        allow(&["@corp[.]internal$"], &["email"]),
+                    ],
                     ..ScrubSection::default()
                 },
                 None,
@@ -645,7 +629,7 @@ mod tests {
             ),
             (
                 ScrubSection {
-                    exclude_rules: vec!["au-tfn".into(), "phone".into()],
+                    exclude_rules: vec!["github-pat".into(), "phone".into()],
                     ..ScrubSection::default()
                 },
                 Some("exclude_rules[1]"),
@@ -653,11 +637,19 @@ mod tests {
             ),
             (
                 ScrubSection {
-                    allow_values: vec![allow(&["x"], &["github-pat", "email"])],
+                    allow_values: vec![allow(&["x"], &["github-pat", "phone"])],
                     ..ScrubSection::default()
                 },
                 Some("allow_values[0].rules[1]"),
-                "`email` is not a gitleaks rule",
+                "`phone` is not a rule",
+            ),
+            (
+                ScrubSection {
+                    allow_values: vec![allow(&["x"], &[FIELD_RULE])],
+                    ..ScrubSection::default()
+                },
+                Some("allow_values[0].rules[0]"),
+                "takes no value allowlist",
             ),
             (
                 ScrubSection {

@@ -74,7 +74,6 @@ CATEGORIES = {
     "MetricsTls": "Metrics TLS",
     "Tap": "Live view",
     "Spool": "Disk queue",
-    "Tls": "TLS profiles",
     "Scrub": "Secrets and personal data",
 }
 
@@ -155,10 +154,11 @@ CHOICES = (
     ),
     Choice("sink.tls.profile", "SinkTls", "TLS profile", "Profile"),
     Choice(
-        "tls.profiles.standard.allow_tls12",
-        "Tls",
-        "Allow TLS 1.2 on the standard profile",
-        note="For receivers that offer no TLS 1.3. Takes effect at the next start.",
+        "sink.tls.exception",
+        "SinkTls",
+        "TLS exception",
+        "Exception",
+        example='{name=esh-intake, reason="EdgeStream Hub intake, TLS 1.2 only", versions=tls12}',
     ),
     Choice(
         "discover.services",
@@ -224,6 +224,13 @@ CHOICES = (
         note="The file holds a private key, so only the agent's service account may read it.",
     ),
     Choice("metrics.otlp.tls.profile", "MetricsTls", "Metrics TLS profile", "Profile"),
+    Choice(
+        "metrics.otlp.tls.exception",
+        "MetricsTls",
+        "Metrics TLS exception",
+        "Exception",
+        example='{name=collector, reason="collector on P-256 keys", groups=secp256r1}',
+    ),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
     Choice("spool.enabled", "Spool", "Queue records on disk while the sink fails"),
     Choice("spool.max_mb", "Spool", "Disk queue size", "MiB"),
@@ -240,7 +247,13 @@ CHOICES = (
 )
 
 # Text read as a list or section, so its explanation says how to write one.
-INLINE_PATHS = {"sink.endpoints", "sources", "discover.services"}
+INLINE_PATHS = {
+    "sink.endpoints",
+    "sources",
+    "discover.services",
+    "sink.tls.exception",
+    "metrics.otlp.tls.exception",
+}
 
 
 @dataclass(frozen=True)

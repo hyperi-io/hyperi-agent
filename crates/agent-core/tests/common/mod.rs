@@ -217,6 +217,17 @@ pub fn pipeline_config() -> PipelineConfig {
     }
 }
 
+/// A self-signed certificate for `names` on an ECDSA P-384 key, which the default `cnsa2`
+/// profile verifies.
+pub fn self_signed(names: Vec<String>) -> rcgen::CertifiedKey<rcgen::KeyPair> {
+    let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+    let cert = rcgen::CertificateParams::new(names)
+        .unwrap()
+        .self_signed(&signing_key)
+        .unwrap();
+    rcgen::CertifiedKey { cert, signing_key }
+}
+
 /// The messages of file records in `records`, in order.
 pub fn messages(records: &[Record]) -> Vec<String> {
     records

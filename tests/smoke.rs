@@ -448,7 +448,8 @@ fn run_ships_a_tailed_line_to_the_sink() {
         .unwrap();
 
     let out = dir.path().join("out.ndjson");
-    let until = Instant::now() + Duration::from_secs(15);
+    // A debug build takes 8 to 10 s from start to this line on a loaded build host.
+    let until = Instant::now() + Duration::from_secs(60);
     let mut shipped = String::new();
     while Instant::now() < until && !shipped.contains("hello from the smoke test") {
         shipped = fs::read_to_string(&out).unwrap_or_default();

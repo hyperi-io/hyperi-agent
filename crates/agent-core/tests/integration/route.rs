@@ -137,7 +137,20 @@ async fn serve(tls: Option<TlsAcceptor>) -> Server {
 /// A TLS [`Server`] with its own self-signed certificate for `name`, written to `<label>.pem` in
 /// `dir`.
 async fn tls_server(dir: &Path, label: &str, name: &str) -> Server {
-    let issued = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
+    tls_server_with(
+        dir,
+        label,
+        crate::common::self_signed(vec![name.to_owned()]),
+    )
+    .await
+}
+
+/// A TLS [`Server`] presenting `issued`, its certificate written to `<label>.pem` in `dir`.
+async fn tls_server_with(
+    dir: &Path,
+    label: &str,
+    issued: rcgen::CertifiedKey<rcgen::KeyPair>,
+) -> Server {
     std::fs::write(dir.join(format!("{label}.pem")), issued.cert.pem()).unwrap();
     let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(issued.signing_key.serialize_der()));
     let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
@@ -391,9 +404,15 @@ async fn with_neither_proven_the_agent_holds_and_sends_nothing() {
 /// certificate that `standard` accepts.
 #[tokio::test]
 async fn the_tls_proof_uses_the_sinks_profile() {
-    for (profile, proven) in [("standard", true), ("cnsa2", false)] {
+    let exception = serde_json::json!({ "name": "p256", "reason": "P-256 collector", "signatures": "public_pki" });
+    for (tls, proven) in [
+        (serde_json::json!({ "exception": exception }), true),
+        (serde_json::json!({ "profile": "cnsa2" }), false),
+    ] {
+        let profile = tls.to_string();
         let dir = tempfile::tempdir().unwrap();
-        let collector = tls_server(dir.path(), "collector", "collector.test").await;
+        let p256 = rcgen::generate_simple_self_signed(vec!["collector.test".to_owned()]).unwrap();
+        let collector = tls_server_with(dir.path(), "collector", p256).await;
         let section: RoutesSection = serde_json::from_value(serde_json::json!({ "routes": [{
             "name": "only",
             "proof": "verified",
@@ -402,7 +421,7 @@ async fn the_tls_proof_uses_the_sinks_profile() {
             "sink": {
                 "type": "syslog",
                 "address": "collector.test:6514",
-                "tls": { "profile": profile },
+                "tls": tls,
             },
         }]}))
         .unwrap();
@@ -699,7 +718,7 @@ struct Resolver {
 }
 
 async fn resolver(answer: Answer) -> Resolver {
-    let issued = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let issued = crate::common::self_signed(vec!["127.0.0.1".to_owned()]);
     let mut roots = RootCertStore::empty();
     roots.add(issued.cert.der().clone()).unwrap();
     let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(issued.signing_key.serialize_der()));
@@ -1090,7 +1109,7 @@ async fn a_metered_network_holds_bulk_records_and_still_sends_heartbeats_and_gap
 fn route_config_is_checked_at_load() {
     let dir = tempfile::tempdir().unwrap();
     let pin = dir.path().join("ca.pem");
-    let issued = rcgen::generate_simple_self_signed(vec!["c.test".to_owned()]).unwrap();
+    let issued = crate::common::self_signed(vec!["c.test".to_owned()]);
     std::fs::write(&pin, issued.cert.pem()).unwrap();
     let pin = pin.display().to_string().replace('\\', "/");
     let route = |fields: &str| {

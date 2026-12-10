@@ -36,7 +36,7 @@ use bytes::Bytes;
 use file_id::FileId;
 use glob::{MatchOptions, Pattern};
 use regex::Regex;
-use scalo::grippo::charset::{Charset, Malformed, Transcoder};
+use scalo::grippo::charset::{Charset, OnMalformed, Transcoder};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -389,51 +389,55 @@ impl Text {
 
     /// The text, and whether bytes in it didn't decode and were written as U+FFFD.
     fn decode_checked(self, bytes: &[u8]) -> (Cow<'_, str>, bool) {
-        let units = |to_u16: fn([u8; 2]) -> u16| -> (Cow<'_, str>, bool) {
-            let units: Vec<u16> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| to_u16(*pair))
-                .collect();
-            let lossy = bytes.len() % 2 == 1 || String::from_utf16(&units).is_err();
-            (Cow::Owned(String::from_utf16_lossy(&units)), lossy)
-        };
-        let (text, lossy) = match self {
+        let charset = match self {
             Self::Utf8 => {
                 let text = String::from_utf8_lossy(bytes);
                 let lossy = matches!(text, Cow::Owned(_));
-                (text, lossy)
+                return (strip_bom(text), lossy);
             }
-            Self::Utf16Le => units(u16::from_le_bytes),
-            Self::Utf16Be => units(u16::from_be_bytes),
-            // No code page writes U+FFFD, so one in the output is a byte that didn't decode.
-            Self::CodePage(charset) => {
-                let mut out = Vec::with_capacity(bytes.len());
-                let decoded = Transcoder::new(charset, Malformed::Replace)
-                    .push(bytes, true, &mut out)
-                    .ok()
-                    .and_then(|()| String::from_utf8(out).ok());
-                decoded.map_or_else(
-                    || (String::from_utf8_lossy(bytes), true),
-                    |text| {
-                        let lossy = text.contains('\u{FFFD}');
-                        (Cow::Owned(text), lossy)
-                    },
-                )
-            }
+            Self::Utf16Le => Charset::UTF_16LE,
+            Self::Utf16Be => Charset::UTF_16BE,
+            Self::CodePage(charset) => charset,
         };
-        // A byte order mark past the head, where two files were joined, is not text.
-        let text = match text {
-            Cow::Borrowed(s) => Cow::Borrowed(s.strip_prefix('\u{FEFF}').unwrap_or(s)),
-            Cow::Owned(mut s) => {
-                if s.starts_with('\u{FEFF}') {
-                    s.drain(..'\u{FEFF}'.len_utf8());
-                }
-                Cow::Owned(s)
+        // A U+FFFD in the output is taken as a byte that didn't decode.
+        let (text, lossy) = transcode(charset, bytes).map_or_else(
+            || (String::from_utf8_lossy(bytes), true),
+            |text| {
+                let lossy = text.contains('\u{FFFD}');
+                (Cow::Owned(text), lossy)
+            },
+        );
+        (strip_bom(text), lossy)
+    }
+}
+
+/// `bytes` in `charset` as UTF-8, a byte that doesn't decode written as U+FFFD.
+fn transcode(charset: Charset, bytes: &[u8]) -> Option<String> {
+    let mut out = Vec::with_capacity(bytes.len());
+    Transcoder::new(charset, OnMalformed::Replace)
+        .push(bytes, true, &mut out)
+        .ok()
+        .and_then(|()| String::from_utf8(out).ok())
+}
+
+/// A whole file's text: UTF-16 or UTF-8 by its byte order mark, else UTF-8.
+#[must_use]
+pub fn decode_text(bytes: &[u8]) -> String {
+    let (charset, skip) = Charset::for_bom(bytes).unwrap_or((Charset::UTF_8, 0));
+    let rest = &bytes[skip..];
+    transcode(charset, rest).unwrap_or_else(|| String::from_utf8_lossy(rest).into_owned())
+}
+
+/// `text` without a byte order mark at its head, as where two files were joined.
+fn strip_bom(text: Cow<'_, str>) -> Cow<'_, str> {
+    match text {
+        Cow::Borrowed(s) => Cow::Borrowed(s.strip_prefix('\u{FEFF}').unwrap_or(s)),
+        Cow::Owned(mut s) => {
+            if s.starts_with('\u{FEFF}') {
+                s.drain(..'\u{FEFF}'.len_utf8());
             }
-        };
-        (text, lossy)
+            Cow::Owned(s)
+        }
     }
 }
 
@@ -1777,10 +1781,7 @@ impl Shaper<'_> {
     /// quote closes, the record fills, or no line comes in the wait.
     fn feed_csv_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
         let text = self.line_text(tracked);
-        let open = |bytes: &[u8]| {
-            bytes.contains(&b'"')
-                && format::split_csv(&text.decode(bytes)) == Err(format::UNCLOSED_QUOTE)
-        };
+        let open = |bytes: &[u8]| bytes.contains(&b'"') && format::unclosed(&text.decode(bytes));
         match tracked.pending.as_mut() {
             Some(pending) => {
                 let limit = line_limit(self.config.max_line_bytes, text.unit());
@@ -3173,7 +3174,7 @@ mod tests {
             (Text::Utf8, b"caf\xE9", "caf\u{fffd}", true),
             (Text::Utf16Le, b"a\0b\0", "ab", false),
             (Text::Utf16Le, b"a\0\0\xD8", "a\u{fffd}", true),
-            (Text::Utf16Le, b"a\0b", "a", true),
+            (Text::Utf16Le, b"a\0b", "a\u{fffd}", true),
         ];
         for (text, bytes, want, lossy) in cases {
             let (got, was_lossy) = text.decode_checked(bytes);
@@ -3244,6 +3245,26 @@ mod tests {
         assert_eq!(Text::Utf16Be.find_newline(&be), Some(4));
         assert_eq!(Text::Utf16Le.find_newline(b"a\0b"), None);
         assert_eq!(Text::Utf16Le.decode(&le[..4]), "\u{0a00}x");
+    }
+
+    #[test]
+    fn a_whole_file_is_decoded_by_its_byte_order_mark() {
+        let bom = |head: &[u8], to: fn(u16) -> [u8; 2]| -> Vec<u8> {
+            head.iter()
+                .copied()
+                .chain("hi".encode_utf16().flat_map(to))
+                .collect()
+        };
+        let cases: [(Vec<u8>, &str); 5] = [
+            (bom(&[0xFF, 0xFE], u16::to_le_bytes), "hi"),
+            (bom(&[0xFE, 0xFF], u16::to_be_bytes), "hi"),
+            (b"\xEF\xBB\xBFhi".to_vec(), "hi"),
+            (b"hi".to_vec(), "hi"),
+            (b"h\xFFi".to_vec(), "h\u{FFFD}i"),
+        ];
+        for (bytes, want) in cases {
+            assert_eq!(decode_text(&bytes), want, "{bytes:?}");
+        }
     }
 
     #[test]

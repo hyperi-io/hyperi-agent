@@ -276,7 +276,7 @@
     {
       "name": "scrub_findings_total",
       "type": "counter",
-      "description": "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field, low_entropy or malformed. A rule the running config's scrubber left out counts 1 as skipped_rule",
+      "description": "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field, low_entropy, malformed or log_fp (a log value a check would wrongly take for PII or a secret, left alone). A rule the running config's scrubber left out counts 1 as skipped_rule",
       "unit": "",
       "labels": [
         "kind",

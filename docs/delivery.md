@@ -36,7 +36,23 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
-`tls.profile` picks the TLS profile, `standard` by default: TLS 1.3 only on AES-256-GCM, with post-quantum key exchange first. `tls.profiles.standard.allow_tls12: true` adds TLS 1.2 on AES-256-GCM suites, at the next start, for receivers that offer no 1.3, such as EdgeStream Hub's intakes. `cnsa2` takes the CNSA 2.0 groups alone, and `cnsa2-strict` ML-KEM-1024 and ML-DSA-87 certificates alone. `strong` and `commercial` from an older config load as `standard`. Each TLS 1.2 handshake is counted in `tls_tls12_handshakes_total`. The profiles are scalo's: <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>
+`tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site. A config naming a retired profile (`standard`, `strong`, `commercial`, `prod`, `devtest` or `highsec`) fails to load, and so does the retired top-level `tls.profiles` section.
+
+A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. An EdgeStream Hub intake answers TLS 1.2 only:
+
+```yaml
+sink:
+  type: http
+  endpoints:
+    - url: https://intake.example.com/v1/events
+  tls:
+    exception:
+      name: esh-intake
+      reason: EdgeStream Hub intake, TLS 1.2 only
+      versions: tls12
+```
+
+A receiver on a P-256 or RSA certificate, a self-signed one included, takes `signatures: public_pki`. `cnsa2-strict` takes no exception. The profiles and the names an exception takes are scalo's: <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
