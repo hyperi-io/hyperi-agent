@@ -37,7 +37,7 @@ jobs:
   # Holds the signing key. Signs only a feed that the committed key verifies, so the job never
   # puts its signature on bytes it didn't sign before.
   sign:
-    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_WINDOWS || 'windows-2025' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].light }}
     timeout-minutes: 10
     outputs:
       prefix: ${{ steps.feed.outputs.prefix }}
@@ -123,10 +123,10 @@ jobs:
   # feed it was released with, which a rollback checks.
   publish:
     needs: sign
-    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:
-      # As in msi.yml's publish job: GH_RUNNER_DEFAULT's image has no AWS CLI.
+      # As in msi.yml's publish job: the arc-vanilla image has no AWS CLI.
       - name: Install the AWS CLI
         env:
           AWS_CLI_VERSION: 2.39.3
