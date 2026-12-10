@@ -9,6 +9,8 @@
 # POSIX sh, as Alpine has no bash. Runs as root in a privileged container with systemd as PID 1, or
 # OpenRC installed. $1 is the folder holding install.sh and the packages.
 set -eu
+# A host's usual umask. Some runners hand containers 000, and the agent refuses a world-writable config.
+umask 022
 
 pkgs="${1:?the package folder}"
 out=/var/log/hyperi-agent/out.ndjson

@@ -166,8 +166,7 @@ jobs:
             boot: apk add -q openrc && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
             ready: test -f /ready
             init: --init
-    # A full VM: ARC pods can't boot a service manager with ambient caps in a nested container.
-    runs-on: ${{ inputs.test-runner || (github.event.repository.private && 'namespace-profile-hyperi-amd64-4x8' || 'ubuntu-latest') }}
+    runs-on: ${{ inputs.test-runner || (github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
