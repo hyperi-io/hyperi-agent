@@ -31,9 +31,26 @@ use crate::secret::read_secret_file;
 /// The file under the state folder holding the key an install generated for itself.
 pub const KEY_FILE: &str = "scrub-hash-key";
 
-/// The shipped gitleaks rules, read once.
-static SHIPPED: LazyLock<Result<RuleConfig, String>> =
-    LazyLock::new(|| RuleConfig::from_toml(GITLEAKS).map_err(|e| e.to_string()));
+/// grippo's opt-in rules for the password `net use` and `net user` take, verbatim from its
+/// docs/scrub.md.
+const NET_RULES: &str = r#"
+[[rules]]
+id = "windows-net-use-password"
+description = "The password net use takes after its share or /user: switch"
+regex = '''(?i)(?:\b|\d|\\[nrt])net(?:\.exe)?\\?"?[ \t]+use\b[^\r\n]*?[ \t](?:\\\\[^\s"]+|\\?"\\\\[^"\r\n]*"|/u(?:ser)?:\S+)[ \t]+(?:(\\?"[^"\r\n]+"|(?:\\[^\s"]|[0-9]*[^\s"/*\\&|<>0-9])[^\s"&|<>]*)|([0-9]+)(?:[\s"&|<]|$))'''
+keywords = ["net"]
+
+[[rules]]
+id = "windows-net-user-password"
+description = "The password net user takes after the user name"
+regex = '''(?i)(?:\b|\d|\\[nrt])net1?(?:\.exe)?\\?"?[ \t]+user(?:[ \t]+/(?:[^\s";\\]|\\[^\s"nrt])+)*[ \t]+(?:\\?"[^"\r\n]+"|'(?:[^'\r\n]|'')+'|(?:[^\s"/*&|<>;\\]|\\[^\s"nrt])(?:[^\s"&|<>;\\]|\\[^\s"nrt])*)[ \t]+(?:(\\?"[^"\r\n]+"|'(?:[^'\r\n]|'')+'|\*(?:[^\s"&|<>;\\]|\\[^\s"nrt])+|[0-9]+\*(?:[^\s"&|<>;\\]|\\[^\s"nrt])*|(?:\\[^\s"nrt]|[0-9]*(?:[^\s"/*\\&|<>;0-9]|\\[^\s"nrt]))(?:[^\s"&|<>;\\]|\\[^\s"nrt])*)|([0-9]+)(?:[\s"&|<;]|\\[nrt"]|$)|([0-9]{2,})>)'''
+keywords = ["net"]
+"#;
+
+/// The shipped gitleaks rules and [`NET_RULES`], read once.
+static SHIPPED: LazyLock<Result<RuleConfig, String>> = LazyLock::new(|| {
+    RuleConfig::from_toml(&format!("{GITLEAKS}\n{NET_RULES}")).map_err(|e| e.to_string())
+});
 
 fn shipped() -> Result<&'static RuleConfig, String> {
     SHIPPED.as_ref().map_err(Clone::clone)
@@ -522,6 +539,52 @@ mod tests {
         let after = json!({ "_SYSTEMD_UNIT": "user@1000.service",
             "MESSAGE": "Started getty@tty1.service, mailed [EMAIL_REDACTED]" });
         assert_eq!(event, after);
+    }
+
+    #[test]
+    fn the_default_scrub_masks_the_password_net_use_and_net_user_take() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        // (command line, the text kept before the password, the password or "" for none)
+        let cases = [
+            (r"net user bob S3cret! /add", "net user bob ", "S3cret!"),
+            (
+                r#"net1.exe user "Bob Smith" "pa ss""#,
+                r#"net1.exe user "Bob Smith" "#,
+                "pa ss",
+            ),
+            (
+                r"cmd.exe /c net user bob S3cret!",
+                "cmd.exe /c net user bob ",
+                "S3cret!",
+            ),
+            (
+                r"net use \\srv\share S3cret /user:corp\bob",
+                r"net use \\srv\share ",
+                "S3cret",
+            ),
+            (
+                r"net.exe use Z: \\srv\share /user:corp\bob S3cret /persistent:no",
+                r"net.exe use Z: \\srv\share /user:corp\bob ",
+                "S3cret",
+            ),
+            (r"net user bob /delete", r"net user bob /delete", ""),
+            (r"net user bob *", r"net user bob *", ""),
+            (r"net use Z: /delete", r"net use Z: /delete", ""),
+        ];
+        for (line, kept, password) in cases {
+            let mut event = json!({ "event_data": { "CommandLine": line },
+                "message": format!("Process Command Line:\t{line}\r\n") });
+            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            for text in [&event["event_data"]["CommandLine"], &event["message"]] {
+                let text = text.as_str().unwrap();
+                assert!(text.contains(kept), "{line} -> {text}");
+                if password.is_empty() {
+                    assert!(text.contains(line), "{line} -> {text}");
+                } else {
+                    assert!(!text.contains(password), "{line} -> {text}");
+                }
+            }
+        }
     }
 
     #[test]

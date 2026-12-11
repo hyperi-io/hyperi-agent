@@ -1496,8 +1496,6 @@ impl Tail {
             self.rewrite(stream, "truncated")?;
             return Ok(Growth::Grew);
         }
-        resettle(tracked, &self.config);
-
         let chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
             Ok(chunk) => chunk,
             Err(e) => {
@@ -1511,6 +1509,9 @@ impl Tail {
         };
         if chunk.is_empty() {
             return Ok(Growth::Idle);
+        }
+        if resettle(tracked, &self.config, tracked.read_at + chunk.len() as u64) {
+            return Ok(Growth::Grew);
         }
         // A file replaced between the last head check and this read must not be read from the
         // old offset, so what was read is dropped.
@@ -2608,15 +2609,21 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
 }
 
 /// A file settled on fewer bytes than a byte order mark may be growing into one, so while
-/// nothing has been consumed it is settled again once it has grown.
-fn resettle(tracked: &mut Tracked, config: &FileTailConfig) {
-    if tracked.settled_len >= MAX_BOM || tracked.consumed != 0 {
-        return;
+/// nothing has been consumed a read reaching past those bytes settles it again and is dropped.
+/// Returns whether the read was dropped.
+fn resettle(tracked: &mut Tracked, config: &FileTailConfig, read_to: u64) -> bool {
+    if tracked.settled_len >= MAX_BOM
+        || tracked.consumed != 0
+        || read_to <= tracked.settled_len as u64
+    {
+        return false;
     }
-    let grown = read_head(&mut tracked.file, FINGERPRINT_BYTES)
-        .is_ok_and(|head| head.len() > tracked.settled_len);
-    if grown && let Err(e) = restart(tracked, config) {
-        tracing::debug!(path = %tracked.path.display(), error = %e, "cannot settle the encoding yet; will retry");
+    match restart(tracked, config) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::debug!(path = %tracked.path.display(), error = %e, "cannot settle the encoding again; reading on");
+            false
+        }
     }
 }
 
@@ -3532,6 +3539,37 @@ mod tests {
             assert_eq!(tracked.tail(offset), Head::of(covered), "offset {offset}");
             assert_eq!(tracked.file.stream_position().unwrap(), 77);
         }
+    }
+
+    #[test]
+    fn a_file_settled_empty_settles_again_when_a_read_brings_its_byte_order_mark() {
+        use std::io::Write as _;
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "a".into(),
+        };
+        let config = crate::config::FileSection::new("t", Vec::new()).to_tail_config(&host, &agent);
+        let (mut temp, mut tracked) = tracked_with(b"", Text::Utf8);
+        temp.write_all(b"\xFF\xFEh\0\r\0\n\0").unwrap();
+        assert!(!resettle(&mut tracked, &config, 0), "a read of nothing");
+        assert!(resettle(&mut tracked, &config, 8));
+        assert_eq!(
+            (tracked.text, tracked.read_at, tracked.settled_len),
+            (Text::Utf16Le, 2, 8)
+        );
+        assert!(!resettle(&mut tracked, &config, 8), "a settled file");
+        let (_temp, mut consumed) = tracked_with(b"", Text::Utf8);
+        consumed.consumed = 1;
+        assert!(
+            !resettle(&mut consumed, &config, 8),
+            "a file with lines taken"
+        );
     }
 
     #[test]

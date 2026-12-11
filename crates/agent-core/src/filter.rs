@@ -213,13 +213,13 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
 }
 
 /// What a credential mask keeps: a flag such as `-Password`, `-pw` or `/token:`, `password=`
-/// as `sc.exe` takes it, `net user <name>`, the share or `/user:<name>` of `net use`,
-/// `ConvertTo-SecureString`, or in a script a `$...password = ` assignment. The value after it
-/// is masked, unless it starts with `/` or `-`, which is the next argument.
+/// as `sc.exe` takes it, `ConvertTo-SecureString`, or in a script a `$...password = `
+/// assignment. The value after it is masked, unless it starts with `/` or `-`, which is the next
+/// argument. The scrub masks the password `net use` and `net user` take.
 ///
 /// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"`, U+2018 to U+201B as `'`,
 /// and any unique prefix of a parameter name, so `-Passw` is `-Password`.
-const CREDENTIAL_PREFIX: &str = r#"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]*"|[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?(?:"\\\\[^"]*"|\\\\[^\s"]+)\s+|\bnet1?(?:\.exe)?\s+use\s[^\r\n]*?/user:(?:"[^"]*"|[^\s"]+)\s+|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+"#;
+const CREDENTIAL_PREFIX: &str = r"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+";
 /// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
 const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
 /// A parameter binding in a pipeline output event (4103) whose name is a credential's.
@@ -776,27 +776,6 @@ mod tests {
                 4688,
                 security,
                 command,
-                r"net user bob S3cret! /add",
-                r"net user bob *** /add",
-            ),
-            (
-                4688,
-                security,
-                command,
-                r#"net1.exe user "Bob Smith" "pa ss""#,
-                r#"net1.exe user "Bob Smith" ***"#,
-            ),
-            (
-                4688,
-                security,
-                command,
-                r"net user bob /delete",
-                r"net user bob /delete",
-            ),
-            (
-                4688,
-                security,
-                command,
                 r"tool.exe -Password hunter2 -Verbose",
                 r"tool.exe -Password *** -Verbose",
             ),
@@ -839,27 +818,6 @@ mod tests {
                 4688,
                 security,
                 command,
-                r"net use \\srv\share S3cret /user:corp\bob",
-                r"net use \\srv\share *** /user:corp\bob",
-            ),
-            (
-                4688,
-                security,
-                command,
-                r"net.exe use Z: \\srv\share /user:corp\bob S3cret /persistent:no",
-                r"net.exe use Z: \\srv\share /user:corp\bob *** /persistent:no",
-            ),
-            (
-                4688,
-                security,
-                command,
-                r"net use Z: /delete",
-                r"net use Z: /delete",
-            ),
-            (
-                4688,
-                security,
-                command,
                 r"sc.exe config svc obj= .\bob password= S3cret",
                 r"sc.exe config svc obj= .\bob password= ***",
             ),
@@ -888,29 +846,29 @@ mod tests {
                 4624,
                 security,
                 command,
-                r"net user bob S3cret!",
-                r"net user bob S3cret!",
+                r"plink.exe -pw S3cret bob@host",
+                r"plink.exe -pw S3cret bob@host",
             ),
             (
                 1,
                 sysmon,
                 command,
-                r"net user bob S3cret! /add",
-                r"net user bob *** /add",
+                r"plink.exe -pw S3cret bob@host",
+                r"plink.exe -pw *** bob@host",
             ),
             (
                 1,
                 sysmon,
                 parent,
-                r"cmd.exe /c net user bob S3cret!",
-                r"cmd.exe /c net user bob ***",
+                r"cmd.exe /c plink.exe -pw S3cret bob@host",
+                r"cmd.exe /c plink.exe -pw *** bob@host",
             ),
             (
                 1,
                 security,
                 command,
-                r"net user bob S3cret!",
-                r"net user bob S3cret!",
+                r"plink.exe -pw S3cret bob@host",
+                r"plink.exe -pw S3cret bob@host",
             ),
         ];
         assert_masked_in_field_and_message(&cases);
@@ -1062,10 +1020,10 @@ mod tests {
                 json!({
                     "system": {"event_id": 4688, "provider": security},
                     "event_data": {"CommandLine": "cmd.exe"},
-                    "message": "Process Command Line:\tnet user bob S3cret!\r\n\r\nToken Elevation Type",
+                    "message": "Process Command Line:\tplink.exe -pw S3cret bob@host\r\n\r\nToken Elevation Type",
                 }),
                 "message",
-                "Process Command Line:\tnet user bob ***\r\n\r\nToken Elevation Type",
+                "Process Command Line:\tplink.exe -pw *** bob@host\r\n\r\nToken Elevation Type",
             ),
             (
                 json!({
@@ -1078,10 +1036,10 @@ mod tests {
             (
                 json!({
                     "system": {"event_id": 4624, "provider": security},
-                    "message": "Process Command Line:\tnet user bob S3cret!",
+                    "message": "Process Command Line:\tplink.exe -pw S3cret bob@host",
                 }),
                 "message",
-                "Process Command Line:\tnet user bob S3cret!",
+                "Process Command Line:\tplink.exe -pw S3cret bob@host",
             ),
             (
                 json!({
