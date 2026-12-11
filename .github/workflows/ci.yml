@@ -140,8 +140,7 @@ jobs:
     with:
       artifact: linux-packages-${{ needs.ci.outputs.next-version }}
       channel: ${{ needs.linux-packages-release.outputs.channel }}
-      # runner-literal: linux-repo needs OpenBao, which a public repo reaches only through ARC runner group 7.
-      runner: arc-public-4x8
+      runner: arc-public-4x8 # runner-literal: linux-repo needs OpenBao, which a public repo reaches only through ARC runner group 7
     secrets:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
