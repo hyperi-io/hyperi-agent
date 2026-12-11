@@ -56,6 +56,8 @@ A receiver on a P-256 or RSA certificate, a self-signed one included, takes `sig
 
 `cargo build --features fips` runs TLS for every sink on aws-lc-rs's FIPS 140-3 module. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
+The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds a FIPS 140-3 certificate. A certificate covers one build of one source tree, so the build follows AWS-LC's validated procedure, and that procedure needs Go. Go runs at build time, and the `fips` feature alone needs it. The default build's aws-lc-rs needs neither Go nor CMake.
+
 ## OTLP
 
 `sink.type: otlp` sends each batch as one OTLP logs export. `protocol: grpc` (the default) calls `LogsService/Export`, and `protocol: http` posts protobuf to `/v1/logs`. `endpoint` is `https://`, or `http://` to a loopback host. `headers` go on every request, as gRPC metadata or HTTP headers. Group Policy and managed preferences reject header values, so set them in the config file. `gzip` is off until asked for, because a collector that doesn't take gzip refuses every request. With `metrics.enabled: true`, the agent's metrics go on the same connection, with the same headers, to `MetricsService/Export` or `/v1/metrics`, unless `metrics.otlp` names another collector ([metrics](metrics.md)).

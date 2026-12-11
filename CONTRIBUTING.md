@@ -85,6 +85,7 @@ hyperi-agent collects a host's log files, Event Log and journal, and delivers th
 | Import at the top of a test file what a `cfg(unix)` test alone uses | Import it inside that test | Windows clippy fails on the unused import |
 | Leave a test's file identity on `auto` | Use `Identity::Native` in tests with short files | `auto` is a fingerprint on Windows, which waits for 1024 bytes |
 | Store a cursor from a source | Send it in an envelope and let the pipeline commit it | The pipeline stores a position once its batch is delivered or rejected |
+| Build, test or `cargo doc` with `--all-features` on a host without Go and CMake | Name the features, such as `--features jemalloc` | `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)) |
 | Give a catalogue service a fixed log path | Read the path from the service's config, and use a fixed path only where it is the service's documented default | Services move their logs, and a guessed path reads nothing |
 
 ### Where this sits
