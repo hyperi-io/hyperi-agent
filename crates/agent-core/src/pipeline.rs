@@ -43,7 +43,7 @@ use crate::file_sink::NdjsonFile;
 use crate::filter::RecordFilter;
 use crate::memory::MemoryGate;
 use crate::own_events::Kind;
-use crate::record::{Labels, Record, Sequence};
+use crate::record::{Interned, Labels, Record, Sequence};
 use crate::scrub::Tally;
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
@@ -107,7 +107,7 @@ pub struct PipelineConfig {
     /// The sink's `type` in the config, which labels its send times as the `transport`.
     pub transport: &'static str,
     /// Stamped on every record, the start record included.
-    pub labels: Labels,
+    pub labels: Interned<Labels>,
     /// Stops reading while process memory is over its limit. None means no ceiling.
     pub memory: Option<Arc<MemoryGate>>,
     /// Where `hyperi-agent tap` viewers see records. None when the tap is off.
@@ -132,7 +132,7 @@ impl Default for PipelineConfig {
             stop_grace: STOP_GRACE,
             sink_failing_after: Duration::from_secs(300),
             transport: "sink",
-            labels: Labels::default(),
+            labels: Interned::default(),
             memory: None,
             tap: None,
             sink_filter: None,
@@ -255,7 +255,7 @@ impl PipelineStats {
         });
         gauge.records.store(state.entries, Ordering::Relaxed);
         gauge.bytes.store(state.bytes, Ordering::Relaxed);
-        let oldest = state.oldest_age.map_or(0, |age| age.as_secs());
+        let oldest = state.oldest_age.map_or_default(|age| age.as_secs());
         gauge.oldest_secs.store(oldest, Ordering::Relaxed);
     }
 
@@ -352,7 +352,7 @@ impl Pipeline {
         config: PipelineConfig,
         stats: Arc<PipelineStats>,
     ) -> Self {
-        start_record.labels.clone_from(&config.labels);
+        start_record.labels = config.labels;
         Self {
             sources,
             sink,
@@ -820,7 +820,7 @@ impl<'p> Batcher<'p> {
     /// to the batch.
     async fn accept(&mut self, envelope: Envelope) {
         if let Some(record) = &envelope.record {
-            self.left_channel(&record.source.name);
+            self.left_channel(&record.stamp.source.name);
         }
         if self
             .spooling
@@ -867,7 +867,7 @@ impl<'p> Batcher<'p> {
     /// Adds an envelope, dropping it or older ones when a stream's source has restarted.
     fn push(&mut self, mut envelope: Envelope) {
         if let Some(record) = &mut envelope.record {
-            record.labels.clone_from(&self.config.labels);
+            record.labels = self.config.labels;
         }
         if let (Some(tap), Some(record)) = (&self.config.tap, &envelope.record) {
             tap.offer(Stage::Before, record);
@@ -1713,21 +1713,23 @@ mod tests {
             id: format!("{kind}-{collected}"),
             time: None,
             collected,
-            host: crate::record::Host {
-                id: None,
-                name: "h".into(),
-                os: "linux".into(),
-                via: None,
-            },
-            agent: crate::record::AgentInfo {
-                version: "0".into(),
-                id: "a".into(),
-            },
-            source: crate::record::SourceInfo {
-                kind: kind.into(),
-                name: "n".into(),
-            },
-            labels: Labels::default(),
+            stamp: Interned::new(crate::record::Stamp {
+                host: crate::record::Host {
+                    id: None,
+                    name: "h".into(),
+                    os: "linux".into(),
+                    via: None,
+                },
+                agent: crate::record::AgentInfo {
+                    version: "0".into(),
+                    id: "a".into(),
+                },
+                source: crate::record::SourceInfo {
+                    kind: kind.into(),
+                    name: "n".into(),
+                },
+            }),
+            labels: Interned::default(),
             sequence: None,
             event: serde_json::json!({ "message": "m" }),
         }
@@ -1744,7 +1746,7 @@ mod tests {
             batch: &'a [Record],
             _: Instant,
         ) -> crate::sink::DeliveryFuture<'a> {
-            let take = self.open.load(Ordering::Relaxed) || batch[0].source.kind == "agent";
+            let take = self.open.load(Ordering::Relaxed) || &*batch[0].stamp.source.kind == "agent";
             Box::pin(async move {
                 if take {
                     Delivery::Delivered

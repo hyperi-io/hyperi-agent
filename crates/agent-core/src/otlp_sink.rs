@@ -295,8 +295,8 @@ fn log_entry(record: &Record, own: &Host) -> LogEntry {
         put(scalo::transport::otlp::SEVERITY_HEADER, &level);
     }
     put("log.record.uid", &record.id);
-    put("hyperi.source.type", &record.source.kind);
-    put("hyperi.source.name", &record.source.name);
+    put("hyperi.source.type", &record.stamp.source.kind);
+    put("hyperi.source.name", &record.stamp.source.name);
     if let Some(sequence) = &record.sequence {
         put("hyperi.stream", &sequence.stream);
         put("hyperi.seq", &sequence.seq.to_string());
@@ -304,13 +304,13 @@ fn log_entry(record: &Record, own: &Host) -> LogEntry {
     if !record.labels.tags.is_empty() {
         put("hyperi.tags", &record.labels.tags.join(","));
     }
-    if record.host != *own {
-        put("host.name", &record.host.name);
-        if let Some(id) = &record.host.id {
+    if record.stamp.host != *own {
+        put("host.name", &record.stamp.host.name);
+        if let Some(id) = &record.stamp.host.id {
             put("host.id", id);
         }
-        put("os.type", os_type(&record.host.os));
-        if let Some(via) = &record.host.via {
+        put("os.type", os_type(&record.stamp.host.os));
+        if let Some(via) = &record.stamp.host.via {
             put("hyperi.host.via", via);
         }
     }
@@ -406,7 +406,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
-    use crate::record::{Labels, Sequence, SourceInfo, tests_support};
+    use crate::record::{Interned, Labels, Sequence, SourceInfo, tests_support};
 
     fn config(endpoint: &str, protocol: OtlpProtocol) -> OtlpSinkConfig {
         OtlpSinkConfig {
@@ -441,20 +441,22 @@ mod tests {
     fn a_record_maps_onto_a_log_entry() {
         let mut record = tests_support::record("session closed");
         record.id = "abc".into();
-        record.host = own();
         record.time = Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
-        record.source = SourceInfo {
-            kind: "file".into(),
-            name: "logs".into(),
-        };
+        record.stamp = record.stamp.with(|s| {
+            s.host = own();
+            s.source = SourceInfo {
+                kind: "file".into(),
+                name: "logs".into(),
+            };
+        });
         record.sequence = Some(Sequence {
             stream: "file:logs:1-3".into(),
             seq: 7,
         });
-        record.labels = Labels {
+        record.labels = Interned::new(Labels {
             tags: vec!["site-a".into(), "soc".into()],
             fields: BTreeMap::from([("team".to_owned(), json!("data"))]),
-        };
+        });
         record.event = json!({
             "message": "session closed",
             "level": "WARN",
@@ -509,7 +511,7 @@ mod tests {
         for (event, body, want) in cases {
             let mut record = tests_support::record("m");
             record.event = event.clone();
-            let entry = log_entry(&record, &record.host.clone());
+            let entry = log_entry(&record, &record.stamp.host.clone());
             assert_eq!(entry.payload, body, "{event}");
             let mut names: Vec<&str> = entry
                 .headers
@@ -551,15 +553,17 @@ mod tests {
     #[test]
     fn another_hosts_record_names_its_host_and_the_agents_own_does_not() {
         let mut record = tests_support::record("m");
-        record.host = own();
+        record.stamp = record.stamp.with(|s| s.host = own());
         assert_eq!(attribute(&log_entry(&record, &own()), "host.name"), None);
 
-        record.host = Host {
-            id: Some("dc1-id".into()),
-            name: "dc1".into(),
-            os: "windows".into(),
-            via: Some("wec1".into()),
-        };
+        record.stamp = record.stamp.with(|s| {
+            s.host = Host {
+                id: Some("dc1-id".into()),
+                name: "dc1".into(),
+                os: "windows".into(),
+                via: Some("wec1".into()),
+            };
+        });
         let entry = log_entry(&record, &own());
         assert_eq!(attribute(&entry, "host.name"), Some("dc1"));
         assert_eq!(attribute(&entry, "host.id"), Some("dc1-id"));
@@ -572,14 +576,14 @@ mod tests {
         let mut record = tests_support::record("m");
         record.collected = OffsetDateTime::from_unix_timestamp(10).unwrap();
         assert_eq!(
-            log_entry(&record, &record.host.clone())
+            log_entry(&record, &record.stamp.host.clone())
                 .metadata
                 .timestamp_ms,
             Some(10_000)
         );
         record.time = Some(OffsetDateTime::from_unix_timestamp(-5).unwrap());
         assert_eq!(
-            log_entry(&record, &record.host.clone())
+            log_entry(&record, &record.stamp.host.clone())
                 .metadata
                 .timestamp_ms,
             Some(-5_000)

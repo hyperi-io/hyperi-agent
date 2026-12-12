@@ -153,11 +153,14 @@ async fn the_start_record_goes_first_alone() {
 
     let records = crate::common::read_records(&fixture.out());
     assert_eq!(
-        records.first().map(|r| r.source.kind.as_str()),
+        records.first().map(|r| &*r.stamp.source.kind),
         Some("agent")
     );
     assert_eq!(
-        records.iter().filter(|r| r.source.kind == "agent").count(),
+        records
+            .iter()
+            .filter(|r| &*r.stamp.source.kind == "agent")
+            .count(),
         1
     );
 }
@@ -452,7 +455,7 @@ mod disk_full {
 fn numbered(fixture: &Fixture) -> Vec<(String, String, u64)> {
     crate::common::read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file")
+        .filter(|r| &*r.stamp.source.kind == "file")
         .map(|r| {
             let sequence = r.sequence.expect("every delivered record is numbered");
             (

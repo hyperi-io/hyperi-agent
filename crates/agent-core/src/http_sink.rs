@@ -390,20 +390,18 @@ impl HttpSink {
     }
 
     fn encode(batch: &[Record]) -> Result<Vec<WireRecord>, serde_json::Error> {
-        batch
-            .iter()
-            .map(|record| {
-                Ok(WireRecord {
-                    payload: serde_json::to_vec(record)?.into(),
-                    key: None,
-                    headers: Vec::new(),
-                    metadata: RecordMeta {
-                        timestamp_ms: None,
-                        format: PayloadFormat::Json,
-                    },
-                })
+        Ok(crate::sink::json_payloads(batch)?
+            .into_iter()
+            .map(|payload| WireRecord {
+                payload,
+                key: None,
+                headers: Vec::new(),
+                metadata: RecordMeta {
+                    timestamp_ms: None,
+                    format: PayloadFormat::Json,
+                },
             })
-            .collect()
+            .collect())
     }
 }
 

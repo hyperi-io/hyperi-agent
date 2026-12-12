@@ -207,6 +207,8 @@ impl Sink for FileSink {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     fn lines(path: &Path) -> Vec<String> {
@@ -270,7 +272,7 @@ mod tests {
         let answer = sink
             .deliver(std::slice::from_ref(&record), Instant::now())
             .await;
-        assert!(matches!(answer, Delivery::Retry { .. }), "got {answer:?}");
+        assert_matches!(answer, Delivery::Retry { .. });
 
         fs::remove_file(&blocker).unwrap();
         let answer = sink

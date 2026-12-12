@@ -625,7 +625,7 @@ fn readable(value: Value) -> Value {
                 .iter()
                 .filter_map(|item| item.as_u64().and_then(|n| u8::try_from(n).ok()))
                 .collect();
-            Value::String(String::from_utf8_lossy(&bytes).into_owned())
+            Value::String(String::from_utf8_lossy_owned(bytes))
         }
         Value::Array(items) => Value::Array(items.into_iter().map(readable).collect()),
         other => other,

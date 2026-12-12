@@ -20,7 +20,7 @@ use agent_core::file_tail::{
     Encoding, FileTailConfig, FileTailSource, Format, Identity, Links, Start,
 };
 use agent_core::pipeline::{Pipeline, PipelineConfig, PipelineStats};
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
+use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use regex::Regex;
@@ -195,7 +195,7 @@ impl Fixture {
     pub fn delivered(&self) -> Vec<String> {
         read_records(&self.out())
             .into_iter()
-            .filter(|r| r.source.kind == "file")
+            .filter(|r| &*r.stamp.source.kind == "file")
             .map(|r| r.event["message"].as_str().unwrap_or_default().to_owned())
             .collect()
     }
@@ -232,7 +232,7 @@ pub fn self_signed(names: Vec<String>) -> rcgen::CertifiedKey<rcgen::KeyPair> {
 pub fn messages(records: &[Record]) -> Vec<String> {
     records
         .iter()
-        .filter(|r| r.source.kind == "file")
+        .filter(|r| &*r.stamp.source.kind == "file")
         .map(|r| r.event["message"].as_str().unwrap_or_default().to_owned())
         .collect()
 }
@@ -277,7 +277,7 @@ pub fn whole_lines(path: &Path) -> Vec<String> {
     let bytes = fs::read(path).unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
     text.rsplit_once('\n')
-        .map_or("", |(whole, _)| whole)
+        .map_or_default(|(whole, _)| whole)
         .lines()
         .map(str::to_owned)
         .collect()
@@ -331,13 +331,15 @@ fn start_record() -> Record {
         id: "start".into(),
         time: None,
         collected: time::OffsetDateTime::now_utc(),
-        host: host(),
-        agent: agent(),
-        source: SourceInfo {
-            kind: "agent".into(),
-            name: "start".into(),
-        },
-        labels: Labels::default(),
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: host(),
+            agent: agent(),
+            source: SourceInfo {
+                kind: "agent".into(),
+                name: "start".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::default(),
         sequence: None,
         event: serde_json::json!({ "message": "agent started" }),
     }

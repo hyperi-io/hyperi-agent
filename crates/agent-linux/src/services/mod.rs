@@ -136,7 +136,7 @@ fn read_config(path: &Path, owner: Option<&str>) -> Result<String, Unread> {
             "is larger than {MAX_CONFIG_BYTES} bytes"
         )));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8_lossy_owned(bytes))
 }
 
 /// Every Linux service `catalogue` holds, in its order.

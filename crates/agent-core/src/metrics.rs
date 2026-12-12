@@ -422,7 +422,10 @@ fn manifest_unit(d: &Descriptor) -> (String, &'static str) {
     {
         return (format!("{{{annotation}}}"), text.trim());
     }
-    (d.unit.map_or("", |u| u.as_str()).to_owned(), d.description)
+    (
+        d.unit.map_or_default(|u| u.as_str()).to_owned(),
+        d.description,
+    )
 }
 
 /// The filesystems and interfaces a config lets through.
@@ -1155,7 +1158,7 @@ mod tests {
                     DebugValue::Gauge(g) => g.into_inner().to_string(),
                     DebugValue::Histogram(h) => format!("{} values", h.len()),
                 };
-                let unit = unit.map_or("", |u| u.as_str());
+                let unit = unit.map_or_default(|u| u.as_str());
                 format!("{}{{{}}} {unit} {value}", key.name(), labels.join(","))
             })
             .collect();

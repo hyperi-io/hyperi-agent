@@ -8,7 +8,9 @@
 
 //! Turns a rendered Event Log event into the agent's record.
 
-use agent_core::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use std::collections::HashMap;
+
+use agent_core::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use roxmltree::Node;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -181,31 +183,58 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     })
 }
 
+/// The stamps one Event Log source puts on its records: its own host's, and one for each host
+/// whose events were forwarded to it, kept here so a record takes no lock.
+#[derive(Debug, Clone)]
+pub struct Stamps {
+    local: Interned<Stamp>,
+    forwarded: HashMap<String, Interned<Stamp>>,
+}
+
+impl Stamps {
+    /// The stamps of a source whose own records carry `local`.
+    #[must_use]
+    pub fn new(local: Interned<Stamp>) -> Self {
+        Self {
+            local,
+            forwarded: HashMap::new(),
+        }
+    }
+
+    /// The stamp of this host's own records.
+    #[must_use]
+    pub const fn local(&self) -> Interned<Stamp> {
+        self.local
+    }
+
+    /// The stamp of an event `computer` wrote and forwarded here, which names this host as `via`.
+    fn forwarded(&mut self, computer: &str) -> Interned<Stamp> {
+        if let Some(&stamp) = self.forwarded.get(computer) {
+            return stamp;
+        }
+        let stamp = self.local.with(|stamp| {
+            stamp.host.id = None;
+            stamp.host.via = Some(std::mem::replace(&mut stamp.host.name, computer.to_owned()));
+        });
+        self.forwarded.insert(computer.to_owned(), stamp);
+        stamp
+    }
+}
+
 /// The record for `event`, read from `subscribed`.
 ///
 /// An event read from [`FORWARDED`] belongs to the host that wrote it, and `via` names this
 /// one. Its id comes from where it was first written, so it matches the same event read on
 /// that host.
 #[must_use]
-pub fn to_record(
-    event: Event,
-    subscribed: &str,
-    local: &Host,
-    agent: &AgentInfo,
-    source_name: &str,
-) -> Record {
-    let host = if subscribed.eq_ignore_ascii_case(FORWARDED) && !event.computer.is_empty() {
-        Host {
-            id: None,
-            name: event.computer.clone(),
-            os: "windows".into(),
-            via: Some(local.name.clone()),
-        }
+pub fn to_record(event: Event, subscribed: &str, stamps: &mut Stamps) -> Record {
+    let stamp = if subscribed.eq_ignore_ascii_case(FORWARDED) && !event.computer.is_empty() {
+        stamps.forwarded(&event.computer)
     } else {
-        local.clone()
+        stamps.local
     };
-    let origin = if event.computer.is_empty() {
-        &local.name
+    let origin: &str = if event.computer.is_empty() {
+        &stamps.local.host.name
     } else {
         &event.computer
     };
@@ -223,10 +252,8 @@ pub fn to_record(
         ]),
         time: OffsetDateTime::parse(&event.time_created, &Rfc3339).ok(),
         collected: OffsetDateTime::now_utc(),
-        host,
-        agent: agent.clone(),
-        source: source_info(source_name),
-        labels: Labels::default(),
+        stamp,
+        labels: Interned::default(),
         sequence: None,
         event: event.body,
     }
@@ -234,27 +261,18 @@ pub fn to_record(
 
 /// A record for an event whose XML did not parse, so it is shipped as written.
 #[must_use]
-pub fn unparsed_record(
-    xml: &str,
-    error: &str,
-    subscribed: &str,
-    local: &Host,
-    agent: &AgentInfo,
-    source_name: &str,
-) -> Record {
+pub fn unparsed_record(xml: &str, error: &str, subscribed: &str, local: Interned<Stamp>) -> Record {
     let now = OffsetDateTime::now_utc();
     Record {
         id: derive_id(&[
-            record::id_scope(local).as_bytes(),
+            record::id_scope(&local.host).as_bytes(),
             subscribed.as_bytes(),
             xml.as_bytes(),
         ]),
         time: None,
         collected: now,
-        host: local.clone(),
-        agent: agent.clone(),
-        source: source_info(source_name),
-        labels: Labels::default(),
+        stamp: local,
+        labels: Interned::default(),
         sequence: None,
         event: json!({ "xml": xml, "parse_error": error, "channel": subscribed }),
     }
@@ -263,25 +281,16 @@ pub fn unparsed_record(
 /// A record saying events may be lost from `channel` after the bookmark `lost`, before the
 /// oldest event still held. Its id comes from the lost position, so a replay keeps it.
 #[must_use]
-pub fn gap_record(
-    channel: &str,
-    reason: &str,
-    lost: &str,
-    local: &Host,
-    agent: &AgentInfo,
-    source_name: &str,
-) -> Record {
+pub fn gap_record(channel: &str, reason: &str, lost: &str, local: Interned<Stamp>) -> Record {
     record::gap_record(
         derive_id(&[
-            record::id_scope(local).as_bytes(),
+            record::id_scope(&local.host).as_bytes(),
             channel.as_bytes(),
             b"gap",
             lost.as_bytes(),
             reason.as_bytes(),
         ]),
         local,
-        agent,
-        source_info(source_name),
         &format!("possible gap in {channel}: {reason}"),
         reason,
         json!({ "channel": channel, "lost_bookmark": lost }),
@@ -294,23 +303,19 @@ pub fn unrendered_record(
     bookmark: &str,
     error: &str,
     channel: &str,
-    local: &Host,
-    agent: &AgentInfo,
-    source_name: &str,
+    local: Interned<Stamp>,
 ) -> Record {
     let now = OffsetDateTime::now_utc();
     Record {
         id: derive_id(&[
-            record::id_scope(local).as_bytes(),
+            record::id_scope(&local.host).as_bytes(),
             channel.as_bytes(),
             bookmark.as_bytes(),
         ]),
         time: None,
         collected: now,
-        host: local.clone(),
-        agent: agent.clone(),
-        source: source_info(source_name),
-        labels: Labels::default(),
+        stamp: local,
+        labels: Interned::default(),
         sequence: None,
         event: json!({
             "message": format!("an event in {channel} could not be rendered: {error}"),
@@ -321,11 +326,17 @@ pub fn unrendered_record(
     }
 }
 
-fn source_info(name: &str) -> SourceInfo {
-    SourceInfo {
-        kind: KIND.into(),
-        name: name.to_owned(),
-    }
+/// The stamp every record of the source `name` on `host` carries, a forwarded event's aside.
+#[must_use]
+pub fn stamp(name: &str, host: &Host, agent: &AgentInfo) -> Interned<Stamp> {
+    Interned::new(Stamp {
+        host: host.clone(),
+        agent: agent.clone(),
+        source: SourceInfo {
+            kind: KIND.into(),
+            name: name.into(),
+        },
+    })
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
@@ -398,10 +409,10 @@ fn element(node: Node<'_, '_>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use agent_core::record::{AgentInfo, Host};
+    use agent_core::record::{AgentInfo, Host, Interned, Stamp};
     use serde_json::json;
 
-    use super::{FORWARDED, gap_record, parse, to_record, unrendered_record};
+    use super::{FORWARDED, Stamps, gap_record, parse, stamp, to_record, unrendered_record};
 
     const LOGON: &str = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>\
         <System><Provider Name='Microsoft-Windows-Security-Auditing' \
@@ -429,6 +440,10 @@ mod tests {
             version: "0.1.0".into(),
             id: "a1".into(),
         }
+    }
+
+    fn local() -> Interned<Stamp> {
+        stamp("default", &host(), &agent())
     }
 
     #[test]
@@ -509,27 +524,18 @@ mod tests {
 
     #[test]
     fn a_forwarded_event_belongs_to_its_own_host_and_keeps_its_id() {
-        let local = to_record(
-            parse(LOGON).unwrap(),
-            "Security",
-            &host(),
-            &agent(),
-            "default",
-        );
-        assert_eq!(local.host, host());
-        assert_eq!(local.source.kind, "windows_event_log");
+        let mut stamps = Stamps::new(local());
+        let local = to_record(parse(LOGON).unwrap(), "Security", &mut stamps);
+        assert_eq!(local.stamp.host, host());
+        assert_eq!(local.stamp.source.kind, "windows_event_log");
         assert!(local.time.is_some());
 
-        let forwarded = to_record(
-            parse(LOGON).unwrap(),
-            FORWARDED,
-            &host(),
-            &agent(),
-            "default",
-        );
-        assert_eq!(forwarded.host.name, "dc1.corp.example");
-        assert_eq!(forwarded.host.via.as_deref(), Some("wec1"));
-        assert_eq!(forwarded.host.id, None);
+        let forwarded = to_record(parse(LOGON).unwrap(), FORWARDED, &mut stamps);
+        assert_eq!(forwarded.stamp.host.name, "dc1.corp.example");
+        assert_eq!(forwarded.stamp.host.via.as_deref(), Some("wec1"));
+        assert_eq!(forwarded.stamp.host.id, None);
+        let again = to_record(parse(LOGON).unwrap(), FORWARDED, &mut stamps);
+        assert_eq!(again.stamp, forwarded.stamp, "a host's stamp is built once");
         assert_eq!(
             forwarded.id, local.id,
             "the same event read two ways has one id"
@@ -539,14 +545,7 @@ mod tests {
     #[test]
     fn a_gap_record_names_the_channel_the_lost_bookmark_and_why_and_keeps_its_id() {
         let lost = "<BookmarkList><Bookmark Channel='Security' RecordId='7'/></BookmarkList>";
-        let gap = gap_record(
-            "Security",
-            "log cleared",
-            lost,
-            &host(),
-            &agent(),
-            "default",
-        );
+        let gap = gap_record("Security", "log cleared", lost, local());
         assert_eq!(gap.event["gap"], true);
         assert_eq!(gap.event["channel"], "Security");
         assert_eq!(gap.event["lost_bookmark"], lost);
@@ -554,40 +553,19 @@ mod tests {
             gap.event["message"],
             "possible gap in Security: log cleared"
         );
-        let again = gap_record(
-            "Security",
-            "log cleared",
-            lost,
-            &host(),
-            &agent(),
-            "default",
-        );
+        let again = gap_record("Security", "log cleared", lost, local());
         assert_eq!(again.id, gap.id, "a replayed gap keeps its id");
-        let other = gap_record("Security", "log cleared", "", &host(), &agent(), "default");
+        let other = gap_record("Security", "log cleared", "", local());
         assert_ne!(other.id, gap.id);
     }
 
     #[test]
     fn an_unrendered_event_is_a_record_named_by_its_bookmark() {
         let bookmark = "<BookmarkList><Bookmark Channel='System' RecordId='9'/></BookmarkList>";
-        let record = unrendered_record(
-            bookmark,
-            "error 15027",
-            "System",
-            &host(),
-            &agent(),
-            "default",
-        );
+        let record = unrendered_record(bookmark, "error 15027", "System", local());
         assert_eq!(record.event["bookmark"], bookmark);
         assert_eq!(record.event["render_error"], "error 15027");
-        let again = unrendered_record(
-            bookmark,
-            "error 15027",
-            "System",
-            &host(),
-            &agent(),
-            "default",
-        );
+        let again = unrendered_record(bookmark, "error 15027", "System", local());
         assert_eq!(again.id, record.id);
     }
 }

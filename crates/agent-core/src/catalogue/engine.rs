@@ -107,7 +107,7 @@ impl DefinedService {
                             .collect();
                         let mut name = instance.clone();
                         for (n, at) in wild.iter().enumerate() {
-                            let got = parts.get(*at).map_or("", String::as_str);
+                            let got = parts.get(*at).map_or_default(String::as_str);
                             name = name.replace(&format!("{{{}}}", n + 1), got);
                         }
                         let shown = path.display().to_string();

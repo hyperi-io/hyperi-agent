@@ -36,7 +36,7 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 
 use crate::cursor::{Cursor, StreamId};
-use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id, id_scope};
+use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id, id_scope};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// The tracing field that names an event's [`Kind`]: `tracing::warn!(agent_event = "gap", ...)`.
@@ -505,18 +505,23 @@ impl<S: Subscriber> Layer<S> for OwnEventsLayer {
 #[derive(Clone)]
 pub struct OwnEventsSource {
     outbox: Arc<Outbox>,
-    host: Host,
-    agent: AgentInfo,
+    stamp: Interned<Stamp>,
 }
 
 impl OwnEventsSource {
     /// A source for `outbox`, stamping `host` and `agent` on its records.
     #[must_use]
-    pub const fn new(outbox: Arc<Outbox>, host: Host, agent: AgentInfo) -> Self {
+    pub fn new(outbox: Arc<Outbox>, host: Host, agent: AgentInfo) -> Self {
         Self {
             outbox,
-            host,
-            agent,
+            stamp: Interned::new(Stamp {
+                host,
+                agent,
+                source: SourceInfo {
+                    kind: "agent".into(),
+                    name: "log".into(),
+                },
+            }),
         }
     }
 
@@ -541,20 +546,15 @@ impl OwnEventsSource {
         }
         Record {
             id: derive_id(&[
-                id_scope(&self.host).as_bytes(),
+                id_scope(&self.stamp.host).as_bytes(),
                 STREAM.as_bytes(),
                 &nanos,
                 &sequence.to_le_bytes(),
             ]),
             time: Some(queued.time),
             collected: OffsetDateTime::now_utc(),
-            host: self.host.clone(),
-            agent: self.agent.clone(),
-            source: SourceInfo {
-                kind: "agent".into(),
-                name: "log".into(),
-            },
-            labels: Labels::default(),
+            stamp: self.stamp,
+            labels: Interned::default(),
             sequence: None,
             event,
         }
@@ -648,8 +648,8 @@ mod tests {
         });
         let records = records(&outbox);
         assert_eq!(records.len(), 2);
-        assert!(records.iter().all(|r| r.source.kind == "agent"));
-        assert_eq!(records[0].source.name, "log");
+        assert!(records.iter().all(|r| &*r.stamp.source.kind == "agent"));
+        assert_eq!(&*records[0].stamp.source.name, "log");
         assert_eq!(records[0].event["message"], "an error");
         assert_eq!(records[0].event["level"], "error");
         assert_eq!(records[0].event["fields"]["error"], "boom");

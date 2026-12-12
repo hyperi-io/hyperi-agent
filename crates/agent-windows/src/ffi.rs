@@ -421,7 +421,7 @@ pub fn render_event_text(
         let units = usize::try_from(used).unwrap_or(0);
         if ok != 0 {
             let text = buffer.get(..units).unwrap_or_default();
-            let text = text.strip_suffix(&[0]).unwrap_or(text);
+            let text = text.trim_suffix(&[0]);
             return Ok(String::from_utf16_lossy(text));
         }
         let code = Code::last();
@@ -465,7 +465,7 @@ fn render(fragment: &EvtHandle, flags: u32, buffer: &mut Vec<u16>) -> Result<Str
         let units = usize::try_from(used).unwrap_or(0).div_ceil(2);
         if ok != 0 {
             let text = buffer.get(..units).unwrap_or_default();
-            let text = text.strip_suffix(&[0]).unwrap_or(text);
+            let text = text.trim_suffix(&[0]);
             return Ok(String::from_utf16_lossy(text));
         }
         let code = Code::last();

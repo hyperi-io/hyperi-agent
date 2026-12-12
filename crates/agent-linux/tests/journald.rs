@@ -60,7 +60,7 @@ fn visible(tag: &str) -> usize {
         .args(["-q", "--no-pager", "-o", "json"])
         .arg(format!("SYSLOG_IDENTIFIER={tag}"))
         .output()
-        .map_or(0, |out| {
+        .map_or_default(|out| {
             out.stdout
                 .split(|&b| b == b'\n')
                 .filter(|l| !l.is_empty())
@@ -233,7 +233,7 @@ async fn entries_written_after_the_start_arrive_with_their_fields_and_time() {
     );
     let age = time::OffsetDateTime::now_utc() - first.time.expect("a time from the journal");
     assert!(age.whole_seconds().abs() < 120, "time is {age} off");
-    assert_eq!(first.source.kind, "journald");
+    assert_eq!(&*first.stamp.source.kind, "journald");
     running.stop().await;
     no_child_left(&tag);
 }
@@ -413,7 +413,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
             seen.push(message(&record).to_owned());
         }
     }
-    let wanted: Vec<String> = (0..total).map(|n| format!("entry {n}")).collect();
+    let wanted: Vec<String> = Vec::from_fn(total, |n| format!("entry {n}"));
     assert_eq!(seen, wanted, "in order, none lost, none repeated");
     shutdown.cancel();
     assert!(timeout(Duration::from_secs(10), handle).await.is_ok());

@@ -29,7 +29,7 @@ use crate::common::{
 fn file_events(fixture: &Fixture) -> Vec<serde_json::Value> {
     read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file")
+        .filter(|r| &*r.stamp.source.kind == "file")
         .map(|r| r.event)
         .collect()
 }
@@ -50,7 +50,7 @@ fn strings(items: &[&str]) -> Vec<String> {
 fn line_ids(fixture: &Fixture) -> Vec<String> {
     read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file" && r.event.get("gap").is_none())
+        .filter(|r| &*r.stamp.source.kind == "file" && r.event.get("gap").is_none())
         .map(|r| r.id)
         .collect()
 }
@@ -178,7 +178,7 @@ async fn a_long_line_is_cut_and_marked_and_the_next_line_is_whole() {
 
     let records: Vec<_> = read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file")
+        .filter(|r| &*r.stamp.source.kind == "file")
         .collect();
     assert_eq!(records[0].event["message"], "x".repeat(16));
     assert_eq!(records[0].event["truncated"], true);
@@ -1285,7 +1285,7 @@ async fn cri_lines_are_unwrapped_with_the_pod_named_and_a_line_that_is_not_cri_g
     }
     let times: Vec<Option<String>> = read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file")
+        .filter(|r| &*r.stamp.source.kind == "file")
         .map(|r| {
             r.time.map(|t| {
                 t.format(&time::format_description::well_known::Rfc3339)
@@ -1728,7 +1728,7 @@ async fn a_windows_dns_debug_log_makes_a_record_of_each_packet_line_and_drops_th
     // The line's own real time, in the host's offset.
     let times: Vec<_> = read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file")
+        .filter(|r| &*r.stamp.source.kind == "file")
         .map(|r| r.time)
         .collect();
     for time in &times[..2] {

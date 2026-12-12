@@ -12,6 +12,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use bytes::Bytes;
 use tokio::time::Instant;
 
 use crate::otlp_sink::OtlpConnection;
@@ -41,6 +42,32 @@ pub enum Delivery {
         /// For the agent's log and the reject file.
         reason: String,
     },
+}
+
+/// Each record of `batch` as JSON, all slices of one buffer, so a batch costs one allocation.
+pub(crate) fn json_payloads(batch: &[Record]) -> Result<Vec<Bytes>, serde_json::Error> {
+    let Some((first, rest)) = batch.split_first() else {
+        return Ok(Vec::new());
+    };
+    let mut buf = serde_json::to_vec(first)?;
+    // Sized from the first record with a quarter spare, so the loop rarely grows it.
+    buf.reserve(buf.len().saturating_mul(rest.len()).saturating_mul(5) / 4);
+    let mut ends = Vec::with_capacity(batch.len());
+    ends.push(buf.len());
+    for record in rest {
+        serde_json::to_writer(&mut buf, record)?;
+        ends.push(buf.len());
+    }
+    let buf = Bytes::from(buf);
+    let mut start = 0;
+    Ok(ends
+        .into_iter()
+        .map(|end| {
+            let payload = buf.slice(start..end);
+            start = end;
+            payload
+        })
+        .collect())
 }
 
 /// A boxed future, so `dyn Sink` needs no async-trait.

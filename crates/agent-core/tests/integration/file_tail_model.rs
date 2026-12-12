@@ -252,7 +252,7 @@ impl Model {
 fn delivered(fixture: &Fixture) -> Vec<String> {
     read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.kind == "file" && r.event.get("gap").is_none())
+        .filter(|r| &*r.stamp.source.kind == "file" && r.event.get("gap").is_none())
         .map(|r| r.event["message"].as_str().unwrap_or_default().to_owned())
         .collect()
 }
@@ -441,11 +441,7 @@ impl Case {
             return Ok(());
         }
         let closed = eventually(WAIT, || logs.iter().all(|log| handles_on(log) == Some(0))).await;
-        if closed {
-            Ok(())
-        } else {
-            Err("a quiet file was never closed".into())
-        }
+        closed.ok_or_else(|| "a quiet file was never closed".into())
     }
 
     async fn sync(&self) -> Result<(), String> {

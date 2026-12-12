@@ -11,6 +11,7 @@
 
 #![cfg(windows)]
 
+use std::assert_matches;
 use std::path::Path;
 use std::process::Command;
 
@@ -186,15 +187,15 @@ fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
     assert_eq!(RegistryMachine.read_text(&file).unwrap(), "log = x\n");
 
     std::fs::write(&file, vec![b'a'; (4 << 20) + 1]).unwrap();
-    assert!(matches!(
+    assert_matches!(
         RegistryMachine.read_text(&file),
         Err(Unread::Failed(why)) if why.contains("larger than")
-    ));
+    );
 
     std::fs::write(&file, "log = x\n").unwrap();
     icacls(&file, &["/grant", &format!("{USERS}:(W)")]);
-    assert!(matches!(
+    assert_matches!(
         RegistryMachine.read_text(&file),
         Err(Unread::Untrusted(why)) if why.contains("may change it")
-    ));
+    );
 }

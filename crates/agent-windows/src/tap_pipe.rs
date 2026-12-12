@@ -232,21 +232,23 @@ mod tests {
             id: "1".into(),
             time: None,
             collected: time::OffsetDateTime::UNIX_EPOCH,
-            host: agent_core::record::Host {
-                id: None,
-                name: "build1".into(),
-                os: "windows".into(),
-                via: None,
-            },
-            agent: agent_core::record::AgentInfo {
-                version: "0".into(),
-                id: "a".into(),
-            },
-            source: agent_core::record::SourceInfo {
-                kind: "test".into(),
-                name: "test".into(),
-            },
-            labels: agent_core::record::Labels::default(),
+            stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+                host: agent_core::record::Host {
+                    id: None,
+                    name: "build1".into(),
+                    os: "windows".into(),
+                    via: None,
+                },
+                agent: agent_core::record::AgentInfo {
+                    version: "0".into(),
+                    id: "a".into(),
+                },
+                source: agent_core::record::SourceInfo {
+                    kind: "test".into(),
+                    name: "test".into(),
+                },
+            }),
+            labels: agent_core::record::Interned::default(),
             sequence: None,
             event: serde_json::json!({"message": "through the pipe"}),
         };

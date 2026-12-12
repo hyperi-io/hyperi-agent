@@ -14,7 +14,7 @@ use agent_core::cursor::{Cursor, Cursors, StreamId};
 use agent_core::level::{
     BuildLevel, LevelControl, LeveledSource, STEP_DOWN_AFTER, STEP_UP_AFTER, Selection, WINDOW,
 };
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
+use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -46,7 +46,7 @@ impl Source for Fake {
                 .cursors
                 .get(&stream)
                 .and_then(|c| <[u8; 8]>::try_from(c.0.as_ref()).ok())
-                .map_or(0, u64::from_le_bytes);
+                .map_or_default(u64::from_le_bytes);
             loop {
                 tokio::select! {
                     () = ctx.shutdown.cancelled() => return Ok(()),
@@ -73,21 +73,23 @@ fn record(n: u64) -> Record {
         id: n.to_string(),
         time: Some(now),
         collected: now,
-        host: Host {
-            id: None,
-            name: "busy".into(),
-            os: "windows".into(),
-            via: None,
-        },
-        agent: AgentInfo {
-            version: "0".into(),
-            id: "busy".into(),
-        },
-        source: SourceInfo {
-            kind: "fake".into(),
-            name: "default".into(),
-        },
-        labels: Labels::default(),
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: Host {
+                id: None,
+                name: "busy".into(),
+                os: "windows".into(),
+                via: None,
+            },
+            agent: AgentInfo {
+                version: "0".into(),
+                id: "busy".into(),
+            },
+            source: SourceInfo {
+                kind: "fake".into(),
+                name: "default".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::default(),
         sequence: None,
         event: serde_json::json!({ "n": n }),
     }

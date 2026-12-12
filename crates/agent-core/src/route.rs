@@ -21,6 +21,7 @@
 
 use std::collections::HashSet;
 use std::io;
+use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -568,7 +569,8 @@ impl RoutedSink {
                 self.shared.timing.poll,
                 watch.is_none(),
             );
-            Box::new((watch, AbortOnDrop(tokio::spawn(poll).abort_handle())))
+            let poll = tokio::spawn(poll).abort_handle();
+            Box::new((watch, DropGuard::new(poll, |task| task.abort())))
         });
     }
 
@@ -594,7 +596,8 @@ impl RoutedSink {
 
 /// A record that still goes on a metered network: the agent's own, and gap records.
 fn essential(record: &Record) -> bool {
-    record.source.kind == "agent" || record.event.get("gap") == Some(&serde_json::Value::Bool(true))
+    &*record.stamp.source.kind == "agent"
+        || record.event.get("gap") == Some(&serde_json::Value::Bool(true))
 }
 
 impl Sink for RoutedSink {
@@ -752,7 +755,7 @@ fn log_choice(shared: &Shared, choice: Choice, why: &str, link: Link) {
         ),
         (Some(i), proof) => tracing::info!(
             route = %shared.routes[i].name,
-            proof = proof.map_or("", ProofLevel::as_str),
+            proof = proof.map_or_default(ProofLevel::as_str),
             "sending through route"
         ),
         (None, _) => tracing::warn!(
@@ -1055,14 +1058,6 @@ async fn poll(net: Arc<dyn Net>, changed: Arc<Notify>, every: Duration, fingerpr
             last = print;
             changed.notify_one();
         }
-    }
-}
-
-struct AbortOnDrop(tokio::task::AbortHandle);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 
@@ -1515,7 +1510,7 @@ mod tests {
     }
 
     fn names(n: usize) -> Vec<String> {
-        (0..n).map(|i| format!("r{i}")).collect()
+        Vec::from_fn(n, |i| format!("r{i}"))
     }
 
     #[test]

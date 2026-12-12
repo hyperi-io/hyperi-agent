@@ -289,16 +289,18 @@ fn record(i: usize) -> Record {
                 .unwrap(),
         ),
         collected: time::OffsetDateTime::UNIX_EPOCH,
-        host: host(),
-        agent: agent(),
-        source: SourceInfo {
-            kind: "file".into(),
-            name: "logs".into(),
-        },
-        labels: Labels {
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: host(),
+            agent: agent(),
+            source: SourceInfo {
+                kind: "file".into(),
+                name: "logs".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::new(Labels {
             tags: vec!["site-a".into()],
             fields: BTreeMap::from([("team".to_owned(), serde_json::json!("soc"))]),
-        },
+        }),
         sequence: Some(Sequence {
             stream: "file:logs".into(),
             seq: u64::try_from(i).unwrap() + 1,
@@ -577,8 +579,10 @@ async fn a_refused_record_is_narrowed_out_and_goes_to_the_reject_file() {
 async fn a_forwarded_record_names_its_own_host() {
     let collector = Collector::start(OtlpProtocol::Grpc, accept_all()).await;
     let mut forwarded = record(0);
-    forwarded.host.name = "dc1".into();
-    forwarded.host.via = Some("wec1".into());
+    forwarded.stamp = forwarded.stamp.with(|s| {
+        s.host.name = "dc1".into();
+        s.host.via = Some("wec1".into());
+    });
     let answer = sink(&collector.url, OtlpProtocol::Grpc)
         .deliver(&[forwarded], soon())
         .await;
