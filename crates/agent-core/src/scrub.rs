@@ -542,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_scrub_masks_the_password_net_use_and_net_user_take() {
+    fn the_default_scrub_masks_windows_command_line_passwords() {
         let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
         // (command line, the text kept before the password, the password or "" for none)
         let cases = [
@@ -570,6 +570,14 @@ mod tests {
             (r"net user bob /delete", r"net user bob /delete", ""),
             (r"net user bob *", r"net user bob *", ""),
             (r"net use Z: /delete", r"net use Z: /delete", ""),
+            // PowerShell takes any unique prefix of a parameter name.
+            (r"tool.exe -Passw hunter2 -x", "tool.exe -Passw", "hunter2"),
+            (
+                r"tool.exe -Passwor hunter2 -x",
+                "tool.exe -Passwor",
+                "hunter2",
+            ),
+            (r"tool.exe -PassThru -x", r"tool.exe -PassThru -x", ""),
         ];
         for (line, kept, password) in cases {
             let mut event = json!({ "event_data": { "CommandLine": line },
