@@ -215,16 +215,14 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
 /// What a credential mask keeps: a flag such as `-Password`, `-pw` or `/token:`, `password=`
 /// as `sc.exe` takes it, `ConvertTo-SecureString`, or in a script a `$...password = `
 /// assignment. The value after it is masked, unless it starts with `/` or `-`, which is the next
-/// argument. The scrub masks the password `net use` and `net user` take, and a shortened
-/// `-Password` such as `-Passw`.
+/// argument. The scrub masks the password `net use` and `net user` take, a shortened
+/// `-Password` such as `-Passw`, and the value of a pipeline output (4103) parameter binding
+/// whose name is a credential's.
 ///
 /// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"` and U+2018 to U+201B as `'`.
 const CREDENTIAL_PREFIX: &str = r"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:password|passwd|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+";
 /// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
 const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
-/// A parameter binding in a pipeline output event (4103) whose name is a credential's.
-const PARAMETER_BINDING: &str =
-    r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#;
 /// A quoted value, with PowerShell's backtick escape and doubled `''`, or a bare one. An
 /// unclosed quote runs to the end of the line.
 const CREDENTIAL_VALUE: &str = r#"["\x{201C}-\x{201E}](?:`.|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?|['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?|[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]\S*"#;
@@ -254,7 +252,6 @@ pub fn credential_masks() -> Vec<FilterSection> {
         ..FilterSection::drop(expression)
     };
     let script = format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}");
-    let pipeline = format!("{script}|{PARAMETER_BINDING}");
     // (expression, prefix, the fields besides `event.message`)
     let events: [(&str, &str, &[&str]); 5] = [
         (
@@ -277,12 +274,12 @@ pub fn credential_masks() -> Vec<FilterSection> {
         ),
         (
             r#"event.system.event_id == 4103 && event.system.provider == "Microsoft-Windows-PowerShell""#,
-            pipeline.as_str(),
+            script.as_str(),
             &["event.event_data.Payload", "event.event_data.ContextInfo"],
         ),
         (
             r#"(event.system.event_id == 400 || event.system.event_id == 403 || event.system.event_id == 600 || event.system.event_id == 800) && event.system.provider == "PowerShell""#,
-            pipeline.as_str(),
+            script.as_str(),
             &["event.data"],
         ),
     ];
@@ -297,7 +294,7 @@ pub fn credential_masks() -> Vec<FilterSection> {
         })
         .collect();
     // An unparsed event has no event id to match, so its XML is masked for every prefix.
-    rules.push(rule("true", "event.xml", &pipeline));
+    rules.push(rule("true", "event.xml", &script));
     rules
 }
 
@@ -905,13 +902,6 @@ mod tests {
             (
                 4103,
                 powershell,
-                "Payload",
-                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=\"hunter2\"",
-                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=***",
-            ),
-            (
-                4103,
-                powershell,
                 "ContextInfo",
                 "Host Application = powershell.exe -File a.ps1 -Password hunter2\n        Engine Version = 5.1",
                 "Host Application = powershell.exe -File a.ps1 -Password ***\n        Engine Version = 5.1",
@@ -1067,15 +1057,14 @@ mod tests {
                 "\tHostName=ConsoleHost\r\n\tHostApplication=powershell.exe -File a.ps1 {command}\r\n\tEngineVersion=5.1\r\n\tCommandLine="
             )
         };
+        // The scrub masks the parameter binding's value, so these masks leave it.
         let pipeline = |command: &str, value: &str| {
             [
                 format!("Connect-Thing {command}\r\n"),
                 format!(
                     "\tUserId=CORP\\bob\r\n\tHostApplication=powershell.exe -Command $AdminPassword = {value}\r\n\tCommandLine=Connect-Thing {command}\r\n"
                 ),
-                format!(
-                    "CommandInvocation(Connect-Thing): \"Connect-Thing\"\r\nParameterBinding(Connect-Thing): name=\"Token\"; value={value}\r\n"
-                ),
+                "CommandInvocation(Connect-Thing): \"Connect-Thing\"\r\nParameterBinding(Connect-Thing): name=\"Token\"; value=\"hunter2\"\r\n".to_owned(),
             ]
         };
         // (event id, provider, data, masked data)

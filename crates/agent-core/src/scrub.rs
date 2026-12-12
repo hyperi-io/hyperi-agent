@@ -578,6 +578,17 @@ mod tests {
                 "hunter2",
             ),
             (r"tool.exe -PassThru -x", r"tool.exe -PassThru -x", ""),
+            // A pipeline output (4103) parameter binding.
+            (
+                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\r\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=\"hunter2\"",
+                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"",
+                "hunter2",
+            ),
+            (
+                "ParameterBinding(Connect-Thing): name=\"Token\"; value=\"abc123\"",
+                "name=\"Token\"; value=",
+                "abc123",
+            ),
         ];
         for (line, kept, password) in cases {
             let mut event = json!({ "event_data": { "CommandLine": line },
