@@ -1278,7 +1278,7 @@ mod on_macos {
     fn source(tag: &str) -> UnifiedLogSource {
         let host = Host {
             id: None,
-            name: agent_core::platform::host_name().into(),
+            name: agent_core::platform::host_name(),
             os: "macos".into(),
             via: None,
         };
