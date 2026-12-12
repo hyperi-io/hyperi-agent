@@ -17,6 +17,7 @@ use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::Regex;
+use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
 use scalo::transport::filter::{
     FilterAction, FilterDisposition, FilterRule, TransportFilterEngine, TransportFilterTierConfig,
 };
@@ -114,6 +115,40 @@ struct Mask {
     path: Vec<String>,
     pattern: Regex,
     replace: String,
+    /// grippo's `net use` and `net user` rules, run before `pattern`.
+    net: Option<NetMask>,
+}
+
+/// A scrubber over the `net` password rules, and the buffers it reuses.
+struct NetMask {
+    scrubber: &'static Scrubber,
+    work: Mutex<(ScrubScratch, Report)>,
+}
+
+impl NetMask {
+    fn new() -> Result<Self, String> {
+        let scrubber = crate::scrub::net_passwords()?;
+        Ok(Self {
+            scrubber,
+            work: Mutex::new((scrubber.scratch(), scrubber.report())),
+        })
+    }
+
+    fn rewrite_text(&self, text: &mut String) -> bool {
+        let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let (scratch, report) = &mut *work;
+        report.clear();
+        let masked = self
+            .scrubber
+            .scrub_text_with(text.as_bytes(), scratch, report);
+        drop(work);
+        let Some(masked) = masked else {
+            return false;
+        };
+        *text = String::from_utf8(masked)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        true
+    }
 }
 
 impl Mask {
@@ -140,12 +175,13 @@ impl Mask {
     }
 
     fn rewrite_text(&self, text: &mut String) -> bool {
+        let net = self.net.as_ref().is_some_and(|net| net.rewrite_text(text));
         match self.pattern.replace_all(text, self.replace.as_str()) {
             Cow::Owned(masked) => {
                 *text = masked;
                 true
             }
-            Cow::Borrowed(_) => false,
+            Cow::Borrowed(_) => net,
         }
     }
 }
@@ -209,13 +245,14 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
         path,
         pattern,
         replace: rule.replace.clone().unwrap_or_else(|| "***".to_owned()),
+        net: rule.net_passwords.then(NetMask::new).transpose()?,
     })
 }
 
 /// What a credential mask keeps: a flag such as `-Password`, `-pw` or `/token:`, `password=`
 /// as `sc.exe` takes it, `ConvertTo-SecureString`, or in a script a `$...password = `
 /// assignment. The value after it is masked, unless it starts with `/` or `-`, which is the next
-/// argument. The scrub masks the password `net use` and `net user` take.
+/// argument.
 ///
 /// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"`, U+2018 to U+201B as `'`,
 /// and any unique prefix of a parameter name, so the masks take `-Passw` to `-Passwor` as
@@ -244,6 +281,9 @@ const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 /// each event's message is masked with the same pattern, as is the raw XML of an event that did
 /// not parse.
 ///
+/// The password `net use` and `net user` take is masked by the scrub's rules for it, as
+/// [`crate::scrub::net_passwords`] builds them.
+///
 /// These masks overlap the scrub, so `scrub.mode: off` still masks these credentials.
 /// Only `collection.keep_credentials` turns them off.
 #[must_use]
@@ -255,6 +295,7 @@ pub fn credential_masks() -> Vec<FilterSection> {
             "(?i){QUOTED_FLAG}|({prefix})({CREDENTIAL_VALUE})|{URL_PASSWORD}"
         )),
         replace: Some("${1}${3}${5}***${7}".to_owned()),
+        net_passwords: true,
         ..FilterSection::drop(expression)
     };
     let script = format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}");
@@ -879,6 +920,137 @@ mod tests {
     }
 
     #[test]
+    fn the_credential_masks_hide_the_password_net_use_and_net_user_take() {
+        let security = "Microsoft-Windows-Security-Auditing";
+        let sysmon = "Microsoft-Windows-Sysmon";
+        let command = "CommandLine";
+        let parent = "ParentCommandLine";
+        let cases = [
+            (
+                4688,
+                security,
+                command,
+                r"net user bob S3cret! /add",
+                r"net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED] /add",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net user bob 12345 /add",
+                r"net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED] /add",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r#"net1.exe user "Bob Smith" "pa ss""#,
+                r#"net1.exe user "Bob Smith" [WINDOWS_NET_USER_PASSWORD_REDACTED]"#,
+            ),
+            (
+                1,
+                sysmon,
+                parent,
+                r"cmd.exe /c net user bob S3cret!",
+                r"cmd.exe /c net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED]",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use \\srv\share S3cret /user:corp\bob",
+                r"net use \\srv\share [WINDOWS_NET_USE_PASSWORD_REDACTED] /user:corp\bob",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net.exe use Z: \\srv\share /user:corp\bob S3cret /persistent:no",
+                r"net.exe use Z: \\srv\share /user:corp\bob [WINDOWS_NET_USE_PASSWORD_REDACTED] /persistent:no",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use /user:corp\bob \\srv\share S3cret",
+                r"net use /user:corp\bob \\srv\share [WINDOWS_NET_USE_PASSWORD_REDACTED]",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use Z: /user:corp\bob \\srv\share S3cret",
+                r"net use Z: /user:corp\bob \\srv\share [WINDOWS_NET_USE_PASSWORD_REDACTED]",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r#"net use /user:"corp\bob smith" \\srv\share S3cret"#,
+                r#"net use /user:"corp\bob smith" \\srv\share [WINDOWS_NET_USE_PASSWORD_REDACTED]"#,
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net user bob 'pa ss' /add",
+                r"net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED] /add",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net user bob /delete",
+                r"net user bob /delete",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net user bob *",
+                r"net user bob *",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use Z: /delete",
+                r"net use Z: /delete",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use \\srv\share 12345 /persistent:no",
+                r"net use \\srv\share [WINDOWS_NET_USE_PASSWORD_REDACTED] /persistent:no",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net user bob 12345>nul",
+                r"net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED]>nul",
+            ),
+            (
+                4688,
+                security,
+                command,
+                r"net use \\srv\share *",
+                r"net use \\srv\share *",
+            ),
+            (4688, security, command, r"net use", r"net use"),
+            (
+                4688,
+                security,
+                command,
+                r"cmd /c net user bob S3cret /add & plink.exe -pw hunter2 bob@host",
+                r"cmd /c net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED] /add & plink.exe -pw *** bob@host",
+            ),
+        ];
+        assert_masked_in_field_and_message(&cases);
+    }
+
+    #[test]
     fn the_credential_masks_hide_passwords_in_script_blocks_and_pipeline_output() {
         let security = "Microsoft-Windows-Security-Auditing";
         let powershell = "Microsoft-Windows-PowerShell";
@@ -899,6 +1071,13 @@ mod tests {
                 r"$AdminPassword = ***",
             ),
             (4104, powershell, script, r"$count = 3", r"$count = 3"),
+            (
+                4104,
+                powershell,
+                script,
+                r"net user svc S3cret! /add",
+                r"net user svc [WINDOWS_NET_USER_PASSWORD_REDACTED] /add",
+            ),
             (
                 4104,
                 security,

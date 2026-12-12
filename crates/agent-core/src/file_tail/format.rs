@@ -274,7 +274,7 @@ fn keep(kind: Kind, list: Vec<String>) -> Option<Names> {
 static CSV: LazyLock<Result<Csv, String>> = LazyLock::new(|| {
     let mut config = CsvConfig::default();
     config.strip_bom = false;
-    Csv::new(config).map_err(|e| e.to_string())
+    Csv::from_config(&config).map_err(|e| e.to_string())
 });
 
 fn split(text: &str) -> Result<Vec<Cow<'_, str>>, String> {

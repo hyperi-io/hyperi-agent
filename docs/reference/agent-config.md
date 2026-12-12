@@ -607,12 +607,12 @@
 
 **Description:** How much the platform's default selection collects, when `sources` is left out.
 
-| Property                                            | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                      |
-| --------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| - [budget](#collection_budget )                     | No      | object  | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.                                                                                                                                                                                                                                           |
-| - [keep_credentials](#collection_keep_credentials ) | No      | boolean | No         | -                          | Send passwords and tokens as written. Off, so the default Windows selection masks them in<br />process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline<br />output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields<br />and its message text alike. |
-| - [level](#collection_level )                       | No      | object  | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level.                                                                                                                                                                                                                                        |
-| - [overlays](#collection_overlays )                 | No      | object  | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.                                                                                                                                                                                                                                                   |
+| Property                                            | Pattern | Type    | Deprecated | Definition                 | Title/Description                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------- | ------- | ------- | ---------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [budget](#collection_budget )                     | No      | object  | No         | In #/$defs/BudgetSection   | A load budget that steps an \`auto\` level down and back up. Off unless set.                                                                                                                                                                                                                                                                                                                                               |
+| - [keep_credentials](#collection_keep_credentials ) | No      | boolean | No         | -                          | Turn off the Windows credential masks. Off, so the default Windows selection masks<br />passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script<br />blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,<br />in the event's fields and its message text alike, whatever \`scrub.mode\` says. The scrub<br />still masks the credentials it finds. |
+| - [level](#collection_level )                       | No      | object  | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level.                                                                                                                                                                                                                                                                                                                                            |
+| - [overlays](#collection_overlays )                 | No      | object  | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.                                                                                                                                                                                                                                                                                                                                                       |
 
 ### <a name="collection_budget"></a>2.1. Property `AgentConfig > collection > budget`
 
@@ -653,10 +653,11 @@
 | **Required** | No        |
 | **Default**  | `false`   |
 
-**Description:** Send passwords and tokens as written. Off, so the default Windows selection masks them in
-process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline
-output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields
-and its message text alike.
+**Description:** Turn off the Windows credential masks. Off, so the default Windows selection masks
+passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
+blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
+in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
+still masks the credentials it finds.
 
 ### <a name="collection_level"></a>2.3. Property `AgentConfig > collection > level`
 
@@ -2460,12 +2461,12 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ---------------------------------------- | ------- | --------------- | ---------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [allow_values](#scrub_allow_values )   | No      | array           | No         | -                           | Values a scrub leaves alone, each counted as allowlisted: secrets, and with no \`rules\`, personal data too.                                                                                                                                                                                  |
 | - [except_fields](#scrub_except_fields ) | No      | array of string | No         | -                           | Field paths never scrubbed, dotted under \`event\`, exact or ending \`.*\` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.              |
-| - [exclude_rules](#scrub_exclude_rules ) | No      | array of string | No         | -                           | Rules never run, by id: a gitleaks rule such as \`generic-api-key\`, a personal data check such as \`email\` or \`credit-card\`, or \`credential-field\` for credential field names and the credential pairs in free text.                                                                    |
+| - [exclude_rules](#scrub_exclude_rules ) | No      | array of string | No         | -                           | Rules never run, by id: a gitleaks or grippo rule such as \`generic-api-key\`, a personal data check such as \`email\` or \`credit-card\`, or \`credential-field\` for credential field names and the credential pairs in free text.                                                                    |
 | - [hash_key_file](#scrub_hash_key_file ) | No      | string or null  | No         | -                           | With \`redaction: hash\`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into \`scrub-hash-key\` under \`state_dir\`. |
 | - [mode](#scrub_mode )                   | No      | object          | No         | In #/$defs/ScrubModeSection | What a scrub does to a record no \`scrub\` rule matches.                                                                                                                                                                                                                                      |
 | - [pii](#scrub_pii )                     | No      | boolean         | No         | -                           | Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.                                                                                                                                                |
 | - [redaction](#scrub_redaction )         | No      | object          | No         | In #/$defs/RedactionSection | What replaces what is found.                                                                                                                                                                                                                                                                  |
-| - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                                      |
+| - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules and grippo's own, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                                      |
 
 ### <a name="scrub_allow_values"></a>7.1. Property `AgentConfig > scrub > allow_values`
 
@@ -2503,7 +2504,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | Property                                            | Pattern | Type            | Deprecated | Definition | Title/Description                                                                                           |
 | --------------------------------------------------- | ------- | --------------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
 | - [regexes](#scrub_allow_values_items_regexes )     | No      | array of string | No         | -          | Regular expressions in RE2 syntax, as gitleaks writes them, tested against the value a rule or check found. |
-| - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.       |
+| - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks and grippo rules and personal data checks these apply to, by id. Empty applies them to all of them.       |
 | - [stopwords](#scrub_allow_values_items_stopwords ) | No      | array of string | No         | -          | Words that leave a value alone when it holds one, in any case.                                              |
 
 ##### <a name="scrub_allow_values_items_regexes"></a>7.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`
@@ -2543,7 +2544,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Required** | No                |
 | **Default**  | `[]`              |
 
-**Description:** The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.
+**Description:** The gitleaks and grippo rules and personal data checks these apply to, by id. Empty applies them to all of them.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2630,7 +2631,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Required** | No                |
 | **Default**  | `[]`              |
 
-**Description:** Rules never run, by id: a gitleaks rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.
+**Description:** Rules never run, by id: a gitleaks or grippo rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.
 
 |                      | Array restrictions |
 | -------------------- | ------------------ |
@@ -2769,7 +2770,7 @@ Specific value: `"hash"`
 | **Required** | No        |
 | **Default**  | `true`    |
 
-**Description:** Finds credentials: by gitleaks' rules, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.
+**Description:** Finds credentials: by gitleaks' rules and grippo's own, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.
 
 ## <a name="sink"></a>8. Property `AgentConfig > sink`
 

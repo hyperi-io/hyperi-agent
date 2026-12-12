@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use scalo::grippo::scrub::{
-    AllowlistConfig, FIELD_RULE, FindKind, GITLEAKS, HashKey, Layers, MIN_HASH_KEY, PII_RULES,
-    PolicyBuilder, Redaction, Report, RuleConfig, ScrubError, ScrubRules, ScrubScratch, Scrubber,
+    AllowlistConfig, FIELD_RULE, FindKind, HashKey, Layers, MIN_HASH_KEY, PII_RULES, PolicyBuilder,
+    Redaction, Report, RuleConfig, RuleSpec, ScrubError, ScrubRules, ScrubScratch, Scrubber,
     SkipTarget, Strictness,
 };
 use serde_json::Value;
@@ -31,29 +31,45 @@ use crate::secret::read_secret_file;
 /// The file under the state folder holding the key an install generated for itself.
 pub const KEY_FILE: &str = "scrub-hash-key";
 
-/// grippo's opt-in rules for the password `net use` and `net user` take, verbatim from its
-/// docs/scrub.md.
-const NET_RULES: &str = r#"
-[[rules]]
-id = "windows-net-use-password"
-description = "The password net use takes after its share or /user: switch"
-regex = '''(?i)(?:\b|\d|\\[nrt])net(?:\.exe)?\\?"?[ \t]+use\b[^\r\n]*?[ \t](?:\\\\[^\s"]+|\\?"\\\\[^"\r\n]*"|/u(?:ser)?:\S+)[ \t]+(?:(\\?"[^"\r\n]+"|(?:\\[^\s"]|[0-9]*[^\s"/*\\&|<>0-9])[^\s"&|<>]*)|([0-9]+)(?:[\s"&|<]|$))'''
-keywords = ["net"]
+/// grippo's opt-in rules for the password `net use` and `net user` take.
+const NET_RULE_IDS: [&str; 2] = ["windows-net-use-password", "windows-net-user-password"];
 
-[[rules]]
-id = "windows-net-user-password"
-description = "The password net user takes after the user name"
-regex = '''(?i)(?:\b|\d|\\[nrt])net1?(?:\.exe)?\\?"?[ \t]+user(?:[ \t]+/(?:[^\s";\\]|\\[^\s"nrt])+)*[ \t]+(?:\\?"[^"\r\n]+"|'(?:[^'\r\n]|'')+'|(?:[^\s"/*&|<>;\\]|\\[^\s"nrt])(?:[^\s"&|<>;\\]|\\[^\s"nrt])*)[ \t]+(?:(\\?"[^"\r\n]+"|'(?:[^'\r\n]|'')+'|\*(?:[^\s"&|<>;\\]|\\[^\s"nrt])+|[0-9]+\*(?:[^\s"&|<>;\\]|\\[^\s"nrt])*|(?:\\[^\s"nrt]|[0-9]*(?:[^\s"/*\\&|<>;0-9]|\\[^\s"nrt]))(?:[^\s"&|<>;\\]|\\[^\s"nrt])*)|([0-9]+)(?:[\s"&|<;]|\\[nrt"]|$)|([0-9]{2,})>)'''
-keywords = ["net"]
-"#;
+fn net_rules() -> Result<Vec<RuleSpec>, String> {
+    NET_RULE_IDS
+        .iter()
+        .map(|id| RuleSpec::opt_in(id).ok_or_else(|| format!("grippo has no opt-in rule {id}")))
+        .collect()
+}
 
-/// The shipped gitleaks rules and [`NET_RULES`], read once.
+/// The bundled gitleaks and grippo rules and the net rules, read once.
 static SHIPPED: LazyLock<Result<RuleConfig, String>> = LazyLock::new(|| {
-    RuleConfig::from_toml(&format!("{GITLEAKS}\n{NET_RULES}")).map_err(|e| e.to_string())
+    let mut config = RuleConfig::bundled().map_err(|e| e.to_string())?;
+    config.rules.extend(net_rules()?);
+    Ok(config)
 });
 
 fn shipped() -> Result<&'static RuleConfig, String> {
     SHIPPED.as_ref().map_err(Clone::clone)
+}
+
+/// The net rules alone, built once, for masks that hold whatever `scrub` says.
+static NET_PASSWORDS: LazyLock<Result<Scrubber, String>> = LazyLock::new(|| {
+    let mut config = RuleConfig::default();
+    config.rules = net_rules()?;
+    let rules = ScrubRules::builder()
+        .layers(Layers::SECRET)
+        .build(&config)
+        .map_err(|e| e.to_string())?;
+    rules.policy().build().map_err(|e| e.to_string())
+});
+
+/// A scrubber that masks only the passwords `net use` and `net user` take.
+///
+/// # Errors
+///
+/// Why grippo's rules for them did not build.
+pub fn net_passwords() -> Result<&'static Scrubber, String> {
+    NET_PASSWORDS.as_ref().map_err(Clone::clone)
 }
 
 /// A hash key, which never shows in `Debug` output.
@@ -446,7 +462,7 @@ pub fn check(section: &ScrubSection) -> Result<(), (String, String)> {
             (
                 format!("exclude_rules[{i}]"),
                 format!(
-                    "`{id}` is not a rule: give a gitleaks rule id such as `generic-api-key`, a personal data check ({}), or `{FIELD_RULE}`",
+                    "`{id}` is not a rule: give a gitleaks or grippo rule id such as `generic-api-key`, a personal data check ({}), or `{FIELD_RULE}`",
                     PII_RULES.join(", ")
                 ),
             )
@@ -471,7 +487,7 @@ pub fn check(section: &ScrubSection) -> Result<(), (String, String)> {
             if let Some(id) = first_unknown(&e) {
                 return rule(
                     &id,
-                    "is not a rule: `rules` takes gitleaks rule ids and personal data checks, and an entry with no `rules` covers them all",
+                    "is not a rule: `rules` takes gitleaks and grippo rule ids and personal data checks, and an entry with no `rules` covers them all",
                 );
             }
             match e {
@@ -542,6 +558,22 @@ mod tests {
     }
 
     #[test]
+    fn a_password_masked_inside_json_text_leaves_the_json_readable() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        for text in [
+            r#"{"c":"net user bob p4ss\\"}"#,
+            r#"{"c":"net use \\\\srv\\share p4ss\\","n":1}"#,
+        ] {
+            let mut event = json!({ "message": text });
+            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            let masked = event["message"].as_str().unwrap();
+            assert!(!masked.contains("p4ss"), "{text} -> {masked}");
+            let read: Result<Value, _> = serde_json::from_str(masked);
+            assert!(read.is_ok(), "{text} -> {masked}: {read:?}");
+        }
+    }
+
+    #[test]
     fn the_default_scrub_masks_windows_command_line_passwords() {
         let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
         // (command line, the text kept before the password, the password or "" for none)
@@ -570,6 +602,17 @@ mod tests {
             (r"net user bob /delete", r"net user bob /delete", ""),
             (r"net user bob *", r"net user bob *", ""),
             (r"net use Z: /delete", r"net use Z: /delete", ""),
+            (
+                r"net use /user:corp\bob \\srv\share S3cret",
+                r"net use /user:corp\bob \\srv\share ",
+                "S3cret",
+            ),
+            (
+                r#"net use /user:"corp\bob smith" \\srv\share S3cret"#,
+                r#"net use /user:"corp\bob smith" \\srv\share "#,
+                "S3cret",
+            ),
+            (r"net user bob 'pa ss' /add", "net user bob ", "pa ss"),
             // PowerShell takes any unique prefix of a parameter name.
             (r"tool.exe -Passw hunter2 -x", "tool.exe -Passw", "hunter2"),
             (

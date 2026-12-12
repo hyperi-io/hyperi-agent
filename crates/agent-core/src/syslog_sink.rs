@@ -15,13 +15,13 @@
 //! between that check and the write.
 
 use std::fmt::NumBuffer;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bytes::Bytes;
 use scalo::transport::syslog::{Facility, SyslogProtocol};
 use scalo::transport::{
-    PayloadFormat, Record as WireRecord, RecordMeta, SendResult, SyslogConfig, SyslogTransport,
-    TIME_UNIX_NANO_HEADER, TransportSender as _,
+    Header, PayloadFormat, Record as WireRecord, RecordMeta, SendResult, SyslogConfig,
+    SyslogTransport, TIME_UNIX_NANO_HEADER, TransportSender as _,
 };
 use tokio::time::Instant;
 
@@ -157,21 +157,24 @@ impl SyslogSink {
 
 /// `record` as scalo sends it: the whole record as the message, and the header fields beside it.
 fn wire(record: &Record, payload: Bytes) -> WireRecord {
+    static NAMES: LazyLock<[Arc<str>; 3]> =
+        LazyLock::new(|| [HOSTNAME_HEADER, MSG_ID_HEADER, TIME_UNIX_NANO_HEADER].map(Arc::from));
+    let [hostname, msg_id, time] = &*NAMES;
     let when = record.time.unwrap_or(record.collected);
-    let mut headers = vec![
+    let mut headers: Vec<Header> = vec![
         (
-            HOSTNAME_HEADER.to_owned(),
-            record.stamp.host.name.as_bytes().to_vec(),
+            Arc::clone(hostname),
+            Bytes::copy_from_slice(record.stamp.host.name.as_bytes()),
         ),
         (
-            MSG_ID_HEADER.to_owned(),
-            record.stamp.source.kind.as_bytes().to_vec(),
+            Arc::clone(msg_id),
+            Bytes::copy_from_slice(record.stamp.source.kind.as_bytes()),
         ),
     ];
     if let Ok(nanos) = u64::try_from(when.unix_timestamp_nanos()) {
         headers.push((
-            TIME_UNIX_NANO_HEADER.to_owned(),
-            nanos.format_into(&mut NumBuffer::new()).as_bytes().to_vec(),
+            Arc::clone(time),
+            Bytes::copy_from_slice(nanos.format_into(&mut NumBuffer::new()).as_bytes()),
         ));
     }
     WireRecord {
