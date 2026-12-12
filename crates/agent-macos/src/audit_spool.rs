@@ -626,7 +626,7 @@ fn list_segments(dir: &Path) -> io::Result<BTreeSet<String>> {
 /// The event on one spool line, which must be a JSON object. A byte order mark is passed over,
 /// and an invalid UTF-8 byte is read as U+FFFD.
 fn parse_line(line: &[u8]) -> Result<Value, String> {
-    let line = line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line);
+    let line = line.trim_prefix(b"\xEF\xBB\xBF");
     let parsed = serde_json::from_slice(line).or_else(|e| match std::str::from_utf8(line) {
         Ok(_) => Err(e),
         Err(_) => serde_json::from_str(&String::from_utf8_lossy(line)),
@@ -821,7 +821,7 @@ mod tests {
         let envelopes = sent(&mut rx);
         assert_eq!(keys(&envelopes), ["T1548.003_sudo", "hyperi_canary", "b"]);
         let first = envelopes[1].record.as_ref().unwrap();
-        assert_eq!(first.source.kind, "hyperi_audit");
+        assert_eq!(&*first.stamp.source.kind, "hyperi_audit");
         assert_eq!(first.event["host"], "mac");
         assert_eq!(
             first.time,

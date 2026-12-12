@@ -204,7 +204,7 @@ fn setting(line: &str) -> Option<(String, String)> {
         return None;
     }
     let rest = line[name_end..].trim_start();
-    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    let rest = rest.trim_prefix('=').trim_start();
     let bare = || {
         rest.split(['#', ' ', '\t'])
             .next()
@@ -303,7 +303,7 @@ fn resolve_logs(
             format!("{dir}/{}", glob_pattern(filename, percent_variable)),
         );
     }
-    let stem = filename.strip_suffix(".log").unwrap_or(filename);
+    let stem = filename.trim_suffix(".log");
     if wants("csvlog") {
         let name = glob_pattern(&format!("{stem}.csv"), percent_variable);
         found.tuned("csvlog", format!("{dir}/{name}"), csv_records);

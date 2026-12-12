@@ -392,6 +392,8 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -417,29 +419,29 @@ mod tests {
         let (stop, reload) = (CancellationToken::new(), ReloadRequest::default());
         let handle = |control| handle_control(control, &registered, &stop, &reload);
 
-        assert!(matches!(
+        assert_matches!(
             handle(ServiceControl::ParamChange),
             ServiceControlHandlerResult::NoError
-        ));
+        );
         tokio::time::timeout(Duration::from_secs(5), reload.requested())
             .await
             .expect("the parameter change asked for a reload");
         assert!(!stop.is_cancelled(), "a reload is not a stop");
 
-        assert!(matches!(
+        assert_matches!(
             handle(ServiceControl::Interrogate),
             ServiceControlHandlerResult::NoError
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             handle(ServiceControl::Pause),
             ServiceControlHandlerResult::NotImplemented
-        ));
+        );
         assert!(!stop.is_cancelled());
 
-        assert!(matches!(
+        assert_matches!(
             handle(ServiceControl::Stop),
             ServiceControlHandlerResult::NoError
-        ));
+        );
         assert!(stop.is_cancelled(), "a stop cancels the token");
     }
 

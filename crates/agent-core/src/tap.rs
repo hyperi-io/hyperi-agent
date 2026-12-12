@@ -180,7 +180,7 @@ impl View {
         if self
             .source
             .as_deref()
-            .is_some_and(|name| name != record.source.name)
+            .is_some_and(|name| name != &*record.stamp.source.name)
         {
             return None;
         }
@@ -333,6 +333,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
     use crate::record::tests_support::record;
     use serde_json::{Value, json};
@@ -408,7 +410,7 @@ mod tests {
             tap.offer(Stage::After, &record("a1"));
             tap.offer(Stage::After, &record("a2"));
             let mut other = record("a3");
-            other.source.name = "other".into();
+            other.stamp = other.stamp.with(|s| s.source.name = "other".into());
             tap.offer(Stage::After, &other);
             for expected in want {
                 let frame = next(&mut lines, &format!("{expected} for {request}")).await;
@@ -481,7 +483,7 @@ mod tests {
             held.push(lines);
         }
         let (_, first) = attach(&tap, &request, 1 << 16).await;
-        assert!(matches!(first, Frame::Refused(_)), "{first:?}");
+        assert_matches!(first, Frame::Refused(_));
 
         assert_eq!(held.len(), MAX_VIEWERS);
         held.pop();

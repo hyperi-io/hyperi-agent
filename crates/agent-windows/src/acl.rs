@@ -173,13 +173,9 @@ pub fn check_owner(object: &impl AsRawHandle) -> Result<(), String> {
         LocalFree(descriptor);
     }
     let owner = owner?;
-    if is_trusted(&owner, &process_user()?, service_account().as_deref()) {
-        Ok(())
-    } else {
-        Err(format!(
-            "its owner {owner} is neither the agent's account nor an administrator"
-        ))
-    }
+    is_trusted(&owner, &process_user()?, service_account().as_deref()).ok_or_else(|| {
+        format!("its owner {owner} is neither the agent's account nor an administrator")
+    })
 }
 
 /// Whether `sid` is one of the accounts [`check`] trusts.

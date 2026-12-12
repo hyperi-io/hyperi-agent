@@ -41,7 +41,7 @@ use crate::memory::MemoryGate;
 use crate::otlp_sink::{OtlpProtocol, OtlpSinkConfig};
 use crate::pipeline::PipelineConfig;
 use crate::platform::Role;
-use crate::record::{AgentInfo, Host, Labels};
+use crate::record::{AgentInfo, Host, Interned, Labels};
 use crate::route::{self, RoutesSection};
 use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
@@ -3066,10 +3066,10 @@ impl AgentConfig {
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
             sink_failing_after: Duration::from_secs(p.sink_failing_secs),
             transport: self.sink.kind(),
-            labels: Labels {
+            labels: Interned::new(Labels {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
-            },
+            }),
             memory: (p.memory_limit_mb > 0).then(|| Arc::new(MemoryGate::new(p.memory_limit_mb))),
             ..PipelineConfig::default()
         }

@@ -6,6 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
+use std::assert_matches;
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -17,7 +18,7 @@ use std::time::Duration;
 use agent_core::config::{AgentConfig, SinkSection};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::http_sink::HttpSink;
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
+use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::route::{
     Gateway, Link, Net, Proven, Reach, ResolveFuture, RoutedSink, RoutesSection, Timing,
 };
@@ -345,21 +346,23 @@ fn record() -> Record {
         id: "id".into(),
         time: Some(now),
         collected: now,
-        host: Host {
-            id: None,
-            name: "laptop".into(),
-            os: "linux".into(),
-            via: None,
-        },
-        agent: AgentInfo {
-            version: "0.0.0".into(),
-            id: "test".into(),
-        },
-        source: SourceInfo {
-            kind: "file".into(),
-            name: "logs".into(),
-        },
-        labels: Labels::default(),
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: Host {
+                id: None,
+                name: "laptop".into(),
+                os: "linux".into(),
+                via: None,
+            },
+            agent: AgentInfo {
+                version: "0.0.0".into(),
+                id: "test".into(),
+            },
+            source: SourceInfo {
+                kind: "file".into(),
+                name: "logs".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::default(),
         sequence: None,
         event: serde_json::json!({ "message": "m" }),
     }
@@ -621,7 +624,7 @@ async fn a_proven_address_that_stops_accepting_drops_the_route_and_it_holds() {
     assert!(gone, "the collector's connections are still open");
     net.answer("collector.test", Some(impostor.address));
     let refused = send(&routed).await;
-    assert!(matches!(refused, Delivery::Retry { .. }), "{refused:?}");
+    assert_matches!(refused, Delivery::Retry { .. });
     let held = eventually(Duration::from_secs(5), || {
         routed.state().unwrap()["route"].is_null()
     })
@@ -1019,7 +1022,7 @@ impl Sink for Ids {
 fn record_of(id: &str, kind: &str, event: serde_json::Value) -> Record {
     let mut record = record();
     record.id = id.into();
-    record.source.kind = kind.into();
+    record.stamp = record.stamp.with(|s| s.source.kind = kind.into());
     record.event = event;
     record
 }
@@ -1077,7 +1080,7 @@ async fn a_metered_network_holds_bulk_records_and_still_sends_heartbeats_and_gap
             "only the heartbeat and the gap"
         );
         let again = routed.deliver(&batch, deadline()).await;
-        assert!(matches!(again, Delivery::Retry { .. }));
+        assert_matches!(again, Delivery::Retry { .. });
         assert_eq!(ids.seen(), ["beat-1", "gap-1"], "each goes once");
         let past = routed.deliver_past_hold(&beat, deadline()).unwrap().await;
         assert_eq!(past, Delivery::Delivered);
@@ -1236,7 +1239,7 @@ fn route_config_is_checked_at_load() {
         std::fs::write(&path, &text).unwrap();
         let loaded = AgentConfig::load(&path);
         match (needle, loaded) {
-            ("", Ok(config)) => assert!(matches!(config.sink, SinkSection::Routes(_)), "{text}"),
+            ("", Ok(config)) => assert_matches!(config.sink, SinkSection::Routes(_), "{text}"),
             ("", Err(e)) => panic!("{text}\nrefused: {e}"),
             (needle, Ok(_)) => panic!("{text}\naccepted, wanted `{needle}`"),
             (needle, Err(e)) => {

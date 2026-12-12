@@ -14,8 +14,10 @@
 //! closed is replaced before the write, so the loss is limited to a receiver that closes
 //! between that check and the write.
 
+use std::fmt::NumBuffer;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use scalo::transport::syslog::{Facility, SyslogProtocol};
 use scalo::transport::{
     PayloadFormat, Record as WireRecord, RecordMeta, SendResult, SyslogConfig, SyslogTransport,
@@ -154,40 +156,44 @@ impl SyslogSink {
 }
 
 /// `record` as scalo sends it: the whole record as the message, and the header fields beside it.
-fn wire(record: &Record) -> Result<WireRecord, serde_json::Error> {
+fn wire(record: &Record, payload: Bytes) -> WireRecord {
     let when = record.time.unwrap_or(record.collected);
     let mut headers = vec![
         (
             HOSTNAME_HEADER.to_owned(),
-            record.host.name.clone().into_bytes(),
+            record.stamp.host.name.as_bytes().to_vec(),
         ),
         (
             MSG_ID_HEADER.to_owned(),
-            record.source.kind.clone().into_bytes(),
+            record.stamp.source.kind.as_bytes().to_vec(),
         ),
     ];
     if let Ok(nanos) = u64::try_from(when.unix_timestamp_nanos()) {
         headers.push((
             TIME_UNIX_NANO_HEADER.to_owned(),
-            nanos.to_string().into_bytes(),
+            nanos.format_into(&mut NumBuffer::new()).as_bytes().to_vec(),
         ));
     }
-    Ok(WireRecord {
-        payload: serde_json::to_vec(record)?.into(),
+    WireRecord {
+        payload,
         key: None,
         headers,
         metadata: RecordMeta {
             timestamp_ms: None,
             format: PayloadFormat::Json,
         },
-    })
+    }
 }
 
 impl Sink for SyslogSink {
     fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
         Box::pin(async move {
-            let records = match batch.iter().map(wire).collect::<Result<Vec<_>, _>>() {
-                Ok(records) => records,
+            let records: Vec<WireRecord> = match crate::sink::json_payloads(batch) {
+                Ok(payloads) => batch
+                    .iter()
+                    .zip(payloads)
+                    .map(|(r, p)| wire(r, p))
+                    .collect(),
                 Err(e) => {
                     return Delivery::Reject {
                         reason: format!("encoding the batch: {e}"),

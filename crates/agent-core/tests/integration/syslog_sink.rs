@@ -6,12 +6,13 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
+use std::assert_matches;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_core::http_sink::TlsSettings;
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
+use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::sink::{Delivery, Sink};
 use agent_core::syslog_sink::{SyslogSink, SyslogSinkConfig};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -133,21 +134,23 @@ fn record(message: &str) -> Record {
         id: format!("id-{message}"),
         time: Some(when),
         collected: when,
-        host: Host {
-            id: None,
-            name: "web 01".into(),
-            os: "linux".into(),
-            via: None,
-        },
-        agent: AgentInfo {
-            version: "0.0.0".into(),
-            id: "test".into(),
-        },
-        source: SourceInfo {
-            kind: "file".into(),
-            name: "logs".into(),
-        },
-        labels: Labels::default(),
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: Host {
+                id: None,
+                name: "web 01".into(),
+                os: "linux".into(),
+                via: None,
+            },
+            agent: AgentInfo {
+                version: "0.0.0".into(),
+                id: "test".into(),
+            },
+            source: SourceInfo {
+                kind: "file".into(),
+                name: "logs".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::default(),
         sequence: None,
         event: serde_json::json!({ "message": message }),
     }
@@ -194,7 +197,7 @@ async fn a_closed_port_is_a_retry_and_the_next_batch_reconnects() {
     drop(listener);
     let syslog = sink(&address, None, 64 * 1024);
     let first = syslog.deliver(&[record("lost")], soon()).await;
-    assert!(matches!(first, Delivery::Retry { .. }), "{first:?}");
+    assert_matches!(first, Delivery::Retry { .. });
 
     let listener = TcpListener::bind(&address).await.unwrap();
     let received = Received::default();
@@ -295,6 +298,6 @@ async fn tls_trusts_the_extra_ca_and_refuses_a_certificate_nothing_vouches_for()
     );
     // A refused certificate is the config's to fix, so the batch is held, not retried soon.
     let answer = untrusted.deliver(&[record("refused")], soon()).await;
-    assert!(matches!(answer, Delivery::Hold { .. }), "{answer:?}");
+    assert_matches!(answer, Delivery::Hold { .. });
     assert_eq!(received.lock().unwrap().len(), 1);
 }

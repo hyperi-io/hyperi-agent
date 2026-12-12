@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use agent_core::grpc_sink::{GrpcSink, GrpcSinkConfig};
-use agent_core::record::{Labels, Record, SourceInfo};
+use agent_core::record::{Record, SourceInfo};
 use agent_core::sink::{Delivery, Sink};
 use scalo::transport::vector_compat::proto::vector::vector_server::{Vector, VectorServer};
 use scalo::transport::vector_compat::proto::vector::{
@@ -84,13 +84,15 @@ fn records(n: usize) -> Vec<Record> {
             id: format!("g{i}"),
             time: None,
             collected: time::OffsetDateTime::UNIX_EPOCH,
-            host: host(),
-            agent: agent(),
-            source: SourceInfo {
-                kind: "file".into(),
-                name: "logs".into(),
-            },
-            labels: Labels::default(),
+            stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+                host: host(),
+                agent: agent(),
+                source: SourceInfo {
+                    kind: "file".into(),
+                    name: "logs".into(),
+                },
+            }),
+            labels: agent_core::record::Interned::default(),
             sequence: None,
             event: serde_json::json!({ "message": format!("line {i}") }),
         })

@@ -47,7 +47,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::parse_guard::catch_parse;
-use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, derive_id};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceStats;
 use crate::throttle::Throttle;
@@ -431,7 +431,7 @@ pub fn decode_text(bytes: &[u8]) -> String {
 /// `text` without a byte order mark at its head, as where two files were joined.
 fn strip_bom(text: Cow<'_, str>) -> Cow<'_, str> {
     match text {
-        Cow::Borrowed(s) => Cow::Borrowed(s.strip_prefix('\u{FEFF}').unwrap_or(s)),
+        Cow::Borrowed(s) => Cow::Borrowed(s.trim_prefix('\u{FEFF}')),
         Cow::Owned(mut s) => {
             if s.starts_with('\u{FEFF}') {
                 s.drain(..'\u{FEFF}'.len_utf8());
@@ -790,6 +790,7 @@ enum Growth {
 
 struct Tail {
     config: Arc<FileTailConfig>,
+    stamp: Interned<record::Stamp>,
     prefix: String,
     ctx: SourceCtx,
     tracked: HashMap<StreamId, Tracked>,
@@ -862,6 +863,14 @@ impl Stamp {
 impl Tail {
     fn new(config: Arc<FileTailConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
+            stamp: Interned::new(record::Stamp {
+                host: config.host.clone(),
+                agent: config.agent.clone(),
+                source: SourceInfo {
+                    kind: "file".into(),
+                    name: config.name.as_str().into(),
+                },
+            }),
             stats: ctx.registry.source(&config.name),
             throttle: config.max_events_per_sec.map(Throttle::new),
             owners: (!config.owners.is_empty()).then(|| Owners::resolve(&config.owners)),
@@ -988,6 +997,7 @@ impl Tail {
             };
             shaper(
                 &self.config,
+                self.stamp,
                 &self.stats,
                 &self.ctx,
                 self.throttle.as_ref(),
@@ -1028,6 +1038,7 @@ impl Tail {
         };
         let shaper = shaper(
             &self.config,
+            self.stamp,
             &self.stats,
             &self.ctx,
             self.throttle.as_ref(),
@@ -1050,6 +1061,7 @@ impl Tail {
         };
         shaper(
             &self.config,
+            self.stamp,
             &self.stats,
             &self.ctx,
             self.throttle.as_ref(),
@@ -1436,6 +1448,7 @@ impl Tail {
         };
         shaper(
             &self.config,
+            self.stamp,
             &self.stats,
             &self.ctx,
             self.throttle.as_ref(),
@@ -1533,6 +1546,7 @@ impl Tail {
         let lines = take_lines(tracked, self.config.max_line_bytes);
         shaper(
             &self.config,
+            self.stamp,
             &self.stats,
             &self.ctx,
             self.throttle.as_ref(),
@@ -1546,12 +1560,7 @@ impl Tail {
     fn gap_record(&self, stream: &StreamId, path: &str, reason: &str, offset: u64) -> Record {
         record::gap_record(
             gap_id(record::id_scope(&self.config.host), stream, reason, offset),
-            &self.config.host,
-            &self.config.agent,
-            SourceInfo {
-                kind: "file".into(),
-                name: self.config.name.clone(),
-            },
+            self.stamp,
             &format!("possible gap in {path}: {reason}"),
             reason,
             serde_json::json!({ "path": path, "lost_after_offset": offset }),
@@ -1579,6 +1588,7 @@ impl Tail {
 /// Turns the lines read from one stream into records and sends them with their cursors.
 struct Shaper<'a> {
     config: &'a FileTailConfig,
+    stamp: Interned<record::Stamp>,
     stats: &'a SourceStats,
     out: &'a mpsc::Sender<Envelope>,
     shutdown: &'a CancellationToken,
@@ -1589,6 +1599,7 @@ struct Shaper<'a> {
 
 const fn shaper<'a>(
     config: &'a FileTailConfig,
+    stamp: Interned<record::Stamp>,
     stats: &'a SourceStats,
     ctx: &'a SourceCtx,
     throttle: Option<&'a Throttle>,
@@ -1596,6 +1607,7 @@ const fn shaper<'a>(
 ) -> Shaper<'a> {
     Shaper {
         config,
+        stamp,
         stats,
         out: &ctx.out,
         shutdown: &ctx.shutdown,
@@ -2003,13 +2015,8 @@ impl Shaper<'_> {
             ),
             time,
             collected: OffsetDateTime::now_utc(),
-            host: self.config.host.clone(),
-            agent: self.config.agent.clone(),
-            source: SourceInfo {
-                kind: "file".into(),
-                name: self.config.name.clone(),
-            },
-            labels: Labels::default(),
+            stamp: self.stamp,
+            labels: Interned::default(),
             sequence: None,
             event,
         };
@@ -3073,7 +3080,7 @@ fn unescape_mountinfo(field: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8_lossy_owned(out)
 }
 
 fn format_file_id(id: FileId) -> String {

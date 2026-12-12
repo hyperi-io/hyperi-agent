@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
-use crate::record::{self, AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use crate::source_stats::{SourceRegistry, SourceStats};
 
 /// What a source sends into the pipeline.
@@ -113,10 +113,7 @@ pub struct Emitter {
     pub stream: StreamId,
     /// What the source reports to the heartbeat.
     pub stats: Arc<SourceStats>,
-    kind: &'static str,
-    name: String,
-    host: Host,
-    agent: AgentInfo,
+    stamp: Interned<Stamp>,
     out: mpsc::Sender<Envelope>,
     start_no: u32,
 }
@@ -134,10 +131,14 @@ impl Emitter {
         Self {
             stream,
             stats: ctx.registry.source(name),
-            kind,
-            name: name.to_owned(),
-            host: stamps.0.clone(),
-            agent: stamps.1.clone(),
+            stamp: Interned::new(Stamp {
+                host: stamps.0.clone(),
+                agent: stamps.1.clone(),
+                source: SourceInfo {
+                    kind: kind.into(),
+                    name: name.into(),
+                },
+            }),
             out: ctx.out.clone(),
             start_no: ctx.start_no,
         }
@@ -147,7 +148,7 @@ impl Emitter {
     #[must_use]
     pub fn id(&self, parts: &[&[u8]]) -> String {
         let head = [
-            record::id_scope(&self.host).as_bytes(),
+            record::id_scope(&self.stamp.host).as_bytes(),
             self.stream.0.as_bytes(),
         ];
         let all: Vec<&[u8]> = head.into_iter().chain(parts.iter().copied()).collect();
@@ -161,10 +162,8 @@ impl Emitter {
             id,
             time,
             collected: OffsetDateTime::now_utc(),
-            host: self.host.clone(),
-            agent: self.agent.clone(),
-            source: self.source_info(),
-            labels: Labels::default(),
+            stamp: self.stamp,
+            labels: Interned::default(),
             sequence: None,
             event,
         }
@@ -176,22 +175,11 @@ impl Emitter {
     pub fn gap(&self, reason: &str, message: &str, lost: &str, detail: Value) -> Record {
         record::gap_record(
             self.id(&[b"gap", reason.as_bytes(), lost.as_bytes()]),
-            &self.host,
-            &self.agent,
-            self.source_info(),
+            self.stamp,
             message,
             reason,
             detail,
         )
-    }
-
-    /// The source's type and name, as each record carries them.
-    #[must_use]
-    pub fn source_info(&self) -> SourceInfo {
-        SourceInfo {
-            kind: self.kind.into(),
-            name: self.name.clone(),
-        }
     }
 
     /// Sends `record` at `cursor`, waiting while the pipeline is full.

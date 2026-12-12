@@ -273,7 +273,7 @@ pub fn dollar_variable(rest: &str) -> usize {
         return 0;
     };
     if let Some(braced) = after.strip_prefix('{') {
-        return braced.find('}').map_or(0, |end| end + 3);
+        return braced.find('}').map_or_default(|end| end + 3);
     }
     let name = after
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -286,7 +286,7 @@ pub fn dollar_variable(rest: &str) -> usize {
 pub fn percent_variable(rest: &str) -> usize {
     rest.strip_prefix('%')
         .and_then(|after| after.chars().next())
-        .map_or(0, |c| 1 + c.len_utf8())
+        .map_or_default(|c| 1 + c.len_utf8())
 }
 
 /// Linux paths built on Windows take `\`, so these run on Unix.

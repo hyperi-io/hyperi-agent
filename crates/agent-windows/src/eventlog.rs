@@ -21,7 +21,7 @@ use agent_core::cursor::{Cursor, StreamId};
 use agent_core::own_events::Kind;
 use agent_core::parse_guard::catch_parse;
 use agent_core::platform::BuildError;
-use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::record::{AgentInfo, Host, Interned, Record, Stamp};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use agent_core::source_stats::SourceStats;
 use bytes::Bytes;
@@ -63,16 +63,14 @@ fn next_batch(batch: usize, too_many: bool) -> usize {
 pub struct EventLogConfig {
     /// The configured name.
     pub name: String,
+    /// The host, agent and source every local record carries.
+    pub stamp: Interned<Stamp>,
     /// One structured query per channel.
     pub channels: Vec<ChannelQuery>,
     /// Channels this host may lack.
     pub optional: Vec<String>,
     /// Where a stream with no cursor starts.
     pub start: StartSection,
-    /// The host the events are read on.
-    pub host: Host,
-    /// The agent's version and id.
-    pub agent: AgentInfo,
 }
 
 /// Builds the source for `section`, checking each channel's query against this host first.
@@ -136,11 +134,10 @@ pub fn build(
     }
     Ok(Arc::new(EventLogSource::new(EventLogConfig {
         name: section.name.clone(),
+        stamp: event::stamp(&section.name, host, agent),
         channels,
         optional: section.optional_channels.clone(),
         start: section.start,
-        host: host.clone(),
-        agent: agent.clone(),
     })))
 }
 
@@ -230,6 +227,7 @@ struct Reader {
     pending: Vec<Pending>,
     buffer: Vec<u16>,
     publishers: HashMap<String, Publisher>,
+    stamps: event::Stamps,
 }
 
 /// A provider's message tables in en-US, so every host ships the same text, and in the host's
@@ -253,6 +251,7 @@ impl Reader {
     fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
         Self {
             stats: ctx.registry.source(&config.name),
+            stamps: event::Stamps::new(config.stamp),
             config,
             prefix,
             ctx,
@@ -592,51 +591,28 @@ impl Reader {
             .map_err(|c| self.failed(&format!("channel {channel}: bookmark: {c}")))?;
         let rendered =
             ffi::render_event(event, &mut self.buffer).map(|xml| self.with_text(event, xml));
-        let config = &self.config;
+        let local = self.stamps.local();
+        let stamps = &mut self.stamps;
         let record = match rendered {
             Ok(xml) => Some(
                 match catch_parse("event XML", || {
-                    event::parse(&xml).map(|parsed| {
-                        event::to_record(
-                            parsed,
-                            &channel,
-                            &config.host,
-                            &config.agent,
-                            &config.name,
-                        )
-                    })
+                    event::parse(&xml).map(|parsed| event::to_record(parsed, &channel, stamps))
                 }) {
                     Ok(Ok(record)) => record,
-                    Ok(Err(e)) => event::unparsed_record(
-                        &xml,
-                        &e.to_string(),
-                        &channel,
-                        &config.host,
-                        &config.agent,
-                        &config.name,
-                    ),
-                    Err(reason) => event::unparsed_record(
-                        &xml,
-                        &reason,
-                        &channel,
-                        &config.host,
-                        &config.agent,
-                        &config.name,
-                    ),
+                    Ok(Err(e)) => event::unparsed_record(&xml, &e.to_string(), &channel, local),
+                    Err(reason) => event::unparsed_record(&xml, &reason, &channel, local),
                 },
             ),
             // Sent as a record naming the event, so the cursor never passes it unreported.
             Err(code) => {
-                tracing::warn!(source = %config.name, %channel, error = %code, "event not rendered");
+                tracing::warn!(source = %self.config.name, %channel, error = %code, "event not rendered");
                 self.stats
                     .note_error(&format!("{channel}: event not rendered: {code}"));
                 Some(event::unrendered_record(
                     &cursor,
                     &code.to_string(),
                     &channel,
-                    &config.host,
-                    &config.agent,
-                    &config.name,
+                    local,
                 ))
             }
         };
@@ -645,14 +621,7 @@ impl Reader {
     }
 
     fn gap(&self, channel: &str, reason: &str, lost: &str) -> Record {
-        event::gap_record(
-            channel,
-            reason,
-            lost,
-            &self.config.host,
-            &self.config.agent,
-            &self.config.name,
-        )
+        event::gap_record(channel, reason, lost, self.stamps.local())
     }
 
     fn send(&self, stream: &StreamId, record: Option<Record>, cursor: Bytes) -> Result<(), Stop> {

@@ -21,7 +21,7 @@ use agent_core::http_sink::{Auth, Endpoint, HttpSink, HttpSinkConfig, ProxySetti
 use agent_core::metrics::{Export, Run, record_send};
 use agent_core::otlp_sink::{OtlpConnection, OtlpProtocol, OtlpSink, OtlpSinkConfig, connect};
 use agent_core::pipeline::PipelineStats;
-use agent_core::record::{Labels, Record, SourceInfo};
+use agent_core::record::{Record, SourceInfo};
 use agent_core::sink::{Delivery, Sink};
 use axum::Router;
 use axum::body::Bytes;
@@ -207,13 +207,15 @@ fn record() -> Record {
         id: "id0".into(),
         time: Some(time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap()),
         collected: time::OffsetDateTime::UNIX_EPOCH,
-        host: host(),
-        agent: agent(),
-        source: SourceInfo {
-            kind: "file".into(),
-            name: "logs".into(),
-        },
-        labels: Labels::default(),
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: host(),
+            agent: agent(),
+            source: SourceInfo {
+                kind: "file".into(),
+                name: "logs".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::default(),
         sequence: None,
         event: serde_json::json!({ "message": "line 0" }),
     }

@@ -251,7 +251,7 @@ async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
     );
     let last = hits[0];
     let record = last.record.as_ref().unwrap();
-    assert_eq!(record.source.kind, "windows_event_log");
+    assert_eq!(record.stamp.source.kind, "windows_event_log");
     assert_eq!(record.event["system"]["provider"], PROVIDER);
     assert_eq!(record.event["system"]["event_id"], 100);
     assert_eq!(record.event["system"]["channel"], "Application");

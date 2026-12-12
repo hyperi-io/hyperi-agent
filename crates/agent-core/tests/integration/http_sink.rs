@@ -6,6 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use agent_core::file_tail::Start;
 use agent_core::http_sink::{Auth, Body, Endpoint, HttpSink, HttpSinkConfig};
 use agent_core::pipeline::PipelineConfig;
-use agent_core::record::{Labels, Record};
+use agent_core::record::Record;
 use agent_core::sink::{Delivery, Sink};
 use axum::Router;
 use axum::http::StatusCode;
@@ -49,21 +50,23 @@ fn records(n: usize) -> Vec<Record> {
             id: format!("r{i}"),
             time: None,
             collected: time::OffsetDateTime::UNIX_EPOCH,
-            host: agent_core::record::Host {
-                id: None,
-                name: "h".into(),
-                os: "linux".into(),
-                via: None,
-            },
-            agent: agent_core::record::AgentInfo {
-                version: "0".into(),
-                id: "a".into(),
-            },
-            source: agent_core::record::SourceInfo {
-                kind: "file".into(),
-                name: "t".into(),
-            },
-            labels: Labels::default(),
+            stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+                host: agent_core::record::Host {
+                    id: None,
+                    name: "h".into(),
+                    os: "linux".into(),
+                    via: None,
+                },
+                agent: agent_core::record::AgentInfo {
+                    version: "0".into(),
+                    id: "a".into(),
+                },
+                source: agent_core::record::SourceInfo {
+                    kind: "file".into(),
+                    name: "t".into(),
+                },
+            }),
+            labels: agent_core::record::Interned::default(),
             sequence: None,
             event: serde_json::json!({ "message": format!("m{i}") }),
         })
@@ -130,7 +133,7 @@ async fn a_refused_credential_is_held_unless_another_endpoint_takes_the_batch() 
     let answer = sink(vec![endpoint(&refuses.url)])
         .deliver(&records(1), Instant::now() + Duration::from_secs(5))
         .await;
-    assert!(matches!(answer, Delivery::Hold { .. }), "got {answer:?}");
+    assert_matches!(answer, Delivery::Hold { .. });
 
     let answer = sink(vec![endpoint(&refuses.url), endpoint(&accepts.url)])
         .deliver(&records(2), Instant::now() + Duration::from_secs(5))
@@ -165,7 +168,7 @@ async fn retry_after_comes_back_from_a_429_and_a_reject_stops_the_failover() {
     let answer = sink(vec![endpoint(&refuses.url), endpoint(&backup.url)])
         .deliver(&records(1), Instant::now() + Duration::from_secs(5))
         .await;
-    assert!(matches!(answer, Delivery::Reject { .. }), "got {answer:?}");
+    assert_matches!(answer, Delivery::Reject { .. });
     assert!(
         backup.requests().is_empty(),
         "a rejected batch was sent to the next endpoint"
@@ -180,7 +183,7 @@ async fn a_hung_receiver_is_a_retry_at_the_deadline() {
     let answer = sink(vec![endpoint(&receiver.url)])
         .deliver(&records(1), Instant::now() + Duration::from_millis(300))
         .await;
-    assert!(matches!(answer, Delivery::Retry { .. }), "got {answer:?}");
+    assert_matches!(answer, Delivery::Retry { .. });
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "took {:?}",

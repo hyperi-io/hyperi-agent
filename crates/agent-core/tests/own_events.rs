@@ -18,7 +18,7 @@ use agent_core::cursor::CursorStore;
 use agent_core::file_sink::{NdjsonFile, Rotation};
 use agent_core::own_events::{self, OwnEventsLayer, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineConfig, PipelineStats};
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo};
+use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo};
 use agent_core::sink::{Delivery, DeliveryFuture, Sink};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -58,7 +58,7 @@ impl Flaky {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|r| r.source.kind == "agent" && r.source.name == "log")
+            .filter(|r| &*r.stamp.source.kind == "agent" && &*r.stamp.source.name == "log")
             .map(|r| {
                 (
                     r.event["kind"].as_str().unwrap_or_default().to_owned(),
@@ -97,13 +97,15 @@ fn start_record() -> Record {
         id: "start".into(),
         time: None,
         collected: time::OffsetDateTime::now_utc(),
-        host: host(),
-        agent: agent(),
-        source: SourceInfo {
-            kind: "agent".into(),
-            name: "start".into(),
-        },
-        labels: Labels::default(),
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: host(),
+            agent: agent(),
+            source: SourceInfo {
+                kind: "agent".into(),
+                name: "start".into(),
+            },
+        }),
+        labels: Interned::default(),
         sequence: None,
         event: serde_json::json!({ "message": "agent started" }),
     }

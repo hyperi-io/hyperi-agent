@@ -36,7 +36,7 @@ use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
-use agent_core::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::scrub::Scrubbers;
@@ -386,12 +386,12 @@ impl Setup {
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
-            id: facts.id.clone(),
-            name: facts.name.clone(),
-            os: facts.os.clone(),
+            id: facts.id.as_deref().map(Into::into),
+            name: facts.name.as_str().into(),
+            os: facts.os.as_str().into(),
             via: None,
         };
-        let id = config
+        let id: String = config
             .agent
             .id
             .clone()
@@ -1256,10 +1256,10 @@ fn instance_id(state: &Path, host: &Host) -> String {
             let same_host = if host.id.is_some() {
                 was_id == host_id
             } else {
-                was_id == "-" && was_name == host.name
+                was_id == "-" && was_name == &*host.name
             };
             if same_host {
-                if was_name != host.name
+                if was_name != &*host.name
                     && let Err(e) = replace_private_file(
                         state,
                         INSTANCE,
@@ -1382,13 +1382,15 @@ fn start_record(
         ]),
         time: Some(collected),
         collected,
-        host: host.clone(),
-        agent: agent.clone(),
-        source: SourceInfo {
-            kind: "agent".into(),
-            name: "start".into(),
-        },
-        labels: Labels::default(),
+        stamp: Interned::new(Stamp {
+            host: host.clone(),
+            agent: agent.clone(),
+            source: SourceInfo {
+                kind: "agent".into(),
+                name: "start".into(),
+            },
+        }),
+        labels: Interned::default(),
         sequence: None,
         event,
     }

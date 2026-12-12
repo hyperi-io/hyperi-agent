@@ -11,7 +11,7 @@
 
 use agent_core::record::{AgentInfo, Host};
 
-use crate::event::{FORWARDED, parse, to_record, unparsed_record};
+use crate::event::{FORWARDED, Stamps, parse, stamp, to_record, unparsed_record};
 
 /// One rendered event's XML, parsed and made into a record.
 pub fn event(data: &[u8]) {
@@ -26,20 +26,20 @@ pub fn event(data: &[u8]) {
         version: "0".into(),
         id: "fuzz".into(),
     };
+    let mut stamps = Stamps::new(stamp("fuzz", &host, &agent));
     match parse(&xml) {
         Ok(event) => {
             assert_eq!(event.body["system"]["record_id"], event.record_id);
             assert_eq!(event.body["system"]["channel"], event.channel.as_str());
             assert_eq!(event.body["system"]["computer"], event.computer.as_str());
             for subscribed in ["Security", FORWARDED] {
-                let record = to_record(event.clone(), subscribed, &host, &agent, "fuzz");
+                let record = to_record(event.clone(), subscribed, &mut stamps);
                 assert_eq!(record.event, event.body);
             }
             assert!(serde_json::to_string(&event.body).is_ok());
         }
         Err(error) => {
-            let record =
-                unparsed_record(&xml, &error.to_string(), "Security", &host, &agent, "fuzz");
+            let record = unparsed_record(&xml, &error.to_string(), "Security", stamps.local());
             assert_eq!(record.event["xml"], &*xml);
         }
     }

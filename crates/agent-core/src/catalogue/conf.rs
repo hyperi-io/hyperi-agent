@@ -136,9 +136,7 @@ impl<'a> Reader<'a> {
                         self.passed.notes.push(format!(
                             "{}: an include matches no file: {}",
                             path.display(),
-                            patterns
-                                .first()
-                                .map_or(String::new(), |p| p.display().to_string())
+                            patterns.first().map_or_default(|p| p.display().to_string())
                         ));
                     }
                     for file in files {

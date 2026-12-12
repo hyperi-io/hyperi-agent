@@ -25,7 +25,7 @@ use crate::cert_health::{CertWatch, ClockWatch, monotonic_with_sleep};
 use crate::cursor::{Cursor, StreamId};
 use crate::hashes::Hashes;
 use crate::pipeline::PipelineStats;
-use crate::record::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
@@ -45,8 +45,7 @@ type Reader = Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>;
 pub struct HeartbeatSource {
     interval: Duration,
     stats: Arc<PipelineStats>,
-    host: Host,
-    agent: AgentInfo,
+    stamp: Interned<Stamp>,
     started: Instant,
     audit: Option<Reader>,
     collection: Option<Reader>,
@@ -75,8 +74,14 @@ impl HeartbeatSource {
         Self {
             interval,
             stats,
-            host,
-            agent,
+            stamp: Interned::new(Stamp {
+                host,
+                agent,
+                source: SourceInfo {
+                    kind: "agent".into(),
+                    name: "heartbeat".into(),
+                },
+            }),
             started: Instant::now(),
             audit: None,
             collection: None,
@@ -198,7 +203,7 @@ impl HeartbeatSource {
         let mut event = serde_json::json!({
             "message": "heartbeat",
             "uptime_secs": self.started.elapsed().as_secs(),
-            "version": self.agent.version,
+            "version": self.stamp.agent.version,
         });
         if let (Some(fields), Some(instance)) = (event.as_object_mut(), INSTANCE.get()) {
             fields.insert("instance".into(), instance.as_str().into());
@@ -217,9 +222,10 @@ impl HeartbeatSource {
                     .and_then(|at| at.format(&Rfc3339).ok())
                     .into(),
             );
-            let waiting = self.stats.oldest_unread().map_or(0, |at| {
-                u64::try_from((now - at).whole_seconds()).unwrap_or(0)
-            });
+            let waiting = self
+                .stats
+                .oldest_unread()
+                .map_or_default(|at| u64::try_from((now - at).whole_seconds()).unwrap_or(0));
             fields.insert("oldest_unread_age_secs".into(), waiting.into());
             fields.insert("scrub".into(), self.stats.scrub.summary());
             if let Some(update) = update {
@@ -250,20 +256,15 @@ impl HeartbeatSource {
         let nanos = now.unix_timestamp_nanos().to_le_bytes();
         Record {
             id: derive_id(&[
-                crate::record::id_scope(&self.host).as_bytes(),
+                crate::record::id_scope(&self.stamp.host).as_bytes(),
                 STREAM.as_bytes(),
                 &nanos,
                 &sequence.to_le_bytes(),
             ]),
             time: Some(now),
             collected: now,
-            host: self.host.clone(),
-            agent: self.agent.clone(),
-            source: SourceInfo {
-                kind: "agent".into(),
-                name: "heartbeat".into(),
-            },
-            labels: Labels::default(),
+            stamp: self.stamp,
+            labels: Interned::default(),
             sequence: None,
             event,
         }
@@ -405,7 +406,7 @@ mod tests {
         stats.delivered.store(42, Ordering::Relaxed);
         stats.rejected.store(2, Ordering::Relaxed);
         let beat = source(Arc::clone(&stats)).record(1, None);
-        assert_eq!(beat.source.kind, "agent");
+        assert_eq!(&*beat.stamp.source.kind, "agent");
         assert_eq!(beat.event["delivered"], 42);
         assert_eq!(beat.event["rejected"], 2);
         assert_eq!(beat.event["restarts"], 0);

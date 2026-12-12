@@ -15,6 +15,7 @@
 
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io;
+use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
 use std::sync::Arc;
@@ -75,8 +76,8 @@ impl Net for LinuxNet {
         });
         match subscribed {
             Ok(socket) => {
-                let task = tokio::spawn(wake_on_changes(socket, changed));
-                Some(Box::new(AbortOnDrop(task.abort_handle())))
+                let task = tokio::spawn(wake_on_changes(socket, changed)).abort_handle();
+                Some(Box::new(DropGuard::new(task, |task| task.abort())))
             }
             Err(e) => {
                 tracing::warn!(error = %e, "no rtnetlink change signal: polling the gateway instead");
@@ -97,14 +98,6 @@ async fn wake_on_changes(socket: TokioSocket, changed: Arc<Notify>) {
                 return;
             }
         }
-    }
-}
-
-struct AbortOnDrop(tokio::task::AbortHandle);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

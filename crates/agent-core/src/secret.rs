@@ -62,18 +62,11 @@ pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
 /// one, as Windows editors and Windows PowerShell write. `None` for anything else.
 #[must_use]
 pub fn file_text(bytes: Vec<u8>) -> Option<String> {
-    let utf16 = |rest: &[u8], to_u16: fn([u8; 2]) -> u16| {
-        let (pairs, odd) = rest.as_chunks::<2>();
-        let units: Vec<u16> = pairs.iter().map(|pair| to_u16(*pair)).collect();
-        odd.is_empty()
-            .then(|| String::from_utf16(&units).ok())
-            .flatten()
-    };
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE][..]) {
-        return utf16(rest, u16::from_le_bytes);
+        return String::from_utf16le(rest).ok();
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF][..]) {
-        return utf16(rest, u16::from_be_bytes);
+        return String::from_utf16be(rest).ok();
     }
     let mut text = String::from_utf8(bytes).ok()?;
     if text.starts_with('\u{FEFF}') {

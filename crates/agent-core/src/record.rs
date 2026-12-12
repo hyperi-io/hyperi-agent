@@ -8,10 +8,13 @@
 
 //! The record every source emits and every sink ships.
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, HashSet};
+use std::fmt::{self, Write as _};
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
@@ -26,20 +29,125 @@ pub struct Record {
     /// When the agent read it.
     #[serde(with = "time::serde::rfc3339")]
     pub collected: OffsetDateTime,
+    /// The host, agent and source, written as the record's `host`, `agent` and `source`.
+    #[serde(flatten)]
+    pub stamp: Interned<Stamp>,
+    /// Site tags and fields from the config, at the top level of the record.
+    #[serde(flatten, default)]
+    pub labels: Interned<Labels>,
+    /// Where the record sits in its stream, stamped by the pipeline just before delivery.
+    #[serde(flatten, default)]
+    pub sequence: Option<Sequence>,
+    /// The event in the source's own shape.
+    pub event: serde_json::Value,
+}
+
+/// A value kept for the life of the process: a copy is a pointer copy, and equal values share
+/// one allocation.
+///
+/// Never freed, so its table holds one entry per host, source and label set the agent has seen.
+pub struct Interned<T: 'static>(&'static T);
+
+/// A type [`Interned`] can keep, with the table holding every value of it.
+pub trait Intern: Eq + Hash + Send + Sync + 'static {
+    /// Every value of this type interned so far.
+    fn table() -> &'static Mutex<HashSet<&'static Self>>;
+}
+
+impl<T: Intern> Interned<T> {
+    /// The kept copy of `value`, leaked the first time it is seen.
+    #[must_use]
+    pub fn new(value: T) -> Self {
+        let mut table = T::table().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&kept) = table.get(&value) {
+            return Self(kept);
+        }
+        let kept: &'static T = Box::leak(Box::new(value));
+        table.insert(kept);
+        drop(table);
+        Self(kept)
+    }
+
+    /// The kept copy of this value after `change`.
+    #[must_use]
+    pub fn with(self, change: impl FnOnce(&mut T)) -> Self
+    where
+        T: Clone,
+    {
+        let mut value = self.0.clone();
+        change(&mut value);
+        Self::new(value)
+    }
+}
+
+impl<T> Clone for Interned<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Interned<T> {}
+
+impl<T> Deref for Interned<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0
+    }
+}
+
+/// Equal values share one copy, so comparing the pointers compares the values.
+impl<T> PartialEq for Interned<T> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl<T> Eq for Interned<T> {}
+
+impl<T: fmt::Debug> fmt::Debug for Interned<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// No labels, interned once so a record without labels takes no lock.
+impl Default for Interned<Labels> {
+    fn default() -> Self {
+        static NONE: LazyLock<Interned<Labels>> =
+            LazyLock::new(|| Interned::new(Labels::default()));
+        *NONE
+    }
+}
+
+impl<T: Serialize> Serialize for Interned<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de, T: Intern + Deserialize<'de>> Deserialize<'de> for Interned<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(Self::new)
+    }
+}
+
+/// Where a record came from, the same for every record one source reads from one host.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stamp {
     /// The host the event belongs to.
     pub host: Host,
     /// The agent that read it.
     pub agent: AgentInfo,
     /// The source that read it.
     pub source: SourceInfo,
-    /// Site tags and fields from the config, at the top level of the record.
-    #[serde(flatten, default)]
-    pub labels: Labels,
-    /// Where the record sits in its stream, stamped by the pipeline just before delivery.
-    #[serde(flatten, default)]
-    pub sequence: Option<Sequence>,
-    /// The event in the source's own shape.
-    pub event: serde_json::Value,
+}
+
+impl Intern for Stamp {
+    fn table() -> &'static Mutex<HashSet<&'static Self>> {
+        static TABLE: LazyLock<Mutex<HashSet<&'static Stamp>>> = LazyLock::new(Mutex::default);
+        &TABLE
+    }
 }
 
 /// A record's place in its stream.
@@ -65,8 +173,25 @@ pub struct Labels {
     pub fields: BTreeMap<String, serde_json::Value>,
 }
 
+/// Hashes the tags and field names: a JSON value has no hash, and `Eq` settles a collision.
+impl Hash for Labels {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.tags.hash(state);
+        for name in self.fields.keys() {
+            name.hash(state);
+        }
+    }
+}
+
+impl Intern for Labels {
+    fn table() -> &'static Mutex<HashSet<&'static Self>> {
+        static TABLE: LazyLock<Mutex<HashSet<&'static Labels>>> = LazyLock::new(Mutex::default);
+        &TABLE
+    }
+}
+
 /// The host an event belongs to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Host {
     /// Stable machine id, which survives a rename: `MachineGuid`, `/etc/machine-id` or
     /// `IOPlatformUUID`.
@@ -82,7 +207,7 @@ pub struct Host {
 }
 
 /// The agent that read an event.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AgentInfo {
     /// Agent version.
     pub version: String,
@@ -91,7 +216,7 @@ pub struct AgentInfo {
 }
 
 /// The source that read an event.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceInfo {
     /// Source type, such as `file` or `windows_event_log`.
     #[serde(rename = "type")]
@@ -137,9 +262,7 @@ fn scope_of<'a>(instance: Option<&'a str>, host: &'a Host) -> &'a str {
 #[must_use]
 pub fn gap_record(
     id: String,
-    host: &Host,
-    agent: &AgentInfo,
-    source: SourceInfo,
+    stamp: Interned<Stamp>,
     message: &str,
     reason: &str,
     detail: serde_json::Value,
@@ -153,10 +276,8 @@ pub fn gap_record(
         id,
         time: Some(now),
         collected: now,
-        host: host.clone(),
-        agent: agent.clone(),
-        source,
-        labels: Labels::default(),
+        stamp,
+        labels: Interned::default(),
         sequence: None,
         event,
     }
@@ -164,14 +285,11 @@ pub fn gap_record(
 
 #[cfg(test)]
 pub(crate) mod tests_support {
-    use super::{AgentInfo, Host, Labels, Record, SourceInfo, derive_id};
+    use super::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 
-    /// A record whose event is `{"message": message}`, for tests that only count and compare.
-    pub fn record(message: &str) -> Record {
-        Record {
-            id: derive_id(&[message.as_bytes()]),
-            time: None,
-            collected: time::OffsetDateTime::UNIX_EPOCH,
+    /// The stamp of a test host, agent and source, each named `test`.
+    pub fn stamp() -> Interned<Stamp> {
+        Interned::new(Stamp {
             host: Host {
                 id: None,
                 name: "test".into(),
@@ -186,7 +304,17 @@ pub(crate) mod tests_support {
                 kind: "test".into(),
                 name: "test".into(),
             },
-            labels: Labels::default(),
+        })
+    }
+
+    /// A record whose event is `{"message": message}`, for tests that only count and compare.
+    pub fn record(message: &str) -> Record {
+        Record {
+            id: derive_id(&[message.as_bytes()]),
+            time: None,
+            collected: time::OffsetDateTime::UNIX_EPOCH,
+            stamp: stamp(),
+            labels: Interned::default(),
             sequence: None,
             event: serde_json::json!({ "message": message }),
         }
@@ -224,6 +352,26 @@ mod tests {
     }
 
     #[test]
+    fn equal_values_intern_to_one_copy_and_unequal_ones_do_not() {
+        let a = tests_support::stamp();
+        assert!(std::ptr::eq(a.0, tests_support::stamp().0));
+        let mut other = (*a).clone();
+        other.source.name = "other".into();
+        assert_ne!(Interned::new(other), a);
+
+        let labels = |team: &str| Labels {
+            tags: vec!["site-a".into()],
+            fields: BTreeMap::from([("team".to_owned(), serde_json::json!(team))]),
+        };
+        assert_eq!(Interned::new(labels("soc")), Interned::new(labels("soc")));
+        assert_ne!(
+            Interned::new(labels("soc")),
+            Interned::new(labels("noc")),
+            "labels differing only in a field value are two entries"
+        );
+    }
+
+    #[test]
     fn forwarded_host_round_trips_and_local_host_omits_via() {
         let local = Host {
             id: None,
@@ -247,16 +395,27 @@ mod tests {
     }
 
     #[test]
+    fn the_stamp_is_written_as_host_agent_and_source_and_read_back_to_the_same_copy() {
+        let record = tests_support::record("m");
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(value["host"]["name"], "test");
+        assert_eq!(value["agent"]["version"], "0.0.0");
+        assert_eq!(value["source"]["type"], "test");
+        assert!(value.get("stamp").is_none(), "{value}");
+        let back: Record = serde_json::from_value(value).unwrap();
+        assert!(std::ptr::eq(back.stamp.0, record.stamp.0));
+    }
+
+    #[test]
     fn labels_sit_at_the_top_level_and_are_left_out_when_empty() {
         let mut record = tests_support::record("m");
         let bare = serde_json::to_value(&record).unwrap();
         assert!(bare.get("tags").is_none() && bare.get("fields").is_none());
 
-        record.labels.tags = vec!["site-a".into()];
-        record
-            .labels
-            .fields
-            .insert("team".into(), serde_json::json!("soc"));
+        record.labels = Interned::new(Labels {
+            tags: vec!["site-a".into()],
+            fields: BTreeMap::from([("team".to_owned(), serde_json::json!("soc"))]),
+        });
         let text = serde_json::to_string(&record).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["tags"], serde_json::json!(["site-a"]));
@@ -268,7 +427,10 @@ mod tests {
     #[test]
     fn a_sequence_sits_flat_beside_the_labels_and_is_left_out_until_stamped() {
         let mut record = tests_support::record("m");
-        record.labels.tags = vec!["site-a".into()];
+        record.labels = Interned::new(Labels {
+            tags: vec!["site-a".into()],
+            fields: BTreeMap::new(),
+        });
         let bare = serde_json::to_value(&record).unwrap();
         assert!(bare.get("seq").is_none() && bare.get("stream").is_none());
 
@@ -287,25 +449,9 @@ mod tests {
 
     #[test]
     fn a_gap_record_carries_its_detail_and_keeps_the_id_it_was_given() {
-        let host = Host {
-            id: None,
-            name: "h".into(),
-            os: "linux".into(),
-            via: None,
-        };
-        let agent = AgentInfo {
-            version: "0".into(),
-            id: "a".into(),
-        };
-        let source = SourceInfo {
-            kind: "file".into(),
-            name: "logs".into(),
-        };
         let gap = gap_record(
             "id-1".into(),
-            &host,
-            &agent,
-            source,
+            tests_support::stamp(),
             "possible gap in /x: rewritten",
             "rewritten",
             serde_json::json!({ "path": "/x", "lost_after_offset": 9 }),

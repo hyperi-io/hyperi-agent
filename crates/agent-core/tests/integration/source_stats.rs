@@ -32,7 +32,7 @@ use crate::common::{
 fn listed(fixture: &Fixture, name: &str) -> Option<Value> {
     let beats: Vec<Record> = read_records(&fixture.out())
         .into_iter()
-        .filter(|r| r.source.name == "heartbeat")
+        .filter(|r| &*r.stamp.source.name == "heartbeat")
         .collect();
     let sources = beats.last()?.event["sources"].as_array()?.clone();
     sources.into_iter().find(|s| s["name"] == name)
@@ -127,7 +127,7 @@ struct Shut {
 
 impl Sink for Shut {
     fn deliver<'a>(&'a self, batch: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
-        let take = self.open.load(Ordering::Relaxed) || batch[0].source.kind == "agent";
+        let take = self.open.load(Ordering::Relaxed) || &*batch[0].stamp.source.kind == "agent";
         Box::pin(async move {
             if take {
                 Delivery::Delivered
@@ -248,7 +248,7 @@ async fn bytes_held_in_a_deleted_file_are_reported_until_the_source_lets_go() {
     let beat_says = || {
         let beats: Vec<Record> = read_records(&fixture.out())
             .into_iter()
-            .filter(|r| r.source.name == "heartbeat")
+            .filter(|r| &*r.stamp.source.name == "heartbeat")
             .collect();
         beats
             .last()

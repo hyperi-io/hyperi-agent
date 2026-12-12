@@ -615,7 +615,7 @@ struct Entry {
 /// An object line that is not JSON, such as one with an invalid UTF-8 byte in a message, is read
 /// again with that byte replaced, and is an error when it still does not parse.
 fn parse_entry(line: &[u8], host: &str) -> Result<Option<Entry>, String> {
-    let line = line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line);
+    let line = line.trim_prefix(b"\xEF\xBB\xBF");
     let parsed = match serde_json::from_slice::<Value>(line) {
         Ok(value) => value,
         Err(_) if line.first() != Some(&b'{') => return Ok(None),
