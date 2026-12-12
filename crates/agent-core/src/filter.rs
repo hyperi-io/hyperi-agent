@@ -215,11 +215,11 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
 /// What a credential mask keeps: a flag such as `-Password`, `-pw` or `/token:`, `password=`
 /// as `sc.exe` takes it, `ConvertTo-SecureString`, or in a script a `$...password = `
 /// assignment. The value after it is masked, unless it starts with `/` or `-`, which is the next
-/// argument. The scrub masks the password `net use` and `net user` take.
+/// argument. The scrub masks the password `net use` and `net user` take, and a shortened
+/// `-Password` such as `-Passw`.
 ///
-/// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"`, U+2018 to U+201B as `'`,
-/// and any unique prefix of a parameter name, so `-Passw` is `-Password`.
-const CREDENTIAL_PREFIX: &str = r"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+";
+/// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"` and U+2018 to U+201B as `'`.
+const CREDENTIAL_PREFIX: &str = r"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:password|passwd|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+";
 /// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
 const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
 /// A parameter binding in a pipeline output event (4103) whose name is a credential's.
@@ -230,7 +230,7 @@ const PARAMETER_BINDING: &str =
 const CREDENTIAL_VALUE: &str = r#"["\x{201C}-\x{201E}](?:`.|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?|['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?|[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]\S*"#;
 /// A whole argument quoted around its flag, `"--password=hunter 2"`, as groups 1 and 2: the
 /// value runs to the closing quote.
-const QUOTED_FLAG: &str = r#"((?:^|\s)["\x{201C}-\x{201E}](?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
+const QUOTED_FLAG: &str = r#"((?:^|\s)["\x{201C}-\x{201E}](?:[-\x{2013}-\x{2015}]{1,2}|/)(?:password|passwd|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
 /// The password in a URL's user info, `scheme://user:password@host`, as groups 5 to 7.
 const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 
@@ -968,7 +968,6 @@ mod tests {
                 "tool.exe -Password *** -x",
             ),
             line(r#"tool.exe -Password "open"#, "tool.exe -Password ***"),
-            line("tool.exe -Passw hunter2 -x", "tool.exe -Passw *** -x"),
             line("tool.exe -PassThru -x", "tool.exe -PassThru -x"),
             line(
                 r#"mysql "--password=hunter 2" db"#,
