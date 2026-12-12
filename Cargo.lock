@@ -1359,9 +1359,9 @@ dependencies = [
 
 [[package]]
 name = "grippo"
-version = "0.4.6"
+version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63f60707eef0b96fe59044e3509e43c87a9f53daf809abd9609121445f96f260"
+checksum = "b486ba0cd267e21c1d35c9c6f06967ba9ae298391e4511b44c5225122e1c37c4"
 dependencies = [
  "ahash",
  "aho-corasick",
