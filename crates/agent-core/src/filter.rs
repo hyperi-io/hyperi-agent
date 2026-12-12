@@ -218,7 +218,8 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
 /// argument. The scrub masks the password `net use` and `net user` take.
 ///
 /// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"`, U+2018 to U+201B as `'`,
-/// and any unique prefix of a parameter name, so `-Passw` is `-Password`.
+/// and any unique prefix of a parameter name, so the masks take `-Passw` to `-Passwor` as
+/// `-Password`.
 const CREDENTIAL_PREFIX: &str = r"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+";
 /// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
 const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
