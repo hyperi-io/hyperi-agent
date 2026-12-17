@@ -24,7 +24,7 @@ use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
 use agent_core::source::Source;
 
-use crate::common::{Fixture, agent, append, eventually, host, pipeline_config};
+use crate::common::{Fixture, WAIT, agent, append, eventually, host, pipeline_config};
 
 /// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
 /// each, `log_dir = <dir>` lines in that config naming where its logs go, and a
@@ -297,8 +297,9 @@ async fn a_rescan_restarts_a_service_whose_logs_changed_and_stops_one_that_went(
     append(&one.join("app.log"), &["first".into()]);
     let running = run(&fixture, discovering(&root));
     assert!(eventually(Duration::from_secs(10), || fixture.delivered() == ["first"]).await);
-    // Let the first line's cursor be stored, so the restart starts after it.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The restart starts after the first line only once its cursor (offset 6, past "first\n") is
+    // stored.
+    assert!(eventually(WAIT, || fixture.stored_offsets().contains(&6)).await);
 
     fs::write(root.join("default.conf"), conf(&[&one, &two])).unwrap();
     append(&two.join("app.log"), &["second".into()]);

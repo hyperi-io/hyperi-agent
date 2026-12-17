@@ -23,6 +23,8 @@ from pathlib import Path
 
 DOWNLOADS = "https://downloads.hyperi.io/hyperi-agent"
 ARCHES = ("x86_64", "aarch64")
+# macOS ships for Apple silicon only.
+MACOS_ARCHES = ("aarch64",)
 DOWNLOADS_HEADING = "## Downloads"
 POLICY_FILES = (
     "admx/hyperi-agent.admx",
@@ -67,7 +69,11 @@ def unix_assets(version: str, base: str) -> dict[str, tuple[str, str]]:
         renames[(linux, f"hyperi-agent_{arch}.apk")] = (
             f"hyperi-agent-{version}-{arch}.apk"
         )
-        for os_name, folder in (("linux", linux), ("macos", macos)):
+    for os_name, folder, arches in (
+        ("linux", linux, ARCHES),
+        ("macos", macos, MACOS_ARCHES),
+    ):
+        for arch in arches:
             for ext in ("tar.gz", "cdx.json"):
                 published = f"hyperi-agent-{os_name}-{arch}.{ext}"
                 renames[(folder, published)] = (
@@ -107,7 +113,8 @@ def downloads(version: str) -> str:
         (
             "macOS",
             [
-                ("Apple silicon", f"hyperi-agent-{v}-macos-aarch64.tar.gz"),
+                ("Apple silicon", f"hyperi-agent-{v}-macos-{a}.tar.gz")
+                for a in MACOS_ARCHES
             ],
         ),
         (
