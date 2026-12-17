@@ -611,10 +611,11 @@ pub struct CollectionSection {
     pub budget: BudgetSection,
     /// Overlays to add to, or remove from, the ones this host's roles pick.
     pub overlays: OverlaysSection,
-    /// Send passwords and tokens as written. Off, so the default Windows selection masks them in
-    /// process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline
-    /// output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields
-    /// and its message text alike.
+    /// Turn off the Windows credential masks. Off, so the default Windows selection masks
+    /// passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
+    /// blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
+    /// in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
+    /// still masks the credentials it finds.
     pub keep_credentials: bool,
     /// The level the budget stepped to, which detection uses in place of `level`'s start.
     #[serde(skip)]
@@ -1157,6 +1158,10 @@ pub struct FilterSection {
     /// With `scrub`: `enforce`, the default, `observe` or `off`, in place of `scrub.mode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<ScrubModeSection>,
+    /// With `mask`: also mask the passwords `net use` and `net user` take, with the scrub's
+    /// rules for them. Only the Windows credential masks set it.
+    #[serde(skip)]
+    pub net_passwords: bool,
 }
 
 impl FilterSection {
@@ -1171,6 +1176,7 @@ impl FilterSection {
             replace: None,
             fields: Vec::new(),
             mode: None,
+            net_passwords: false,
         }
     }
 }
@@ -1224,7 +1230,7 @@ pub const DEFAULT_SCRUB_EXCEPTIONS: &[&str] = &[
 pub struct ScrubSection {
     /// What a scrub does to a record no `scrub` rule matches.
     pub mode: ScrubModeSection,
-    /// Finds credentials: by gitleaks' rules, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.
+    /// Finds credentials: by gitleaks' rules and grippo's own, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.
     pub secrets: bool,
     /// Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.
     pub pii: bool,
@@ -1236,7 +1242,7 @@ pub struct ScrubSection {
     pub except_fields: Vec<String>,
     /// Values a scrub leaves alone, each counted as allowlisted: secrets, and with no `rules`, personal data too.
     pub allow_values: Vec<AllowValuesSection>,
-    /// Rules never run, by id: a gitleaks rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.
+    /// Rules never run, by id: a gitleaks or grippo rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.
     pub exclude_rules: Vec<String>,
     /// The key `hash_key_file` holds, read at load.
     #[serde(skip)]
@@ -1294,7 +1300,7 @@ pub struct AllowValuesSection {
     pub regexes: Vec<String>,
     /// Words that leave a value alone when it holds one, in any case.
     pub stopwords: Vec<String>,
-    /// The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.
+    /// The gitleaks and grippo rules and personal data checks these apply to, by id. Empty applies them to all of them.
     pub rules: Vec<String>,
 }
 

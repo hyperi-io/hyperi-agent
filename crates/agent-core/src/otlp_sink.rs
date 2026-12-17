@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -26,7 +26,7 @@ use scalo::sensitive::SensitiveString;
 use scalo::tls::ClientTlsConfig;
 pub use scalo::transport::OtlpProtocol;
 use scalo::transport::{
-    OtlpConfig, OtlpTransport, PayloadFormat, ProxyConfig, Record as LogEntry, RecordMeta,
+    Header, OtlpConfig, OtlpTransport, PayloadFormat, ProxyConfig, Record as LogEntry, RecordMeta,
     SendResult, TransportSender,
 };
 use serde_json::Value;
@@ -287,31 +287,32 @@ fn classify(endpoint: &str, sent: SendResult) -> Delivery {
 /// carries its own `host.*` attributes.
 fn log_entry(record: &Record, own: &Host) -> LogEntry {
     let (body, message_key) = body(&record.event);
-    let mut attributes: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut put = |name: &str, value: &str| {
-        attributes.push((name.to_owned(), value.as_bytes().to_vec()));
+    let names = &*NAMES;
+    let mut attributes: Vec<Header> = Vec::new();
+    let mut put = |name: &Arc<str>, value: &str| {
+        attributes.push((Arc::clone(name), Bytes::copy_from_slice(value.as_bytes())));
     };
     if let Some(level) = severity(&record.event) {
-        put(scalo::transport::otlp::SEVERITY_HEADER, &level);
+        put(&names.severity, &level);
     }
-    put("log.record.uid", &record.id);
-    put("hyperi.source.type", &record.stamp.source.kind);
-    put("hyperi.source.name", &record.stamp.source.name);
+    put(&names.uid, &record.id);
+    put(&names.source_type, &record.stamp.source.kind);
+    put(&names.source_name, &record.stamp.source.name);
     if let Some(sequence) = &record.sequence {
-        put("hyperi.stream", &sequence.stream);
-        put("hyperi.seq", &sequence.seq.to_string());
+        put(&names.stream, &sequence.stream);
+        put(&names.seq, &sequence.seq.to_string());
     }
     if !record.labels.tags.is_empty() {
-        put("hyperi.tags", &record.labels.tags.join(","));
+        put(&names.tags, &record.labels.tags.join(","));
     }
     if record.stamp.host != *own {
-        put("host.name", &record.stamp.host.name);
+        put(&names.host_name, &record.stamp.host.name);
         if let Some(id) = &record.stamp.host.id {
-            put("host.id", id);
+            put(&names.host_id, id);
         }
-        put("os.type", os_type(&record.stamp.host.os));
+        put(&names.os_type, os_type(&record.stamp.host.os));
         if let Some(via) = &record.stamp.host.via {
-            put("hyperi.host.via", via);
+            put(&names.host_via, via);
         }
     }
     for (name, value) in &record.labels.fields {
@@ -383,18 +384,48 @@ fn severity(event: &Value) -> Option<String> {
 
 /// `value` under `name` as attributes: an object becomes one attribute per leaf under a dotted
 /// name, a string is itself, and anything else is its JSON text. Null is left out.
-fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<(String, Vec<u8>)>) {
+fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<Header>) {
     match value {
         Value::Null => {}
-        Value::String(text) => out.push((name.to_owned(), text.as_bytes().to_vec())),
+        Value::String(text) => out.push((name.into(), Bytes::copy_from_slice(text.as_bytes()))),
         Value::Object(fields) if depth < MAX_ATTRIBUTE_DEPTH => {
             for (key, inner) in fields {
                 flatten(&format!("{name}.{key}"), inner, depth + 1, out);
             }
         }
-        other => out.push((name.to_owned(), other.to_string().into_bytes())),
+        other => out.push((name.into(), Bytes::from(other.to_string()))),
     }
 }
+
+/// The attribute names `log_entry` writes on most entries.
+struct Names {
+    severity: Arc<str>,
+    uid: Arc<str>,
+    source_type: Arc<str>,
+    source_name: Arc<str>,
+    stream: Arc<str>,
+    seq: Arc<str>,
+    tags: Arc<str>,
+    host_name: Arc<str>,
+    host_id: Arc<str>,
+    os_type: Arc<str>,
+    host_via: Arc<str>,
+}
+
+/// Built once, so an entry shares each name rather than allocating it.
+static NAMES: LazyLock<Names> = LazyLock::new(|| Names {
+    severity: scalo::transport::otlp::SEVERITY_HEADER.into(),
+    uid: "log.record.uid".into(),
+    source_type: "hyperi.source.type".into(),
+    source_name: "hyperi.source.name".into(),
+    stream: "hyperi.stream".into(),
+    seq: "hyperi.seq".into(),
+    tags: "hyperi.tags".into(),
+    host_name: "host.name".into(),
+    host_id: "host.id".into(),
+    os_type: "os.type".into(),
+    host_via: "hyperi.host.via".into(),
+});
 
 #[cfg(test)]
 mod tests {
@@ -431,10 +462,8 @@ mod tests {
 
     fn attribute<'a>(entry: &'a LogEntry, name: &str) -> Option<&'a str> {
         entry
-            .headers
-            .iter()
-            .find(|(key, _)| key == name)
-            .and_then(|(_, value)| std::str::from_utf8(value).ok())
+            .header(name)
+            .and_then(|value| std::str::from_utf8(value).ok())
     }
 
     #[test]
@@ -470,7 +499,7 @@ mod tests {
         let seen: Vec<(&str, &str)> = entry
             .headers
             .iter()
-            .map(|(k, v)| (k.as_str(), std::str::from_utf8(v).unwrap()))
+            .map(|(k, v)| (&**k, std::str::from_utf8(v).unwrap()))
             .collect();
         let mut want = [
             ("severity", "warn"),
@@ -516,7 +545,7 @@ mod tests {
             let mut names: Vec<&str> = entry
                 .headers
                 .iter()
-                .map(|(k, _)| k.as_str())
+                .map(|(k, _)| &**k)
                 .filter(|k| k.starts_with("event."))
                 .collect();
             names.sort_unstable();
@@ -601,7 +630,7 @@ mod tests {
         let [(name, value)] = out.as_slice() else {
             panic!("one attribute expected: {out:?}");
         };
-        assert_eq!(name, "event.n.n.n.n.n.n");
+        assert_eq!(&**name, "event.n.n.n.n.n.n");
         assert_eq!(
             std::str::from_utf8(value).unwrap(),
             r#"{"n":{"n":{"leaf":"v"}}}"#

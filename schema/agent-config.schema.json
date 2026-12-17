@@ -250,7 +250,7 @@
           }
         },
         "rules": {
-          "description": "The gitleaks rules and personal data checks these apply to, by id. Empty applies them to all of them.",
+          "description": "The gitleaks and grippo rules and personal data checks these apply to, by id. Empty applies them to all of them.",
           "type": "array",
           "default": [],
           "items": {
@@ -426,7 +426,7 @@
           }
         },
         "keep_credentials": {
-          "description": "Send passwords and tokens as written. Off, so the default Windows selection masks them in\nprocess command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline\noutput (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800, in the event's fields\nand its message text alike.",
+          "description": "Turn off the Windows credential masks. Off, so the default Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. The scrub\nstill masks the credentials it finds.",
           "type": "boolean",
           "default": false
         },
@@ -1627,7 +1627,7 @@
           }
         },
         "exclude_rules": {
-          "description": "Rules never run, by id: a gitleaks rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.",
+          "description": "Rules never run, by id: a gitleaks or grippo rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.",
           "type": "array",
           "default": [],
           "items": {
@@ -1658,7 +1658,7 @@
           "default": "mask"
         },
         "secrets": {
-          "description": "Finds credentials: by gitleaks' rules, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.",
+          "description": "Finds credentials: by gitleaks' rules and grippo's own, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.",
           "type": "boolean",
           "default": true
         }
