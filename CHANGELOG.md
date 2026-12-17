@@ -3,6 +3,36 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.7](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.6...v0.3.7) (2026-12-17)
+
+### Bug Fixes
+
+* **ci:** build the aarch64 binary on the org's arm64 runner ([2924ab4](https://github.com/hyperi-io/hyperi-agent/commit/2924ab437ef600a9845ec4d436d92f812bb751d5))
+* **ci:** clear the quality warnings on main ([c780096](https://github.com/hyperi-io/hyperi-agent/commit/c78009677e518c187a58cf2e102a190741339664))
+* **ci:** clear zizmor findings in the workflows ([b94f0dc](https://github.com/hyperi-io/hyperi-agent/commit/b94f0dca371bd460bd4405a468a1830fc9522c5a))
+* **ci:** fix Linux package test permissions on ARC ([e874111](https://github.com/hyperi-io/hyperi-agent/commit/e874111c18ba74215388ed8016fc37ad87a14093))
+* **ci:** give the MSI install step 25 minutes ([65597d7](https://github.com/hyperi-io/hyperi-agent/commit/65597d7051ec7dfbfb0690c60f3e496668babe97))
+* **ci:** install NASM for the Windows FIPS build ([282110d](https://github.com/hyperi-io/hyperi-agent/commit/282110d98a1203835b68d5ac16820e422c8ccf11))
+* **ci:** pick runners from the org runner map ([301df94](https://github.com/hyperi-io/hyperi-agent/commit/301df94eea887d4301021aad903a726071d45057))
+* **ci:** run feed jobs on org runners for the private repo ([cac6d1a](https://github.com/hyperi-io/hyperi-agent/commit/cac6d1a17bcf48496976ec123a55237afb21821d))
+* **ci:** run linux-repo on the arc-public-4x8 runners ([499f806](https://github.com/hyperi-io/hyperi-agent/commit/499f80635d62bae4f3f96290c4eabcc1ee7e8f74))
+* **ci:** run the MSI job on the nscloud Windows runner ([192de2f](https://github.com/hyperi-io/hyperi-agent/commit/192de2f871f0057de21ccf1eb2686a8e742874cc))
+* **config:** load the checked config and identity bytes ([d600d09](https://github.com/hyperi-io/hyperi-agent/commit/d600d09eae72805124ab31b79a2fdef49870a4f4))
+* correct log discovery, rescans and collection ([e454d6b](https://github.com/hyperi-io/hyperi-agent/commit/e454d6b27656105241c9647b0e438ad5b7977513)), closes [#152](https://github.com/hyperi-io/hyperi-agent/issues/152)
+* cut per-record allocations on Rust 1.100 ([9858f71](https://github.com/hyperi-io/hyperi-agent/commit/9858f71e1c6e8a1d946d913329bfb1644c80a5c1))
+* **deps:** lock grippo 0.4.5 ([8a9f17d](https://github.com/hyperi-io/hyperi-agent/commit/8a9f17d92cf3f1cfb3f168580a496e33052d6769))
+* **deps:** lock scalo 2.14.75 ([b117f43](https://github.com/hyperi-io/hyperi-agent/commit/b117f43053bb75e149369e35c8ce3d321b531437))
+* **deps:** lock scalo 2.14.79 and grippo 0.4.3 ([c9e920b](https://github.com/hyperi-io/hyperi-agent/commit/c9e920ba6d9addfeb330d8ad922c8d00a9371aab))
+* **deps:** move serde_json to 1.0.157 for two advisories ([2a93fef](https://github.com/hyperi-io/hyperi-agent/commit/2a93fef83009270ea602ed10bd979a46af1fd922))
+* **deps:** move to grippo 0.5.1 and scalo 2.14.81 ([4ce2020](https://github.com/hyperi-io/hyperi-agent/commit/4ce2020b668dced46c55bd498b25d147bd884b20))
+* **filter:** keep Windows credential masks when scrub is off ([3ba8f3d](https://github.com/hyperi-io/hyperi-agent/commit/3ba8f3da7442340a6f918a952840eac9050ee2c8))
+* **installer:** remove group and world write access from config ([fa3e9ab](https://github.com/hyperi-io/hyperi-agent/commit/fa3e9abfa2a15792c30090af7d6d5034c67d9e21))
+* **macos:** build and ship Apple silicon only ([79b6bad](https://github.com/hyperi-io/hyperi-agent/commit/79b6bad1f8f12d10f36aa43b422bfde7ae4a380a))
+* **scrub:** mask -Password values via grippo 0.4.6 ([772ebdc](https://github.com/hyperi-io/hyperi-agent/commit/772ebdcca13f815eac18b8ee16ec88b3a47212e8))
+* **scrub:** mask net use and net user passwords in every record ([12d8168](https://github.com/hyperi-io/hyperi-agent/commit/12d81684c42014aa02af2643d60684a2586aaba3))
+* **scrub:** mask parameter bindings with grippo 0.4.7 ([1c9e2e4](https://github.com/hyperi-io/hyperi-agent/commit/1c9e2e49ecdeb4ac73ccfb266313891c5e67d6b7)), closes [grippo-rs#168](https://github.com/hyperi-io/grippo-rs/issues/168)
+* use scalo 2.14.74 with grippo 0.4.0 and cnsa2 TLS profiles ([7b4a507](https://github.com/hyperi-io/hyperi-agent/commit/7b4a507076a7dde7441e808744927921ad8e53c9))
+
 ## [0.3.6](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.5...v0.3.6) (2026-12-04)
 
 ### Bug Fixes
