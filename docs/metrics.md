@@ -26,17 +26,17 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 
 ## The host
 
-`metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics, v1.45.0: <https://opentelemetry.io/docs/specs/semconv/system/system-metrics/>
+`metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics: <https://opentelemetry.io/docs/specs/semconv/system/system-metrics/>
 
 | Series | Type | Unit | Attributes |
 |---|---|---|---|
-| `system.cpu.utilization` | gauge | | `cpu.mode` |
+| `system.cpu.utilization` | gauge | - | `cpu.mode` |
 | `system.memory.usage` | gauge | bytes | `system.memory.state` |
-| `system.memory.utilization` | gauge | | `system.memory.state` |
+| `system.memory.utilization` | gauge | - | `system.memory.state` |
 | `system.paging.usage` | gauge | bytes | `system.paging.state` |
-| `system.uptime` | gauge | seconds | |
-| `system.filesystem.usage` | gauge | bytes | `system.device.name`, `system.filesystem.mode`, `system.filesystem.mountpoint`, `system.filesystem.state`, `system.filesystem.type` |
-| `system.filesystem.utilization` | gauge | | the same five |
+| `system.uptime` | gauge | seconds | - |
+| `system.filesystem.usage` | gauge | bytes | the five filesystem attributes |
+| `system.filesystem.utilization` | gauge | - | the same five |
 | `system.network.io` | counter | bytes | `network.interface.name`, `network.io.direction` |
 | `system.network.errors` | counter | `{error}` | the same two |
 | `system.network.packet.dropped` | counter | `{packet}` | the same two |
@@ -44,10 +44,13 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 - CPU is the whole host, with no per-core series. `system.cpu.utilization` is a fraction from 0 to 1 per `cpu.mode`, taken over the last interval, and the modes add up to 1. The modes are what the OS counts: Linux gives `user`, `nice`, `system`, `idle`, `iowait`, `interrupt` (hardware and software interrupts together) and `steal`, macOS gives `user`, `system`, `idle` and `nice`, and Windows gives `user`, `system` and `idle`. Busy is 1 minus `idle`. Each OS crate reads its own counters: `/proc/stat`, `host_statistics` and `GetSystemTimes`.
 - Memory `used` is the total less `available`, so the two add up to the total.
 - Paging is swap, or the pagefile on Windows. A host with no swap reports none.
+- The five filesystem attributes are `system.device.name`, `system.filesystem.mode`, `system.filesystem.mountpoint`, `system.filesystem.state` and `system.filesystem.type`.
 - Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
 - The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are the OS's count of packets an interface discarded with no error: `/proc/net/dev` on Linux, `InDiscards` and `OutDiscards` on Windows. macOS counts receive drops only, so `direction=transmit` has no series there.
 - Linux, macOS and Windows report the same series, with the modes and the macOS drops above the only differences.
 - The host is read on a separate thread, apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, with one warning for the stall. A read that never returns doesn't hold up a stop.
+
+## Which filesystems and interfaces
 
 The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
 
@@ -68,7 +71,7 @@ metrics:
 
 The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
 
-## The process
+## The agent
 
 The agent's own CPU time and memory come from scalo's process gauges, read for this process alone on every `metrics.interval_secs`. scalo describes them, so they are not in the manifest.
 
@@ -78,32 +81,43 @@ The agent's own CPU time and memory come from scalo's process gauges, read for t
 | `process_resident_memory_bytes` | gauge | bytes | Memory the agent holds in RAM |
 | `process_virtual_memory_bytes` | gauge | bytes | Address space the agent has mapped |
 | `process_start_time_seconds` | gauge | seconds | Unix time the agent started |
-| `process_open_fds` | gauge | | Open file descriptors, on Linux |
-| `process_open_handles` | gauge | | Open handles, on Windows |
+| `process_open_fds` | gauge | - | Open file descriptors, on Linux |
+| `process_open_handles` | gauge | - | Open handles, on Windows |
 
-## The agent
+The pipeline series come from the counts the heartbeat reports, so a series and the heartbeat never disagree. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
 
-The agent's series come from the counts the heartbeat reports, so a series and the heartbeat never disagree. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
+<details>
+<summary>The pipeline series</summary>
 
 | Series | Type | Unit | Attributes | What it counts |
 |---|---|---|---|---|
-| `records_received_total` | counter | | `source` | Records a source read, those it dropped and those read again after a reload included |
-| `records_filtered_total` | counter | | `source` | Records a source read and did not send: its include and exclude patterns, its filter rules, a line it could not use |
-| `records_delivered_total` | counter | | `transport` | Records the sink stored |
-| `records_dlq_total` | counter | | `transport` | Records the receiver refused for good, written to the reject file |
-| `sink_filtered_total` | counter | | `transport` | Records the sink's filter rules dropped |
-| `pipeline_retries_total` | counter | | `stage` | Source restarts (`source`) and delivery attempts answered with a retry or a hold (`sink`) |
-| `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, a failed or timed-out one included |
-| `source_queue_depth` | gauge | | `source` | Records a source has sent into the pipeline's channel that it has not taken out yet |
-| `pipeline_oldest_unread_age_seconds` | gauge | seconds | | Age of the oldest record read and not yet delivered or rejected |
-| `pipeline_last_delivery_timestamp_seconds` | gauge | seconds | | Unix time the sink last stored a batch, 0 before the first |
-| `pipeline_memory_paused` | gauge | | | 1 while reading is paused at `pipeline.memory_limit_mb` |
-| `pipeline_memory_pauses_total` | counter | | | Times reading paused at that limit |
-| `source_errors_total` | counter | | `source` | Errors a source has hit, as the heartbeat counts them |
-| `source_gaps_total` | counter | | `source` | Gap records a source has sent, each marking records it could not read |
-| `source_undecodable_total` | counter | | `source` | Records a file source sent with bytes that didn't decode in the file's encoding, each written as U+FFFD |
-| `held_deleted_bytes` | gauge | bytes | | Bytes held in deleted files that running sources still have open |
-| `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | | Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none |
-| `scrub_findings_total` | counter | | `rule`, `layer`, `kind` | What scrubbing found: `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` or `log_fp` (a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone), and 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set |
+| `records_received_total` | counter | - | `source` | Records a source read, dropped and reread ones included |
+| `records_filtered_total` | counter | - | `source` | Records a source read and did not send |
+| `records_delivered_total` | counter | - | `transport` | Records the sink stored |
+| `records_dlq_total` | counter | - | `transport` | Records refused for good, sent to the reject file |
+| `sink_filtered_total` | counter | - | `transport` | Records the sink's filter rules dropped |
+| `pipeline_retries_total` | counter | - | `stage` | Source restarts, and delivery retries or holds |
+| `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, failed or timed out included |
+| `source_queue_depth` | gauge | - | `source` | Records a source queued that the pipeline hasn't taken |
+| `pipeline_oldest_unread_age_seconds` | gauge | seconds | - | Age of the oldest record not delivered or rejected |
+| `pipeline_last_delivery_timestamp_seconds` | gauge | seconds | - | Unix time of the last stored batch, 0 before one |
+| `pipeline_memory_paused` | gauge | - | - | 1 while reading is paused at the memory limit |
+| `pipeline_memory_pauses_total` | counter | - | - | Times reading paused at that limit |
+| `source_errors_total` | counter | - | `source` | Errors a source has hit, as the heartbeat counts them |
+| `source_gaps_total` | counter | - | `source` | Gap records a source has sent |
+| `source_undecodable_total` | counter | - | `source` | Records sent with bytes that didn't decode |
+| `held_deleted_bytes` | gauge | bytes | - | Bytes in deleted files that sources still hold open |
+| `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | - | Unix time the sink's client certificate expires |
+| `scrub_findings_total` | counter | - | `rule`, `layer`, `kind` | What scrubbing found, by rule and kind |
+
+</details>
+
+- `records_received_total` includes records read again after a reload. `records_filtered_total` counts a source's include and exclude patterns, its filter rules, and lines it could not use.
+- `pipeline_retries_total` has `stage` `source` for source restarts and `sink` for delivery attempts answered with a retry or a hold.
+- `source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet. The memory limit is `pipeline.memory_limit_mb`.
+- Each gap record marks records a source could not read.
+- `source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
+- `tls_client_cert_expiry_timestamp_seconds` is as last read, and absent when the sink has no client certificate.
+- `scrub_findings_total` kinds are `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` and `log_fp`, a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone. It is 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set.
 
 Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.

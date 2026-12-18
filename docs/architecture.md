@@ -1,6 +1,6 @@
 # hyperi-agent architecture
 
-hyperi-agent tails a host's logs, masks the secrets and personal data in them by default ([filters.md](filters.md#scrubbing)), and delivers every line at least once to a receiver over HTTPS, syslog, gRPC or OTLP. It's the last resort below agentless and platform-native collection, for what neither reaches.
+hyperi-agent tails a host's logs, masks the secrets and personal data in them by default ([filters.md](filters.md#scrubbing)), and delivers every line at least once to a receiver over HTTPS, gRPC or OTLP, or sends it over syslog ([delivery.md](delivery.md)). It's the last resort below agentless and platform-native collection, for what neither reaches.
 
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
@@ -19,12 +19,19 @@ Each step is a box or arrow in Figure 1.
 
 ## Components
 
+Each part, what it does, and the page that has its detail:
+
 | Part | Role | Page |
 |---|---|---|
-| Service discovery | Finds installed services from YAML definitions, built in from `catalogue/` or a site's own in `services.d/`, and starts a File tail, journal read or Event Log channel per log. Off by default | [services.md](services.md) |
-| File tail | One stream per file, keyed by inode or by a hash of its first 1024 bytes. Survives rename, truncation and an in-place rewrite | this page |
-| Pipeline | Filters, batching, the start record, retries, reject narrowing and cursor commits | [filters.md](filters.md) |
-| Sink | HTTPS, syslog, gRPC, OTLP, or an NDJSON file, through one route or the first of several that proves itself | [delivery.md](delivery.md) |
+| Service discovery | Finds installed services and their logs, off by default | [services.md](services.md) |
+| File tail | One stream per file, through rename and rewrite | this page |
+| Pipeline | Filters, batches, retries, rejects and cursor commits | [filters.md](filters.md) |
+| Sink | HTTPS, syslog, gRPC, OTLP or an NDJSON file | [delivery.md](delivery.md) |
+
+- Service discovery reads YAML definitions, built in from `catalogue/` or a site's own in `services.d/`, and starts a File tail, journal read or Event Log channel per log.
+- A File tail keys each stream by inode or by a hash of its first 1024 bytes, and survives rename, truncation and an in-place rewrite.
+- The Pipeline writes the start record, and narrows a rejected batch to the bad record.
+- The Sink sends through one route, or the first of several that proves itself.
 
 ## External dependencies
 
@@ -32,7 +39,7 @@ One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC 
 
 ## Deployment variants
 
-One binary per OS, from a shared core and one crate per OS, all running the same pipeline and sinks. With no `sources` in the config, the agent picks a default, sized by `collection.level` on Linux and Windows. Linux reads its auth and audit logs, the system log and the package logs. Windows reads an Event Log selection plus an overlay per detected role. macOS reads edge-integration-macos's spool, or the unified log where the integration isn't installed ([collection.md](collection.md)).
+One binary per OS, from a shared core and one crate per OS, all running the same pipeline and sinks. With no `sources` in the config, the agent picks a default, sized by `collection.level` on Linux and Windows. Linux reads its auth and audit logs, the system log and the package logs. Windows reads an Event Log selection plus an overlay per detected role. macOS reads the macOS endpoint integration's spool, or the unified log where the integration isn't installed ([collection.md](collection.md)).
 
 Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, `hyperi-agent-macos-<arch>.cdx.json` beside the tarball, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
 

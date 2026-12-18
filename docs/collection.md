@@ -2,23 +2,17 @@
 
 With no `sources` in the config, the agent picks what to read from the host. Service discovery adds the services it finds on top ([services.md](services.md)).
 
-| OS | Reads |
-|---|---|
-| Linux | The auth log and auditd's log at every level, then the rest of the system log and the package manager logs from `medium` |
-| Windows | The Event Log selection for the `collection` level, plus an overlay per detected role |
-| macOS | Both streams of edge-integration-macos's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing |
+- Linux: the auth log and auditd's log at every level, then the rest of the system log and the package manager logs from `medium`.
+- Windows: the Event Log selection for the `collection` level, plus an overlay per detected role.
+- macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing.
 
 A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
-| Level | Source | Reads |
-|---|---|---|
-| `low` | `auth` | `auth.log` or `secure`, else the journal's auth and authpriv entries |
-| `low` | `audit` | `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs |
-| `medium` | `system` | The journal at notice and above, else `/var/log/syslog` or `/var/log/messages` |
-| `medium` | `packages` | `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has |
-| `high` | `system` | The journal down to info |
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
+- `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
+- `high`: the `system` source reads the journal down to info.
 
 The defaults drop what another source already sends or nobody reads:
 
@@ -30,18 +24,16 @@ On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` s
 
 ## macOS
 
-Where edge-integration-macos's marker, `/var/db/hyperi-audit/installed.sha`, exists or the agent isn't allowed to look, the agent reads the integration's spool:
+Where the macOS endpoint integration's marker, `/var/db/hyperi-audit/installed.sha`, exists or the agent isn't allowed to look, the agent reads the integration's spool:
 
-| Source | Reads |
-|---|---|
-| `audit` | The Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`, and the integration's `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers |
-| `syslog` | The unified log records its predicate picks, keyed `syslog`, or `hyperi_syslog_loss` where `log` reported records lost |
+- `audit` reads the Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`, and the integration's `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers.
+- `syslog` reads the unified log records its predicate picks, keyed `syslog`, or `hyperi_syslog_loss` where `log` reported records lost.
 
 Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The forwarder deletes no segment past that one.
 
 The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. One deleted while the agent was stopped, and never listed, goes unreported.
 
-The agent needs edge-integration-macos v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it, and the agent reads the new lines from where it stopped.
+The agent needs the macOS endpoint integration at v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it, and the agent reads the new lines from where it stopped. <!-- prose-disable-line DOC-AGE-1 -->
 
 Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, which reads its settings when it starts: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. It sends nothing from then on, so the agent is the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
@@ -73,11 +65,9 @@ The heartbeat's `collection` field has the level, whether it's pinned, the budge
 
 Docker hosts and Kubernetes nodes are read only when `discover.services` names them or is `all`. The agent covers what the host itself holds. Application pod logs, labels, events and the cluster-wide view stay with the cluster's own tooling, such as Rancher.
 
-| Host | Reads |
-|---|---|
-| Docker | The daemon's journal, and each container's json-file log under the `data-root` that `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json` |
-| Kubernetes node | The kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs, each record with `namespace`, `pod` and `container` from its path |
-| Control plane | The API server audit log: `--audit-log-path` in the kube-apiserver manifest, `audit-log-path` in k3s's `kube-apiserver-arg`, or RKE2's `server/logs/audit.log` |
+- Docker: the daemon's journal, and each container's json-file log under the `data-root` that `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
+- Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs, each record with `namespace`, `pod` and `container` from its path.
+- Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, `audit-log-path` in k3s's `kube-apiserver-arg`, or RKE2's `server/logs/audit.log`.
 
 Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read either: they need the docker socket, and access to it is as good as root.
 

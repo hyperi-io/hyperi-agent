@@ -8,20 +8,28 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 
 | Id | Type | Written when |
 |---|---|---|
-| 1 | Information | The service started. |
-| 2 | Information | The service stopped cleanly. |
-| 3 | Error | The service could not start, or stopped with an error. |
-| 4 | Warning | The agent's own log file `state\agent.log` can't be written. Said once. |
-| 10 | Warning | The sink has failed for `pipeline.sink_failing_secs` (300 by default), and again each time that long passes while it still fails. |
-| 11 | Information | The sink works again, after id 10 was written. |
-| 20 | Warning | An Event Log channel refuses the agent. The agent looks again every 60 seconds and warns again only if the cause changes. |
-| 21 | Warning | Events may have been lost between two reads of a channel, such as when the log was cleared or wrapped. |
-| 30 | Error | The config was refused. The text says whether the agent runs the last config that started, or has none to run. |
-| 40 | Error | The update task stopped. Written by `Update-HyperIAgent.ps1`, as are 41 to 44. |
-| 41 | Information | The update task installed a release, and it stayed healthy for 15 minutes. |
-| 42 | Warning | The feed's release is held, so it was not installed. The text gives the hold's reason. |
-| 43 | Warning | The installed agent is below the feed's `minimum_safe` version. Written at each run until it isn't. |
-| 44 | Warning | A release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another. |
+| 1 | Information | The service started |
+| 2 | Information | The service stopped cleanly |
+| 3 | Error | The service couldn't start, or stopped with an error |
+| 4 | Warning | `state\agent.log` can't be written |
+| 10 | Warning | The sink has failed for `pipeline.sink_failing_secs` |
+| 11 | Information | The sink works again after id 10 |
+| 20 | Warning | An Event Log channel refuses the agent |
+| 21 | Warning | Events may have been lost between two reads |
+| 30 | Error | The config was refused |
+| 40 | Error | The update task stopped |
+| 41 | Information | A release installed and stayed healthy |
+| 42 | Warning | The feed's release is held, so not installed |
+| 43 | Warning | The agent is below the feed's `minimum_safe` |
+| 44 | Warning | A failed release was rolled back |
+
+- 4 is said once.
+- 10 fires after 300 seconds by default, and again each time that long passes while the sink still fails.
+- 20: the agent looks again every 60 seconds and warns again only if the cause changes.
+- 21 covers a log that was cleared or wrapped.
+- 30's text says whether the agent runs the last config that started, or has none to run.
+- 40 to 44 are written by `Update-HyperIAgent.ps1`. 41 means the release stayed healthy for 15 minutes, 42's text gives the hold's reason, and 43 is written at each run until it no longer applies.
+- 44 means a release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another.
 
 The update task judges a release by ids 3, 10, 11 and 30 as the service records them in `state\events\<id>.last`, the time each last happened, and not by the Application log, which any local user can write under the agent's source.
 
@@ -70,6 +78,10 @@ The agent sends a heartbeat every `pipeline.heartbeat_secs`, with its own counts
 - `delivered`, `rejected`, `retries`, `restarts` and `filtered` count records the sink stored, records sent to the reject file, delivery attempts answered with a retry, source restarts after a failure, and records the sink's filters dropped. `scrub` totals what [scrubbing](filters.md#scrubbing) found by kind, with `records_changed` and `skipped_rules`.
 - `uptime_secs`, `version` and `instance`, this install's id, say which agent sent it. `clock_steps` counts jumps of the system clock of more than 5 minutes between heartbeats, and `client_cert` has the client certificate's `not_after` and `days_left`.
 - `sink`, with `sink.type: routes`, has the `route` in use and its `proof`, why records are `held` when no route is proven, `holds` and `held_secs`, `metered`, `network_source`, `reach` and `bulk_held`, and `dns_findings`, which names a hijack per route ([delivery.md](delivery.md)).
+## Host state and hashes
+
+The heartbeat also reports the host's limits and what the agent runs.
+
 - `held_deleted_bytes` is the size of deleted files the agent still holds open, which keep their disk space until it lets go.
 - `spool`, with `spool.enabled`, has `available`, false when the disk queue would not open, the `records` waiting in it, the `bytes` they take and `oldest_age_secs`, the age of the oldest ([delivery.md](delivery.md#disk-queue)).
 - `memory_paused` and `memory_pauses` report `pipeline.memory_limit_mb`. The limit is off by default. Over it the agent stops reading, so no cursor moves and nothing is dropped, and it resumes below 90% of the limit. It reads the cgroup or `VmRSS` on Linux, the working set on Windows and the resident size on macOS. On a host with no readable usage it never trips, which the log says at start.
