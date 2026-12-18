@@ -84,7 +84,7 @@ The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds
 
 `event.MESSAGE` is the journal's message field. The resource attributes are `service.name` (hyperi-agent), `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`.
 
-The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is resent in halves until the refused records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector refuses the same records each time, so one whose refusals depend on load or batch size can send different records to the reject file. 
+The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is resent in halves until the refused records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector refuses the same records each time, so one whose refusals depend on load or batch size can send different records to the reject file.
 
 429, 502, 503 and 504 retry. So do gRPC `UNAVAILABLE`, `CANCELLED`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE` and `DATA_LOSS`, and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. HTTP 401, 403, 404, 405, 407, 410, 421, a 1xx or an unfollowed 3xx holds the batch, as do gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` and `UNIMPLEMENTED`. Every other status rejects it, as the OTLP specification has it.
 
