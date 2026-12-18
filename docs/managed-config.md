@@ -5,8 +5,10 @@ Group Policy on Windows and managed preferences on macOS can set any key an agen
 | Layer | Wins over |
 |---|---|
 | Environment (`HYPERI_AGENT__SINK__TYPE` and the like) | policy and the file |
-| Policy: `HKLM\SOFTWARE\Policies\HyperI\Agent`, or the `io.hyperi.agent` managed preferences | the file |
+| Group Policy or macOS managed preferences | the file |
 | `agent.yaml` | defaults |
+
+Group Policy writes `HKLM\SOFTWARE\Policies\HyperI\Agent`, and macOS reads the `io.hyperi.agent` preference domain.
 
 ## Group Policy
 

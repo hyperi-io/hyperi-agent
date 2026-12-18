@@ -10,11 +10,11 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts.
-- `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. [delivery.md](delivery.md) has the detail.
-- `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. [filters.md](filters.md#scrubbing) has the detail.
+- `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. More in [delivery](delivery.md).
+- `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. More in [scrubbing](filters.md#scrubbing).
 - `state_dir`: where positions are kept. Defaults per OS.
 
-On Unix the config, CA bundles, client key, `password_file`, `token_file` and `scrub.hash_key_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. A group named like the agent's user, with the agent a member, counts as that user. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's account. [security.md](security.md) has the detail.
+On Unix the config, CA bundles, client key, `password_file`, `token_file` and `scrub.hash_key_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. A group named like the agent's user, with the agent a member, counts as that user. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's account. More in [security](security.md).
 
 ## Reporting
 

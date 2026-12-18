@@ -61,7 +61,7 @@ logs:
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest. A rule's `extension` is added to a file name that has no `.`.
 - A `host` value reads the host's name: `name` whole, or `short` up to its first `.`, as MySQL names its default logs.
 
-On Windows the same shape reads the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
+On Windows the same keys read the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
 
 ```yaml
 id: dhcp
