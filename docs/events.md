@@ -11,11 +11,11 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 | 1 | Information | The service started |
 | 2 | Information | The service stopped cleanly |
 | 3 | Error | The service couldn't start, or stopped with an error |
-| 4 | Warning | `state\agent.log` can't be written |
+| 4 | Warning | The agent's log file can't be written |
 | 10 | Warning | The sink has failed for `pipeline.sink_failing_secs` |
 | 11 | Information | The sink works again after id 10 |
 | 20 | Warning | An Event Log channel refuses the agent |
-| 21 | Warning | Events may have been lost between two reads |
+| 21 | Warning or Error | Events may have been lost between two reads |
 | 30 | Error | The config was refused |
 | 40 | Error | The update task stopped |
 | 41 | Information | A release installed and stayed healthy |
@@ -23,10 +23,10 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 | 43 | Warning | The agent is below the feed's `minimum_safe` |
 | 44 | Warning | A failed release was rolled back |
 
-- 4 is said once.
+- 4 is said once, about `state\agent.log`.
 - 10 fires after 300 seconds by default, and again each time that long passes while the sink still fails.
-- 20: the agent looks again every 60 seconds and warns again only if the cause changes.
-- 21 covers a log that was cleared or wrapped.
+- 20 is looked at again every 60 seconds, and warns again only if the cause changes.
+- 21 is a Warning for a channel that was cleared or wrapped, and an Error for a cursor file it couldn't read.
 - 30's text says whether the agent runs the last config that started, or has none to run.
 - 40 to 44 are written by `Update-HyperIAgent.ps1`. 41 means the release stayed healthy for 15 minutes, 42's text gives the hold's reason, and 43 is written at each run until it no longer applies.
 - 44 means a release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another.
@@ -63,7 +63,7 @@ The agent's own WARN and ERROR log lines also ship as records, on every OS, in t
 
 - `level` is `warn` or `error`. `kind` and `event_id` are there on the lines that are also Application log events 10, 20, 21 and 30. Ids 1 to 4 are written to the log alone, and 11 is information, which doesn't ship.
 - `fields` are the line's own key-value pairs. A key that names a credential, and a credential in the text, are replaced with `[REDACTED]`.
-- `dropped` marks a note that a call site or the full queue lost that many lines: "repeated, not sent".
+- `dropped` marks a note that lines were lost. A call site over its cap says "repeated, not sent", and a full queue says the agent's own events were dropped.
 
 These records are rate-capped as the Application log events are, and wait in a queue of 256 that the pipeline sends from. A warning raised while the sink is down is delivered once the sink is back.
 
@@ -78,6 +78,7 @@ The agent sends a heartbeat every `pipeline.heartbeat_secs`, with its own counts
 - `delivered`, `rejected`, `retries`, `restarts` and `filtered` count records the sink stored, records sent to the reject file, delivery attempts answered with a retry, source restarts after a failure, and records the sink's filters dropped. `scrub` totals what [scrubbing](filters.md#scrubbing) found by kind, with `records_changed` and `skipped_rules`.
 - `uptime_secs`, `version` and `instance`, this install's id, say which agent sent it. `clock_steps` counts jumps of the system clock of more than 5 minutes between heartbeats, and `client_cert` has the client certificate's `not_after` and `days_left`.
 - `sink`, with `sink.type: routes`, has the `route` in use and its `proof`, why records are `held` when no route is proven, `holds` and `held_secs`, `metered`, `network_source`, `reach` and `bulk_held`, and `dns_findings`, which names a hijack per route ([delivery.md](delivery.md)).
+
 ## Host state and hashes
 
 The heartbeat also reports the host's limits and what the agent runs.

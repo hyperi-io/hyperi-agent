@@ -78,13 +78,15 @@ The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds
 | `source.type`, `source.name` | `hyperi.source.type`, `hyperi.source.name` |
 | `stream`, `seq` | `hyperi.stream`, `hyperi.seq` |
 | `tags` | `hyperi.tags`, comma separated |
-| `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, nested as dotted names |
+| `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, objects as dotted names |
 | `host` of a forwarded event | `host.name`, `host.id`, `os.type`, `hyperi.host.via` |
 | the agent's own host and identity | resource attributes |
 
 `event.MESSAGE` is the journal's message field. The resource attributes are `service.name` (hyperi-agent), `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`.
 
-The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is resent in halves until the refused records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector refuses the same records each time, so one whose refusals depend on load or batch size can send different records to the reject file. 429, 502, 503 and 504 retry, as do gRPC `UNAVAILABLE` and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. A 401, 403 or 404, or gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` or `UNIMPLEMENTED`, holds the batch. Every other status rejects it, as the OTLP specification has it.
+The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is resent in halves until the refused records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector refuses the same records each time, so one whose refusals depend on load or batch size can send different records to the reject file. 
+
+429, 502, 503 and 504 retry. So do gRPC `UNAVAILABLE`, `CANCELLED`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE` and `DATA_LOSS`, and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. HTTP 401, 403, 404, 405, 407, 410, 421, a 1xx or an unfollowed 3xx holds the batch, as do gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` and `UNIMPLEMENTED`. Every other status rejects it, as the OTLP specification has it.
 
 `tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. Both protocols trust through the OS verifier.
 
@@ -102,4 +104,4 @@ A proven route connects only to the address its proof checked, and keeps the nam
 
 A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP: Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off), trusting only its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
 
-On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager, Windows from its connectivity hint, and macOS from the network path.
+On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager and Windows from its connectivity hint. macOS reads metered from the network path and reports no portal.

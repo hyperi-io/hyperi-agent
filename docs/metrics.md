@@ -26,7 +26,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 
 ## The host
 
-`metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics: <https://opentelemetry.io/docs/specs/semconv/system/system-metrics/>
+`metrics.host.enabled` (on by default) measures the host's CPU, memory, filesystems and network. Names and attributes follow the OpenTelemetry semantic conventions for system metrics, v1.45.0: <https://opentelemetry.io/docs/specs/semconv/system/system-metrics/> <!-- prose-disable-line DOC-AGE-1 -->
 
 | Series | Type | Unit | Attributes |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 
 ## Which filesystems and interfaces
 
-The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
+The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Mount point and interface patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types match whole names. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
 
 ```yaml
 metrics:
@@ -63,13 +63,13 @@ metrics:
       include_mountpoints: []
       exclude_mountpoints: ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*"]
       include_types: []
-      exclude_types: [tmpfs, overlay, squashfs, proc, sysfs, cgroup2]
+      exclude_types: [tmpfs, overlay, squashfs, proc, sysfs, cgroup2]  # part of the default list
     interfaces:
       include: []
       exclude: [lo, lo0, "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"]
 ```
 
-The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default: [reference/agent-config.md](reference/agent-config.md).
+The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default, is in the [config reference](reference/agent-config.md).
 
 ## The agent
 
@@ -84,7 +84,7 @@ The agent's own CPU time and memory come from scalo-rs's process gauges, read fo
 | `process_open_fds` | gauge | - | Open file descriptors, on Linux |
 | `process_open_handles` | gauge | - | Open handles, on Windows |
 
-The pipeline series come from the counts the heartbeat reports, so a series and the heartbeat never disagree. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
+The pipeline series come from the counts the heartbeat reports, so a counter and the heartbeat never disagree. `transport_send_duration_seconds` is timed on each attempt instead. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
 
 <details>
 <summary>The pipeline series</summary>
@@ -114,7 +114,8 @@ The pipeline series come from the counts the heartbeat reports, so a series and 
 
 - `records_received_total` includes records read again after a reload. `records_filtered_total` counts a source's include and exclude patterns, its filter rules, and lines it could not use.
 - `pipeline_retries_total` has `stage` `source` for source restarts and `sink` for delivery attempts answered with a retry or a hold.
-- `source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet. The memory limit is `pipeline.memory_limit_mb`.
+- `source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet.
+- `pipeline_memory_paused` and `pipeline_memory_pauses_total` track pauses at `pipeline.memory_limit_mb`.
 - Each gap record marks records a source could not read.
 - `source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
 - `tls_client_cert_expiry_timestamp_seconds` is as last read, and absent when the sink has no client certificate.
