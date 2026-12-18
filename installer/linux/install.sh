@@ -6,8 +6,8 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-# POSIX sh, as Alpine has no bash. Usage: curl -fsSL <base>/install.sh | sudo sh
-# On macOS, `sudo sh -s -- --uninstall` removes the agent and keeps its config and state.
+# POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
+# On macOS, `sudo sh install.sh --uninstall` removes the agent and keeps its config and state.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
 # without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
@@ -214,6 +214,7 @@ rpm_verifies() {
 	[ "$1" -gt 4 ] || { [ "$1" -eq 4 ] && [ "$2" -ge 16 ]; }
 }
 
+main() {
 action=install
 case "${1:-}" in
 '') ;;
@@ -301,3 +302,7 @@ else
 	where="the syslog"
 fi
 finish "$(/usr/bin/hyperi-agent --version)" /etc/hyperi-agent/agent.yaml "${where}"
+}
+
+# Called last, so a download cut short runs nothing.
+main "$@"
