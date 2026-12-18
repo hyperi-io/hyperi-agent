@@ -1587,6 +1587,8 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
     tail.format = Format::Cri;
     // A whole CRI line of a 19 byte piece is 59 bytes, so the limit cuts the run, not the line.
     tail.max_line_bytes = 60;
+    // A slow runner must not reach the wait before "d", which would send the run uncut.
+    tail.piece_wait = Duration::from_secs(30);
     let piece = |sec: u32, ch: char| cri(sec, "stdout", "P", &ch.to_string().repeat(19));
     append(&log, &[piece(1, 'a'), piece(2, 'b'), piece(3, 'c')]);
     let running = fixture.start(tail.clone());
@@ -1609,7 +1611,11 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
             cri(7, "stdout", "F", "next"),
         ],
     );
-    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
+    assert!(
+        eventually(WAIT, || fixture.delivered().len() == 2).await,
+        "{:?}",
+        fixture.delivered()
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
