@@ -1,6 +1,6 @@
 # Delivery
 
-The agent sends every record to one receiver, at least once, and moves a log's cursor only after the receiver has the record or has rejected it. The limits of that guarantee are below: syslog has no acknowledgement, a rejected record goes to a bounded reject file, and without the disk spool a log that rotates while the sink is down can lose unread lines.
+The agent sends every record to one receiver, at least once, and moves a log's cursor only after the receiver has the record or has rejected it. With the [disk queue](#disk-queue) on, the cursor also moves once the queue has synced the record to disk. The limits of that guarantee are below: syslog has no acknowledgement, a rejected record goes to a bounded reject file, and without the disk spool a log that rotates while the sink is down can lose unread lines.
 
 ## Receivers
 
@@ -8,13 +8,13 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 
 | Type | Receiver gets |
 |---|---|
-| `http` | Gzipped JSON batches over HTTPS |
+| `http` | JSON batches over HTTPS |
 | `syslog` | RFC 5424 messages over TCP or TLS |
 | `grpc` | Each batch as one Vector `PushEvents` call |
 | `otlp` | OTLP logs, one export per batch |
 | `file` | NDJSON at a local path, for tests and air gaps |
 
-- `http` sends `{"events":[...]}` unless `gzip` or `body` says otherwise. 200, 201 and 204 mean stored by default.
+- `http` gzips each request unless `gzip: false`, and sends `{"events":[...]}` unless `body` sets another layout. 200, 201 and 204 mean stored by default.
 - `syslog` uses octet framing (RFC 6587), with the record as the JSON message body.
 - `grpc` uses TLS at an `https://` address, or plain at a loopback `http://` one.
 - `otlp` goes to an OpenTelemetry collector over gRPC or HTTP/protobuf.

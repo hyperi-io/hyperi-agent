@@ -73,7 +73,7 @@ The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet
 
 ## The agent
 
-The agent's own CPU time and memory come from scalo's process gauges, read for this process alone on every `metrics.interval_secs`. scalo describes them, so they are not in the manifest.
+The agent's own CPU time and memory come from scalo-rs's process gauges, read for this process alone on every `metrics.interval_secs`. scalo describes them, so they are not in the manifest.
 
 | Series | Type | Unit | What it is |
 |---|---|---|---|
