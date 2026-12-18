@@ -107,7 +107,7 @@ Your contribution is licensed under this repository's LICENSE, the same terms ev
 
 ### What this is
 
-hyperi-agent collects a host's log files, Event Log and journal. It delivers them at least once over HTTPS, gRPC or OTLP, or sends them over syslog or to a local file. It opens no listening port, never changes the host's audit policy, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
+hyperi-agent collects a host's log files, Event Log and journal. It delivers each line at least once over HTTPS, gRPC or OTLP, within the limits [docs/delivery.md](docs/delivery.md) sets out, or sends it over syslog or to a local file. It opens no listening port, never changes the host's audit policy, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
 
 ### Where things live
 
@@ -132,7 +132,7 @@ hyperi-agent collects a host's log files, Event Log and journal. It delivers the
 
 - Import what only a `cfg(unix)` test uses inside that test, not at the top of the file. Windows clippy fails on the unused import.
 - Use `Identity::Native` in tests with short files, not `auto`. `auto` is a fingerprint on Windows, which waits for 1024 bytes.
-- Never store a cursor from a source. Send it in an envelope and let the pipeline commit it, as the pipeline stores a position once its batch is delivered or rejected.
+- Never store a cursor from a source. Send it in an envelope and let the pipeline commit it, as the pipeline stores a position once its batch is delivered, rejected or synced to the disk queue.
 - Name the features, such as `--features jemalloc`, on a host without Go and CMake. `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)).
 - Read a catalogue service's log path from the service's config. Use a fixed path only where it is the service's documented default, because services move their logs and a guessed path reads nothing.
 
