@@ -11,28 +11,26 @@ A viewer that falls behind misses records and is told how many, so the pipeline 
 
 ## Files that steer the agent
 
-The config, its CA bundles and its client key go through a trust check:
+The config, CA bundles, Windows query lists, site service definitions, client key, `password_file`, `token_file` and `scrub.hash_key_file` go through a trust check:
 
-- On Unix each file and every folder above it must be owned by root or the agent's user, and writable by nobody else.
-- A key, `password_file` and `token_file` must also be readable by nobody else.
-- A group that shares the agent's user name counts as that user, when the agent is a member.
-- Windows reads each file's ACL instead. Only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it, and the readers rule is the same.
+- On Unix each file and every folder above it must be owned by root or the agent's user, and writable by nobody else. A group that shares the agent's user name counts as that user, when the agent is a member.
+- On Windows only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it.
+- On both, a client key, `password_file`, `token_file` or `scrub.hash_key_file` must also be readable by those accounts alone.
 
-Linux service discovery holds every service config file, include, unit file and `envvars` file it reads to the same check, with these differences:
+Service discovery holds every service config file it reads to the same check, and on Linux every include, unit file and `envvars` file too. Where the data goes stays in the agent's own config. On Linux:
 
 - A definition's `config_owners` may own that service's files too, as stock PostgreSQL (`postgres`) and slapd (`openldap`, `ldap`) install them.
 - When one of those accounts is trusted to read a config, the agent reads only the log files that account owns, checked as each file is opened. So a config it owns can't point the agent at `/etc/shadow` or another account's file.
-- Where the data goes stays in the agent's own config.
 - A link is followed only when the link and its folder pass the check too.
 - A log folder those configs name may have any owner. It's refused only when it, or a folder above it, is writable by anyone without the sticky bit.
 
 `validate --explain` names each path that fails.
 
-These rules stop a user who can write a log folder from pointing the agent at a file they can't read themselves, on Linux and Windows.
+Unless a source sets `follow_symlinks`, these rules stop a user who can write a log folder pointing the agent at a file they can't read:
 
-- Symbolic links in a source's paths are skipped unless `follow_symlinks` is set.
-- A link in the fixed part of a pattern is followed only when root or the agent's account owns it. On Windows, where a junction counts as a link, the owner must be SYSTEM, Administrators, TrustedInstaller or the agent's account.
-- The listing never descends a linked folder.
+- Symbolic links in a source's paths are skipped.
+- A link in the fixed part of a pattern is followed only when root or the agent's account owns it, and root alone on macOS. On Windows, where a junction counts as a link, the owner must be SYSTEM, Administrators, TrustedInstaller or the agent's account.
+- The listing doesn't descend a linked folder.
 - On Linux and Windows the path the system reports for the opened file must match the listed one.
 - A file with more than one hard link is skipped, because a hard link keeps its target's owner and so doesn't show who made the link.
 
@@ -40,4 +38,4 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 
 ## Credentials in events
 
-On Windows the default selection masks passwords and tokens in process command lines and PowerShell script blocks, in both the event's fields and its rendered `message`, before a record leaves the source. [filters.md](filters.md#masking) lists what they match. `collection.keep_credentials: true` turns them off.
+On Windows the default selection masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [masking](filters.md#masking) lists what it matches. `collection.keep_credentials: true` turns them off.

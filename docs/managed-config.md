@@ -12,7 +12,7 @@ Group Policy writes `HKLM\SOFTWARE\Policies\HyperI\Agent`, and macOS reads the `
 
 ## Group Policy
 
-The policy templates are `hyperi-agent.admx` and `en-US\hyperi-agent.adml`, published with each release in the `policy\admx` folder beside the MSI. Copy them into the domain's Central Store, `\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions`, the .adml into its `en-US` folder. The settings then sit under Computer Configuration, Administrative Templates, HyperI Agent.
+The policy templates are `admx\hyperi-agent.admx` and `admx\en-US\hyperi-agent.adml` in each GitHub release's `hyperi-agent-<version>-policy-templates.zip`. Copy them into the domain's Central Store, `\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions`, the .adml into its `en-US` folder. The settings then sit under Computer Configuration, Administrative Templates, HyperI Agent.
 
 Each config section is a key and each setting a value: `sink.type` is the value `type` under `HKLM\SOFTWARE\Policies\HyperI\Agent\sink`, and `sources` is the value `sources` under the root key. A number is a DWORD. A list or a section is text read as an environment variable's value is, such as `[{url=https://intake.example.com/v1/events}]` for `sink.endpoints`.
 
@@ -30,4 +30,4 @@ Unlinking or deleting the GPO and running `gpupdate` removes the key, and the ne
 
 ## Jamf and macOS
 
-`io.hyperi.agent.json`, in the release's `policy/jamf` folder, is Jamf Pro's custom schema for the same settings, and `io.hyperi.agent.example.mobileconfig` is a profile to start from. Deployed as a configuration profile, the payload lands in `/Library/Managed Preferences/io.hyperi.agent.plist` and `validate --explain` names its keys as managed preferences. A list or section is a plist array or dictionary rather than text.
+`jamf/io.hyperi.agent.json` in the same zip is Jamf Pro's custom schema for the same settings, and `jamf/io.hyperi.agent.example.mobileconfig` is a profile to start from. Deployed as a configuration profile, the payload lands in `/Library/Managed Preferences/io.hyperi.agent.plist` and `validate --explain` names its keys as managed preferences. A list or section is a plist array or dictionary rather than text. Managed preferences reject `headers` values as Group Policy does, so headers go in the config file.
