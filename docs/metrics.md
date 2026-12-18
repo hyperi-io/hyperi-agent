@@ -41,7 +41,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 | `system.network.errors` | counter | `{error}` | the same two |
 | `system.network.packet.dropped` | counter | `{packet}` | the same two |
 
-- CPU is the whole host, with no per-core series. `system.cpu.utilization` is a fraction from 0 to 1 per `cpu.mode`, taken over the last interval, and the modes add up to 1. The modes are what the OS counts: Linux gives `user`, `nice`, `system`, `idle`, `iowait`, `interrupt` (hardware and software interrupts together) and `steal`, macOS gives `user`, `system`, `idle` and `nice`, and Windows gives `user`, `system` and `idle`. Busy is 1 minus `idle`. Each OS crate reads its own counters: `/proc/stat`, `host_statistics` and `GetSystemTimes`.
+- CPU is the whole host, with no per-core series. `system.cpu.utilization` is a fraction from 0 to 1 per `cpu.mode`, taken over the last interval, and the modes add up to 1. The modes are what the OS counts. Linux gives `user`, `nice`, `system`, `idle`, `iowait`, `interrupt` (hardware and software interrupts together) and `steal`. macOS gives `user`, `system`, `idle` and `nice`. Windows gives `user`, `system` and `idle`. Busy is 1 minus `idle`. Each OS crate reads its own counters: `/proc/stat`, `host_statistics` and `GetSystemTimes`.
 - Memory `used` is the total less `available`, so the two add up to the total.
 - Paging is swap, or the pagefile on Windows. A host with no swap reports none.
 - The five filesystem attributes are `system.device.name`, `system.filesystem.mode`, `system.filesystem.mountpoint`, `system.filesystem.state` and `system.filesystem.type`.
@@ -52,7 +52,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 
 ## Which filesystems and interfaces
 
-The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set: its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same for its type. Mount point and interface patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types match whole names. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
+The config says which filesystems and interfaces are reported. A filesystem is reported when it passes every list that is set. Its mount point matches an include pattern (an empty list passes all) and no exclude pattern, and the same goes for its type. Mount point and interface patterns use `*` for any run of characters and `[0-9a-f]` for one character from a set. Types match whole names. Types and interface names ignore case. Setting `exclude_mountpoints`, `exclude_types` or `interfaces.exclude` replaces the default list.
 
 ```yaml
 metrics:
@@ -69,7 +69,7 @@ metrics:
       exclude: [lo, lo0, "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"]
 ```
 
-The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems, and the default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default, is in the [config reference](reference/agent-config.md).
+The default `exclude_mountpoints` is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`. Their paths hold pod ids, user names and volume names, so each would add a series. One list serves every OS, and a pattern for another OS's folder matches nothing. The default `exclude_types` is the kernel, memory and container filesystems. The default interface exclude is the loopback on each OS and the per-container interfaces Docker and the Kubernetes CNIs create, which come and go with each container. Group Policy and Jamf set `metrics.host.enabled` and `metrics.interval_secs`. The lists belong in the config file. Every key, with its default, is in the [config reference](reference/agent-config.md).
 
 ## The agent
 
@@ -119,6 +119,6 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 - Each gap record marks records a source could not read.
 - `source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
 - `tls_client_cert_expiry_timestamp_seconds` is as last read, and absent when the sink has no client certificate.
-- `scrub_findings_total` kinds are `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` and `log_fp`, a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone. It is 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set.
+- `scrub_findings_total` kinds are `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` and `log_fp`. `log_fp` is a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone. It is 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set.
 
 Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.

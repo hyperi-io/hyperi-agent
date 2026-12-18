@@ -1,11 +1,13 @@
 # hyperi-agent architecture
 
-hyperi-agent tails a host's logs, masks the secrets and personal data in them by default ([filters.md](filters.md#scrubbing)), and delivers each line at least once to a receiver over HTTPS, gRPC or OTLP, within the limits [delivery.md](delivery.md) sets out, or sends it over syslog. It's the last resort below agentless and platform-native collection, for what neither reaches.
+hyperi-agent tails a host's logs and masks the secrets and personal data in them by default ([filters.md](filters.md#scrubbing)). It delivers each line at least once to a receiver over HTTPS, gRPC or OTLP, within the limits [delivery.md](delivery.md) sets out, or sends it over syslog.
 
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
 
 *Figure 1. L3 Components -- hyperi-agent. Dashed boxes are external, and the dashed arrow is the error path.* Up: top of hyperi-agent. Source: [architecture.mmd](architecture.mmd).
+
+hyperi-agent is the last resort below agentless and platform-native collection, for what neither reaches.
 
 A record's position is stored once the receiver has it, has rejected it, or the disk queue has synced it.
 
@@ -13,8 +15,8 @@ A record's position is stored once the receiver has it, has rejected it, or the 
 
 Each step is a box or arrow in Figure 1.
 
-1. Service discovery, when `discover.services` names any, finds each installed catalogue service, reads its log locations from its config, and starts a source per log. Every `discover.rescan_secs` it starts sources for services it hadn't found, restarts a source whose log locations changed from its stored position, and stops the source of a service that is gone.
-2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor. Each line's record id hashes the install's id, the stream, the byte offset and the line's bytes, so a resent line keeps its id and a line whose bytes changed gets a new one. Past `max_events_per_sec` a source stops reading until the next second, so nothing is dropped.
+1. Service discovery, when `discover.services` names any, finds each installed catalogue service, reads its log locations from its config, and starts a source per log. Every `discover.rescan_secs` it starts sources for services it hadn't found and restarts a source whose log locations changed from its stored position. Each rescan stops the source of a service that is gone.
+2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor. Each line's record id hashes the install's id, the stream, the byte offset and the line's bytes. So a resent line keeps its id and a line whose bytes changed gets a different one. Past `max_events_per_sec` a source stops reading until the next second, so nothing is dropped.
 3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields`, and numbers each record in its stream (`stream` and `seq`, from 1). A receiver that finds a `seq` missing has lost a record on the way.
 4. Sink delivers the batch, retries it, holds it, or narrows a rejected batch to the one bad record ([delivery.md](delivery.md)).
 5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's position to one cursor file: temp file, sync, rename. A crash before that resends the batch. A stream's first position is stored at once, so a restart never moves `start: now` forward. A graceful stop gives the batch in hand up to 5 seconds.
@@ -43,16 +45,16 @@ One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC 
 
 One binary per OS, from a shared core and one crate per OS, all running the same pipeline and sinks. With no `sources` in the config, the agent picks a default, sized by `collection.level` on Linux and Windows. Linux reads its auth and audit logs, the system log and the package logs. Windows reads an Event Log selection plus an overlay per detected role. macOS reads the macOS endpoint integration's spool, or the unified log where the integration isn't installed ([collection.md](collection.md)).
 
-Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary: `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, `hyperi-agent-macos-<arch>.cdx.json` beside the tarball, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
+Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary. The files are `hyperi-agent-linux-<arch>.cdx.json` beside the tarball and packages, `hyperi-agent-macos-<arch>.cdx.json` beside the tarball, and `hyperi-agent-<version>.cdx.json` beside the MSI. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
 
 ## Design considerations
 
 - No listening port. The one way in is `hyperi-agent tap`, from the same host: as root or the agent's account on Unix, and as SYSTEM, an administrator or the agent's account on Windows.
 - Every file that steers the agent, its config, keys and the service configs discovery reads, must be controlled by root or the agent's account. Symbolic and hard links that would let a user point the agent elsewhere are skipped ([security.md](security.md)).
 - No TLS verification bypass, and plain `http://` only to a loopback address.
-- Disk use is bounded: one cursor file, rewritten at most once per flush, a reject file of 30 MB at most, and on Windows and macOS a log of 30 MB at most. The disk queue, when on, takes up to `spool.max_mb`.
+- Disk use is bounded. There is one cursor file, rewritten at most once per flush. A reject file takes 30 MB at most, and so does the log on Windows and macOS. The disk queue, when on, takes up to `spool.max_mb`.
 - Memory is bounded when `pipeline.memory_limit_mb` is set: over it the agent pauses its reads, and drops nothing.
-- SIGHUP, or the Windows service's parameter-change control, reloads the config. A refused config leaves the agent on the one it has. A config refused at start runs the last one that started, kept as `last-good-config.yaml` in the platform's state folder, and the log says so, as Application log id 30 on Windows ([events.md](events.md)). A `log.level` change applies at once. Any other change restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new.
+- SIGHUP, or the Windows service's parameter-change control, reloads the config. A refused config leaves the agent on the one it has. A config refused at start runs the last one that started, kept as `last-good-config.yaml` in the platform's state folder. The log says so, as Application log id 30 on Windows ([events.md](events.md)). A `log.level` change applies at once. Any other change restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new.
 
 ## Why it's built this way
 

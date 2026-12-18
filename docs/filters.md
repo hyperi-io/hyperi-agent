@@ -58,7 +58,7 @@ It masks these values:
 
 Each becomes `***`, except the `net use` and `net user` password, which the scrub's own rules for it turn into `[WINDOWS_NET_USE_PASSWORD_REDACTED]` or `[WINDOWS_NET_USER_PASSWORD_REDACTED]`. Short flags such as `-p` and `-u` mean too many other things to mask.
 
-The same masks cover each of these events' rendered `message`, which repeats the command line or script, 4103's `ContextInfo`, which holds its host's command line, and the raw `xml` of an event that did not parse. `collection.keep_credentials: true` turns these masks off, though the scrub still masks the credentials it finds. `scrub.mode` doesn't turn them off. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text. It shows records after the source's rules and before the sink's.
+The same masks cover each of these events' rendered `message`, which repeats the command line or script. They cover 4103's `ContextInfo`, which holds its host's command line, and the raw `xml` of an event that did not parse. `collection.keep_credentials: true` turns these masks off, though the scrub still masks the credentials it finds. `scrub.mode` doesn't turn them off. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text. It shows records after the source's rules and before the sink's.
 
 ## Scrubbing
 
@@ -89,7 +89,7 @@ filters:
 
 The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is refused. The agent's own records, such as the heartbeat, see only the sink's rules.
 
-`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it: with no `rules`, a secret or personal data, and with `rules`, what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run. Policy and the environment set these as they set any key.
+`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it. With no `rules` it covers a secret or personal data, and with `rules` what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run. Policy and the environment set these as they set any key.
 
 `redaction: hash` writes a keyed HMAC-SHA384 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. The key is at least 16 bytes, and a shorter one stops the agent loading. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
 

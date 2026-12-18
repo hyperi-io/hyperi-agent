@@ -33,13 +33,13 @@ Each source reads a spool segment once a later one exists or its minute has pass
 
 The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. One deleted while the agent was stopped, and never listed, goes unreported.
 
-The agent needs the macOS endpoint integration at v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it, and the agent reads the new lines from where it stopped. <!-- prose-disable-line DOC-AGE-1 -->
+The agent needs the macOS endpoint integration at v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped. <!-- prose-disable-line DOC-AGE-1 -->
 
 Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, which reads its settings when it starts: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. It sends nothing from then on, so the agent is the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
-Without the integration, the `syslog` source runs `log stream` with the integration's predicate: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
+Without the integration, the `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent, bar the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. A `unified_log` source's `predicate` replaces the default.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
@@ -47,9 +47,9 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
 
-The query lists are copied from each edge-integration-windows release, and a daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode and LSA Operational off, and that repo's WEF client GPO turns them on, so the MSI enables them too and a full uninstall disables the ones it enabled.
+The query lists are copied from each edge-integration-windows release, and a daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode and LSA Operational off, and that repo's WEF client GPO turns them on. So the MSI enables them as well, and a full uninstall disables the ones it enabled.
 
-Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once: put them in a group and give that group a Deny "Apply group policy" entry on the GPO, in GPMC under Delegation, Advanced.
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once. Put those hosts in a group and give that group a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 
 CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
@@ -66,9 +66,9 @@ The heartbeat's `collection` field has the level, whether it's pinned, the budge
 Docker hosts and Kubernetes nodes are read only when `discover.services` names them or is `all`. The agent covers what the host itself holds. Application pod logs, labels, events and the cluster-wide view stay with the cluster's own tooling, such as Rancher.
 
 - Docker: the daemon's journal, and each container's json-file log under the `data-root` that `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
-- Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs, each record with `namespace`, `pod` and `container` from its path.
+- Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
 - Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, `audit-log-path` in k3s's `kube-apiserver-arg`, or RKE2's `server/logs/audit.log`.
 
 Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read either: they need the docker socket, and access to it is as good as root.
 
-With metrics on, a container host's host metrics leave out pod and CSI volumes and the interfaces Docker and the Kubernetes CNIs make per container, so containers coming and going add no series. Per-container metrics stay with the cluster's tooling, as its logs do. The defaults and how to change them are in [metrics.md](metrics.md).
+With metrics on, a container host's host metrics leave out pod and CSI volumes and the interfaces Docker and the Kubernetes CNIs make per container. So containers coming and going add no series. Per-container metrics stay with the cluster's tooling, as its logs do. The defaults and how to change them are in [metrics.md](metrics.md).
