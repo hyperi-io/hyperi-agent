@@ -7,7 +7,7 @@ The agent reads a site's definitions from:
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too: name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
+A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
 
 Discovery is off until `discover.services` selects something. `all` takes in a site's definitions too.
 
@@ -57,11 +57,11 @@ logs:
 ```
 
 - `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `unit_env` a variable its `Environment` sets. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
-- `format` is the parser: `keyvalue` for `name = value` lines, `ini` for `[section]` files, `nginx` for block configs, `apache` for httpd's directives and includes, `xml` for XML configs, `json` and `yaml` for a JSON object or YAML mapping, and `none` where nothing is parsed.
+- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `xml`, `json` or `yaml`. `none` parses nothing.
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest. A rule's `extension` is added to a file name that has no `.`.
 - A `host` value reads the host's name: `name` whole, or `short` up to its first `.`, as MySQL names its default logs.
 
-On Windows the same shape reads the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
+On Windows the same keys read the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
 
 ```yaml
 id: dhcp
@@ -86,7 +86,7 @@ A `registry` value can name its own `registry_key`, under `HKLM` or, when it sta
 
 A log part can offer named sets of filter rules in `profiles`, and the definition names the one used by default in `default_profile`. `discover.overrides.<id>.profile` picks another, and an unknown name is a config error that lists the ones the service has. `discover.overrides.<id>.filters` replaces whichever set applies.
 
-The built-in DNS Server definition reads `LogLevel`, `LogFilePath` and `EnableLogFileRollover` from the DNS service's registry parameters. It reads nothing while `LogLevel` is 0, and reads `LogFilePath*` when rollover is on, as the server then adds a timestamp to the name. A path changed with `Set-DnsServerDiagnostics` or DNS Manager takes effect at once but leaves `LogFilePath` in the registry as it was, so after moving the log set that value to the new path too. The log's date order comes from the short date format of the LocalSystem profile (`sShortDate`), and an unreadable one is read month first with a warning. Its profiles:
+The built-in DNS Server definition reads `LogLevel`, `LogFilePath` and `EnableLogFileRollover` from the DNS service's registry parameters. It reads nothing while `LogLevel` is 0, and reads `LogFilePath*` when rollover is on, as the server then adds a timestamp to the name. A path changed with `Set-DnsServerDiagnostics` or DNS Manager takes effect at once but leaves `LogFilePath` in the registry as it was. After moving the log, set that value to the new path too. The log's date order comes from the short date format of the LocalSystem profile (`sShortDate`), and an unreadable one is read month first with a warning. Its profiles:
 
 - `targeted`, the default: the client's query and the answer to the client. The server's own upstream queries and the answers it gets are dropped. Each record keeps `dns.type`, `dns.question.name` and `dns.question.type`, `dns.response_code`, `network.transport` and the client's `source.ip` or `destination.ip`.
 - `standard`: the answer to the client alone, one record per lookup.
@@ -102,4 +102,4 @@ hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
 
 Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, no config found, or a log refused and the reason. A definition that does not parse stops the config load, naming the file and the key.
 
-Every key of a definition, with its type: [reference/service-definition.md](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.
+Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.

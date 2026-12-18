@@ -1,8 +1,8 @@
 # Installing hyperi-agent
 
-Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed `SHA256SUMS`. The Windows MSI and the macOS binaries aren't code-signed yet. Windows and macOS code signing carries a yearly fee, and we plan to sign both once a support agreement covers it.
+Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed `SHA256SUMS`. The Windows MSI and the macOS binaries aren't code-signed.
 
-Each release's MSI, deb, rpm, apk, tarballs, SBOMs and policy templates are attached to its [GitHub release](https://github.com/hyperi-io/hyperi-agent/releases) under versioned names, such as `hyperi-agent_0.3.1_amd64.deb`. GitHub shows each file's SHA-256 beside it.
+Each release's MSI, deb, rpm, apk, tarballs, SBOMs and policy templates are attached to its [GitHub release](https://github.com/hyperi-io/hyperi-agent/releases) under versioned names, such as `hyperi-agent_<version>_amd64.deb`. GitHub shows each file's SHA-256 beside it.
 
 ## Windows
 
@@ -14,7 +14,7 @@ Put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
 msiexec /i hyperi-agent-<version>.msi /qn
 ```
 
-Opening the MSI shows the licence, an accept box and an Install button, and `/qn` shows no window. The service starts once that config exists.
+Opening the MSI shows the licence, an accept box and an Install button, and `/qn` shows no window. The MSI starts the service when a config, `ENDPOINT` or a policy sink is there at install. Otherwise start it once the config is in place, or it starts at the next boot.
 
 Opened from a browser download, the unsigned MSI gets a SmartScreen warning: More info, then Run anyway. Check it first with `Get-FileHash hyperi-agent-<version>.msi` against the SHA-256 the release page shows.
 
@@ -25,29 +25,30 @@ msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest
 ```
 
 - The token goes in by file alone, as MSI properties land in the install log.
-- The file must be readable by SYSTEM, Administrators and `NT SERVICE\HyperIAgent` alone, in folders only they can change.
+- The file must be readable by SYSTEM, Administrators, TrustedInstaller and `NT SERVICE\HyperIAgent` alone, in folders only those accounts can change.
 - The account doesn't exist until the service is installed, so grant it by SID before the install: `icacls <file> /grant *S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915:R`.
 - An install never replaces an existing config, so a later `ENDPOINT` is ignored.
 - The install fails with a message in the log when the drive holding `C:\ProgramData\HyperI\Agent\state` has less than 200 MB free beyond the program files.
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-A newer MSI upgrades in place and keeps the config and state. Any other older MSI needs `ALLOWDOWNGRADE=1`.
+A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`.
 
-`ADDLOCAL=Agent,UpdateTask UPDATEKEY=<base64 RSA modulus>` adds a daily task that installs a newer release when `feed.json`:
+`ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release from HyperI's feed, with the key the MSI was built with. `UPDATEFEED` and `UPDATEKEY=<base64 RSA modulus>` point it at a site's own feed. It installs a release only when:
 
-- carries a valid signature from that key,
-- names the MSI's channel,
-- has not expired,
-- and the MSI matches its SHA-256.
+- `feed.json` carries a valid signature from a pinned key
+- `feed.json` names the MSI's channel
+- `feed.json` has not expired
+- the MSI matches the SHA-256 in `feed.json`
 
-The task reads its feed and keys from `update-settings.json` beside it at every run, so an upgrade can replace the package's default key while a site's own `UPDATEFEED` and `UPDATEKEY` are kept. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes.
+The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes.
 
 ## Linux
 
 Put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then run `install.sh`. It adds HyperI's signed apt, dnf, zypper or apk repo for the distro and installs from it:
 
 ```bash
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/linux/latest/install.sh
 sudo sh install.sh
 ```
 
@@ -57,32 +58,33 @@ The package starts the service when the config is there at install, else start i
 - Removing the package keeps the config, the state and the user.
 - A first deb or rpm install, and any tarball install, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
-The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC sets the user and capability and confines no writes. systemd restarts it if it stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
+Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
 ## macOS
 
-Put the config at `/Library/Application Support/HyperI/Agent/agent.yaml`, writable by root alone, then run the installer from the release's macOS folder:
+macOS builds run on Apple silicon Macs with macOS 13 or later. Put the config at `/Library/Application Support/HyperI/Agent/agent.yaml`, writable by root alone, then run `install.sh`:
 
 ```bash
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/macos/latest/install.sh
 sudo sh install.sh
 ```
 
-It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `install.sh --uninstall` keeps the config and state.
+It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
 
 Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
 
-On a Mac with edge-integration-macos v0.2.1 or later, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, and restart its forwarder. It then sends nothing and deletes no segment the agent hasn't stored, bar what its spool cap drops ([default collection](collection.md#macos)).
+On a Mac with the macOS endpoint integration at v0.2.1 or later, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, and restart its forwarder. It then sends nothing and deletes no segment the agent hasn't stored, bar what its spool cap drops ([default collection](collection.md#macos)). <!-- prose-disable-line DOC-AGE-1 -->
 
 ## Fleet installs
 
-A fleet installs the agent with the tool that already manages its hosts, and sets its config by policy ([managed config](managed-config.md)). An install with no agent.yaml starts the service once policy names a sink.
+A fleet installs the agent with the tool that already manages its hosts, and sets its config by policy ([managed config](managed-config.md)). With no agent.yaml, the MSI starts the service only when policy already sets `sink.type`, and on macOS launchd starts it once the profile arrives.
 
 - Intune: add the MSI as a line-of-business app, or as a Win32 app with the install command `msiexec /i hyperi-agent-<version>.msi /qn`. For the settings, import the ADMX and ADML under Configuration, Import ADMX, and set them in an Imported Administrative templates profile.
 - Configuration Manager: an application with a Windows Installer deployment type made from the MSI.
 - Group Policy: assign the MSI to computers under Computer Configuration, Policies, Software Settings, Software installation, from a share the computer accounts can read. The ADMX settings go in the same GPO or another. A newer release's package set to upgrade the older one replaces it in place, as every release shares the UpgradeCode `D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC`.
-- Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` from the release's macOS folder as a root script. Where edge-integration-macos runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences, which its forwarder reads when it starts.
+- Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` as a root script. Where the macOS endpoint integration runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences, which its forwarder reads when it starts.
 - Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches, and `install.sh` refuses it unless it matches the copy the script carries. Where the fleet tool can, carry the key in your own config rather than fetch it at install. The packaging key's fingerprint is `C08F3236AF2116E9AE2B9485A4930B5339C05336`.
 
 ```bash

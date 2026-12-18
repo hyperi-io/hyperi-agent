@@ -107,19 +107,17 @@ Your contribution is licensed under this repository's LICENSE, the same terms ev
 
 ### What this is
 
-hyperi-agent collects a host's log files, Event Log and journal, and delivers them at least once over HTTPS, syslog, gRPC or OTLP, or to a local file. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
+hyperi-agent collects a host's log files, the Windows Event Log, the journal and the macOS unified log or audit spool, and optional host and agent metrics. It delivers each record at least once over HTTPS, gRPC, OTLP or to a local file, within the limits in [delivery](docs/delivery.md), or sends it over syslog. It opens no listening port, never changes the host's audit policy, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
 
 ### Where things live
 
-| Path | Holds |
-|---|---|
-| `src/` | The binary: the command line, the log and its level, and wiring the config into sources, the pipeline and a sink, and reloading it |
-| `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core, the sinks, the secret file reader |
-| `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
-| `crates/agent-core/tests/integration.rs` | The integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
-| `crates/agent-core/tests/own_events.rs` | A separate test binary, because the log layer it installs is the process's global subscriber |
-| `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink, and a config reload |
-| `fuzz/` | One cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point |
+- `src/`: the binary. The command line, the log and its level, wiring the config into sources, the pipeline and a sink, and reloading it.
+- `crates/agent-core/`: everything shared. Config, pipeline, cursor store, file tail, the service discovery core, the sinks and the secret file reader.
+- `crates/agent-linux/`, `agent-windows/`, `agent-macos/`: one `Platform` each, with host facts, default paths, detected sources and the sources that OS alone has.
+- `crates/agent-core/tests/integration.rs`: the integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/`.
+- `crates/agent-core/tests/own_events.rs`: a separate test binary, because the log layer it installs is the process's global subscriber.
+- `tests/smoke.rs`: runs the built binary for version, `validate`, a tailed line reaching a sink, and a config reload.
+- `fuzz/`: one cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point.
 
 ### Commands that test a change
 
@@ -127,21 +125,20 @@ hyperi-agent collects a host's log files, Event Log and journal, and delivers th
 - `cargo nextest run --workspace --features jemalloc` runs every test.
 - `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked`. `RUSTC_BOOTSTRAP=1` lets the pinned stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
 - `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
-- A passing Linux run proves nothing about Windows code: `cfg(windows)` paths compile on the Windows CI leg and nowhere else. `scripts/windows-check.sh <user@host>` runs both clippy passes and the agent-windows tests on a Windows host over ssh before you push.
+- A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and the agent-windows tests on a Windows host over ssh before you push.
 - `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on any Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.
 
 ### What tends to bite
 
-| Don't | Do | Why |
-|---|---|---|
-| Import at the top of a test file what a `cfg(unix)` test alone uses | Import it inside that test | Windows clippy fails on the unused import |
-| Leave a test's file identity on `auto` | Use `Identity::Native` in tests with short files | `auto` is a fingerprint on Windows, which waits for 1024 bytes |
-| Store a cursor from a source | Send it in an envelope and let the pipeline commit it | The pipeline stores a position once its batch is delivered or rejected |
-| Build, test or `cargo doc` with `--all-features` on a host without Go and CMake | Name the features, such as `--features jemalloc` | `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)) |
-| Give a catalogue service a fixed log path | Read the path from the service's config, and use a fixed path only where it is the service's documented default | Services move their logs, and a guessed path reads nothing |
+- Put an import that only a `cfg(unix)` test uses inside that test. Windows clippy fails on it as unused at the top of the file.
+- Set `Identity::Native` in Rust tests, or `identity: native` in YAML fixtures, for short files. The default `Identity::Auto` fingerprints files on Windows and waits for 1024 bytes.
+- Never store a cursor from a source. Send it in an envelope and let the pipeline commit it, as the pipeline stores a position once its batch is delivered, rejected or synced to the disk queue.
+- Pass explicit features, such as `--features jemalloc`, to build, test or `cargo doc` on a host without Go and CMake. `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)).
+- Read a catalogue service's log path from the service's config. Use a fixed path only where it is the service's documented default, because services move their logs and a guessed path reads nothing.
 
 ### Where this sits
 
-- Depends on scalo-rs: the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, the CEL filter engine, the memory guard, the gRPC Vector client and the OTLP transport come from the `scalo` crate, in the version range `Cargo.toml` pins.
-- Depends on hyperi-ci: `.github/workflows/ci.yml` calls hyperi-ci's reusable `rust-ci.yml`, configured by `.hyperi-ci.yaml`.
-- Sends JSON batches to an HTTPS intake, such as EdgeStream Hub's. Nothing depends on this repo: dfe-infra's `suite.yaml` has no edge to it.
+- Depends on scalo-rs, through the `scalo` crate in the version range `Cargo.toml` pins. It provides the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, and the CEL filter engine. The memory guard, the gRPC Vector client and the OTLP transport come from it too.
+- Depends on hyperi-ci. `.github/workflows/` calls its reusable `rust-ci.yml` and `linux-repo.yml` workflows and its `setup-uv` action, configured by `.hyperi-ci.yaml`.
+- Copies the Windows Event Log query lists in `crates/agent-windows/assets/` from edge-integration-windows releases with `scripts/sync_wef.py`, which `.github/workflows/wef-sync.yml` checks daily.
+- Ships records to a receiver over HTTPS, such as EdgeStream Hub's intake, or to a syslog, Vector gRPC or OTLP collector. Nothing depends on this repo, and dfe-infra's `suite.yaml` has no edge to it.

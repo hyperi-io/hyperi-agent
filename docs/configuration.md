@@ -4,21 +4,21 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 
 ## Collection and delivery
 
-- `sources`: leave it out on Linux and the agent reads the auth log and auditd's log, plus the system log and the package manager logs from the `medium` level. On Windows it reads the Event Log selection the MSI installs for the `collection` level, `medium` by default, plus the overlays for the host's roles, such as `dc` on a domain controller. On macOS it reads edge-integration-macos's spool where it is installed, else the unified log.
+- `sources`: leave it out on Linux and the agent reads the auth log and auditd's log, plus the system log and the package manager logs from the `medium` level. On Windows it reads the MSI's Event Log selection for `collection.level`, `auto` by default, which starts at `medium`. It adds the overlays for the host's roles, such as `dc` on a domain controller. On macOS it reads the macOS endpoint integration's spool where it is installed, else the unified log.
 - `collection.budget.eps`: a rate for the default selection, in events per second over 5 minutes. It changes what is read and never caps what is sent. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on macOS the budget only reports. Off by default.
 - A file source's `encoding`: `auto` reads UTF-8, or UTF-16 by its byte order mark or its NUL bytes. A file in a Windows ANSI or CJK code page names it, such as `windows-1252` or `shift_jis`. Bytes that don't decode become U+FFFD, and each record that has one counts in `source_undecodable_total`.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
-- `sink.tls.extra_ca`: CAs added to the ones the host trusts.
-- `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. [delivery.md](delivery.md) has the detail.
-- `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. [filters.md](filters.md#scrubbing) has the detail.
+- `sink.tls.extra_ca`: CAs added to the ones the host trusts, or the only ones trusted when `tls.exclusive` is set.
+- `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. More in [delivery](delivery.md).
+- `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. More in [scrubbing](filters.md#scrubbing).
 - `state_dir`: where positions are kept. Defaults per OS.
 
-On Unix the config, CA bundles, client key, `password_file`, `token_file` and `scrub.hash_key_file`, and every folder above them, must be writable by root or the agent's user alone. The key and credential files must be readable by them alone too. A group named like the agent's user, with the agent a member, counts as that user. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's account. [security.md](security.md) has the detail.
+On Unix the config, CA bundles, client key, `password_file`, `token_file` and `scrub.hash_key_file` must be owned by root or the agent's user and writable by nobody else. The same goes for every folder above those files. The key and credential files must be readable by them alone too. A group named like the agent's user, with the agent a member, counts as that user. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's account. More in [security](security.md).
 
 ## Reporting
 
-- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth, the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary (the start record has both hashes). 0 turns it off.
+- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth. It also reports the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary, which the start record has too. 0 turns it off.
 - On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
@@ -27,7 +27,7 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 
 ## Resources and reloads
 
-`pipeline.cpu_cap_percent` is the share of the host's CPU the Windows service may use. It defaults to 25, and 0 turns the cap off. The service also runs at below-normal priority with low I/O priority. On Linux the service runs at nice 10 with the lowest I/O priority, and systemd caps it at one core.
+`pipeline.cpu_cap_percent` is the share of the host's CPU the Windows service may use. It defaults to 25, 0 turns the cap off, and a change takes effect at the next restart. The service also runs at below-normal priority with low I/O priority. On Linux the service runs at nice 10 with the lowest best-effort I/O priority, and systemd caps it at one core.
 
 A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. At start it falls back to the last config that started.
 

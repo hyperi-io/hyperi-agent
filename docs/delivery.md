@@ -1,22 +1,29 @@
 # Delivery
 
-The agent sends every record to one receiver, at least once, and moves a log's cursor only after the receiver has the record or has rejected it.
+The agent sends every record to one receiver, at least once, and moves a log's cursor only after the receiver has the record or has rejected it. With the [disk queue](#disk-queue) on, the cursor also moves once the queue has synced the record to disk. The limits of that guarantee are below. Syslog has no acknowledgement, and a rejected record goes to a bounded reject file. Without the disk spool a log that rotates while the sink is down can lose unread lines.
 
 ## Receivers
 
 `sink.type` picks the receiver.
 
-| Type | What the receiver gets |
+| Type | Receiver gets |
 |---|---|
-| `http` | JSON batches over HTTPS, gzipped, as `{"events":[...]}` unless `gzip` or `body` says otherwise. 200, 201 and 204 mean stored by default |
-| `syslog` | RFC 5424 messages with octet framing (RFC 6587), over TCP or TLS, the record as the JSON message body |
-| `grpc` | Each batch as one Vector `PushEvents` call, over TLS at an `https://` address, or plain at a loopback `http://` one |
-| `otlp` | OTLP logs to an OpenTelemetry collector, one export per batch, over gRPC or HTTP/protobuf |
+| `http` | JSON batches over HTTPS |
+| `syslog` | RFC 5424 messages over TCP or TLS |
+| `grpc` | Each batch as one Vector `PushEvents` call |
+| `otlp` | OTLP logs, one export per batch |
 | `file` | NDJSON at a local path, for tests and air gaps |
+
+- `http` gzips each request unless `gzip: false`, and sends `{"events":[...]}` unless `body` sets another layout. 200, 201 and 204 mean stored by default.
+- `syslog` uses octet framing (RFC 6587), with the record as the JSON message body.
+- `grpc` uses TLS at an `https://` address, or plain at a loopback `http://` one.
+- `otlp` goes to an OpenTelemetry collector over gRPC or HTTP/protobuf.
 
 A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is refused the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff and never rejects it, and so does a TLS certificate the sink can't trust. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
+
+A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
@@ -29,7 +36,7 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 - At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped.
 - A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
 - A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes first after every start, before anything from the queue.
-- A queue that won't open, such as one whose folder can't be created, leaves the agent running without it: cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
+- A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 
 ## TLS
@@ -64,18 +71,22 @@ The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds
 
 | Agent record | OTLP |
 |---|---|
-| `event.message`, or `event.MESSAGE` from the journal, else the event as JSON | body |
-| `event.level`, the journal's `PRIORITY`, or a Windows event's `system.level` | severity number and text |
+| `event.message` or `event.MESSAGE`, else the event as JSON | body |
+| `event.level`, journal `PRIORITY`, Windows `system.level` | severity number and text |
 | `time`, else `collected` | time, to the millisecond |
 | `id` | `log.record.uid` |
 | `source.type`, `source.name` | `hyperi.source.type`, `hyperi.source.name` |
 | `stream`, `seq` | `hyperi.stream`, `hyperi.seq` |
 | `tags` | `hyperi.tags`, comma separated |
-| `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, nested objects as dotted names |
+| `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, objects as dotted names |
 | `host` of a forwarded event | `host.name`, `host.id`, `os.type`, `hyperi.host.via` |
-| the agent's own host and identity | resource: `service.name` hyperi-agent, `service.version`, `service.instance.id`, `host.name`, `host.id`, `os.type` |
+| the agent's own host and identity | resource attributes |
 
-The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is narrowed until the refused records are alone in the reject file. The records the collector did take in that batch arrive twice. 429, 502, 503 and 504 retry, as do gRPC `UNAVAILABLE` and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. A 401, 403 or 404, or gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` or `UNIMPLEMENTED`, holds the batch. Every other status rejects it, as the OTLP specification has it.
+`event.MESSAGE` is the journal's message field. The resource attributes are `service.name` (hyperi-agent), `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`.
+
+The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is resent in halves until the refused records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector refuses the same records each time, so one whose refusals depend on load or batch size can send different records to the reject file.
+
+429, 502, 503 and 504 retry. So do gRPC `UNAVAILABLE`, `CANCELLED`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE` and `DATA_LOSS`, and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. HTTP 401, 403, 404, 405, 407, 410, 421, a 1xx or an unfollowed 3xx holds the batch, as do gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` and `UNIMPLEMENTED`. Every other status rejects it, as the OTLP specification has it.
 
 `tls.extra_ca` takes one file here, and an otlp sink can't sit in `routes`, because the transport can't be held to a proven address. Both protocols trust through the OS verifier.
 
@@ -85,12 +96,12 @@ The collector's OK means it took every record. A partial success that refuses so
 
 | Proof | Holds when |
 |---|---|
-| `verified` | A TLS handshake trusting only the route's pinned CA files succeeds |
-| `checked` | The default gateway's MAC and the host's subnet match, and a TCP connect is accepted |
+| `verified` | TLS trusting only the route's pinned CA files succeeds |
+| `checked` | Default gateway MAC and subnet match, TCP connect accepted |
 | `static` | Always. It's never probed |
 
 A proven route connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is, then proves the routes again on a network change or a wake from sleep.
 
-A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP: Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off), trusting only its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
+A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP. They're Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off). It trusts nothing but its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
 
-On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager, Windows from its connectivity hint, and macOS from the network path.
+On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager and Windows from its connectivity hint. macOS reads metered from the network path and reports no portal.

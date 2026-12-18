@@ -8,22 +8,30 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 
 | Id | Type | Written when |
 |---|---|---|
-| 1 | Information | The service started. |
-| 2 | Information | The service stopped cleanly. |
-| 3 | Error | The service could not start, or stopped with an error. |
-| 4 | Warning | The agent's own log file `state\agent.log` can't be written. Said once. |
-| 10 | Warning | The sink has failed for `pipeline.sink_failing_secs` (300 by default), and again each time that long passes while it still fails. |
-| 11 | Information | The sink works again, after id 10 was written. |
-| 20 | Warning | An Event Log channel refuses the agent. The agent looks again every 60 seconds and warns again only if the cause changes. |
-| 21 | Warning | Events may have been lost between two reads of a channel, such as when the log was cleared or wrapped. |
-| 30 | Error | The config was refused. The text says whether the agent runs the last config that started, or has none to run. |
-| 40 | Error | The update task stopped. Written by `Update-HyperIAgent.ps1`, as are 41 to 44. |
-| 41 | Information | The update task installed a release, and it stayed healthy for 15 minutes. |
-| 42 | Warning | The feed's release is held, so it was not installed. The text gives the hold's reason. |
-| 43 | Warning | The installed agent is below the feed's `minimum_safe` version. Written at each run until it isn't. |
-| 44 | Warning | A release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another. |
+| 1 | Information | The service started |
+| 2 | Information | The service stopped cleanly |
+| 3 | Error | The service couldn't start, or stopped with an error |
+| 4 | Warning | The agent's log file can't be written |
+| 10 | Warning | The sink has failed for `pipeline.sink_failing_secs` |
+| 11 | Information | The sink works again after id 10 |
+| 20 | Warning | An Event Log channel refuses the agent |
+| 21 | Warning or Error | Events may have been lost between two reads |
+| 30 | Error | The config was refused |
+| 40 | Error | The update task stopped |
+| 41 | Information | A release installed and stayed healthy |
+| 42 | Warning | The feed's release is held, so not installed |
+| 43 | Warning | The agent is below the feed's `minimum_safe` |
+| 44 | Warning | A failed release was rolled back |
 
-The update task judges a release by ids 3, 10, 11 and 30 as the service records them in `state\events\<id>.last`, the time each last happened, and not by the Application log, which any local user can write under the agent's source.
+- 4 is said once, about `state\agent.log`.
+- 10 fires after 300 seconds by default, and again each time that long passes while the sink still fails.
+- 20 is looked at again every 60 seconds, and warns again only if the cause changes.
+- 21 is a Warning for a channel that was cleared or wrapped, and an Error for a cursor file it couldn't read.
+- 30's text says whether the agent runs the last config that started, or has none to run.
+- 40 to 44 are written by `Update-HyperIAgent.ps1`. 41 means the release stayed healthy for 15 minutes, 42's text gives the hold's reason, and 43 is written at each run until it no longer applies.
+- 44 means a release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back. That release is skipped until the feed names another.
+
+The update task judges a release by ids 3, 10, 11 and 30 as the service records them in `state\events\<id>.last`, the time each last happened. It doesn't go by the Application log, which any local user can write under the agent's source.
 
 A call site in the agent logs at most 5 of these events a minute, and all of them together at most 60. The ones over the cap are counted and reported once the minute ends, as a record.
 
@@ -55,7 +63,7 @@ The agent's own WARN and ERROR log lines also ship as records, on every OS, in t
 
 - `level` is `warn` or `error`. `kind` and `event_id` are there on the lines that are also Application log events 10, 20, 21 and 30. Ids 1 to 4 are written to the log alone, and 11 is information, which doesn't ship.
 - `fields` are the line's own key-value pairs. A key that names a credential, and a credential in the text, are replaced with `[REDACTED]`.
-- `dropped` marks a note that a call site or the full queue lost that many lines: "repeated, not sent".
+- `dropped` marks a note that lines were lost. A call site over its cap says "repeated, not sent", and a full queue says the agent's own events were dropped.
 
 These records are rate-capped as the Application log events are, and wait in a queue of 256 that the pipeline sends from. A warning raised while the sink is down is delivered once the sink is back.
 
@@ -66,13 +74,18 @@ A failed delivery is not itself shipped. The pipeline's retry and rejection line
 The agent sends a heartbeat every `pipeline.heartbeat_secs`, with its own counts.
 
 - `last_delivered` is when a batch last reached the receiver. `oldest_unread_age_secs` is the age of the oldest record not yet sent, 0 when nothing waits.
-- `sources` lists up to 20 sources, those with errors or gaps first and then the busiest, and `sources_omitted` counts the rest. Each has `read`, `dropped` (read and not sent, by its filters and its `include` and `exclude` patterns), `errors` with `last_error` (160 bytes at most), `gaps`, `depth` (its records waiting in the pipeline) and `undecodable` when not 0. A file the source rejects, such as one with a second hard link, counts as an error.
-- `delivered`, `rejected`, `retries`, `restarts` and `filtered` count records the sink stored, records sent to the reject file, delivery attempts answered with a retry, source restarts after a failure, and records the sink's filters dropped. `scrub` totals what [scrubbing](filters.md#scrubbing) found by kind, with `records_changed` and `skipped_rules`.
+- `sources` lists up to 20 sources, those with errors or gaps first and then the busiest, and `sources_omitted` counts the rest. Each has `read`, `dropped` (read and not sent, by its filters and its `include` and `exclude` patterns), `errors` with `last_error` (160 bytes at most) and `gaps`. Each source has `depth` (its records waiting in the pipeline) and `undecodable` when not 0. A file the source rejects, such as one with a second hard link, counts as an error.
+- `delivered` and `rejected` count records the sink stored and records sent to the reject file. `retries` counts delivery attempts answered with a retry, `restarts` source restarts after a failure, and `filtered` records the sink's filters dropped. `scrub` totals what [scrubbing](filters.md#scrubbing) found by kind, with `records_changed` and `skipped_rules`.
 - `uptime_secs`, `version` and `instance`, this install's id, say which agent sent it. `clock_steps` counts jumps of the system clock of more than 5 minutes between heartbeats, and `client_cert` has the client certificate's `not_after` and `days_left`.
-- `sink`, with `sink.type: routes`, has the `route` in use and its `proof`, why records are `held` when no route is proven, `holds` and `held_secs`, `metered`, `network_source`, `reach` and `bulk_held`, and `dns_findings`, which names a hijack per route ([delivery.md](delivery.md)).
+- `sink`, with `sink.type: routes`, has the `route` in use and its `proof`, why records are `held` when no route is proven, `holds` and `held_secs`. It has `metered`, `network_source`, `reach` and `bulk_held`, and `dns_findings`, which names a hijack per route ([delivery.md](delivery.md)).
+
+## Host state and hashes
+
+The heartbeat also reports the host's limits and what the agent runs.
+
 - `held_deleted_bytes` is the size of deleted files the agent still holds open, which keep their disk space until it lets go.
-- `spool`, with `spool.enabled`, has `available`, false when the disk queue would not open, the `records` waiting in it, the `bytes` they take and `oldest_age_secs`, the age of the oldest ([delivery.md](delivery.md#disk-queue)).
+- `spool`, with `spool.enabled`, has `available`, false when the disk queue would not open, and the `records` waiting in it. It has the `bytes` they take and `oldest_age_secs`, the age of the oldest ([delivery.md](delivery.md#disk-queue)).
 - `memory_paused` and `memory_pauses` report `pipeline.memory_limit_mb`. The limit is off by default. Over it the agent stops reading, so no cursor moves and nothing is dropped, and it resumes below 90% of the limit. It reads the cgroup or `VmRSS` on Linux, the working set on Windows and the resident size on macOS. On a host with no readable usage it never trips, which the log says at start.
-- `collection` has the default selection's level and load budget ([collection.md](collection.md)). On Windows `audit` says whether command lines in event 4688 and script block logging (4104) are on, and with the update task on, `update` has the task's state (`current`, `waiting`, `held` or `rolled_back`), the feed's `latest` and `minimum_safe`, and when it last checked.
+- `collection` has the default selection's level and load budget ([collection.md](collection.md)). On Windows `audit` says whether command lines in event 4688 and script block logging (4104) are on. With the update task on, `update` has the task's state (`current`, `waiting`, `held` or `rolled_back`), the feed's `latest` and `minimum_safe`, and when it last checked.
 
 The start record and every heartbeat carry `config_hash` and `binary_hash`, both SHA-256. The config is hashed as loaded, keys in order, without its `log` section, so whitespace, comments and the log level change nothing. Credentials, header values and URL user info are masked first, so a rotated credential changes nothing either.
