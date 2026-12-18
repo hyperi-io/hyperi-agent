@@ -107,19 +107,17 @@ Your contribution is licensed under this repository's LICENSE, the same terms ev
 
 ### What this is
 
-hyperi-agent collects a host's log files, Event Log and journal, and delivers them at least once over HTTPS, syslog, gRPC or OTLP, or to a local file. It never changes what the host logs, opens no listening port, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
+hyperi-agent collects a host's log files, Event Log and journal. It delivers them at least once over HTTPS, gRPC or OTLP, or sends them over syslog or to a local file. It opens no listening port, never changes the host's audit policy, and is not a Windows Event Forwarding client: forwarded events go straight to the receiver. The design is in [docs/architecture.md](docs/architecture.md).
 
 ### Where things live
 
-| Path | Holds |
-|---|---|
-| `src/` | The binary: the command line, the log and its level, and wiring the config into sources, the pipeline and a sink, and reloading it |
-| `crates/agent-core/` | Everything shared: config, pipeline, cursor store, file tail, the service discovery core, the sinks, the secret file reader |
-| `crates/agent-linux/`, `agent-windows/`, `agent-macos/` | One `Platform` each: host facts, default paths, detected sources, the sources that OS alone has |
-| `crates/agent-core/tests/integration.rs` | The integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/` |
-| `crates/agent-core/tests/own_events.rs` | A separate test binary, because the log layer it installs is the process's global subscriber |
-| `tests/smoke.rs` | Runs the built binary: version, `validate`, a tailed line reaching a sink, and a config reload |
-| `fuzz/` | One cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point |
+- `src/`: the binary. The command line, the log and its level, wiring the config into sources, the pipeline and a sink, and reloading it.
+- `crates/agent-core/`: everything shared. Config, pipeline, cursor store, file tail, the service discovery core, the sinks and the secret file reader.
+- `crates/agent-linux/`, `agent-windows/`, `agent-macos/`: one `Platform` each, with host facts, default paths, detected sources and the sources that OS alone has.
+- `crates/agent-core/tests/integration.rs`: the integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/`.
+- `crates/agent-core/tests/own_events.rs`: a separate test binary, because the log layer it installs is the process's global subscriber.
+- `tests/smoke.rs`: runs the built binary for version, `validate`, a tailed line reaching a sink, and a config reload.
+- `fuzz/`: one cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point.
 
 ### Commands that test a change
 
@@ -132,13 +130,11 @@ hyperi-agent collects a host's log files, Event Log and journal, and delivers th
 
 ### What tends to bite
 
-| Don't | Do | Why |
-|---|---|---|
-| Import at the top of a test file what a `cfg(unix)` test alone uses | Import it inside that test | Windows clippy fails on the unused import |
-| Leave a test's file identity on `auto` | Use `Identity::Native` in tests with short files | `auto` is a fingerprint on Windows, which waits for 1024 bytes |
-| Store a cursor from a source | Send it in an envelope and let the pipeline commit it | The pipeline stores a position once its batch is delivered or rejected |
-| Build, test or `cargo doc` with `--all-features` on a host without Go and CMake | Name the features, such as `--features jemalloc` | `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)) |
-| Give a catalogue service a fixed log path | Read the path from the service's config, and use a fixed path only where it is the service's documented default | Services move their logs, and a guessed path reads nothing |
+- Import what only a `cfg(unix)` test uses inside that test, not at the top of the file. Windows clippy fails on the unused import.
+- Use `Identity::Native` in tests with short files, not `auto`. `auto` is a fingerprint on Windows, which waits for 1024 bytes.
+- Never store a cursor from a source. Send it in an envelope and let the pipeline commit it, as the pipeline stores a position once its batch is delivered or rejected.
+- Name the features, such as `--features jemalloc`, on a host without Go and CMake. `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)).
+- Read a catalogue service's log path from the service's config. Use a fixed path only where it is the service's documented default, because services move their logs and a guessed path reads nothing.
 
 ### Where this sits
 
