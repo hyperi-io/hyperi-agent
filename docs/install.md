@@ -48,7 +48,8 @@ The task reads its feed and keys from `update-settings.json` beside it at every 
 Put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then run `install.sh`. It adds HyperI's signed apt, dnf, zypper or apk repo for the distro and installs from it:
 
 ```bash
-curl -fsSL https://downloads.hyperi.io/hyperi-agent/beta/linux/latest/install.sh | sudo sh
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/linux/latest/install.sh
+sudo sh install.sh
 ```
 
 The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries.
@@ -64,7 +65,8 @@ The deb, rpm and apk run it as the `hyperi-agent` user, which reads every log th
 Put the config at `/Library/Application Support/HyperI/Agent/agent.yaml`, writable by root alone, then run `install.sh`:
 
 ```bash
-curl -fsSL https://downloads.hyperi.io/hyperi-agent/beta/macos/latest/install.sh | sudo sh
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/macos/latest/install.sh
+sudo sh install.sh
 ```
 
 It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `install.sh --uninstall` keeps the config and state.

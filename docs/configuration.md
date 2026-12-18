@@ -9,7 +9,7 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 - A file source's `encoding`: `auto` reads UTF-8, or UTF-16 by its byte order mark or its NUL bytes. A file in a Windows ANSI or CJK code page names it, such as `windows-1252` or `shift_jis`. Bytes that don't decode become U+FFFD, and each record that has one counts in `source_undecodable_total`.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
-- `sink.tls.extra_ca`: CAs added to the ones the host trusts.
+- `sink.tls.extra_ca`: CAs added to the ones the host trusts, or the only ones trusted when `tls.exclusive` is set.
 - `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. More in [delivery](delivery.md).
 - `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. More in [scrubbing](filters.md#scrubbing).
 - `state_dir`: where positions are kept. Defaults per OS.

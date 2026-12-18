@@ -28,7 +28,7 @@ Linux service discovery holds every service config file, include, unit file and 
 
 `validate --explain` names each path that fails.
 
-A user who can write a log folder can't point the agent at a file they can't read themselves:
+These rules stop a user who can write a log folder from pointing the agent at a file they can't read themselves, on Linux and Windows.
 
 - Symbolic links in a source's paths are skipped unless `follow_symlinks` is set.
 - A link in the fixed part of a pattern is followed only when root or the agent's account owns it. On Windows, where a junction counts as a link, the owner must be SYSTEM, Administrators, TrustedInstaller or the agent's account.
