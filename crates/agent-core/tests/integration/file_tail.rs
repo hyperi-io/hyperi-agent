@@ -235,12 +235,19 @@ async fn utf16_and_byte_order_marks_are_decoded_line_by_line() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_untouched_for_longer_than_ignore_older_is_not_read_until_it_is_written() {
-    // (start, what the old file sends once written): `now` reads only what follows its end.
+    // (start, what is sent once the old file is written): `now` reads only what follows the old
+    // file's end, and leaves the fresh file's line as history.
     let cases = [
         (Start::Now, vec!["late-00000"]),
         (
             Start::Oldest,
-            vec!["old-00000", "old-00001", "old-00002", "late-00000"],
+            vec![
+                "fresh-00000",
+                "late-00000",
+                "old-00000",
+                "old-00001",
+                "old-00002",
+            ],
         ),
     ];
     for (start, late) in cases {
@@ -254,19 +261,26 @@ async fn a_file_untouched_for_longer_than_ignore_older_is_not_read_until_it_is_w
             .unwrap()
             .set_modified(two_hours_ago)
             .unwrap();
+        // The fresh file's stored cursor shows the first listing ran. A late line written
+        // before it would be history under `now`.
+        append(&fixture.log("fresh.log"), &lines("fresh", 0..1));
 
         let mut tail = fixture.tail_config("*.log");
         tail.start = start;
         tail.ignore_older = Some(Duration::from_secs(3600));
         let running = fixture.start(tail);
+        assert!(eventually(WAIT, || !fixture.stored_streams().is_empty()).await);
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(fixture.delivered().is_empty(), "{start:?}");
+        let read_old = || fixture.delivered().iter().any(|l| l.starts_with("old"));
+        assert!(!read_old(), "{start:?}");
 
         append(&old, &lines("late", 0..1));
         assert!(eventually(WAIT, || fixture.delivered().len() >= late.len()).await);
         tokio::time::sleep(Duration::from_millis(200)).await;
         running.stop().await;
-        assert_eq!(fixture.delivered(), late, "{start:?}");
+        let mut delivered = fixture.delivered();
+        delivered.sort();
+        assert_eq!(delivered, late, "{start:?}");
     }
 }
 

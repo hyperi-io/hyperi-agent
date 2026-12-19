@@ -54,9 +54,10 @@ use crate::tap::{Stage, Tap};
 /// How long a stop gives the batch in hand, and then the sources, each.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
-/// How long a stop gives the batch still filling, and what the sources send as they stop, to be
-/// sent. One the sink does not take in time is read again at the next start, but a record with
-/// no position, such as the agent's own log events, is lost with it.
+/// How long a stop keeps taking what the sources send as they stop. Each batch then sent gets
+/// `stop_grace`, and is never cut once the sink has it, so its cursors are stored. One the sink
+/// does not take in time is read again at the next start, but a record with no position, such
+/// as the agent's own log events, is lost with it.
 const STOP_FLUSH: Duration = Duration::from_secs(2);
 
 /// How long the channel stays quiet before a stop stops taking from it.
@@ -75,7 +76,10 @@ pub const EXIT_GRACE: Duration = Duration::from_secs(5);
 pub const STOP_LIMIT: Duration = Duration::from_secs(20);
 
 const _: () = assert!(
-    2 * STOP_GRACE.as_secs() + SPOOL_SYNC_GRACE.as_secs() + EXIT_GRACE.as_secs()
+    STOP_FLUSH.as_secs()
+        + 2 * STOP_GRACE.as_secs()
+        + SPOOL_SYNC_GRACE.as_secs()
+        + EXIT_GRACE.as_secs()
         <= STOP_LIMIT.as_secs(),
     "a stop that uses every grace period must end inside the shortest supervisor limit"
 );
@@ -924,19 +928,12 @@ impl<'p> Batcher<'p> {
             .store(oldest, Ordering::Relaxed);
     }
 
-    /// Sends the records in hand when the agent stops, within [`STOP_FLUSH`].
+    /// Sends the records in hand when the agent stops. Only the intake is timed: a timeout
+    /// around `flush` could drop it after the sink took the batch, before its cursors are stored.
     async fn flush_at_stop(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
-        let deadline = tokio::time::Instant::now() + STOP_FLUSH;
-        // Half the time for what the sources send as they stop, so the last send keeps the rest.
-        let drained = matches!(
-            tokio::time::timeout(STOP_FLUSH / 2, self.drain(rx)).await,
-            Ok(Ok(()))
-        );
-        let flushed = self.pending.is_empty()
-            || matches!(
-                tokio::time::timeout_at(deadline, self.flush()).await,
-                Ok(Ok(()))
-            );
+        let until = tokio::time::Instant::now() + STOP_FLUSH;
+        let drained = self.drain(rx, until).await.is_ok();
+        let flushed = self.pending.is_empty() || self.flush().await.is_ok();
         if !(drained && flushed) {
             tracing::warn!(
                 local_only = true,
@@ -946,9 +943,22 @@ impl<'p> Batcher<'p> {
     }
 
     /// Takes what the sources send until the channel is quiet for [`STOP_QUIET`] or closes,
-    /// sending each batch that fills.
-    async fn drain(&mut self, rx: &mut mpsc::Receiver<Envelope>) -> Result<(), Stopped> {
-        while let Ok(Some(envelope)) = tokio::time::timeout(STOP_QUIET, rx.recv()).await {
+    /// sending each batch that fills. Still taking at `until` is an error: what is left unread
+    /// waits for the next start.
+    async fn drain(
+        &mut self,
+        rx: &mut mpsc::Receiver<Envelope>,
+        until: tokio::time::Instant,
+    ) -> Result<(), Stopped> {
+        loop {
+            let quiet = (tokio::time::Instant::now() + STOP_QUIET).min(until);
+            let Ok(Some(envelope)) = tokio::time::timeout_at(quiet, rx.recv()).await else {
+                return if tokio::time::Instant::now() < until {
+                    Ok(())
+                } else {
+                    Err(Stopped)
+                };
+            };
             self.accept(envelope).await;
             if self.pending_records >= self.config.max_events
                 || self.pending_bytes >= self.config.max_bytes
@@ -956,7 +966,6 @@ impl<'p> Batcher<'p> {
                 self.flush().await?;
             }
         }
-        Ok(())
     }
 
     /// Resolves every record in the pending batch, then stores its cursors. Through the spool,
