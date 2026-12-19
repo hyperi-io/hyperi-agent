@@ -210,6 +210,10 @@ WaitFor { Select-String -Path $Out -SimpleMatch -Pattern $gapUser -Quiet } 90 'a
 $kept = Get-StoredStreams
 Check (@($streamsBefore | Where-Object { $kept -notcontains $_ }).Count -eq 0) 'every stream stored before the upgrade is still stored'
 $replayed = @(Get-RecordIds | Select-Object -Skip $idsBefore.Count | Where-Object { $shipped.ContainsKey($_) })
+if ($replayed.Count -gt 0) {
+    Select-String -Path $Out -SimpleMatch -Pattern $replayed | Select-Object -First 5 | ForEach-Object { $_.Line }
+    Get-Content $ServiceLog -Tail 40 -ErrorAction SilentlyContinue
+}
 Check ($replayed.Count -eq 0) "the upgrade shipped no record again (found $($replayed.Count))"
 Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the upgrade kept the account'
 foreach ($name in $Channels) {

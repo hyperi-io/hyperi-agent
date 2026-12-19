@@ -54,6 +54,83 @@ async fn a_stop_sends_the_batch_still_filling() {
     assert_eq!(fixture.delivered(), written);
 }
 
+/// A file sink that answers a batch of file records 3 s after writing it, as a slow sync does.
+struct SlowAck(agent_core::file_sink::FileSink);
+
+impl agent_core::sink::Sink for SlowAck {
+    fn deliver<'a>(
+        &'a self,
+        batch: &'a [agent_core::record::Record],
+        deadline: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        Box::pin(async move {
+            let delivery = self.0.deliver(batch, deadline).await;
+            if batch.iter().any(|r| &*r.stamp.source.kind == "file") {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            delivery
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_batch_the_sink_takes_slowly_at_the_stop_is_not_sent_again() {
+    use std::sync::Arc;
+
+    use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+    use agent_core::pipeline::{PipelineConfig, PipelineStats};
+
+    let fixture = Fixture::new();
+    let written = lines("slow", 0..5);
+    append(&fixture.log("app.log"), &written);
+    // The batch goes only at the stop, and the stop grace outlasts the sink's answer.
+    let config = PipelineConfig {
+        max_events: 500,
+        max_wait: Duration::from_secs(600),
+        stop_grace: Duration::from_secs(10),
+        ..crate::common::pipeline_config()
+    };
+    let stats = Arc::new(PipelineStats::default());
+    let source = Arc::new(agent_core::file_tail::FileTailSource::new(
+        fixture.tail_config("*.log"),
+    ));
+    let sink = Arc::new(SlowAck(FileSink::new(NdjsonFile::new(
+        fixture.out(),
+        Rotation {
+            max_bytes: u64::MAX,
+            keep: 1,
+        },
+    ))));
+    let running = fixture.start_counting(vec![source], sink, config, Arc::clone(&stats));
+    let read = || {
+        stats
+            .sources
+            .find("logs")
+            .is_some_and(|source| source.snapshot("logs").read >= 5)
+    };
+    assert!(
+        eventually(WAIT, read).await,
+        "the source never read the lines"
+    );
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        written,
+        "the stop did not send the batch"
+    );
+
+    let next = lines("next", 0..1);
+    append(&fixture.log("app.log"), &next);
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(WAIT, || fixture.delivered().len() > written.len()).await);
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered(),
+        [written, next].concat(),
+        "the restart sent the stopped batch again"
+    );
+}
+
 /// Every written line was delivered at least once, and the first delivery of each came in
 /// the order it was written.
 fn assert_at_least_once_in_order(delivered: &[String], written: &[String]) {
