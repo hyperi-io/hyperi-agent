@@ -9,6 +9,9 @@
 # Reference: config/defaults.yaml in hyperi-ci.
 
 language: rust
+description:
+  headline: Open source log and metrics agent for Windows, Linux and macOS.
+  subline: It ships over open protocols such as syslog and OTLP to a receiver you choose.
 project:
   status: beta
 quality:

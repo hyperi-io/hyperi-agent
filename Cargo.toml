@@ -101,7 +101,7 @@ undocumented_unsafe_blocks = "warn"
 
 [package]
 name = "hyperi-agent"
-description = "An open source log and metrics agent for Windows, Linux and macOS that ships to any receiver speaking an open protocol."
+description = "Open source log and metrics agent for Windows, Linux and macOS. It ships over open protocols such as syslog and OTLP to a receiver you choose."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
