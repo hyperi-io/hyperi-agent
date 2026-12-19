@@ -1,12 +1,12 @@
 // Project:   hyperi-agent
 // File:      crates/agent-macos/src/audit_spool.rs
-// Purpose:   Source that reads one stream of edge-integration-macos's spool
+// Purpose:   Source that reads one stream of the macOS endpoint integration's spool
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Source that reads one stream of edge-integration-macos's spool.
+//! Source that reads one stream of the macOS endpoint integration's spool.
 //!
 //! The integration appends NDJSON to segments in `spool/<stream>`, named
 //! `seg.<unix minute>.<part>.ndjson`. From v0.2.1 a name never sorts below one written before it:
@@ -45,7 +45,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::is_own;
 
-/// edge-integration-macos's state folder: root's alone, so only a root agent reads it.
+/// The macOS endpoint integration's state folder: root's alone, so only a root agent reads it.
 pub const STATE_DIR: &str = "/var/db/hyperi-audit";
 
 /// The file its installer writes in [`STATE_DIR`].
@@ -110,7 +110,7 @@ impl SpoolConfig {
     }
 }
 
-/// Reads one stream of edge-integration-macos's spool.
+/// Reads one stream of the macOS endpoint integration's spool.
 pub struct HyperiAuditSource {
     config: Arc<SpoolConfig>,
     stream: StreamId,
@@ -254,8 +254,8 @@ impl Run {
         let outputs = integration_outputs(&self.config.settings);
         if !outputs.iter().any(|output| output == OUTPUT) {
             let text = format!(
-                "edge-integration-macos's outputs are `{}`, which leave out {OUTPUT}, so its \
-                 forwarder deletes segments the agent has not read",
+                "the macOS endpoint integration's outputs are `{}`, which leave out {OUTPUT}, \
+                 so its forwarder deletes segments the agent has not read",
                 outputs.join(",")
             );
             tracing::warn!(source = %self.config.name, "{text}");
