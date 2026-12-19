@@ -7,7 +7,7 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 //! macOS host facts, default paths, network signals, and the sources that read
-//! edge-integration-macos's spool or the unified log.
+//! the macOS endpoint integration's spool or the unified log.
 
 pub mod audit_spool;
 #[cfg(target_os = "macos")]
@@ -37,7 +37,7 @@ use crate::audit_spool::{HyperiAuditSource, INSTALLED, STATE_DIR, SpoolConfig};
 use crate::unified_log::{UnifiedLogConfig, UnifiedLogSource};
 
 /// The agent's process name, whose own records the sources drop: its TLS checks log through
-/// securityd, which edge-integration-macos's predicate reads.
+/// securityd, which the macOS endpoint integration's predicate reads.
 const OWN_PROCESS: &str = "hyperi-agent";
 
 /// Whether an event is one of the agent's own unified log records: the name and root, as any user
@@ -107,14 +107,14 @@ impl Platform for MacosPlatform {
     }
 }
 
-/// The same sources at every collection level: both streams of edge-integration-macos's spool
-/// where `installed` shows it is installed, else the unified log through its predicate.
+/// The same sources at every collection level: both streams of the macOS endpoint integration's
+/// spool where `installed` shows it is installed, else the unified log through its predicate.
 fn default_sources(installed: &Path) -> Vec<Detected> {
     let found = match std::fs::metadata(installed) {
         Ok(_) => format!("{} exists", installed.display()),
         // Its state folder is root's alone, so another account can't look inside.
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => format!(
-            "{} can't be read by this account, so edge-integration-macos is taken to be \
+            "{} can't be read by this account, so the macOS endpoint integration is taken to be \
              installed: run as root to check",
             installed.display()
         ),
@@ -127,8 +127,8 @@ fn default_sources(installed: &Path) -> Vec<Detected> {
                     filters: Vec::new(),
                 }),
                 reason: format!(
-                    "edge-integration-macos isn't installed ({} is absent), so the unified log \
-                     through `log stream`, with edge-integration-macos's predicate",
+                    "the macOS endpoint integration isn't installed ({} is absent), so the \
+                     unified log through `log stream`, with the integration's predicate",
                     installed.display()
                 ),
             }];
@@ -146,8 +146,8 @@ fn default_sources(installed: &Path) -> Vec<Detected> {
             filters: Vec::new(),
         }),
         reason: format!(
-            "{found}: edge-integration-macos's {what}, read from its spool with its forwarder \
-             told what the agent has stored"
+            "{found}: the macOS endpoint integration's {what}, read from its spool with its \
+             forwarder told what the agent has stored"
         ),
     })
     .collect()
@@ -202,7 +202,7 @@ mod detect_tests {
         assert!(
             found[0]
                 .reason
-                .starts_with("edge-integration-macos isn't installed"),
+                .starts_with("the macOS endpoint integration isn't installed"),
             "{}",
             found[0].reason
         );

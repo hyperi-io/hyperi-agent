@@ -465,7 +465,7 @@ pub enum SourceSection {
     WindowsEventLog(WindowsEventLogSection),
     /// The systemd journal.
     Journald(JournaldSection),
-    /// One stream of edge-integration-macos's spool.
+    /// One stream of the macOS endpoint integration's spool.
     HyperiAudit(HyperiAuditSection),
     /// The macOS unified log.
     UnifiedLog(UnifiedLogSection),
@@ -1371,7 +1371,7 @@ impl JournaldSection {
     }
 }
 
-/// One stream of edge-integration-macos's spool under `/var/db/hyperi-audit`.
+/// One stream of the macOS endpoint integration's spool under `/var/db/hyperi-audit`.
 ///
 /// Read where the integration's forwarder leaves it, with the forwarder told how far the agent
 /// has stored. Parsed on every OS so a config is checked the same way everywhere, built only on
@@ -1388,7 +1388,7 @@ pub struct HyperiAuditSection {
     pub filters: Vec<FilterSection>,
 }
 
-/// A stream of edge-integration-macos's spool.
+/// A stream of the macOS endpoint integration's spool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HyperiAuditStream {
@@ -1417,7 +1417,7 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.
+    /// A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.
     #[serde(default)]
     pub predicate: Option<String>,
     /// Where the log is read from when no position is stored.

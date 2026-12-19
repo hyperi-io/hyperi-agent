@@ -979,7 +979,7 @@
       "additionalProperties": false
     },
     "HyperiAuditStream": {
-      "description": "A stream of edge-integration-macos's spool.",
+      "description": "A stream of the macOS endpoint integration's spool.",
       "oneOf": [
         {
           "description": "Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`.",
@@ -2323,7 +2323,7 @@
           ]
         },
         {
-          "description": "One stream of edge-integration-macos's spool.",
+          "description": "One stream of the macOS endpoint integration's spool.",
           "type": "object",
           "properties": {
             "filters": {
@@ -2371,7 +2371,7 @@
               "type": "string"
             },
             "predicate": {
-              "description": "A `log` predicate picking the records read. Left out, the predicate edge-integration-macos uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
+              "description": "A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
               "type": [
                 "string",
                 "null"

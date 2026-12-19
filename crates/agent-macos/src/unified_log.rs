@@ -9,8 +9,8 @@
 //! Source that reads the macOS unified log through Apple's `log` tool.
 //!
 //! `log stream --style ndjson --level default` follows the log, its predicate picking the
-//! records, and each record becomes the event edge-integration-macos writes to its syslog spool,
-//! so a site gets the same fields with or without the integration. The stream's cursor is the
+//! records, and each record becomes the event the macOS endpoint integration writes to its
+//! syslog spool, so a site gets the same fields with or without the integration. The stream's cursor is the
 //! time and id of the last record sent. After a restart `log show` reads from a second before that
 //! time up to the moment the new `log stream` opened, and skips what came before that record but
 //! the few milliseconds `log stream` can deliver out of order. A record read twice keeps its id.
@@ -44,7 +44,7 @@ use tokio::task::JoinHandle;
 
 use crate::is_own;
 
-/// The predicate edge-integration-macos reads when its config sets none, copied from its
+/// The predicate the macOS endpoint integration reads when its config sets none, copied from its
 /// `pipeline/syslog.sh` at tag v0.2.1.
 pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
 
@@ -593,7 +593,7 @@ fn log_time(micros: i64) -> String {
     )
 }
 
-/// One unified log record, as edge-integration-macos's `syslog.jq` writes it.
+/// One unified log record, as the macOS endpoint integration's `syslog.jq` writes it.
 #[derive(Debug)]
 struct Entry {
     /// When it was logged.
