@@ -4623,6 +4623,47 @@ sink:
         );
     }
 
+    /// scalo's TLS profile parity fixture, from the package of the scalo version Cargo.lock pins
+    /// in cargo's registry, which a build always holds. `cargo metadata` would fetch every
+    /// platform's crates, so it fails offline.
+    fn scalo_tls_parity() -> serde_json::Value {
+        let lock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+                .unwrap();
+        let version = lock
+            .split("[[package]]")
+            .find(|package| package.lines().any(|line| line == "name = \"scalo\""))
+            .and_then(|package| {
+                package
+                    .lines()
+                    .find_map(|line| line.strip_prefix("version = \""))
+            })
+            .and_then(|version| version.strip_suffix('"'))
+            .unwrap();
+        let cargo_home = std::env::var_os("CARGO_HOME").map_or_else(
+            || {
+                let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+                PathBuf::from(home.unwrap()).join(".cargo")
+            },
+            PathBuf::from,
+        );
+        let package = std::fs::read_dir(cargo_home.join("registry").join("src"))
+            .unwrap()
+            .map(|index| index.unwrap().path().join(format!("scalo-{version}")))
+            .find(|package| package.is_dir())
+            .unwrap_or_else(|| panic!("scalo {version} isn't in {}", cargo_home.display()));
+        let fixture = package.join("tests/fixtures/crypto_profiles_parity.json");
+        serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap()
+    }
+
+    fn strings(list: &serde_json::Value) -> Vec<&str> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect()
+    }
+
     #[test]
     fn a_sink_tls_profile_and_exception_reach_its_settings_and_cnsa2_is_the_default() {
         let settings = |extra: &str| {
@@ -4633,32 +4674,52 @@ sink:
             };
             http.tls.to_settings()
         };
+        let with_tls = |tls: &str| {
+            GOOD.replace(
+                "  type: http\n",
+                &format!("  type: http\n  tls: {{ {tls} }}\n"),
+            )
+        };
+        let profile = |name: &str| settings(&format!("  tls: {{ profile: {name} }}\n")).profile;
+        let parity = scalo_tls_parity();
+        let rules = &parity["rules"];
+
         assert_eq!(settings("").profile, TlsProfile::Cnsa2);
+        assert_eq!(
+            settings("").profile,
+            profile(rules["default"].as_str().unwrap())
+        );
         assert!(settings("").exception.is_none());
+        assert_eq!(
+            strings(&rules["profiles"]),
+            TlsProfile::NAMES,
+            "scalo's profile names"
+        );
         for (name, want) in [
             ("cnsa2", TlsProfile::Cnsa2),
             ("cnsa2-strict", TlsProfile::Cnsa2Strict),
             ("public-web", TlsProfile::PublicWeb),
         ] {
-            assert_eq!(
-                settings(&format!("  tls: {{ profile: {name} }}\n")).profile,
-                want,
+            assert_eq!(profile(name), want, "{name}");
+        }
+        for name in strings(&rules["retired"]) {
+            assert!(
+                load(&with_tls(&format!("profile: {name}"))).is_err(),
                 "{name}"
             );
         }
-        for name in [
-            "standard",
-            "strong",
-            "commercial",
-            "prod",
-            "devtest",
-            "highsec",
-        ] {
-            let refused = GOOD.replace(
-                "  type: http\n",
-                &format!("  type: http\n  tls: {{ profile: {name} }}\n"),
+        // ChaCha20 is in no profile, so the exception adds to every profile that takes one.
+        for case in parity["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let excepted = load(&with_tls(&format!(
+                "profile: {name}, exception: {{ name: hub, reason: r, ciphers: TLS_CHACHA20_POLY1305_SHA256 }}"
+            )));
+            assert_eq!(
+                excepted.as_ref().is_ok(),
+                case["takes_exceptions"] == true,
+                "{name} with an exception: {:?}",
+                excepted.err()
             );
-            assert!(load(&refused).is_err(), "{name}");
         }
 
         let hub = settings(

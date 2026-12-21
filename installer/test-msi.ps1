@@ -324,20 +324,20 @@ $StatusFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-status.json'
 $UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
 function UtcIn([double] $days) { [DateTime]::UtcNow.AddDays($days).ToString($UtcFormat, [Globalization.CultureInfo]::InvariantCulture) }
 
-function Write-SignedJson([string] $path, $fields, $signer) {
+function Write-SignedJson([string] $path, $fields, $signer, [string] $hash = 'SHA384') {
     $fields | ConvertTo-Json -Depth 4 | Set-Content -Encoding ascii $path
     Remove-Item -LiteralPath "$path.sig" -ErrorAction SilentlyContinue
     if ($signer) {
-        $signature = $signer.SignData([IO.File]::ReadAllBytes($path), 'SHA256')
+        $signature = $signer.SignData([IO.File]::ReadAllBytes($path), $hash)
         [IO.File]::WriteAllText("$path.sig", [Convert]::ToBase64String($signature))
     }
 }
 
 # A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
-function Write-Feed($signer, [hashtable] $change = @{}) {
+function Write-Feed($signer, [hashtable] $change = @{}, [string] $hash = 'SHA384') {
     $fields = @{ version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $releaseHash; channel = $channel; expires = UtcIn 1 }
     foreach ($name in $change.Keys) { $fields[$name] = $change[$name] }
-    Write-SignedJson (Join-Path $feedDir 'feed.json') $fields $signer
+    Write-SignedJson (Join-Path $feedDir 'feed.json') $fields $signer $hash
 }
 
 function Get-UpdateStatus { Get-Content -Raw $StatusFile | ConvertFrom-Json }
@@ -417,12 +417,14 @@ Check ($LASTEXITCODE -eq 0) 'the original defaults are restored'
 foreach ($case in @(
         @{ change = @{ sha256 = ('0' * 64) }; signer = $updateKey; reason = 'has SHA-256'; what = 'a wrong hash' },
         @{ change = @{}; signer = $otherKey; reason = 'not signed by a pinned update key'; what = 'a feed signed by another key' },
+        @{ change = @{}; signer = $updateKey; hash = 'SHA1'; reason = 'not signed by a pinned update key'; what = 'a feed signed over SHA-1' },
         @{ change = @{}; signer = $null; reason = 'feed.json.sig'; what = 'an unsigned feed' },
         @{ change = @{ version = '0.0.1' }; signer = $updateKey; reason = 'older than the installed'; what = 'a downgrade' },
         @{ change = @{ msi = '..\hyperi-agent-next.msi' }; signer = $updateKey; reason = 'not a plain MSI file name'; what = 'an MSI named by a path' },
         @{ change = @{ channel = 'other' }; signer = $updateKey; reason = 'is for the other channel'; what = 'a feed for another channel' },
         @{ change = @{ expires = '2020-01-01T00:00:00Z' }; signer = $updateKey; reason = 'expired at'; what = 'an expired feed' })) {
-    Write-Feed $case.signer $case.change
+    $hash = if ($case.hash) { $case.hash } else { 'SHA384' }
+    Write-Feed $case.signer $case.change $hash
     $started = Get-Date
     $result = Invoke-UpdateTask
     Check ($result -ne 0 -and (Get-AgentVersion) -eq $firstVersion) "$($case.what) is refused (task result $result)"
@@ -430,7 +432,8 @@ foreach ($case in @(
     Check ($said -like "*$($case.reason)*") "$($case.what) is refused for its reason, '$($case.reason)': $said"
 }
 
-Write-Feed $updateKey @{ hold = 'a bad release under test' }
+# Signed over SHA-256, as releases before SHA-384 are: reaching held means the signature passed.
+Write-Feed $updateKey @{ hold = 'a bad release under test' } 'SHA256'
 $started = Get-Date
 $result = Invoke-UpdateTask
 Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a held release is not installed (task result $result)"
