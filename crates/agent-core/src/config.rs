@@ -4614,11 +4614,8 @@ sink:
             );
         let config = load(&text).unwrap();
         let shown = format!("{config:?}");
-        for secret in ["abc", "hubuser", "hubpass", "headerval", "pxuser", "pxpass"] {
-            assert!(
-                !shown.contains(secret),
-                "`{secret}` in Debug output: {shown}"
-            );
+        for fake in ["abc", "hubuser", "hubpass", "headerval", "pxuser", "pxpass"] {
+            assert!(!shown.contains(fake), "`{fake}` in Debug output: {shown}");
         }
         assert!(
             shown.contains("X-Api-Key") && shown.contains("hub.example"),

@@ -9,7 +9,7 @@
 //! CPU time by mode from `GetSystemTimes`, and discarded packets per interface from
 //! `GetIfTable2`, the table the host metrics' byte and error counts come from.
 
-use std::ptr;
+use std::mem::MaybeUninit;
 
 use agent_core::platform::{CpuMode, CpuTimes, InterfaceDrops};
 use windows_sys::Win32::Foundation::{FILETIME, NO_ERROR};
@@ -97,11 +97,17 @@ fn drops_of(rows: &[Row]) -> Vec<InterfaceDrops> {
 
 /// Packets discarded per interface since the host started. Empty when the table can't be read.
 pub fn interface_drops() -> Vec<InterfaceDrops> {
-    let mut table: *mut MIB_IF_TABLE2 = ptr::null_mut();
+    let mut table = MaybeUninit::<*mut MIB_IF_TABLE2>::uninit();
     #[allow(unsafe_code)]
     // SAFETY: table is a local the call fills with a pointer to a table it allocates.
-    let status = unsafe { GetIfTable2(&raw mut table) };
-    if status != NO_ERROR || table.is_null() {
+    let status = unsafe { GetIfTable2(table.as_mut_ptr()) };
+    if status != NO_ERROR {
+        return Vec::new();
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: GetIfTable2 wrote the pointer, as it returned NO_ERROR.
+    let table = unsafe { table.assume_init() };
+    if table.is_null() {
         return Vec::new();
     }
     #[allow(unsafe_code)]

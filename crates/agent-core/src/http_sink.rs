@@ -483,9 +483,9 @@ mod tests {
             (format!("{crlf}{key}"), crlf),
             (key.to_owned(), String::new()),
         ];
-        for (file, want) in cases {
+        for (case, (file, want)) in cases.into_iter().enumerate() {
             let got = certificates(file.as_bytes());
-            assert_eq!(String::from_utf8(got).unwrap(), want, "{file:?}");
+            assert_eq!(String::from_utf8(got).unwrap(), want, "case {case}");
         }
     }
 
@@ -523,8 +523,8 @@ mod tests {
         config.headers = vec![("X-Api-Key".into(), "key-456".into())];
         config.proxy = ProxySetting::Url("http://pu:pp-proxy@proxy.example:3128".into());
         let shown = format!("{config:?}");
-        for secret in ["hunter2", "pw-basic", "tok123", "key-456", "pp-proxy"] {
-            assert!(!shown.contains(secret), "{secret} in {shown}");
+        for fake in ["hunter2", "pw-basic", "tok123", "key-456", "pp-proxy"] {
+            assert!(!shown.contains(fake), "{fake} in {shown}");
         }
         for kept in ["hub.example/ingest?x=1", "X-Api-Key", "proxy.example:3128"] {
             assert!(shown.contains(kept), "{kept} missing from {shown}");

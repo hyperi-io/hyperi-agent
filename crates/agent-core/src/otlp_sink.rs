@@ -711,8 +711,8 @@ mod tests {
             "{:?}",
             config("https://u:hunter2@c.example:4317", OtlpProtocol::Grpc)
         );
-        for secret in ["hunter2", "key-456"] {
-            assert!(!shown.contains(secret), "{secret} in {shown}");
+        for fake in ["hunter2", "key-456"] {
+            assert!(!shown.contains(fake), "{fake} in {shown}");
         }
         assert!(shown.contains("x-api-key"), "{shown}");
     }

@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn a_pod_log_path_names_the_pod_container_and_restart() {
-        let uid = "0a1b2c3d-1111-2222-3333-444455556666";
+        let pod_id = "0a1b2c3d-1111-2222-3333-444455556666";
         let named = |namespace: &str, pod: &str, pod_uid: &str, container: &str, n: u64| {
             Some(serde_json::json!({
                 "namespace": namespace,
@@ -397,14 +397,22 @@ mod tests {
         };
         let cases = [
             (
-                format!("/var/log/pods/kube-system_coredns-5d78c9869d-x7k2p_{uid}/coredns/0.log"),
-                named("kube-system", "coredns-5d78c9869d-x7k2p", uid, "coredns", 0),
+                format!(
+                    "/var/log/pods/kube-system_coredns-5d78c9869d-x7k2p_{pod_id}/coredns/0.log"
+                ),
+                named(
+                    "kube-system",
+                    "coredns-5d78c9869d-x7k2p",
+                    pod_id,
+                    "coredns",
+                    0,
+                ),
             ),
             (
                 format!(
-                    "/host/var/log/pods/cattle-system_rancher-0_{uid}/rancher/12.log.20260101-120000"
+                    "/host/var/log/pods/cattle-system_rancher-0_{pod_id}/rancher/12.log.20260101-120000"
                 ),
-                named("cattle-system", "rancher-0", uid, "rancher", 12),
+                named("cattle-system", "rancher-0", pod_id, "rancher", 12),
             ),
             (
                 "/var/log/pods/kube-system_kube-apiserver-node1_9f8e7d6c5b4a/kube-apiserver/3.log"
@@ -419,16 +427,16 @@ mod tests {
             ),
             // The namespace is the rest of the folder, so an `_` in it is kept.
             (
-                format!("/var/log/pods/odd_ns_pod_{uid}/c/1.log.gz"),
-                named("odd_ns", "pod", uid, "c", 1),
+                format!("/var/log/pods/odd_ns_pod_{pod_id}/c/1.log.gz"),
+                named("odd_ns", "pod", pod_id, "c", 1),
             ),
             ("/var/log/pods/ns_pod/c/0.log".to_owned(), None),
-            (format!("/var/log/other/ns_pod_{uid}/c/0.log"), None),
-            (format!("/var/log/pods/ns_pod_{uid}/c/x.log"), None),
-            (format!("/var/log/pods/ns_pod_{uid}/c/0.logs"), None),
-            (format!("/var/log/pods/ns_pod_{uid}/c/0.txt"), None),
-            (format!("/var/log/pods/_pod_{uid}/c/0.log"), None),
-            (format!("/var/log/pods/ns_pod_{uid}/0.log"), None),
+            (format!("/var/log/other/ns_pod_{pod_id}/c/0.log"), None),
+            (format!("/var/log/pods/ns_pod_{pod_id}/c/x.log"), None),
+            (format!("/var/log/pods/ns_pod_{pod_id}/c/0.logs"), None),
+            (format!("/var/log/pods/ns_pod_{pod_id}/c/0.txt"), None),
+            (format!("/var/log/pods/_pod_{pod_id}/c/0.log"), None),
+            (format!("/var/log/pods/ns_pod_{pod_id}/0.log"), None),
             ("0.log".to_owned(), None),
         ];
         for (path, want) in cases {
