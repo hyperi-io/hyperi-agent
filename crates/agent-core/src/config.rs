@@ -4626,35 +4626,37 @@ sink:
         );
     }
 
-    /// scalo's TLS profile parity fixture, read from the scalo package this build locks.
+    /// scalo's TLS profile parity fixture, from the package of the scalo version Cargo.lock pins
+    /// in cargo's registry, which a build always holds. `cargo metadata` would fetch every
+    /// platform's crates, so it fails offline.
     fn scalo_tls_parity() -> serde_json::Value {
-        let metadata = std::process::Command::new(env!("CARGO"))
-            .args([
-                "metadata",
-                "--format-version",
-                "1",
-                "--offline",
-                "--manifest-path",
-            ])
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-            .output()
+        let lock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+                .unwrap();
+        let version = lock
+            .split("[[package]]")
+            .find(|package| package.contains("\nname = \"scalo\"\n"))
+            .and_then(|package| {
+                package
+                    .lines()
+                    .find_map(|line| line.strip_prefix("version = \""))
+            })
+            .and_then(|version| version.strip_suffix('"'))
             .unwrap();
-        assert!(
-            metadata.status.success(),
-            "{}",
-            String::from_utf8_lossy(&metadata.stderr)
+        let cargo_home = std::env::var_os("CARGO_HOME").map_or_else(
+            || {
+                let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+                PathBuf::from(home.unwrap()).join(".cargo")
+            },
+            PathBuf::from,
         );
-        let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
-        let manifest = metadata["packages"]
-            .as_array()
+        let package = std::fs::read_dir(cargo_home.join("registry").join("src"))
             .unwrap()
-            .iter()
-            .find(|package| package["name"] == "scalo")
-            .and_then(|package| package["manifest_path"].as_str())
-            .unwrap();
-        let fixture =
-            Path::new(manifest).with_file_name("tests/fixtures/crypto_profiles_parity.json");
-        serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap()
+            .map(|index| index.unwrap().path().join(format!("scalo-{version}")))
+            .find(|package| package.is_dir())
+            .unwrap_or_else(|| panic!("scalo {version} isn't in {}", cargo_home.display()));
+        let fixture = package.join("tests/fixtures/crypto_profiles_parity.json");
+        serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap()
     }
 
     fn strings(list: &serde_json::Value) -> Vec<&str> {
