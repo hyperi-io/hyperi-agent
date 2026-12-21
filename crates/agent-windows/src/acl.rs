@@ -14,6 +14,7 @@
 //! the way is held to the same rule as the folders, and so are the folders above its target.
 
 use std::fs::OpenOptions;
+use std::mem::MaybeUninit;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -378,13 +379,16 @@ pub(crate) fn allowed_entries(dacl: *mut ACL) -> Result<Vec<(String, u32)>, Stri
     }
     let mut entries = Vec::new();
     for index in 0..size.AceCount {
-        let mut ace: *mut core::ffi::c_void = ptr::null_mut();
+        let mut ace = MaybeUninit::<*mut core::ffi::c_void>::uninit();
         #[allow(unsafe_code)]
         // SAFETY: index is below the ACL's own count.
-        let ok = unsafe { GetAce(dacl, index, &raw mut ace) };
+        let ok = unsafe { GetAce(dacl, index, ace.as_mut_ptr()) };
         if ok == 0 {
             return Err(format!("reading ACL entry {index} failed"));
         }
+        #[allow(unsafe_code)]
+        // SAFETY: GetAce wrote the pointer, as it returned non-zero.
+        let ace = unsafe { ace.assume_init() };
         #[allow(unsafe_code)]
         // SAFETY: every ACE starts with an ACE_HEADER.
         let header = unsafe { *ace.cast::<ACE_HEADER>() };

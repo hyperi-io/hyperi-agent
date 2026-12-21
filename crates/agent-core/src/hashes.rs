@@ -216,8 +216,8 @@ mod tests {
         });
         redact(&mut value);
         let text = value.to_string();
-        for secret in ["user:pw", "otlppw", "tok-1", "key-1", "pxpass"] {
-            assert!(!text.contains(secret), "{secret} survived: {text}");
+        for fake in ["user:pw", "otlppw", "tok-1", "key-1", "pxpass"] {
+            assert!(!text.contains(fake), "{fake} survived: {text}");
         }
         for kept in [
             "hub.example/in",
