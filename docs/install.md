@@ -48,7 +48,7 @@ The task reads its feed and keys from `update-settings.json` beside it at every 
 Put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then run `install.sh`. It adds HyperI's signed apt, dnf, zypper or apk repo for the distro and installs from it:
 
 ```bash
-curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/linux/latest/install.sh
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
@@ -65,7 +65,7 @@ Every Linux install runs it as the `hyperi-agent` user, which reads every log th
 macOS builds run on Apple silicon Macs with macOS 13 or later. Put the config at `/Library/Application Support/HyperI/Agent/agent.yaml`, writable by root alone, then run `install.sh`:
 
 ```bash
-curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/macos/latest/install.sh
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/macos/latest/install.sh
 sudo sh install.sh
 ```
 
@@ -90,7 +90,7 @@ A fleet installs the agent with the tool that already manages its hosts, and set
 ```bash
 # Debian and Ubuntu
 curl -fsSL https://downloads.hyperi.io/keys/hyperi-packages.asc -o /etc/apt/keyrings/hyperi-packages.asc
-echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] https://downloads.hyperi.io/hyperi-agent/apt beta main" >/etc/apt/sources.list.d/hyperi-agent.list
+echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] https://downloads.hyperi.io/hyperi-agent/apt stable main" >/etc/apt/sources.list.d/hyperi-agent.list
 apt-get update && apt-get install -y hyperi-agent
 ```
 
@@ -98,7 +98,7 @@ apt-get update && apt-get install -y hyperi-agent
 # RHEL, Fedora and SUSE (rpm 4.16 or later): /etc/yum.repos.d/hyperi-agent.repo, or /etc/zypp/repos.d/ with type=rpm-md
 [hyperi-agent]
 name=hyperi-agent
-baseurl=https://downloads.hyperi.io/hyperi-agent/rpm/beta/$basearch
+baseurl=https://downloads.hyperi.io/hyperi-agent/rpm/release/$basearch
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
@@ -108,6 +108,14 @@ gpgkey=https://downloads.hyperi.io/keys/hyperi-packages.asc
 ```bash
 # Alpine
 wget -qO /etc/apk/keys/hyperi-agent.rsa.pub https://downloads.hyperi.io/keys/hyperi-agent.rsa.pub
-echo https://downloads.hyperi.io/hyperi-agent/apk/beta >>/etc/apk/repositories
+echo https://downloads.hyperi.io/hyperi-agent/apk/release >>/etc/apk/repositories
 apk add --update-cache hyperi-agent
 ```
+
+## Moving from beta
+
+A beta install keeps following the beta channel, which gets no more releases. Moving it keeps the config, state and cursors:
+
+- Windows: install the release MSI over it. The upgrade moves the update task to the release channel and feed. A site that set its own `UPDATEFEED` points it at a release feed too.
+- Linux from a repo: change `beta` to `stable` in the apt line, or to `release` in the rpm or apk one, then upgrade the package.
+- Linux from the tarball, and macOS: run the release `install.sh` above.
