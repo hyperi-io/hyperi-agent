@@ -20,16 +20,19 @@ The agents from the big log platforms have all gone back to steering your data i
 
 | Platform | Can read | Install and manage |
 |---|---|---|
-| Windows 10, Server 2016 or later | Event Log, IIS, SQL Server, DNS, AD CS | MSI, Group Policy |
-| Linux, x86_64 and arm64 | journal, nginx, PostgreSQL, Docker, Kubernetes | signed deb, rpm and apk repos |
+| Windows 10, Server 2016 or later | Event Log, IIS, SQL Server, Exchange, DNS, DHCP, AD | MSI, Group Policy |
+| Linux, x86_64 and arm64 | journal, auditd, web, DNS, databases, mail, Kubernetes | signed deb, rpm and apk repos |
 | macOS on Apple silicon | unified log, log files | LaunchDaemon, Jamf or a managed profile |
 
-`hyperi-agent services list` prints every service the agent can read.
+`hyperi-agent services list` prints every service it knows, from nginx and BIND to Exchange.
 
 ## What we do differently
 
-- Each service it knows is a YAML definition, and you add yours the same way.
-- With [discovery](docs/services.md) on, it reads log paths from each service's config.
+- It finds the services on a host and collects their logs for you.
+- Most agents need a module or a second agent per service, and paths typed in.
+- One line turns it on: `discover: { services: all }`.
+- It reads log paths from each service's own config, so a moved log is found.
+- A service it doesn't know is a short [YAML file](docs/services.md): no code, no plugin.
 - On Linux and Windows an optional budget steps default collection down under load.
 - Fleets are managed with Group Policy, Jamf or a YAML file, and no management server.
 - Open at both ends: an Apache-2.0 licence, and open protocols out.
