@@ -50,8 +50,8 @@ ipnet = { version = ">=2.12.3, <3" }
 libc = { version = ">=0.2.191, <0.3" }
 mach2 = { version = ">=0.8.1, <0.9", default-features = false }
 memchr = { version = ">=2.8.4, <3" }
-metrics = { version = ">=0.25.1, <0.26" }
-metrics-util = { version = ">=0.21.0, <0.22", default-features = false, features = ["debugging"] }
+metrics = { version = ">=0.24.6, <0.25" }
+metrics-util = { version = ">=0.20.4, <0.21", default-features = false, features = ["debugging"] }
 fs-mistrust = { version = ">=0.16.2, <0.17", default-features = false }
 pwd-grp = { version = ">=1.0.2, <2" }
 rcgen = { version = ">=0.14.12, <0.15", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
