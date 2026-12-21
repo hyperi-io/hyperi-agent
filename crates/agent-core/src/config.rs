@@ -4635,7 +4635,7 @@ sink:
                 .unwrap();
         let version = lock
             .split("[[package]]")
-            .find(|package| package.contains("\nname = \"scalo\"\n"))
+            .find(|package| package.lines().any(|line| line == "name = \"scalo\""))
             .and_then(|package| {
                 package
                     .lines()
