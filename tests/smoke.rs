@@ -71,6 +71,33 @@ fn binary_refuses_an_unknown_argument() {
 }
 
 #[test]
+fn a_command_whose_reader_stops_early_ends_without_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let commands: [&[&str]; 3] = [
+        &["services", "list"],
+        &["services", "show", "nginx"],
+        &["validate", "--config", &config, "--explain"],
+    ];
+    for args in commands {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && !stderr.contains("panicked"),
+            "{args:?}: {}: {stderr}",
+            output.status
+        );
+    }
+}
+
+#[test]
 fn services_lists_the_catalogue_and_shows_a_site_definition_that_replaces_a_built_in() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(

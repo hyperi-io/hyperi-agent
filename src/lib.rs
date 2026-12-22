@@ -13,6 +13,8 @@
 mod tap;
 
 use std::collections::HashSet;
+use std::fmt;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -220,28 +222,36 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 found = unclaimed(report.found, &setup.taken());
                 if explain {
                     if services.is_empty() {
-                        println!(
-                            "discover: this build has no service catalogue for {}",
+                        say(format_args!(
+                            "discover: this build has no service catalogue for {}\n",
                             setup.facts.os
-                        );
+                        ))?;
                     }
                     for defined in &report.defined {
-                        println!("discover: {defined}");
+                        say(format_args!("discover: {defined}\n"))?;
                     }
                     for Detected { section, reason } in &found {
-                        println!("{} ({}): {reason}", section.name(), section.kind());
+                        say(format_args!(
+                            "{} ({}): {reason}\n",
+                            section.name(),
+                            section.kind()
+                        ))?;
                     }
                     for skipped in &report.skipped {
-                        println!("skipped: {skipped}");
+                        say(format_args!("skipped: {skipped}\n"))?;
                     }
                 }
             }
             if explain {
                 for (key, from) in AgentConfig::key_sources(&setup.path)? {
-                    println!("config: {key} from {from}");
+                    say(format_args!("config: {key} from {from}\n"))?;
                 }
                 for (section, reason) in &setup.chosen {
-                    println!("{} ({}): {reason}", section.name(), section.kind());
+                    say(format_args!(
+                        "{} ({}): {reason}\n",
+                        section.name(),
+                        section.kind()
+                    ))?;
                 }
                 if setup
                     .chosen
@@ -249,7 +259,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
                     .any(|(section, _)| matches!(section, SourceSection::WindowsEventLog(_)))
                 {
                     for line in platform.explain_audit() {
-                        println!("{line}");
+                        say(format_args!("{line}\n"))?;
                     }
                 }
             }
@@ -257,11 +267,11 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 0 => String::new(),
                 secs => format!(", plus a heartbeat every {secs}s"),
             };
-            println!(
-                "{}: ok, {} sources{heartbeat}",
+            say(format_args!(
+                "{}: ok, {} sources{heartbeat}\n",
                 setup.path.display(),
                 sources.len() + found.len()
-            );
+            ))?;
             Ok(())
         }
         Command::Services { action } => services(platform.as_ref(), action),
@@ -572,6 +582,14 @@ fn signal_handler() -> tokio_util::sync::CancellationToken {
     scalo::shutdown::install_signal_handler()
 }
 
+/// Prints to standard output. A reader that stopped early, as `head` does, is no error.
+fn say(text: fmt::Arguments<'_>) -> io::Result<()> {
+    match io::stdout().lock().write_fmt(text) {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        printed => printed,
+    }
+}
+
 /// Prints the catalogue, or one definition's YAML.
 fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
     // Nothing loads a config here, and the catalogue checks read scalo's cascade.
@@ -586,17 +604,17 @@ fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
             let replaces = entry.replaces.as_ref().map_or_else(String::new, |origin| {
                 format!(", replacing the one {origin}")
             });
-            println!(
-                "{}\t{}\t{}\t{}{replaces}",
+            say(format_args!(
+                "{}\t{}\t{}\t{}{replaces}\n",
                 entry.id, entry.os, entry.name, entry.origin
-            );
+            ))?;
         }
         return Ok(());
     };
     let entry = catalogue
         .entry(&id)
         .with_context(|| format!("no service `{id}` in the catalogue"))?;
-    print!("{}", entry.source);
+    say(format_args!("{}", entry.source))?;
     Ok(())
 }
 
