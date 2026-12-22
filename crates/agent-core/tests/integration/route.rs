@@ -414,7 +414,13 @@ async fn the_tls_proof_uses_the_sinks_profile() {
     ] {
         let profile = tls.to_string();
         let dir = tempfile::tempdir().unwrap();
-        let p256 = rcgen::generate_simple_self_signed(vec!["collector.test".to_owned()]).unwrap();
+        // rcgen's default key is P-384 from 0.14.12, which cnsa2 accepts, so the key is named.
+        let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["collector.test".to_owned()])
+            .unwrap()
+            .self_signed(&signing_key)
+            .unwrap();
+        let p256 = rcgen::CertifiedKey { cert, signing_key };
         let collector = tls_server_with(dir.path(), "collector", p256).await;
         let section: RoutesSection = serde_json::from_value(serde_json::json!({ "routes": [{
             "name": "only",

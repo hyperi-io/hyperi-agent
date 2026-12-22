@@ -225,7 +225,8 @@ function Lock-File([string] $Path) {
     return [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 }
 
-# True when `$Signature` is an RSA PKCS#1 v1.5 SHA-256 signature of `$Data` under one of `$Keys`.
+# True when `$Signature` is an RSA PKCS#1 v1.5 signature of `$Data` over SHA-384, or SHA-256 from
+# releases signed before SHA-384, under one of `$Keys`.
 function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Keys) {
     foreach ($key in $Keys) {
         $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
@@ -234,7 +235,7 @@ function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Key
             $parameters.Modulus = [Convert]::FromBase64String($key)
             $parameters.Exponent = [byte[]](1, 0, 1)
             $rsa.ImportParameters($parameters)
-            if ($rsa.VerifyData($Data, 'SHA256', $Signature)) { return $true }
+            if ($rsa.VerifyData($Data, 'SHA384', $Signature) -or $rsa.VerifyData($Data, 'SHA256', $Signature)) { return $true }
         } finally {
             $rsa.Dispose()
         }

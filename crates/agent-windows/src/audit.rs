@@ -180,7 +180,7 @@ fn policy() -> Option<Vec<Setting>> {
     #[allow(unsafe_code)]
     // SAFETY: guids holds count GUIDs, and found is a local the call points at its own buffer.
     let ok = unsafe { AuditQuerySystemPolicy(guids.as_ptr(), count, &raw mut found) };
-    if !ok || found.is_null() {
+    if ok == 0 || found.is_null() {
         return None;
     }
     #[allow(unsafe_code)]
