@@ -24,13 +24,38 @@ The agents from the big log platforms have all gone back to steering your data i
 | Linux, x86_64 and arm64 | journal, auditd, web, DNS, databases, mail, Kubernetes | signed deb, rpm and apk repos |
 | macOS on Apple silicon | unified log, log files | LaunchDaemon, Jamf or a managed profile |
 
-`hyperi-agent services list` prints every service it knows, from nginx and BIND to Exchange.
+<details>
+<summary>Services it knows on Linux</summary>
+
+- Web and proxy: nginx, Apache httpd, HAProxy, Traefik, Squid, ingress-nginx
+- DNS: BIND, CoreDNS
+- Databases: PostgreSQL, MySQL and MariaDB, etcd
+- Mail: Postfix, Dovecot
+- Directory and file: OpenLDAP slapd, Samba
+- Containers: Docker, Docker (snap), containerd, CRI-O
+- Kubernetes: control plane, kubelet, kube-proxy, k3s, RKE2, Rancher
+- Cluster networking: Calico, Cilium, Flannel, keepalived
+
+</details>
+
+<details>
+<summary>Services it knows on Windows</summary>
+
+- Web: IIS
+- Databases: SQL Server
+- Mail: Exchange Server
+- Network: DNS Server, DHCP Server, Network Policy Server
+- Identity: AD Certificate Services, AD FS
+
+</details>
+
+`hyperi-agent services list` prints them on any host.
 
 ## What we do differently
 
-- It finds the services on a host and collects their logs for you.
+- Turn on discovery and it finds the host's services and collects their logs.
+- It's opt-in, and one line: `discover: { services: all }`.
 - Most agents need a module or a second agent per service, and paths typed in.
-- One line turns it on: `discover: { services: all }`.
 - It reads log paths from each service's own config, so a moved log is found.
 - A service it doesn't know is a short [YAML file](docs/services.md): no code, no plugin.
 - On Linux and Windows an optional budget steps default collection down under load.
