@@ -3668,7 +3668,7 @@ sink:
             ),
             (
                 "  endpoint: https://c.example\n  protocol: carrier-pigeon\n".to_owned(),
-                "carrier-pigeon",
+                "expected one of grpc, http",
             ),
             (
                 "  endpoint: https://c.example\n  url: https://c.example\n".to_owned(),
@@ -3725,7 +3725,7 @@ sink:
             ("protocol: http", "endpoint"),
             (
                 "endpoint: 'https://c.example', protocol: carrier-pigeon",
-                "carrier-pigeon",
+                "expected one of grpc, http",
             ),
         ];
         for (otlp, needle) in cases {
@@ -3911,7 +3911,10 @@ sink:
 
         for (text, key) in [
             ("{type: hyperi_audit, name: a}", "stream"),
-            ("{type: hyperi_audit, name: a, stream: kernel}", "kernel"),
+            (
+                "{type: hyperi_audit, name: a, stream: kernel}",
+                "expected one of audit, syslog",
+            ),
             (
                 "{type: hyperi_audit, name: a, stream: audit, dir: /tmp}",
                 "dir",
@@ -3939,7 +3942,10 @@ sink:
                 &GOOD.replace("state_dir:", "statedir: /x\nstate_dir:"),
                 "statedir",
             ),
-            (&GOOD.replace("type: file", "type: syslog_ng"), "syslog_ng"),
+            (
+                &GOOD.replace("type: file", "type: syslog_ng"),
+                "expected one of file, windows_event_log",
+            ),
             (
                 &GOOD.replace("'^debug'", "'(unclosed'"),
                 "sources[0].exclude[0]",
@@ -4005,7 +4011,7 @@ sink:
             ),
             (
                 &GOOD.replace("state_dir:", "spool: { when_full: drop_newest }\nstate_dir:"),
-                "drop_newest",
+                "expected one of block",
             ),
             (
                 &GOOD.replace(
@@ -4114,7 +4120,7 @@ sink:
             ),
             (
                 &GOOD.replace("  type: http\n", "  type: http\n  tls: { profile: fips }\n"),
-                "fips",
+                "expected one of cnsa2, cnsa2-strict",
             ),
             (
                 &GOOD.replace("https://hub.example", "https://u:p@hub.example"),
@@ -4178,11 +4184,11 @@ sink:
             ),
             (
                 &GOOD.replace("state_dir:", "collection: { level: hihg }\nstate_dir:"),
-                "unknown variant `hihg`",
+                "unknown variant, expected one of auto, low",
             ),
             (
                 &GOOD.replace("state_dir:", "collection: { overlays: { add: [dcc] } }\nstate_dir:"),
-                "unknown variant `dcc`",
+                "unknown variant, expected one of dc",
             ),
             (
                 &GOOD.replace(
@@ -4286,11 +4292,11 @@ sink:
             ),
             (
                 &GOOD.replace("'^debug']", "'^debug']\n    format: iis"),
-                "iis",
+                "expected one of plain, w3c",
             ),
             (
                 &GOOD.replace("state_dir:", "scrub: { mode: strict }\nstate_dir:"),
-                "strict",
+                "expected one of enforce, observe, off",
             ),
             (
                 &GOOD.replace("state_dir:", "scrub: { piii: false }\nstate_dir:"),
@@ -4337,14 +4343,18 @@ sink:
                 "sources[0].filters[0]: `mode` goes with `action: scrub`",
             ),
         ];
+        let mut unnamed = Vec::new();
         for (text, needle) in cases {
             let err = load(text).expect_err(needle).to_string();
-            assert!(err.contains(needle), "wanted `{needle}` in: {err}");
+            if !err.contains(needle) {
+                unnamed.push(format!("wanted `{needle}` in: {err}"));
+            }
             assert!(
                 err.contains("agent.yaml"),
                 "error does not name the file: {err}"
             );
         }
+        assert!(unnamed.is_empty(), "{unnamed:#?}");
     }
 
     #[test]
