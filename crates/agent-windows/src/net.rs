@@ -143,7 +143,9 @@ fn ipv4_of(address: SOCKADDR_INET) -> Option<Ipv4Addr> {
 const fn link_of(hint: NL_NETWORK_CONNECTIVITY_HINT) -> Link {
     #[allow(non_upper_case_globals)]
     let metered = match hint.ConnectivityCost {
-        NetworkConnectivityCostHintUnrestricted => Some(hint.Roaming || hint.OverDataLimit),
+        NetworkConnectivityCostHintUnrestricted => {
+            Some(hint.Roaming != 0 || hint.OverDataLimit != 0)
+        }
         NetworkConnectivityCostHintFixed | NetworkConnectivityCostHintVariable => Some(true),
         _ => None,
     };
@@ -249,13 +251,7 @@ impl Watch {
         #[allow(unsafe_code)]
         // SAFETY: context lives for the process, and the handle is a field the call fills.
         let status = unsafe {
-            NotifyRouteChange2(
-                AF_UNSPEC,
-                Some(on_route),
-                context,
-                false,
-                &raw mut watch.route,
-            )
+            NotifyRouteChange2(AF_UNSPEC, Some(on_route), context, 0, &raw mut watch.route)
         };
         if status != NO_ERROR {
             return Err(format!("NotifyRouteChange2 failed: error {status}"));
@@ -267,7 +263,7 @@ impl Watch {
                 AF_UNSPEC,
                 Some(on_address),
                 context,
-                false,
+                0,
                 &raw mut watch.address,
             )
         };
@@ -403,10 +399,10 @@ mod tests {
 
     #[test]
     fn a_costed_or_roaming_network_is_metered_and_a_portal_is_captive() {
-        let hint = |level, cost, roaming| NL_NETWORK_CONNECTIVITY_HINT {
+        let hint = |level, cost, roaming: bool| NL_NETWORK_CONNECTIVITY_HINT {
             ConnectivityLevel: level,
             ConnectivityCost: cost,
-            Roaming: roaming,
+            Roaming: u8::from(roaming),
             ..NL_NETWORK_CONNECTIVITY_HINT::default()
         };
         let internet = NetworkConnectivityLevelHintInternetAccess;
