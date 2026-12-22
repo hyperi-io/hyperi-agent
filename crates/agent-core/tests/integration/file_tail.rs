@@ -7,13 +7,15 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::fs::{self, File};
+use std::io;
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-#[cfg(unix)]
-use agent_core::file_tail::Links;
-use agent_core::file_tail::{DateOrder, Format, Identity, Multiline, Start};
+use agent_core::file_tail::{
+    DateOrder, Format, Identity, Lease, Links, Multiline, Start, set_lender,
+};
 
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::pipeline::PipelineConfig;
@@ -1887,4 +1889,121 @@ async fn a_quiet_file_is_closed_and_a_line_finished_after_it_arrives_whole_once(
         ],
         "the finished line arrives whole, and nothing twice"
     );
+}
+
+/// Each file the tail has opened. Emptied, it is lent.
+static LENT: Mutex<Vec<Arc<Mutex<Option<fs::File>>>>> = Mutex::new(Vec::new());
+
+struct Offer(Arc<Mutex<Option<fs::File>>>, fs::File);
+
+impl Lease for Offer {
+    fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+        use std::io::{Read as _, Seek as _};
+        let mut read = 0;
+        self.with(&mut |mut file| {
+            file.seek(io::SeekFrom::Start(offset))?;
+            read = file.read(buffer)?;
+            Ok(())
+        })?;
+        Ok(read)
+    }
+
+    fn with(&self, run: &mut dyn FnMut(&fs::File) -> io::Result<()>) -> io::Result<()> {
+        run(self
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .ok_or_else(|| io::Error::other("lent"))?)
+    }
+
+    fn is_lent(&self) -> bool {
+        self.0.lock().unwrap().is_none()
+    }
+
+    fn follow(&self) -> io::Result<fs::File> {
+        self.1.try_clone()
+    }
+
+    fn renew(&self) {}
+}
+
+fn lend(path: &Path, _links: Links) -> io::Result<Option<Box<dyn Lease>>> {
+    let file = Arc::new(Mutex::new(Some(fs::File::open(path)?)));
+    LENT.lock().unwrap().push(Arc::clone(&file));
+    Ok(Some(Box::new(Offer(file, fs::File::open(path)?))))
+}
+
+fn take_all() {
+    let lent = std::mem::take(&mut *LENT.lock().unwrap());
+    assert!(
+        !lent.is_empty(),
+        "the tail opens its files through the lender"
+    );
+    for file in lent {
+        *file.lock().unwrap() = None;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lent_file_is_taken_back_in_the_middle_of_a_line_and_after_a_rename() {
+    use std::io::Write as _;
+
+    set_lender(lend);
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    fs::write(&log, "").unwrap();
+    let mut config = fixture.tail_config("*.log*");
+    config.start = Start::Now;
+    // Long, so only taking the file back can bring on the listing that finds the new one.
+    config.scan = Duration::from_secs(600);
+    let running = fixture.start(config);
+    assert!(
+        eventually(WAIT, || !LENT.lock().unwrap().is_empty()).await,
+        "the tail offers its files"
+    );
+    fs::write(&log, "one\nha").unwrap();
+    assert!(eventually(WAIT, || fixture.delivered() == ["one"]).await);
+
+    take_all();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .unwrap()
+        .write_all(b"lf\nthree\n")
+        .unwrap();
+    assert!(
+        eventually(WAIT, || fixture.delivered() == ["one", "half", "three"]).await,
+        "the file taken back is read on from the half line: {:?}",
+        fixture.delivered()
+    );
+
+    let moved = fixture.log("app.log.1");
+    fs::rename(&log, &moved).unwrap();
+    append(&moved, &lines("four", 0..1));
+    let made = fixture.log("made");
+    append(&made, &lines("five", 0..1));
+    fs::rename(&made, &log).unwrap();
+    take_all();
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 5).await);
+
+    // Moved to where no pattern looks, with a line the tail has not read.
+    append(&log, &lines("six", 0..1));
+    fs::rename(&log, fixture.dir.path().join("archived.log")).unwrap();
+    take_all();
+    let all_in = eventually(WAIT, || fixture.delivered().len() >= 6).await;
+    running.stop().await;
+
+    let mut got = fixture.delivered();
+    got.sort();
+    assert!(all_in, "{got:?}");
+    let want = [
+        "five-00000",
+        "four-00000",
+        "half",
+        "one",
+        "six-00000",
+        "three",
+    ];
+    assert_eq!(got, want);
 }

@@ -22,6 +22,7 @@ use time::{OffsetDateTime, UtcOffset};
 use super::container::{parse_cri, parse_docker, pod_fields};
 use super::dns::{self, DateOrder, MAX_LABEL_BYTES, MAX_NAME_BYTES};
 use super::format::{Format, MAX_NAMES_BYTES, Names, split_csv};
+use super::held::Held;
 use super::{
     Encoding, Head, Text, Tracked, align, decode_position, encode_position, line_limit, take_lines,
 };
@@ -147,9 +148,10 @@ pub fn lines(data: &[u8]) {
     };
     let mut tracked = Tracked {
         path: PathBuf::new(),
+        real: PathBuf::new(),
         path_text: String::new(),
         pod: None,
-        file,
+        file: Held::new(file),
         text,
         head: Head::of(b""),
         settled_len: 0,

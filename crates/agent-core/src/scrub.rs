@@ -558,6 +558,34 @@ mod tests {
     }
 
     #[test]
+    fn the_default_scrub_masks_a_credential_in_a_url_and_keeps_the_rest_of_the_line() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        let line = |value: &str, name: &str| {
+            format!(
+                r#"203.0.113.7 - - [22/Dec/2026:03:14:07 +0000] "GET /orders?{name}={value}&page=2 HTTP/1.1" 200 512 "-" "curl/8.18.0""#
+            )
+        };
+        let random = concat!("9f8e7d6c5b4a", "39281706f5e4d3c2b1a0");
+        let mut leaks = Vec::new();
+        for (name, value) in [
+            ("api_key", random),
+            ("apikey", random),
+            ("api-key", random),
+            ("access_token", random),
+            ("token", random),
+            ("password", "hunter2"),
+        ] {
+            let mut event = json!({ "message": line(value, name) });
+            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            let after = event["message"].as_str().unwrap();
+            if after.contains(value) || !after.contains("&page=2 HTTP/1.1") {
+                leaks.push(after.to_owned());
+            }
+        }
+        assert!(leaks.is_empty(), "{leaks:#?}");
+    }
+
+    #[test]
     fn a_password_masked_inside_json_text_leaves_the_json_readable() {
         let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
         for text in [
