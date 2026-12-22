@@ -55,11 +55,15 @@ use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceStats;
 use crate::throttle::Throttle;
 
+use held::Held;
+pub use held::{Lease, Lender, set_lender};
+
 mod container;
 mod dns;
 mod format;
 #[doc(hidden)]
 pub(crate) mod fuzz;
+mod held;
 
 use container::{Origin, Piece, Stream};
 pub use dns::DateOrder;
@@ -560,11 +564,13 @@ impl TailWindow {
 
 struct Tracked {
     path: PathBuf,
+    /// The path the file is expected to open as.
+    real: PathBuf,
     /// `path` as text, for the records.
     path_text: String,
     /// The pod a CRI log path names, or the container a Docker log path names.
     pod: Option<Map<String, Value>>,
-    file: File,
+    file: Held,
     text: Text,
     head: Head,
     /// Bytes the head held when the layout was settled.
@@ -819,6 +825,8 @@ struct Tail {
     last_scan: Option<Instant>,
     /// What the store holds for these patterns, when they have been listed before.
     listed: Option<Listed>,
+    /// A file taken back is not where it was, so the paths are listed at the next poll.
+    rescan: bool,
     /// What the source reports to the heartbeat.
     stats: Arc<SourceStats>,
 }
@@ -844,7 +852,7 @@ impl Drop for Tail {
 
 /// A file a scan opened, with its index as the scan read it.
 struct Opened {
-    file: File,
+    file: Held,
     index: Option<String>,
 }
 
@@ -912,8 +920,8 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(file: &File) -> Self {
-        let meta = file.metadata().ok();
+    fn of(meta: io::Result<fs::Metadata>) -> Self {
+        let meta = meta.ok();
         Self {
             len: meta.as_ref().map_or(u64::MAX, fs::Metadata::len),
             modified: meta.and_then(|m| m.modified().ok()),
@@ -953,15 +961,17 @@ impl Tail {
             unopened: HashMap::new(),
             last_scan: None,
             listed,
+            rescan: false,
         }
     }
 
     /// Polls until shutdown or until the pipeline closes.
     fn run(mut self, handle: &Handle) {
         while !self.ctx.shutdown.is_cancelled() {
-            let scan_due = self
-                .last_scan
-                .is_none_or(|at| at.elapsed() >= self.config.scan);
+            let scan_due = self.rescan
+                || self
+                    .last_scan
+                    .is_none_or(|at| at.elapsed() >= self.config.scan);
             if scan_due && self.scan().is_err() {
                 return;
             }
@@ -1004,6 +1014,7 @@ impl Tail {
         let first = self.last_scan.is_none();
         self.last_scan = Some(Instant::now());
         let began = SystemTime::now();
+        self.rescan = false;
 
         let streams: Vec<StreamId> = self.tracked.keys().cloned().collect();
         for stream in streams {
@@ -1027,12 +1038,14 @@ impl Tail {
             seen.insert(stream.clone());
             if let Some(tracked) = self.tracked.get_mut(&stream) {
                 tracked.set_path(path, &self.config.format);
+                tracked.real.clone_from(real);
+                tracked.file.found();
             } else if let Some(opened) = opened {
-                if self.closed.get(&stream) == Some(&Stamp::of(&opened.file)) {
+                if self.closed.get(&stream) == Some(&Stamp::of(opened.file.metadata())) {
                     continue;
                 }
                 self.closed.remove(&stream);
-                self.track(stream, path, opened, first, &mut moved)?;
+                self.track(stream, (path, real), opened, first, &mut moved)?;
             }
         }
         self.closed.retain(|stream, _| seen.contains(stream));
@@ -1079,6 +1092,7 @@ impl Tail {
         let mut more = false;
         let streams: Vec<StreamId> = self.tracked.keys().cloned().collect();
         for stream in streams {
+            self.take_back(&stream)?;
             let growth = self.read_stream(&stream)?;
             more |= growth == Growth::Full;
             let Some(tracked) = self.tracked.get_mut(&stream) else {
@@ -1104,7 +1118,7 @@ impl Tail {
                 tracing::debug!(path = %tracked.path.display(), "file left the glob and went quiet; releasing it");
                 self.release(&stream)?;
             } else if tracked.idle_polls >= self.config.close_after_idle_polls {
-                let stamp = Stamp::of(&tracked.file);
+                let stamp = Stamp::of(tracked.file.metadata());
                 // Bytes written since the last read would sit under the stamp and never reopen it.
                 if stamp.len != tracked.read_at {
                     tracked.idle_polls = 0;
@@ -1116,6 +1130,41 @@ impl Tail {
             }
         }
         Ok(more)
+    }
+
+    /// Opens a file again that another program was given, and reads on from where it was. One
+    /// that has left its path is followed, and the paths are listed at the next poll.
+    fn take_back(&mut self, stream: &StreamId) -> Result<(), Closed> {
+        let Some(tracked) = self.tracked.get_mut(stream) else {
+            return Ok(());
+        };
+        if tracked.file.is_lent() {
+            let path = &tracked.path;
+            let opened = open_held(path, self.config.links, &tracked.real, self.owners.as_ref());
+            match opened {
+                Ok(Opened { mut file, index }) if index == tracked.index => {
+                    if file.seek(SeekFrom::Start(tracked.read_at)).is_err() {
+                        return Ok(());
+                    }
+                    tracked.file = file;
+                }
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    tracing::debug!(path = %path.display(), error = %e, "cannot take the file back yet; will retry");
+                    return Ok(());
+                }
+                Ok(_) | Err(_) => {
+                    self.rescan = true;
+                    let from = SeekFrom::Start(tracked.read_at);
+                    let followed = tracked.file.follow();
+                    if let Err(e) = followed.and_then(|()| tracked.file.seek(from)) {
+                        tracing::debug!(path = %tracked.path.display(), error = %e, "cannot follow the file that was here");
+                        return self.close(stream);
+                    }
+                }
+            }
+        }
+        tracked.file.renew();
+        Ok(())
     }
 
     /// Stops reading a stream, remembering where it got to for a later rediscovery. A last
@@ -1252,12 +1301,20 @@ impl Tail {
                 return Some((stream, None));
             }
         }
-        let mut file = match open_file(path, self.config.links, real, self.owners.as_ref()) {
-            Ok(file) => {
+        // Nor does a fingerprinted one, whose head the scan has checked in the file it holds.
+        if fingerprint
+            && before.is_some()
+            && let Some((stream, _)) = self.tracked.iter().find(|(_, t)| t.index == before)
+        {
+            return Some((stream.clone(), None));
+        }
+        let opened = open_held(path, self.config.links, real, self.owners.as_ref());
+        let Opened { mut file, index } = match opened {
+            Ok(opened) => {
                 if self.unopened.remove(path).is_some() {
                     tracing::info!(path = %path.display(), "file opens now");
                 }
-                file
+                opened
             }
             Err(e) => {
                 if note_unopened(&mut self.unopened, path, e.kind()) {
@@ -1270,7 +1327,6 @@ impl Tail {
                 return None;
             }
         };
-        let index = native_id(&file, path);
         if cfg!(not(unix)) && index != before {
             tracing::debug!(path = %path.display(), "the path named another file during the open; reading it at the next scan");
             return None;
@@ -1315,7 +1371,7 @@ impl Tail {
     fn track(
         &mut self,
         stream: StreamId,
-        path: &Path,
+        (path, real): (&Path, &Path),
         opened: Opened,
         first_scan: bool,
         moved: &mut Moved<'_>,
@@ -1411,6 +1467,7 @@ impl Tail {
         let mut tracked = Tracked {
             index,
             path: PathBuf::new(),
+            real: real.to_path_buf(),
             path_text: String::new(),
             pod: None,
             file,
@@ -1446,7 +1503,7 @@ impl Tail {
         &mut self,
         stream: &StreamId,
         path: &Path,
-        file: &mut File,
+        file: &mut Held,
         size: u64,
         moved: &mut Moved<'_>,
     ) -> Result<(), Closed> {
@@ -1594,6 +1651,9 @@ impl Tail {
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(Growth::Idle);
         };
+        if tracked.file.is_lent() {
+            return Ok(Growth::Idle);
+        }
         let size = tracked.file.metadata().map_or(tracked.read_at, |m| m.len());
         if size < tracked.read_at {
             tracing::warn!(path = %tracked.path.display(), "file was truncated; reading from the start");
@@ -1602,6 +1662,7 @@ impl Tail {
         }
         let chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
             Ok(chunk) => chunk,
+            Err(_) if tracked.file.is_lent() => return Ok(Growth::Idle),
             Err(e) => {
                 tracing::warn!(path = %tracked.path.display(), error = %e, "read failed; will retry");
                 self.stats.note_error(&format!(
@@ -2316,16 +2377,32 @@ const fn own_uid() -> Option<u32> {
 /// the open itself, so is a file with a second hard link, and on Linux and Windows the open
 /// file must be the one the listing named, so a folder swapped for a link in between is caught
 /// too. With `owners`, the open file must belong to one of them.
-fn open_file(
+fn open_held(
     path: &Path,
     links: Links,
     expected: &Path,
     owners: Option<&Owners>,
-) -> io::Result<File> {
+) -> io::Result<Opened> {
     let mut options = OpenOptions::new();
     options.read(true);
     open_flags(&mut options, links);
-    let file = options.open(path)?;
+    let file = Held::open(path, links, || options.open(path))?;
+    match file.with(|file| check_file(file, links, expected, owners)) {
+        // Another program has it already, and a lent file can't be read, checked or not.
+        Err(_) if file.is_lent() => {}
+        checked => checked?,
+    }
+    let index = native_id(&file, path);
+    Ok(Opened { file, index })
+}
+
+/// Refuses an open file that [`open_held`] must not read.
+fn check_file(
+    file: &File,
+    links: Links,
+    expected: &Path,
+    owners: Option<&Owners>,
+) -> io::Result<()> {
     let meta = file.metadata()?;
     let file_type = meta.file_type();
     if links == Links::Skip && file_type.is_symlink() {
@@ -2336,13 +2413,13 @@ fn open_file(
     if !file_type.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
-    if links == Links::Skip && hard_linked(&file, &meta)? {
+    if links == Links::Skip && hard_linked(file, &meta)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "more than one hard link, and links are not followed",
         ));
     }
-    if links == Links::Skip && !opened_as(&file, expected)? {
+    if links == Links::Skip && !opened_as(file, expected)? {
         return Err(io::Error::other(
             "the open file is not the one listed: a folder on its path was swapped for a link",
         ));
@@ -2350,7 +2427,7 @@ fn open_file(
     if let Some(owners) = owners {
         owners.check(&meta)?;
     }
-    Ok(file)
+    Ok(())
 }
 
 /// The accounts one of which must own a file, by id, with their names for a refusal.
@@ -2418,14 +2495,14 @@ const fn account_id(_name: &str) -> Option<u32> {
 /// nothing yet. Unix says so from the link count. Elsewhere the check is whether `path` still
 /// resolves, so a file moved out from under the patterns counts as well.
 #[cfg(unix)]
-fn deleted_len(file: &File, _path: &Path) -> Option<u64> {
+fn deleted_len(file: &Held, _path: &Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata().ok()?;
     (meta.nlink() == 0).then_some(meta.len())
 }
 
 #[cfg(not(unix))]
-fn deleted_len(file: &File, path: &Path) -> Option<u64> {
+fn deleted_len(file: &Held, path: &Path) -> Option<u64> {
     if !matches!(fs::metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound) {
         return None;
     }
@@ -2536,7 +2613,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// The identity of an open file, as `device-inode`.
 #[cfg(unix)]
-fn native_id(file: &File, _path: &Path) -> Option<String> {
+fn native_id(file: &Held, _path: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata().ok()?;
     Some(format!("{}-{}", meta.dev(), meta.ino()))
@@ -2544,7 +2621,7 @@ fn native_id(file: &File, _path: &Path) -> Option<String> {
 
 /// The identity of the file at `path`, read by path and not from the open handle.
 #[cfg(not(unix))]
-fn native_id(_file: &File, path: &Path) -> Option<String> {
+fn native_id(_file: &Held, path: &Path) -> Option<String> {
     path_id(path)
 }
 
@@ -2554,7 +2631,7 @@ fn path_id(path: &Path) -> Option<String> {
 }
 
 /// Up to `max` bytes from the start of `file`, leaving its position where it was.
-fn read_head(file: &mut File, max: usize) -> io::Result<Vec<u8>> {
+fn read_head<F: Read + Seek>(file: &mut F, max: usize) -> io::Result<Vec<u8>> {
     let position = file.stream_position()?;
     file.seek(SeekFrom::Start(0))?;
     let mut head = Vec::with_capacity(max);
@@ -2607,7 +2684,12 @@ fn tail_matches<F: Read + Seek>(file: &mut F, offset: u64, check: Head) -> io::R
 
 /// Whether `position` was taken in `file`, whose first bytes are `head`: the stored head starts
 /// it, and the bytes before the offset are the ones stored. A check the position lacks passes.
-fn describes(position: &Position, head: &[u8], file: &mut File, size: u64) -> io::Result<bool> {
+fn describes<F: Read + Seek>(
+    position: &Position,
+    head: &[u8],
+    file: &mut F,
+    size: u64,
+) -> io::Result<bool> {
     if position.head.is_some_and(|was| !was.matches(head)) {
         return Ok(false);
     }
@@ -2727,8 +2809,8 @@ fn resettle(tracked: &mut Tracked, config: &FileTailConfig, read_to: u64) -> boo
 
 /// The field names the head of a file holds before `limit`, found by taking its lines as they
 /// would have been taken, for a stream resumed past them.
-fn scan_names(
-    file: &mut File,
+fn scan_names<F: Read + Seek>(
+    file: &mut F,
     text: Text,
     format: &Format,
     first: u64,
@@ -3765,9 +3847,10 @@ mod tests {
         let temp = tempfile::NamedTempFile::new().unwrap();
         let tracked = Tracked {
             path: temp.path().to_path_buf(),
+            real: temp.path().to_path_buf(),
             path_text: String::new(),
             pod: None,
-            file: temp.reopen().unwrap(),
+            file: Held::new(temp.reopen().unwrap()),
             text,
             head: Head::of(b""),
             settled_len: 0,
@@ -3922,7 +4005,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let path = fifo;
         std::thread::spawn(move || {
-            let _ = tx.send(open_file(&path, Links::Skip, &path, None).is_err());
+            let _ = tx.send(open_held(&path, Links::Skip, &path, None).is_err());
         });
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(5)),
@@ -3946,13 +4029,13 @@ mod tests {
 
         let path = logs.join("sub").join("app.log");
         let expected = fs::canonicalize(&logs).unwrap().join("sub").join("app.log");
-        assert!(open_file(&path, Links::Skip, &expected, None).is_ok());
+        assert!(open_held(&path, Links::Skip, &expected, None).is_ok());
 
         fs::remove_dir_all(logs.join("sub")).unwrap();
         symlink(&outside, logs.join("sub")).unwrap();
-        assert!(open_file(&path, Links::Skip, &expected, None).is_err());
+        assert!(open_held(&path, Links::Skip, &expected, None).is_err());
         assert!(
-            open_file(&path, Links::Follow, &expected, None).is_ok(),
+            open_held(&path, Links::Follow, &expected, None).is_ok(),
             "followed links are the config's choice"
         );
     }
@@ -3965,20 +4048,20 @@ mod tests {
         let path = folder.join("app.log");
         let other = folder.join("other.log");
         fs::write(&path, "line\n").unwrap();
-        assert!(open_file(&path, Links::Skip, &path, None).is_ok());
+        assert!(open_held(&path, Links::Skip, &path, None).is_ok());
 
         fs::hard_link(&path, &other).unwrap();
         for name in [&path, &other] {
-            let refused = open_file(name, Links::Skip, name, None).unwrap_err();
+            let refused = open_held(name, Links::Skip, name, None).err().unwrap();
             assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         }
         assert!(
-            open_file(&path, Links::Follow, &path, None).is_ok(),
+            open_held(&path, Links::Follow, &path, None).is_ok(),
             "followed links are the config's choice"
         );
 
         fs::remove_file(&other).unwrap();
-        assert!(open_file(&path, Links::Skip, &path, None).is_ok());
+        assert!(open_held(&path, Links::Skip, &path, None).is_ok());
     }
 
     #[cfg(unix)]
@@ -4003,7 +4086,7 @@ mod tests {
         ];
         for (names, opens) in cases {
             let owners = names.as_deref().map(Owners::resolve);
-            match open_file(&path, Links::Skip, &path, owners.as_ref()) {
+            match open_held(&path, Links::Skip, &path, owners.as_ref()) {
                 Ok(_) => assert!(opens, "{names:?} opened"),
                 Err(refused) => {
                     assert!(!opens, "{names:?}: {refused}");

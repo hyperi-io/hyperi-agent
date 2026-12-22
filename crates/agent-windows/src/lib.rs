@@ -29,6 +29,8 @@ pub mod fuzz;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
+pub mod lease;
+#[cfg(windows)]
 pub mod links;
 #[cfg(windows)]
 pub mod net;
