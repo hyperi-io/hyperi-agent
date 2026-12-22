@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_core::cursor::CursorStore;
+use agent_core::cursor::{Cursor, CursorStore, StreamId};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::{
     Encoding, FileTailConfig, FileTailSource, Format, Identity, Links, Start,
@@ -169,25 +169,35 @@ impl Fixture {
         Running { shutdown, task }
     }
 
-    /// The streams with a stored cursor.
-    pub fn stored_streams(&self) -> Vec<String> {
+    /// The stored cursors, less the one saying a source has listed its patterns.
+    fn stored(&self) -> impl Iterator<Item = (StreamId, Cursor)> {
+        CursorStore::open(self.dir.path().join("state").join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .into_iter()
+            .filter(|(stream, _)| !stream.0.ends_with("@listed"))
+    }
+
+    /// Whether the store says a source has listed its patterns.
+    pub fn has_listed(&self) -> bool {
         CursorStore::open(self.dir.path().join("state").join("cursors"))
             .unwrap()
             .load()
             .unwrap()
             .into_keys()
-            .map(|s| s.0)
-            .collect()
+            .any(|stream| stream.0.ends_with("@listed"))
+    }
+
+    /// The streams with a stored cursor.
+    pub fn stored_streams(&self) -> Vec<String> {
+        self.stored().map(|(stream, _)| stream.0).collect()
     }
 
     /// The offset each stored cursor stands at: the first 8 bytes of a file tail cursor.
     pub fn stored_offsets(&self) -> Vec<u64> {
-        CursorStore::open(self.dir.path().join("state").join("cursors"))
-            .unwrap()
-            .load()
-            .unwrap()
-            .into_values()
-            .filter_map(|c| Some(u64::from_le_bytes(*c.0.first_chunk::<8>()?)))
+        self.stored()
+            .filter_map(|(_, c)| Some(u64::from_le_bytes(*c.0.first_chunk::<8>()?)))
             .collect()
     }
 

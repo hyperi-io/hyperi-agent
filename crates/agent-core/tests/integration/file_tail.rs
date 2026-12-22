@@ -211,6 +211,64 @@ async fn start_now_skips_what_is_there_at_the_first_listing_and_reads_later_file
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn start_now_reads_a_file_made_while_the_agent_was_down_from_its_first_byte() {
+    // (what the first run left unread, whether the next run lists other patterns, what is sent).
+    // `down` lines were written while stopped and `up` lines after the restart.
+    let old = Some(Duration::from_secs(3600));
+    let all = vec!["app-down", "app-up", "made-down", "made-up"];
+    let cases = [
+        ("nothing", None, false, all.clone()),
+        ("an old file", old, false, [&all[..], &["old-up"]].concat()),
+        // Which files are new to other patterns can't be told, so each starts at its end.
+        ("nothing", None, true, vec!["app-down", "app-up", "made-up"]),
+    ];
+    for (unread, ignore_older, other_patterns, want) in cases {
+        let fixture = Fixture::new();
+        let (app, made, past) = (
+            fixture.log("app.log"),
+            fixture.log("made.log"),
+            fixture.log("old.log"),
+        );
+        append(&app, &strings(&["app-history"]));
+        if ignore_older.is_some() {
+            append(&past, &strings(&["old-history"]));
+            let two_hours_ago = SystemTime::now() - Duration::from_secs(7200);
+            let file = File::options().write(true).open(&past).unwrap();
+            file.set_modified(two_hours_ago).unwrap();
+        }
+        let mut tail = fixture.tail_config("*.log");
+        tail.start = Start::Now;
+        tail.ignore_older = ignore_older;
+        let running = fixture.start(tail.clone());
+        assert!(eventually(WAIT, || fixture.has_listed()).await);
+        running.kill().await;
+
+        append(&app, &strings(&["app-down"]));
+        append(&made, &strings(&["made-down"]));
+        if ignore_older.is_some() {
+            append(&past, &strings(&["old-down"]));
+        }
+        if other_patterns {
+            tail.paths.push(fixture.log("*.txt").display().to_string());
+        }
+        let files = 2 + usize::from(ignore_older.is_some());
+        let running = fixture.start(tail);
+        assert!(eventually(WAIT, || fixture.stored_streams().len() == files).await);
+        append(&app, &strings(&["app-up"]));
+        append(&made, &strings(&["made-up"]));
+        if ignore_older.is_some() {
+            append(&past, &strings(&["old-up"]));
+        }
+        assert!(eventually(WAIT, || fixture.delivered().len() >= want.len()).await);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        running.stop().await;
+        let mut delivered = fixture.delivered();
+        delivered.sort();
+        assert_eq!(delivered, want, "{unread} unread, {other_patterns}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn utf16_and_byte_order_marks_are_decoded_line_by_line() {
     let fixture = Fixture::new();
     let utf16: Vec<u8> = [0xFF, 0xFE]
