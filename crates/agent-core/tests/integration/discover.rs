@@ -27,8 +27,9 @@ use agent_core::source::Source;
 use crate::common::{Fixture, WAIT, agent, append, eventually, host, pipeline_config};
 
 /// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
-/// each, `log_dir = <dir>` lines in that config naming where its logs go, and a
-/// `refused = <why>` line per path the config names that the service would not read.
+/// each, `log_dir = <dir>` lines in that config naming where its logs go, a `part = <name>`
+/// line naming the log when it is not `main`, and a `refused = <why>` line per path the
+/// config names that the service would not read.
 struct DirService {
     root: PathBuf,
 }
@@ -79,7 +80,11 @@ impl Service for DirService {
         file.scan_ms = 20;
         Ok(Logs {
             sources: vec![LogSource {
-                part: "main".into(),
+                part: text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("part = "))
+                    .unwrap_or("main")
+                    .into(),
                 section: SourceSection::File(file),
             }],
             refused: text
@@ -134,7 +139,8 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
         vec!["testsvc: not installed: no install marker"]
     );
 
-    fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
+    fs::write(root.join("installed"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("d.conf"), "log_dir = /x\npart = log\n").unwrap();
     fs::write(
         root.join("a.conf"),
         format!(
@@ -145,16 +151,18 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
     .unwrap();
     fs::write(root.join("c.conf"), "port = 1\n").unwrap();
     let report = discover(&catalogue(), &services, &listed());
-    assert_eq!(names(&report), vec!["testsvc-a-main"]);
+    assert_eq!(names(&report), vec!["testsvc-a-main", "testsvc-d-log"]);
     assert_eq!(
         paths(&report.found[0]),
         vec![format!("{}/*.log", root.join("logs").display())]
     );
-    assert!(
-        report.found[0].reason.contains("names its main log"),
-        "{}",
-        report.found[0].reason
-    );
+    for (found, says) in report
+        .found
+        .iter()
+        .zip(["names its main log", "names its log"])
+    {
+        assert!(found.reason.ends_with(says), "{}", found.reason);
+    }
     assert_eq!(report.skipped.len(), 3, "{:?}", report.skipped);
     assert_eq!(
         report.skipped[0], "testsvc-a: /x/e.log not read",

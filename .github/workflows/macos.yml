@@ -17,7 +17,7 @@ name: macOS
     secrets:
       UPDATE_SIGNING_KEY:
         required: false
-        description: "The PEM private key that signs SHA256SUMS. Held by the sign job alone."
+        description: "The PEM private key that signs SHA384SUMS and SHA256SUMS. Held by the sign job alone."
       R2_ACCESS_KEY_ID:
         required: false
         description: "Held by the publish job alone."
@@ -97,7 +97,7 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # The tarballs and SBOMs beside a stamped install.sh, and SHA256SUMS over every file.
+  # The tarballs and SBOMs beside a stamped install.sh, and SHA384SUMS and SHA256SUMS over each.
   package:
     needs: build
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
@@ -125,8 +125,9 @@ jobs:
           downloads=https://downloads.hyperi.io/hyperi-agent
           [ "$channel" = release ] || downloads="$downloads/$channel"
           sed -e "s|@DOWNLOADS@|$downloads|" -e "s|@CHANNEL@|$channel|" installer/linux/install.sh >dist/install.sh
-          (cd dist && sha256sum -- * >SHA256SUMS)
-          cat dist/SHA256SUMS
+          (cd dist && sha384sum -- * >../SHA384SUMS && sha256sum -- * >../SHA256SUMS)
+          mv SHA384SUMS SHA256SUMS dist/
+          cat dist/SHA384SUMS dist/SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -134,8 +135,9 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # Holds the update key and runs nothing but the signing, as RSA PKCS#1 v1.5 over SHA-256 the
-  # way msi.yml signs feed.json. The signature is checked against the key install.sh carries.
+  # Holds the update key and runs nothing but the signing, as RSA PKCS#1 v1.5 the way msi.yml
+  # signs feed.json. install.sh reads SHA384SUMS, and copies saved from v0.3.8 or before read
+  # SHA256SUMS. Each signature is checked against the key install.sh carries.
   sign:
     needs: package
     if: inputs.release-version != ''
@@ -152,31 +154,35 @@ jobs:
           name: macos-packages-${{ inputs.release-version }}
           path: dist
 
-      - name: Sign SHA256SUMS
+      - name: Sign the checksums
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::error::UPDATE_SIGNING_KEY is not set, and install.sh refuses an unsigned SHA256SUMS."
+            echo "::error::UPDATE_SIGNING_KEY is not set, and install.sh refuses unsigned checksums."
             exit 1
           fi
           umask 077
           sign=$(mktemp -d)
           printf '%s\n' "$UPDATE_SIGNING_KEY" >"$sign/key"
-          openssl dgst -sha256 -sign "$sign/key" dist/SHA256SUMS | openssl base64 -A >SHA256SUMS.sig
+          for bits in 384 256; do
+            openssl dgst "-sha$bits" -sign "$sign/key" "dist/SHA${bits}SUMS" | openssl base64 -A >"SHA${bits}SUMS.sig"
+          done
           rm -rf "$sign"
           sed -n 's/^update_key=//p' installer/linux/install.sh | openssl base64 -d -A >update-key.der
-          openssl base64 -d -A -in SHA256SUMS.sig -out SHA256SUMS.bin
-          openssl dgst -sha256 -verify update-key.der -keyform DER -signature SHA256SUMS.bin dist/SHA256SUMS
+          for bits in 384 256; do
+            openssl base64 -d -A -in "SHA${bits}SUMS.sig" -out sums.bin
+            openssl dgst "-sha$bits" -verify update-key.der -keyform DER -signature sums.bin "dist/SHA${bits}SUMS"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-packages-${{ inputs.release-version }}-sums-sig
-          path: SHA256SUMS.sig
+          path: SHA*SUMS.sig
           if-no-files-found: error
 
   # Holds the R2 keys and runs nothing but the upload, of the tarballs that were tested and the
-  # SHA256SUMS that was signed.
+  # checksums that were signed.
   publish:
     needs: [package, sign]
     if: inputs.release-version != ''
@@ -202,6 +208,7 @@ jobs:
           VERSION: ${{ inputs.release-version }}
           CHANNEL: ${{ needs.package.outputs.channel }}
         run: |
+          test -s dist/SHA384SUMS.sig
           test -s dist/SHA256SUMS.sig
           prefix=hyperi-agent/macos
           [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/macos"

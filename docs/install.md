@@ -1,6 +1,6 @@
 # Installing hyperi-agent
 
-Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed `SHA256SUMS`. The Windows MSI and the macOS binaries aren't code-signed.
+Each platform installs from a package or tarball, runs the agent as a service, and starts it once a config is in place. The Linux packages are signed, and the tarballs are checked against a signed list of checksums. The Windows MSI and the macOS binaries aren't code-signed.
 
 Each release's MSI, deb, rpm, apk, tarballs, SBOMs and policy templates are attached to its [GitHub release](https://github.com/hyperi-io/hyperi-agent/releases) under versioned names, such as `hyperi-agent_<version>_amd64.deb`. GitHub shows each file's SHA-256 beside it.
 
@@ -39,7 +39,7 @@ A newer MSI upgrades in place and keeps the config and state. Installing an olde
 - `feed.json` carries a valid signature from a pinned key
 - `feed.json` names the MSI's channel
 - `feed.json` has not expired
-- the MSI matches the SHA-256 in `feed.json`
+- the MSI matches the SHA-384 in `feed.json`, or the SHA-256 where a feed has that alone
 
 The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes.
 
@@ -69,7 +69,7 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/macos/latest/install.sh
 sudo sh install.sh
 ```
 
-It checks the tarball against the signed `SHA256SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
+It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
 
 Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 

@@ -71,16 +71,18 @@ echo "ok: install.sh carries installer/update-key.txt"
 signed="${work}/signed"
 mkdir -p "${signed}"
 cp "${pkgs}/${name}" "${signed}/"
-(cd "${signed}" && shasum -a 256 "${name}" >SHA256SUMS)
+(cd "${signed}" && shasum -a 384 "${name}" >SHA384SUMS)
 "${ssl}" genrsa -out "${work}/good.key" 2048 2>/dev/null
 "${ssl}" genrsa -out "${work}/bad.key" 2048 2>/dev/null
 throwaway=$("${ssl}" rsa -in "${work}/good.key" -pubout -outform DER 2>/dev/null | "${ssl}" base64 -A)
 sed "s|^update_key=.*|update_key=${throwaway}|" "${installer}" >"${work}/install.sh"
 sign() {
-	"${ssl}" dgst -sha256 -sign "$1" "${signed}/SHA256SUMS" | "${ssl}" base64 -A >"${signed}/SHA256SUMS.sig"
+	"${ssl}" dgst "-${2:-sha384}" -sign "$1" "${signed}/SHA384SUMS" | "${ssl}" base64 -A >"${signed}/SHA384SUMS.sig"
 }
 
 sign "${work}/bad.key"
+refuses "no good signature" env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh"
+sign "${work}/good.key" sha256
 refuses "no good signature" env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh"
 sign "${work}/good.key"
 cp "${signed}/${name}" "${work}/${name}"

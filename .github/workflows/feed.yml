@@ -69,7 +69,10 @@ jobs:
           foreach ($key in ((Get-Content -Raw installer/update-key.txt).Trim() -split ',')) {
             $rsa = [Security.Cryptography.RSA]::Create()
             $rsa.ImportParameters([Security.Cryptography.RSAParameters]@{ Modulus = [Convert]::FromBase64String($key.Trim()); Exponent = [byte[]](1, 0, 1) })
-            if ($rsa.VerifyData($bytes, $signature, 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { $verified = $true }
+            # v0.3.8's feed is signed over SHA-256.
+            foreach ($hash in 'SHA384', 'SHA256') {
+              if ($rsa.VerifyData($bytes, $signature, $hash, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { $verified = $true }
+            }
           }
           if (-not $verified) { throw "$base/feed.json is not signed by a committed update key." }
           $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
@@ -106,7 +109,7 @@ jobs:
           $signer = [Security.Cryptography.RSA]::Create()
           $signer.ImportFromPem($env:UPDATE_SIGNING_KEY)
           $signed = $signer.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
-            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            [Security.Cryptography.HashAlgorithmName]::SHA384, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
           [Convert]::ToBase64String($signed) | Set-Content -Encoding ascii -NoNewline feed.json.sig
           Get-Content feed.json
           "prefix=$prefix" | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT

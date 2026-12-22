@@ -53,13 +53,17 @@ Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon
 
 CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
-File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that.
-
 `collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level (`collection.level: low`, `medium` or `high`) never steps.
 
 Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped, and the two hold times damp a catch-up that goes back over budget. macOS reads the same sources at every level, so there the budget only reports.
 
 The heartbeat's `collection` field has the level, whether it's pinned, the budget, the measured rate, the 10 busiest streams and the last step.
+
+## Windows log files
+
+File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that.
+
+Windows PowerShell 5.1's `Add-Content` fails on a file any other program has open for reading. The agent closes a file after 5 minutes with no new line, so a script that logs more often than that loses lines. Append with `Out-File -Append -Encoding utf8` instead.
 
 ## Container hosts
 

@@ -317,7 +317,7 @@ $updateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $otherKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $release = Join-Path $feedDir 'hyperi-agent-next.msi'
 Copy-Item $Second $release
-$releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+$releaseHash = (Get-FileHash -LiteralPath $release -Algorithm SHA384).Hash
 $UpdateScript = Join-Path $env:ProgramFiles 'HyperI\Agent\Update-HyperIAgent.ps1'
 $SettingsFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-settings.json'
 $StatusFile = Join-Path $env:ProgramFiles 'HyperI\Agent\update-status.json'
@@ -335,7 +335,7 @@ function Write-SignedJson([string] $path, $fields, $signer, [string] $hash = 'SH
 
 # A feed that passes every check, with `$change` overriding fields, signed by `$signer`.
 function Write-Feed($signer, [hashtable] $change = @{}, [string] $hash = 'SHA384') {
-    $fields = @{ version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha256 = $releaseHash; channel = $channel; expires = UtcIn 1 }
+    $fields = @{ version = $SecondVersion; msi = 'hyperi-agent-next.msi'; sha384 = $releaseHash; channel = $channel; expires = UtcIn 1 }
     foreach ($name in $change.Keys) { $fields[$name] = $change[$name] }
     Write-SignedJson (Join-Path $feedDir 'feed.json') $fields $signer $hash
 }
@@ -395,6 +395,7 @@ Check ($settings.healthWindowSeconds -eq 900) "the health window is 15 minutes (
 Set-UpdateSetting 'healthWindowSeconds' 45
 $firstVersion = Get-AgentVersion
 # The installed release, published beside latest/ as a release is, for the rollback to fetch.
+# Its feed has SHA-256 alone, as v0.3.8's does.
 $previousDir = Join-Path $feedRoot "v$firstVersion"
 New-Item -ItemType Directory -Force $previousDir | Out-Null
 Copy-Item $First (Join-Path $previousDir 'hyperi-agent-first.msi')
@@ -415,7 +416,8 @@ Check ((@($after.defaultKeys) -contains 'AAAA') -and $after.defaultFeed -eq 'htt
 Check ($LASTEXITCODE -eq 0) 'the original defaults are restored'
 
 foreach ($case in @(
-        @{ change = @{ sha256 = ('0' * 64) }; signer = $updateKey; reason = 'has SHA-256'; what = 'a wrong hash' },
+        @{ change = @{ sha384 = ('0' * 96) }; signer = $updateKey; reason = 'has SHA-384'; what = 'a wrong hash' },
+        @{ change = @{ sha384 = $null; sha256 = ('0' * 64) }; signer = $updateKey; reason = 'has SHA-256'; what = 'a wrong hash in a feed with SHA-256 alone' },
         @{ change = @{}; signer = $otherKey; reason = 'not signed by a pinned update key'; what = 'a feed signed by another key' },
         @{ change = @{}; signer = $updateKey; hash = 'SHA1'; reason = 'not signed by a pinned update key'; what = 'a feed signed over SHA-1' },
         @{ change = @{}; signer = $null; reason = 'feed.json.sig'; what = 'an unsigned feed' },

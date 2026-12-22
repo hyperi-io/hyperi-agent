@@ -282,7 +282,7 @@ function Read-SignedFeed([string] $Base, [string] $Dir, $Settings, [Collections.
     return $release
 }
 
-# Fetches the MSI `$Release` names into `$Dir`, holds it, and returns its path once its SHA-256
+# Fetches the MSI `$Release` names into `$Dir`, holds it, and returns its path once its hash
 # matches the feed.
 function Get-ReleaseMsi([string] $Base, $Release, [string] $Dir, [Collections.ArrayList] $Locks) {
     $msiName = Get-FeedField $Release 'msi'
@@ -296,11 +296,13 @@ function Get-ReleaseMsi([string] $Base, $Release, [string] $Dir, [Collections.Ar
     return $msi
 }
 
+# Checks SHA-384, or SHA-256 for a feed from v0.3.8 or before, which a rollback can read.
 function Assert-MsiHash([string] $Msi, $Release) {
-    $hash = (Get-FileHash -LiteralPath $Msi -Algorithm SHA256).Hash
-    $feedHash = Get-FeedField $Release 'sha256'
+    $bits = if (Get-OptionalField $Release 'sha384') { 384 } else { 256 }
+    $hash = (Get-FileHash -LiteralPath $Msi -Algorithm "SHA$bits").Hash
+    $feedHash = Get-FeedField $Release "sha$bits"
     if ($hash -ne $feedHash.ToUpperInvariant()) {
-        throw "$(Split-Path $Msi -Leaf) has SHA-256 $hash, and the feed says $feedHash."
+        throw "$(Split-Path $Msi -Leaf) has SHA-$bits $hash, and the feed says $feedHash."
     }
 }
 

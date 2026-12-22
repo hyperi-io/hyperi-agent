@@ -109,18 +109,18 @@ repo_key() {
 # It's carried here, not fetched, so a changed download host can't swap it with the tarball.
 update_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgBmCZ303Sjgy4QCLrn8Yv0iWmnshhTJ+ijRWZigyD1cTwzbCTPi+zeAQeL4XynbmsK4ZVCjxN8tmkOYL9QBGAceUpi2tq5c/AdfPb2xezdYO7t5aXH9EQ9ZOg0+On/oPib2dIXIi/06IIz/zn9Wk35wAkrE2/WgLmRjKn4qDq0K7AdqZXDKhGGynNcV8KLTm0NysUw6xZfTpkr4rsJvY6tI6yYVES2/gUaVnDCpmlqsEBP3WBD2REhO92RgTaGzFQrmHDc0ch2BRjLUMtDkY87+HORCe06Yy9jATpNsqBs3nD+4Z/H3qzLqy+j/T+l1hmghlfVm2I73D4PsLNhyW/FEY6/zKosdSudd/FmxNZJiNJWD7EjnFoJaEFkiZd1WB1XA7xa0fIoXYyV3SeKzuXtojAxFpQs5YbBxevpXqQn3cOMl8EdOBPFVLDWn/gWt4VeuuFhYrALgb2jAd1F1CmhrfGUieJnYzPjqg2W6GDMOt2Ju10bXjaVeNpfds1lPixBI0ZKfPYqk3oD30SLx7i/iVf/B6deB1fvuTM4oT/ijHHQfhagJp2ab3LYA89afdwkp21Z4JIAzGmJah8kTDiFTIRRA86Xc3JHUB7BmG6Wm815wu2b/0KklVl2Hyql5Wn/dCmtyhd+ZYJ0fIkqomECAwEAAQ==
 
-# Checks SHA256SUMS against its RSA signature, then the tarball against its line in it, and stops
+# Checks SHA384SUMS against its RSA signature, then the tarball against its line in it, and stops
 # the install on any failure. /usr/bin/openssl is the system's LibreSSL, which SIP keeps unchanged.
 verify_macos() {
-	fetch SHA256SUMS "${work}/SHA256SUMS"
-	fetch SHA256SUMS.sig "${work}/SHA256SUMS.sig"
+	fetch SHA384SUMS "${work}/SHA384SUMS"
+	fetch SHA384SUMS.sig "${work}/SHA384SUMS.sig"
 	printf '%s' "${update_key}" | /usr/bin/openssl base64 -d -A -out "${work}/update-key.der"
-	/usr/bin/openssl base64 -d -A -in "${work}/SHA256SUMS.sig" -out "${work}/SHA256SUMS.bin"
-	/usr/bin/openssl dgst -sha256 -verify "${work}/update-key.der" -keyform DER -signature "${work}/SHA256SUMS.bin" "${work}/SHA256SUMS" >/dev/null 2>&1 ||
-		die "SHA256SUMS has no good signature from HyperI's update key"
-	sum=$(grep " ${name}\$" "${work}/SHA256SUMS" | cut -d' ' -f1)
-	[ -n "${sum}" ] || die "SHA256SUMS doesn't list ${name}"
-	[ "$(shasum -a 256 "${work}/hyperi-agent.tar.gz" | cut -d' ' -f1)" = "${sum}" ] ||
+	/usr/bin/openssl base64 -d -A -in "${work}/SHA384SUMS.sig" -out "${work}/SHA384SUMS.bin"
+	/usr/bin/openssl dgst -sha384 -verify "${work}/update-key.der" -keyform DER -signature "${work}/SHA384SUMS.bin" "${work}/SHA384SUMS" >/dev/null 2>&1 ||
+		die "SHA384SUMS has no good signature from HyperI's update key"
+	sum=$(grep " ${name}\$" "${work}/SHA384SUMS" | cut -d' ' -f1)
+	[ -n "${sum}" ] || die "SHA384SUMS doesn't list ${name}"
+	[ "$(shasum -a 384 "${work}/hyperi-agent.tar.gz" | cut -d' ' -f1)" = "${sum}" ] ||
 		die "the tarball doesn't match its signed checksum"
 }
 
