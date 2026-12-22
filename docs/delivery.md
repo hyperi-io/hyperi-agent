@@ -61,9 +61,9 @@ sink:
 
 A receiver on a P-256 or RSA certificate, a self-signed one included, takes `signatures: public_pki`. `cnsa2-strict` takes no exception. The profiles and the names an exception takes are scalo's: <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>
 
-`cargo build --features fips` runs TLS for every sink on AWS-LC's FIPS 140-3 module, from its 4.x branch, which CMVP certificates #5595 and #5596 cover ([FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md)). The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
+`cargo build --features fips` runs TLS for every sink on AWS-LC's FIPS 140-3 module, from its 4.x branch. AWS-LC's [FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md) lists its certificates. The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
-The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds a FIPS 140-3 certificate. A certificate covers one build of one source tree, so the build follows AWS-LC's validated procedure, and that procedure needs Go. Go runs at build time, and the `fips` feature alone needs it. The default build's aws-lc-rs needs neither Go nor CMake.
+The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds a FIPS 140-3 certificate. Its build needs Go at build time, for the `fips` feature alone. The default build's aws-lc-rs needs neither Go nor CMake.
 
 ## OTLP
 
