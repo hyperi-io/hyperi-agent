@@ -95,7 +95,7 @@ A receiver on a public site, with an RSA or P-256 certificate, also needs `tls: 
 Put it at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then install. The script adds HyperI's signed apt, dnf, zypper or apk repo and installs from it, and the service starts:
 
 ```bash
-curl -fsSLO https://downloads.hyperi.io/hyperi-agent/beta/linux/latest/install.sh
+curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
