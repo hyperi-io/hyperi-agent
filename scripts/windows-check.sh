@@ -17,6 +17,13 @@ default_work='C:\work'
 host="${1:?usage: scripts/windows-check.sh <user@host> [work dir]}"
 work="${2:-${default_work}}"
 run="hyperi-agent-$(date +%Y%m%d-%H%M%S)"
+min_free_gb=5
+# Before the copy, which hangs for good on a full disk.
+free="$(ssh -o ConnectTimeout=10 "${host}" powershell -NoProfile -Command '[int]((Get-PSDrive C).Free/1GB)' | tr -d '\r')"
+if ! [[ "${free}" =~ ^[0-9]+$ ]] || ((free < min_free_gb)); then
+	echo "${host} has ${free:-no answer about} GB free, and the check needs ${min_free_gb}" >&2
+	exit 1
+fi
 ref="$(git stash create)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT

@@ -20,14 +20,33 @@ New-Item -ItemType Directory -Force $src | Out-Null
 tar -xmf $tar -C $src
 Remove-Item -LiteralPath $tar, $PSCommandPath -Force
 Set-Location $src
+# A build of every target takes about 10 GB, and old ones stay in the target dir until cleaned.
+$free = (Get-PSDrive (Split-Path $Work -Qualifier).TrimEnd(':')).Free / 1GB
+if ($free -lt 40) {
+    "{0:n0} GB free, so the old builds go" -f $free
+    cargo clean --profile dev
+}
 
+# sshd leaves a dropped session's processes running, so each step ends once its sshd is gone.
+$up = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
+while ($up -and $up.Name -notlike 'sshd*') { $up = Get-CimInstance Win32_Process -Filter "ProcessId=$($up.ParentProcessId)" }
+$sshd = if ($up) { Get-Process -Id $up.ProcessId }
 $failed = @()
-cargo clippy --workspace --lib --bins --features jemalloc -- -D warnings
-if ($LASTEXITCODE) { $failed += 'clippy' }
-cargo clippy --workspace --tests --features jemalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic
-if ($LASTEXITCODE) { $failed += 'clippy --tests' }
-cargo nextest run -p agent-windows
-if ($LASTEXITCODE) { $failed += 'nextest agent-windows' }
+function Step([string] $Name, [string] $Arguments) {
+    $step = Start-Process cargo -ArgumentList $Arguments -NoNewWindow -PassThru
+    # PowerShell 5.1 reports no ExitCode unless the handle was read while the process ran.
+    $null = $step.Handle
+    while (-not $step.WaitForExit(1000)) {
+        if ($sshd -and $sshd.HasExited) {
+            taskkill /T /F /PID $step.Id
+            exit 1
+        }
+    }
+    if ($step.ExitCode) { $script:failed += $Name }
+}
+Step 'clippy' 'clippy --workspace --lib --bins --features jemalloc -- -D warnings'
+Step 'clippy --tests' 'clippy --workspace --tests --features jemalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic'
+Step 'nextest agent-windows' 'nextest run -p agent-windows'
 
 if ($failed) {
     "FAILED on ${env:COMPUTERNAME}: $($failed -join ', ')"
