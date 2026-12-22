@@ -3,6 +3,24 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.8](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.7...v0.3.8) (2026-12-22)
+
+### Bug Fixes
+
+* clear the CodeQL pointer and test logging alerts ([74aef71](https://github.com/hyperi-io/hyperi-agent/commit/74aef71ef8c4b1398b9b14edface8c7a6e9db620))
+* **deps:** lock grippo 0.5.3 ([b70b2d7](https://github.com/hyperi-io/hyperi-agent/commit/b70b2d7a2e245e4825d0aa3281b9b7f3054a155e))
+* **deps:** lock grippo 0.5.4 ([a0da0a2](https://github.com/hyperi-io/hyperi-agent/commit/a0da0a278498f8e620a9d71f571ac9f1ad0cfde8))
+* **deps:** update grippo to 0.5.10 ([ed4bd47](https://github.com/hyperi-io/hyperi-agent/commit/ed4bd4778cb48986df60810e344e2fd27df962a2))
+* **deps:** update rust-dependencies ([#224](https://github.com/hyperi-io/hyperi-agent/issues/224)) ([cce8457](https://github.com/hyperi-io/hyperi-agent/commit/cce84574afd540672fce63cf5f66a11bfd46ceb2))
+* **deps:** update signpath/github-action-submit-signing-request action to v3.2 ([#225](https://github.com/hyperi-io/hyperi-agent/issues/225)) ([c9de138](https://github.com/hyperi-io/hyperi-agent/commit/c9de138cc9693348e149ec15f04b3d8d4dcd687d))
+* **installer:** run install.sh from main on its last line ([a434657](https://github.com/hyperi-io/hyperi-agent/commit/a434657c85be9859d22e2bed929f2fe18025f8ea))
+* **pipeline:** store cursors for a batch sent at stop ([3f32900](https://github.com/hyperi-io/hyperi-agent/commit/3f329006bd490d9aedc29c5374aff24cd5517f32))
+* release hyperi-agent on the GA channel ([fd574a0](https://github.com/hyperi-io/hyperi-agent/commit/fd574a09a6169609ee3a07ef37bdb1e156bf8e8d))
+* **release:** attach macOS assets for Apple silicon only ([0fb4548](https://github.com/hyperi-io/hyperi-agent/commit/0fb45481b8ba13915d6f5045b0e9f999c345af5a))
+* run the commit-msg fallback on Python 3.15 ([bf5d69a](https://github.com/hyperi-io/hyperi-agent/commit/bf5d69aaa07f31eb05d10101cd6fea20c504b888))
+* **test:** hold the CRI run until its cutting piece arrives ([a547550](https://github.com/hyperi-io/hyperi-agent/commit/a547550a4c3e1916433608b9aa15b6360bb736ec))
+* verify update feeds over SHA-384 and test against scalo TLS rules ([96d1a1a](https://github.com/hyperi-io/hyperi-agent/commit/96d1a1a7604cc362242579a3202ad3263759bd4b))
+
 ## [0.3.7](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.6...v0.3.7) (2026-12-17)
 
 ### Bug Fixes
