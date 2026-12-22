@@ -302,9 +302,11 @@ jobs:
           if ($env:VERSION -ne $env:RELEASE_VERSION) {
             throw "The tag builds $env:VERSION, not the released $env:RELEASE_VERSION."
           }
+          $sha384 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash
+          # v0.3.8's update task reads sha256 alone.
           $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
           $expires = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-          @{ version = $env:VERSION; msi = $env:FIRST; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires } |
+          @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires } |
             ConvertTo-Json | Set-Content -Encoding ascii feed.json
           if (-not $env:UPDATE_SIGNING_KEY) {
             Write-Host '::warning::UPDATE_SIGNING_KEY is not set, so feed.json goes out unsigned and the update task refuses it.'
@@ -313,7 +315,7 @@ jobs:
           $rsa = [Security.Cryptography.RSA]::Create()
           $rsa.ImportFromPem($env:UPDATE_SIGNING_KEY)
           $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
-            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            [Security.Cryptography.HashAlgorithmName]::SHA384, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
           [Convert]::ToBase64String($signature) | Set-Content -Encoding ascii -NoNewline feed.json.sig
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -389,7 +391,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $feed = Get-Content -Raw feed.json | ConvertFrom-Json
-          if ($feed.msi -ne $env:FIRST -or $feed.sha256 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash) {
+          if ($feed.msi -ne $env:FIRST -or $feed.sha384 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash) {
             throw "feed.json does not describe $env:FIRST."
           }
           $sbom = "hyperi-agent-$env:VERSION.cdx.json"

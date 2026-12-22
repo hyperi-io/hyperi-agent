@@ -228,14 +228,14 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
                     {
                         section.set_filters(rules);
                     }
+                    let what = if log.part == "log" {
+                        "log".to_owned()
+                    } else {
+                        format!("{} log", log.part)
+                    };
                     report.found.push(Detected {
                         section,
-                        reason: format!(
-                            "{}; {} names its {} log",
-                            copy.detail,
-                            config.display(),
-                            log.part
-                        ),
+                        reason: format!("{}; {} names its {what}", copy.detail, config.display()),
                     });
                 }
             }
