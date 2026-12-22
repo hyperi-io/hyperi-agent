@@ -14,6 +14,9 @@
 //! byte offset just past the last complete line handed to the pipeline, with the head of the
 //! file it was taken in, so a file replaced while the agent was stopped is read from its start.
 //!
+//! Under [`Start::Now`] a source also stores that it has listed its patterns. A file with no
+//! cursor after that is one made since, and is read from its first byte.
+//!
 //! With `multiline` set, lines are joined into records. A record held in memory keeps the
 //! cursor at its first line, so a restart replays it whole. With a `format` set, a record's
 //! fields are split out, and the field names in force are kept in the cursor. A container
@@ -814,6 +817,8 @@ struct Tail {
     /// Paces every record of the source, when it has a cap.
     throttle: Option<Throttle>,
     last_scan: Option<Instant>,
+    /// What the store holds for these patterns, when they have been listed before.
+    listed: Option<Listed>,
     /// What the source reports to the heartbeat.
     stats: Arc<SourceStats>,
 }
@@ -843,6 +848,62 @@ struct Opened {
     index: Option<String>,
 }
 
+/// What a source stores once it has listed its patterns under [`Start::Now`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Listed {
+    /// When these patterns were first listed, in milliseconds since 1970.
+    since: u64,
+    /// Whether the last listing left a file or folder unread, so a file with no cursor may be
+    /// an old one.
+    unread: bool,
+    /// A hash of the settings that decide which files are found and how they are named.
+    patterns: [u8; 16],
+}
+
+impl Listed {
+    fn stream(prefix: &str) -> StreamId {
+        StreamId(format!("{prefix}@listed"))
+    }
+
+    fn patterns(config: &FileTailConfig) -> [u8; 16] {
+        Head::of(format!("{:?}", (&config.paths, config.links, config.identity)).as_bytes()).hash
+    }
+
+    fn encode(self) -> Cursor {
+        let mut bytes = Vec::with_capacity(25);
+        bytes.extend_from_slice(&self.since.to_le_bytes());
+        bytes.push(u8::from(self.unread));
+        bytes.extend_from_slice(&self.patterns);
+        Cursor(Bytes::from(bytes))
+    }
+
+    fn decode(cursor: &Cursor) -> Option<Self> {
+        let (since, rest) = cursor.0.split_first_chunk::<8>()?;
+        let (unread, patterns) = rest.split_first()?;
+        Some(Self {
+            since: u64::from_le_bytes(*since),
+            unread: *unread != 0,
+            patterns: patterns.try_into().ok()?,
+        })
+    }
+
+    /// Whether a file with no cursor was made since the patterns were first listed. Where an old
+    /// file could have none, its creation time decides, and one without that counts as old.
+    fn is_new(self, meta: &fs::Metadata) -> bool {
+        !self.unread
+            || meta
+                .created()
+                .is_ok_and(|created| unix_millis(created) >= self.since)
+    }
+}
+
+fn unix_millis(at: SystemTime) -> u64 {
+    at.duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or_default()
+}
+
 /// A file's size and modified time, to tell whether a closed file has changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
@@ -862,6 +923,11 @@ impl Stamp {
 
 impl Tail {
     fn new(config: Arc<FileTailConfig>, prefix: String, ctx: SourceCtx) -> Self {
+        let listed = ctx
+            .cursors
+            .get(&Listed::stream(&prefix))
+            .and_then(Listed::decode)
+            .filter(|l| l.patterns == Listed::patterns(&config));
         Self {
             stamp: Interned::new(record::Stamp {
                 host: config.host.clone(),
@@ -886,6 +952,7 @@ impl Tail {
             refused: HashSet::new(),
             unopened: HashMap::new(),
             last_scan: None,
+            listed,
         }
     }
 
@@ -936,6 +1003,7 @@ impl Tail {
     fn scan(&mut self) -> Result<(), Closed> {
         let first = self.last_scan.is_none();
         self.last_scan = Some(Instant::now());
+        let began = SystemTime::now();
 
         let streams: Vec<StreamId> = self.tracked.keys().cloned().collect();
         for stream in streams {
@@ -944,7 +1012,7 @@ impl Tail {
 
         let network = network_mounts();
         let mut seen = HashSet::new();
-        let listed = self.discover();
+        let (listed, complete) = self.discover();
         self.unopened.retain(|path, _| listed.contains_key(path));
         let mut moved = Moved::new(&listed);
         for (path, real) in &listed {
@@ -970,8 +1038,29 @@ impl Tail {
         self.closed.retain(|stream, _| seen.contains(stream));
         self.dormant.retain(|stream, _| seen.contains(stream));
         self.seen = seen;
+        self.note_listed(began, complete)?;
         self.publish_held();
         self.clean_removed()
+    }
+
+    /// Stores that the patterns have been listed, after the cursors of the files found. Sent
+    /// again only when what it says changes.
+    fn note_listed(&mut self, began: SystemTime, complete: bool) -> Result<(), Closed> {
+        if self.config.start != Start::Now {
+            return Ok(());
+        }
+        let stream = Listed::stream(&self.prefix);
+        self.seen.insert(stream.clone());
+        let now = Listed {
+            since: self.listed.map_or_else(|| unix_millis(began), |l| l.since),
+            unread: !complete || !self.unopened.is_empty() || !self.dormant.is_empty(),
+            patterns: Listed::patterns(&self.config),
+        };
+        if self.listed != Some(now) {
+            self.send_cursor(stream, None, now.encode())?;
+            self.listed = Some(now);
+        }
+        Ok(())
     }
 
     /// Reports the bytes held in files that are open here and deleted from disk.
@@ -1079,8 +1168,8 @@ impl Tail {
     }
 
     /// Every file the patterns match, with the path each is expected to open as, links
-    /// skipped unless followed.
-    fn discover(&mut self) -> BTreeMap<PathBuf, PathBuf> {
+    /// skipped unless followed, and whether every folder on the way could be listed.
+    fn discover(&mut self) -> (BTreeMap<PathBuf, PathBuf>, bool) {
         let config = Arc::clone(&self.config);
         let mut walk = Walk::new(config.links);
         for pattern in &config.paths {
@@ -1107,7 +1196,8 @@ impl Tail {
                 "listing stopped at {MAX_SCAN_ENTRIES} entries; some files may not be read until the patterns are narrowed"
             ));
         }
-        walk.found
+        let complete = !walk.capped && !walk.denied && self.refused.is_empty();
+        (walk.found, complete)
     }
 
     /// The fixed part of a pattern resolved through links and kept from the first time it
@@ -1237,8 +1327,11 @@ impl Tail {
         let size = meta.len();
         self.take_moved(&stream, path, &mut file, size, moved)?;
         let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
+        let from_end = first_scan
+            && self.config.start == Start::Now
+            && !self.listed.is_some_and(|l| l.is_new(&meta));
         if stored.is_none() && self.is_too_old(&meta) {
-            if first_scan && self.config.start == Start::Now {
+            if from_end {
                 self.dormant.insert(stream, size);
             }
             return Ok(());
@@ -1299,9 +1392,7 @@ impl Tail {
                 Some(end) if end <= size => align(end.max(bom), bom, text),
                 // A file shorter than a byte order mark may be growing into one, so it is read
                 // from the head and settled again.
-                _ if first_scan && self.config.start == Start::Now && size >= MAX_BOM as u64 => {
-                    align(size.max(bom), bom, text)
-                }
+                _ if from_end && size >= MAX_BOM as u64 => align(size.max(bom), bom, text),
                 _ => bom,
             },
         };
@@ -2819,6 +2910,8 @@ struct Walk {
     max_depth: usize,
     entries: usize,
     capped: bool,
+    /// Whether a folder that exists could not be listed.
+    denied: bool,
     /// Folders already entered, as device and inode, when links are followed.
     visited: HashSet<(u64, u64)>,
     /// Each file found, mapped to the path it is expected to open as.
@@ -2832,6 +2925,7 @@ impl Walk {
             max_depth: 0,
             entries: 0,
             capped: false,
+            denied: false,
             visited: HashSet::new(),
             found: BTreeMap::new(),
         }
@@ -2937,8 +3031,12 @@ impl Walk {
 
     /// The entries of a folder. A link is a plain entry unless links are followed.
     fn list(&mut self, dir: &Path) -> Vec<Entry> {
-        let Ok(read) = fs::read_dir(readable(dir)) else {
-            return Vec::new();
+        let read = match fs::read_dir(readable(dir)) {
+            Ok(read) => read,
+            Err(e) => {
+                self.denied |= e.kind() != io::ErrorKind::NotFound;
+                return Vec::new();
+            }
         };
         let mut entries = Vec::new();
         for item in read.filter_map(Result::ok) {

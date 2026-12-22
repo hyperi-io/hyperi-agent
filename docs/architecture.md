@@ -19,7 +19,7 @@ Each step is a box or arrow in Figure 1.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor. Each line's record id hashes the install's id, the stream, the byte offset and the line's bytes. So a resent line keeps its id and a line whose bytes changed gets a different one. Past `max_events_per_sec` a source stops reading until the next second, so nothing is dropped.
 3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields`, and numbers each record in its stream (`stream` and `seq`, from 1). A receiver that finds a `seq` missing has lost a record on the way.
 4. Sink delivers the batch, retries it, holds it, or narrows a rejected batch to the one bad record ([delivery.md](delivery.md)).
-5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's position to one cursor file: temp file, sync, rename. A crash before that resends the batch. A stream's first position is stored at once, so a restart never moves `start: now` forward. A graceful stop gives the batch in hand up to 5 seconds.
+5. Once every record in a batch is delivered or rejected, Pipeline writes every stream's position to one cursor file: temp file, sync, rename. A crash before that resends the batch. A stream's first position is stored at once, so a restart never moves `start: now` forward. A log made while the agent was down is read from its first line. A graceful stop gives the batch in hand up to 5 seconds.
 
 ## Components
 
