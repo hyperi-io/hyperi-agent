@@ -781,7 +781,7 @@ impl<'p> Batcher<'p> {
                 () = tokio::time::sleep(MEMORY_RECHECK), if held => {}
                 received = rx.recv(), if !held => {
                     let Some(envelope) = received else { return };
-                    self.accept(envelope).await;
+                    self.accept(envelope, rx).await;
                     let full = self.pending_records >= self.config.max_events
                         || self.pending_bytes >= self.config.max_bytes;
                     if full && self.flush().await.is_err() {
@@ -821,35 +821,52 @@ impl<'p> Batcher<'p> {
     }
 
     /// Stores a new stream's starting position at once, without a spool, and adds anything else
-    /// to the batch.
-    async fn accept(&mut self, envelope: Envelope) {
-        if let Some(record) = &envelope.record {
-            self.left_channel(&record.stamp.source.name);
-        }
-        if self
-            .spooling
-            .as_ref()
-            .is_some_and(|s| envelope.start_no <= s.floor)
-        {
-            return;
-        }
-        if self.is_start_marker(&envelope) {
-            let stale = self
-                .latest_start
-                .get(&envelope.stream)
-                .is_some_and(|latest| envelope.start_no < *latest);
-            if stale {
-                return;
+    /// to the batch. The positions waiting behind it in `rx` go to the store in the same write,
+    /// as a first listing sends one for every file.
+    async fn accept(&mut self, envelope: Envelope, rx: &mut mpsc::Receiver<Envelope>) {
+        let mut next = Some(envelope);
+        while let Some(envelope) = next.take() {
+            if let Some(record) = &envelope.record {
+                self.left_channel(&record.stamp.source.name);
+            }
+            if self
+                .spooling
+                .as_ref()
+                .is_some_and(|s| envelope.start_no <= s.floor)
+            {
+                continue;
             }
             // Through the spool it waits its turn, or it could pass a batch not yet settled.
-            if self.spooling.is_none() {
-                let marker = HashMap::from([(envelope.stream.clone(), envelope.cursor.clone())]);
-                if self.commit(marker, HashMap::new()).await {
-                    return;
+            if self.spooling.is_some() || !self.is_start_marker(&envelope) {
+                self.push(envelope);
+                continue;
+            }
+            let mut markers = HashMap::from([(envelope.stream.clone(), envelope)]);
+            while let Ok(envelope) = rx.try_recv() {
+                if !self.is_start_marker(&envelope) || markers.contains_key(&envelope.stream) {
+                    next = Some(envelope);
+                    break;
+                }
+                markers.insert(envelope.stream.clone(), envelope);
+            }
+            markers.retain(|_, marker| !self.is_stale(marker));
+            let cursors = markers
+                .iter()
+                .map(|(stream, marker)| (stream.clone(), marker.cursor.clone()))
+                .collect();
+            if !self.commit(cursors, HashMap::new()).await {
+                for marker in markers.into_values() {
+                    self.push(marker);
                 }
             }
         }
-        self.push(envelope);
+    }
+
+    /// Whether a later start of its source has already sent for this stream.
+    fn is_stale(&self, envelope: &Envelope) -> bool {
+        self.latest_start
+            .get(&envelope.stream)
+            .is_some_and(|latest| envelope.start_no < *latest)
     }
 
     /// A position with no record, for a stream that has no stored cursor and nothing waiting.
@@ -959,7 +976,7 @@ impl<'p> Batcher<'p> {
                     Err(Stopped)
                 };
             };
-            self.accept(envelope).await;
+            self.accept(envelope, rx).await;
             if self.pending_records >= self.config.max_events
                 || self.pending_bytes >= self.config.max_bytes
             {
@@ -1255,9 +1272,9 @@ impl<'p> Batcher<'p> {
                         .map_err(|_| Stopped);
                 }
                 done = &mut work => return Ok(done),
-                received = next_envelope(rx.as_deref_mut(), room) => match received {
-                    Some(envelope) => self.accept(envelope).await,
-                    None => rx = None,
+                received = next_envelope(rx.as_deref_mut(), room) => match (received, rx.as_deref_mut()) {
+                    (Some(envelope), Some(rx)) => self.accept(envelope, rx).await,
+                    _ => rx = None,
                 },
             }
         }
@@ -1892,6 +1909,67 @@ mod tests {
     impl Logged {
         fn holds(&self, text: &str) -> bool {
             String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+        }
+    }
+
+    #[tokio::test]
+    async fn starting_positions_waiting_together_are_stored_together_and_before_any_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let cursors = dir.path().join("cursors");
+        // (whether the store's writes fail, streams stored, envelopes left in the batch).
+        for (blocked, stored, batched) in [(true, 0, 502), (false, 500, 2)] {
+            let blocker = cursors.join("cursors.tmp");
+            if blocked {
+                std::fs::create_dir_all(&blocker).unwrap();
+            } else {
+                std::fs::remove_dir(&blocker).unwrap();
+            }
+            let pipeline = Pipeline::new(
+                Vec::new(),
+                Arc::new(Gated {
+                    open: Arc::new(AtomicBool::new(true)),
+                }),
+                CursorStore::open(&cursors).unwrap(),
+                NdjsonFile::new(
+                    dir.path().join("rejects.ndjson"),
+                    crate::file_sink::Rotation {
+                        max_bytes: u64::MAX,
+                        keep: 1,
+                    },
+                ),
+                record("agent", OffsetDateTime::now_utc()),
+                PipelineConfig::default(),
+                Arc::new(PipelineStats::default()),
+            );
+            let mut batcher = Batcher::new(
+                &pipeline,
+                Arc::default(),
+                HashMap::new(),
+                CancellationToken::new(),
+                None,
+            );
+            let at = |stream: usize, cursor: &'static [u8], record| Envelope {
+                stream: StreamId(format!("file:{stream}")),
+                record,
+                cursor: Cursor(bytes::Bytes::from_static(cursor)),
+                start_no: 1,
+            };
+            let (tx, mut rx) = mpsc::channel(1024);
+            for stream in 1..500 {
+                tx.try_send(at(stream, b"start", None)).unwrap();
+            }
+            let read = record("file", OffsetDateTime::now_utc());
+            tx.try_send(at(7, b"read", Some(read))).unwrap();
+            tx.try_send(at(8, b"moved", None)).unwrap();
+
+            batcher.accept(at(0, b"start", None), &mut rx).await;
+            while let Ok(envelope) = rx.try_recv() {
+                batcher.accept(envelope, &mut rx).await;
+            }
+            let held = CursorStore::open(&cursors).unwrap().load().unwrap();
+            assert_eq!(held.len(), stored, "blocked: {blocked}");
+            assert!(held.values().all(|c| &*c.0 == b"start"), "{blocked}");
+            assert_eq!(batcher.pending.len(), batched, "blocked: {blocked}");
         }
     }
 
