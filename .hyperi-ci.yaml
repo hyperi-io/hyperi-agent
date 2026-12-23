@@ -26,7 +26,7 @@ quality:
   # `all` would switch on the fips feature, which needs CMake and Go and builds the FIPS module.
   # The fips workflow builds and tests it.
   rust:
-    features: jemalloc
+    features: jemalloc,mimalloc
     feature_matrix:
       exclude:
         - fips
@@ -38,14 +38,14 @@ quality:
 test:
   enabled: true
   rust:
-    features: jemalloc
+    features: jemalloc,mimalloc
   coverage: false
 build:
   enabled: true
   strategies:
   - native
   rust:
-    features: jemalloc
+    features: jemalloc,mimalloc
     # The agent runs on any x86_64 customer host, so it builds for the baseline CPU.
     cpu_floor:
       enabled: false

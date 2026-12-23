@@ -44,8 +44,8 @@ function Step([string] $Name, [string] $Arguments) {
     }
     if ($step.ExitCode) { $script:failed += $Name }
 }
-Step 'clippy' 'clippy --workspace --lib --bins --features jemalloc -- -D warnings'
-Step 'clippy --tests' 'clippy --workspace --tests --features jemalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic'
+Step 'clippy' 'clippy --workspace --lib --bins --features jemalloc,mimalloc -- -D warnings'
+Step 'clippy --tests' 'clippy --workspace --tests --features jemalloc,mimalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic'
 Step 'nextest agent-windows' 'nextest run -p agent-windows'
 
 if ($failed) {
