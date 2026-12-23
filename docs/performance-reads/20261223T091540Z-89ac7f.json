@@ -1,0 +1,9066 @@
+{
+ "run_id": "20261223T091540Z-89ac7f",
+ "job_id": "7025745f",
+ "started_at": "2026-12-23T09:15:40Z",
+ "host_class": "i7-1255U x86_64",
+ "load_1m": 0.0791015625,
+ "fallback_host": false,
+ "held_lease": true,
+ "filter": "",
+ "reads": [
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.77863625,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 16,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845025.344625,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 308,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 307,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.0285475,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 258,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 257,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.2310625,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962706.6665,
+   "warm_count": 3966605,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833467.205294118,
+   "warm_count": 2837356,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 406,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138862.507135,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 525,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 523,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841675.8456857143,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 420,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 420,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467350.8494222222,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 476,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 475,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.377035,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 446,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 445,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439300.085025,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 318,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 316,
+     "sibling_busy_ticks": 65,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435387.46658125,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 1,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399504.692888,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.76857375,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845211.70875,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 307,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 307,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.9882825,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.412895,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3963144.638333333,
+   "warm_count": 3966807,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 395,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834274.006176471,
+   "warm_count": 2836700,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.8658575,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841669.9698428571,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 391,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 391,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467342.9079333334,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 453,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 453,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138848.5670075,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 520,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 519,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439292.41055833333,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 317,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 317,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435384.6071375,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 412,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 411,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 2,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399540.68632,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 412,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.7688225,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 854836.637775,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 331,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 330,
+     "sibling_busy_ticks": 46,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97124.2668025,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 268,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 268,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.7729625,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962692.57075,
+   "warm_count": 3966563,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834823.930705882,
+   "warm_count": 2836623,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 410,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.288035,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 437,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 437,
+     "sibling_busy_ticks": 2,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.8944,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 399,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 400,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467363.3250222222,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 453,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 451,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.01637,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439303.86346666666,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 323,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 321,
+     "sibling_busy_ticks": 88,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435387.656225,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 400,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 3,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399555.289496,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 475,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 472,
+     "sibling_busy_ticks": 25,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.76861125,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 16,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845029.3154,
+   "warm_count": 843288,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 324,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 324,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97124.1359025,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 267,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 266,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.514915,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 445,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 445,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3964967.26325,
+   "warm_count": 3978632,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 31,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833426.739176471,
+   "warm_count": 2837359,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 418,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.3995575,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 436,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 436,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.8677,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467341.6160222222,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.56598,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 433,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 432,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439296.326275,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 301,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 302,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435382.4591375,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 399,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 4,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399449.076168,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75852375,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 854635.9233,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 311,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 311,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.01778,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 257,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 256,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.99465,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 528,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 526,
+     "sibling_busy_ticks": 207,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962450.7495,
+   "warm_count": 3970256,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 417,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 417,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2835733.084529412,
+   "warm_count": 2835671,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.7192475,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841671.6444285715,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467342.7283777779,
+   "warm_count": 1484732,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 455,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 454,
+     "sibling_busy_ticks": 45,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.319405,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 432,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439303.31614166667,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 306,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 305,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435385.0508,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 5,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399496.81248,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75878625,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 16,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 854826.976125,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 314,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 315,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.9845225,
+   "warm_count": 118955,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.0661525,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962861.376416667,
+   "warm_count": 3966962,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 406,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 406,
+     "sibling_busy_ticks": 9,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2837320.246,
+   "warm_count": 2837897,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138860.3057425,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 519,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 517,
+     "sibling_busy_ticks": 115,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841673.6008428572,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467348.4991777777,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 462,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 460,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.4029675,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 444,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439303.35205833334,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 306,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 307,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435388.7500875,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 416,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 415,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 6,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399641.16772,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.7588525,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845209.66365,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.9568575,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 148117.65171,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 478,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 477,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962395.82175,
+   "warm_count": 3966111,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834999.6656470587,
+   "warm_count": 2838613,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 411,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 412,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.41712,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.5761571429,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467358.1200666667,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 518,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 517,
+     "sibling_busy_ticks": 152,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.61444,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 456,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 455,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439292.0043166667,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 313,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 312,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435382.05104375,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 420,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 7,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399639.249776,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 412,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75890375,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845028.410325,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 321,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 322,
+     "sibling_busy_ticks": 18,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.1031275,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 262,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 261,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.9962175,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 432,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 4,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3963174.03075,
+   "warm_count": 3967123,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834890.533764706,
+   "warm_count": 2837882,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 410,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.4025825,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 428,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 427,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.1790142857,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 391,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467340.881177778,
+   "warm_count": 1484732,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138852.505935,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439303.84099166666,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 383,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 382,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435382.6988,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 400,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 399,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 8,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399612.801792,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 425,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 425,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.7685825,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 16,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845033.057775,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 331,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 330,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97124.19771,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 268,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 267,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.40893,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 446,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 444,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962599.111916667,
+   "warm_count": 3969946,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 405,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 405,
+     "sibling_busy_ticks": 10,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834362.2634117645,
+   "warm_count": 2838322,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 44,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.73102,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 438,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841671.0351714286,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 395,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 394,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467343.6121111112,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.866625,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439296.3437083333,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 301,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 300,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435384.5997125,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 9,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399625.695528,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.758805,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845224.41655,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 341,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 341,
+     "sibling_busy_ticks": 89,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.137365,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 261,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 261,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138846.88845,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 496,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 494,
+     "sibling_busy_ticks": 29,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3963599.59825,
+   "warm_count": 3968479,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833466.9524117648,
+   "warm_count": 2837887,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 428,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 428,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.3077525,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841674.8610571428,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 53,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467342.260888889,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.904625,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 433,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 433,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439290.90264166665,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 300,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 300,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435387.63490625,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 10,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399567.687056,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75897375,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845211.24225,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 311,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.069945,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 261,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 260,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138848.0164375,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 438,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962900.3035833333,
+   "warm_count": 3968284,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 474,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 473,
+     "sibling_busy_ticks": 116,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834139.620882353,
+   "warm_count": 2837360,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138858.9552475,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 462,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 462,
+     "sibling_busy_ticks": 2,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841672.7850428572,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 411,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 410,
+     "sibling_busy_ticks": 2,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467365.2346222221,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 453,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 453,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.116015,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439293.514675,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 307,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 306,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435383.3280875,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 415,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 51,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 11,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399477.406384,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 404,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75859125,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845024.5344,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.91963,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.86663,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3963095.8144166665,
+   "warm_count": 3968458,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2835389.793117647,
+   "warm_count": 2836704,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 410,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.435155,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 438,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 437,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 851282.4484428571,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467398.607111111,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 584,
+     "sibling_busy_ticks": 198,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 581,
+     "sibling_busy_ticks": 130,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.200305,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 455,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 455,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439298.83425,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 312,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 312,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435381.25026875,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 12,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399537.917664,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 418,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 418,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75877625,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845024.570525,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 309,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 309,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.37465,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 270,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 271,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.7203675,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962606.2190833334,
+   "warm_count": 3968607,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834978.4096470587,
+   "warm_count": 2837455,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 418,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 417,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.69985,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841669.7729428571,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 391,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 389,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467341.9163555556,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138852.0613575,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439300.9764583333,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 348,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 346,
+     "sibling_busy_ticks": 6,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435385.011225,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 447,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 447,
+     "sibling_busy_ticks": 188,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 13,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399600.291912,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 424,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 424,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.768575,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845219.88605,
+   "warm_count": 843476,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 327,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 327,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.2669675,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 268,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 269,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.1699675,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962795.11875,
+   "warm_count": 3967600,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834131.972882353,
+   "warm_count": 2837637,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 425,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 425,
+     "sibling_busy_ticks": 56,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138863.0017075,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 851309.3532,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 399,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467338.941111111,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.0527875,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439296.406425,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 304,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 302,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435382.7046375,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 14,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399452.459456,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.76869875,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845243.0903,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 130,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.20697,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 267,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 265,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.68896,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 458,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 457,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3963084.2155,
+   "warm_count": 3968743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833672.644117647,
+   "warm_count": 2837576,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 424,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 424,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.708595,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 458,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 456,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841673.3244285714,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 51,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467342.8848,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 446,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 445,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.55739,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 432,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439302.94109166664,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 302,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 302,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435382.29463125,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 15,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399484.385016,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75852875,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 854170.1747,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 313,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 312,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97123.966075,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 257,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 256,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.516395,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 433,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962651.0629166667,
+   "warm_count": 3965487,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 479,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 478,
+     "sibling_busy_ticks": 117,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833474.9792941175,
+   "warm_count": 2836218,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 417,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 416,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.77056,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 464,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 465,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841672.0202714286,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 406,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467344.8109555556,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 457,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 455,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138852.3907575,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 450,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 450,
+     "sibling_busy_ticks": 65,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439297.891125,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 305,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 305,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435381.293725,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 400,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 16,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399496.347912,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 416,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.7585275,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845025.353675,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 309,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.083525,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 258,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 257,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138848.279045,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 443,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962947.4123333334,
+   "warm_count": 3968715,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833377.720117647,
+   "warm_count": 2838871,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 406,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 405,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138863.1005825,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841681.2816,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 460,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 458,
+     "sibling_busy_ticks": 202,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467349.4934222223,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 475,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 474,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.4092125,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 457,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 456,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439294.29226666666,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 311,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 311,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435382.66826875,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 17,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399541.146352,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 422,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 421,
+     "sibling_busy_ticks": 9,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75883625,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845213.865775,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 309,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 309,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.9678725,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.23013,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 436,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 436,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962946.4975,
+   "warm_count": 3966447,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 395,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834026.4155294118,
+   "warm_count": 2838608,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.502105,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 433,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.5982428571,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467366.2183333333,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 448,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 447,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.905545,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 446,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 445,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439299.06391666667,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 314,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 313,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435383.36385,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 486,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 484,
+     "sibling_busy_ticks": 175,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 18,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399613.571544,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 426,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.768575,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 16,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845218.829075,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 332,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 332,
+     "sibling_busy_ticks": 5,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.1751,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 265,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 264,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.3534575,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 444,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 14,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962487.322583333,
+   "warm_count": 3968139,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 395,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2835255.3462941176,
+   "warm_count": 2835705,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 420,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 420,
+     "sibling_busy_ticks": 4,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.79222,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 429,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.1574714286,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 395,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 393,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467340.0756666667,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.923705,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439295.6720416667,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 302,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 301,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435385.36665,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 404,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 19,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399584.297936,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 406,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.758965,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845032.340825,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 333,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 333,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97123.8192175,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 332,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 329,
+     "sibling_busy_ticks": 200,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138848.1018275,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 476,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 476,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3963591.737,
+   "warm_count": 3978304,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834407.0842941175,
+   "warm_count": 2838952,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 425,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 424,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.70013,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 457,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 456,
+     "sibling_busy_ticks": 64,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841670.3679285714,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 392,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 391,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467340.9151333333,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 440,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.063445,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 435,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439294.0185666667,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 303,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 303,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435381.39215625,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 399,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 20,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399623.367856,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 402,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 401,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.7587825,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845024.090975,
+   "warm_count": 843316,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 308,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 308,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.941075,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.8143075,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962509.36725,
+   "warm_count": 3969325,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833586.7558235293,
+   "warm_count": 2837489,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 532,
+     "sibling_busy_ticks": 197,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 528,
+     "sibling_busy_ticks": 119,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138858.8329425,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 456,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 454,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841673.2952571429,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 414,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467366.4160666666,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 454,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 454,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.5805725,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 450,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 451,
+     "sibling_busy_ticks": 62,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439298.3417916667,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 307,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 306,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435381.22859375,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 398,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 21,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399719.560352,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 404,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 403,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75852625,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 854819.682775,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97121.9808,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 255,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 254,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.6780675,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 430,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 428,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962760.1960833333,
+   "warm_count": 3970632,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834015.7638235292,
+   "warm_count": 2839124,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 420,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.244345,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 439,
+     "sibling_busy_ticks": 21,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841686.0686571428,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 480,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 479,
+     "sibling_busy_ticks": 172,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467345.8601333334,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 460,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 461,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138851.820825,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 451,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 449,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439295.0847333333,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 313,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 312,
+     "sibling_busy_ticks": 5,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435385.4925875,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 410,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 409,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 22,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399588.745784,
+   "warm_count": 465587,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 419,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 418,
+     "sibling_busy_ticks": 46,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.75866875,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 14,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845213.214425,
+   "warm_count": 843475,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 310,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 309,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.038205,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 257,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 257,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.2682925,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 444,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 444,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962574.16575,
+   "warm_count": 3967014,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 395,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2834262.859,
+   "warm_count": 2838175,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 413,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 412,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.84633,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 2,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841669.8978285714,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 392,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 392,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467341.3044666667,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138853.8514625,
+   "warm_count": 152343,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 482,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 482,
+     "sibling_busy_ticks": 131,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439294.85030833335,
+   "warm_count": 470744,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 315,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 315,
+     "sibling_busy_ticks": 2,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435383.9510875,
+   "warm_count": 434046,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 437,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 437,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 23,
+   "side": "after",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399457.58056,
+   "warm_count": 465586,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 434,
+     "sibling_busy_ticks": 1,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1804.76877,
+   "warm_count": 5268,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 15,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 16,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/read_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 845028.417725,
+   "warm_count": 843287,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 316,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 317,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W1/split_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 97122.19806,
+   "warm_count": 118954,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 263,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 263,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138847.920015,
+   "warm_count": 152353,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 457,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 457,
+     "sibling_busy_ticks": 50,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/default_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 3962895.34125,
+   "warm_count": 3966597,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 397,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W2/secrets_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 2833213.9832941177,
+   "warm_count": 2837181,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 408,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138859.40422,
+   "warm_count": 152368,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 432,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 431,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/drop_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 841669.5296142857,
+   "warm_count": 858560,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 396,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 394,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W3/mask_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 1467342.0470222223,
+   "warm_count": 1484731,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 442,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 441,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/copy_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 138850.435315,
+   "warm_count": 152342,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 481,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 480,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/http_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 439296.4274666667,
+   "warm_count": 470743,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 303,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 303,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/json_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 435385.46375,
+   "warm_count": 434047,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 407,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  },
+  {
+   "seq": 24,
+   "side": "before",
+   "revision": "dfdc69706004",
+   "id": "W4/otlp_b64",
+   "metric": "instructions",
+   "row_kind": "whole",
+   "value": 399552.450104,
+   "warm_count": 465585,
+   "cpus": [
+    {
+     "cpu": 0,
+     "interval_ticks": 471,
+     "sibling_busy_ticks": 0,
+     "sibling_cpu": 1
+    },
+    {
+     "cpu": 2,
+     "interval_ticks": 470,
+     "sibling_busy_ticks": 105,
+     "sibling_cpu": 3
+    }
+   ],
+   "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "hostname": "host-b095aa2a",
+    "kernel": "7.0.0-48-generic"
+   }
+  }
+ ],
+ "counter_floor": {
+  "host-b095aa2a": 2763
+ },
+ "burnt_floor": {
+  "host-b095aa2a": 2763
+ }
+}
