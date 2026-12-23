@@ -111,9 +111,10 @@ license = "Apache-2.0"
 
 [features]
 default = []
-# jemalloc for the Linux build. It does nothing on Windows, which uses mimalloc, or on macOS, which
-# uses the system allocator, so hyperi-ci can build every leg with it on.
+# The allocators: jemalloc acts on Linux alone and mimalloc on Windows alone, so hyperi-ci can build
+# every leg with both on. macOS uses the system allocator.
 jemalloc = ["dep:tikv-jemallocator"]
+mimalloc = ["dep:mimalloc"]
 # Runs TLS on aws-lc-rs's FIPS 140-3 module, and refuses to start on any other provider.
 fips = ["agent-core/fips"]
 
@@ -140,7 +141,7 @@ tikv-jemallocator = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 agent-windows.workspace = true
-mimalloc.workspace = true
+mimalloc = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true

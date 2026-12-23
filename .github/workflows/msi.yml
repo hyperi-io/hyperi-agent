@@ -82,7 +82,7 @@ jobs:
           cargo update --workspace
 
       - name: Build the agent
-        run: cargo build --release --locked
+        run: cargo build --release --locked --features mimalloc
 
       # The runner has the Visual C++ runtime, and a clean server does not. -products * finds Build
       # Tools as well as Visual Studio, as a self-hosted runner may carry only Build Tools.
@@ -157,7 +157,7 @@ jobs:
           if ((Get-FileHash cdx.zip -Algorithm SHA256).Hash -ne $env:CDX_SHA256) { throw 'cargo-cyclonedx does not match its pinned digest' }
           Expand-Archive cdx.zip -DestinationPath cdx
           $env:PATH = (Get-ChildItem cdx -Recurse -Filter cargo-cyclonedx.exe | Select-Object -First 1).DirectoryName + ";$env:PATH"
-          cargo cyclonedx --format json --spec-version 1.6 --target x86_64-pc-windows-msvc
+          cargo cyclonedx --format json --spec-version 1.6 --features mimalloc --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item hyperi-agent.cdx.json "hyperi-agent-$env:VERSION.cdx.json"
 

@@ -28,7 +28,7 @@ jobs:
             exe: target/release/hyperi-agent
           - os: windows
             runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
-            features: fips
+            features: mimalloc,fips
             exe: target/release/hyperi-agent.exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
