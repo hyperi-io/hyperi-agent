@@ -124,7 +124,7 @@ The agent sends records only to the destinations its config names, and nothing t
 
 ## Documentation
 
-Start with [install](docs/install.md) and [configuration](docs/configuration.md). The [architecture](docs/architecture.md) page shows how a line reaches the receiver, with the detail in [delivery](docs/delivery.md), [collection](docs/collection.md) and [security](docs/security.md). CEL rules and scrubbing are in [filters](docs/filters.md), what the agent measures in [metrics](docs/metrics.md), and Group Policy and Jamf in [managed config](docs/managed-config.md). Contributors start at [working on the code](CONTRIBUTING.md#context).
+Start with [install](docs/install.md) and [configuration](docs/configuration.md). The [architecture](docs/architecture.md) page shows how a line reaches the receiver, with the detail in [delivery](docs/delivery.md), [collection](docs/collection.md) and [security](docs/security.md). CEL rules and scrubbing are in [filters](docs/filters.md), what the agent measures in [metrics](docs/metrics.md), and Group Policy and Jamf in [managed config](docs/managed-config.md). What the hot paths cost is in [performance](docs/performance.md). Contributors start at [working on the code](CONTRIBUTING.md#context).
 
 `hyperi-agent validate --explain` prints what a config will run, and why. `hyperi-agent tap` prints the records the running agent queues to send, as JSON lines.
 

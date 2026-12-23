@@ -50,3 +50,5 @@ skip = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The bench harness, a dev-dependency no build ships.
+allow-git = ["https://github.com/hyperi-io/bench-harness-rs"]

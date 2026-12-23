@@ -15,6 +15,9 @@
 #[cfg(panic = "abort")]
 compile_error!("hyperi-agent needs panic = \"unwind\"");
 
+#[cfg(feature = "bench-internals")]
+#[doc(hidden)]
+pub mod bench;
 pub mod catalogue;
 pub mod cert_health;
 pub mod child;
