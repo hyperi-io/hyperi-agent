@@ -163,10 +163,20 @@ jobs:
 
       - name: Install, upgrade and uninstall
         shell: powershell
-        # Under the job's limit, so a hang fails here and the next step keeps the installer logs.
-        # About 11 of the step's minutes are update task starts, which Windows spaces a minute apart.
+        # The test takes about 4 minutes. It runs as a child, because a hung one can outlast the
+        # step's own limit, and GitHub then keeps no log of the job.
         timeout-minutes: 25
-        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
+        run: |
+          $test = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File installer\test-msi.ps1 -First $env:FIRST -Second $env:SECOND"
+          # Windows PowerShell reads ExitCode as null unless the handle was taken before the exit.
+          $null = $test.Handle
+          if (-not $test.WaitForExit(15 * 60000)) {
+            Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 40 |
+              ForEach-Object { Write-Host "$($_.CreationDate) $($_.ProcessId) (parent $($_.ParentProcessId)) $($_.Name) $($_.CommandLine)" }
+            Write-Host '::error::The MSI test did not finish in 15 minutes. Its last line is above, then the newest processes.'
+            exit 1
+          }
+          exit $test.ExitCode
 
       - name: Keep the MSI and the installer logs
         if: always()
