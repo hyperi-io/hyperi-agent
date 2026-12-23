@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.10](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.9...v0.3.10) (2026-12-23)
+
+### Bug Fixes
+
+* **security:** check Linux tarballs against SHA-384 ([8bf40c3](https://github.com/hyperi-io/hyperi-agent/commit/8bf40c32b9bb642cb62243def49d713bbd87f2b8))
+* update scalo and put mimalloc behind a feature ([914016a](https://github.com/hyperi-io/hyperi-agent/commit/914016a10d5910eacc7a9517b4b08fc1db79c671))
+* **windows:** stop a silent MSI install restarting Windows ([4bcec00](https://github.com/hyperi-io/hyperi-agent/commit/4bcec00ef8762f8b208246e2aa84f100d73c89eb))
+
 ## [0.3.9](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.8...v0.3.9) (2026-12-23)
 
 ### Bug Fixes
