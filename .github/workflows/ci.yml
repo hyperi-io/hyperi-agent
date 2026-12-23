@@ -145,9 +145,9 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
-  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs and SHA256SUMS,
-  # with the packages beside them, and the SHA256SUMS.asc linux-repo signed. install.sh checks the
-  # tarball against that signature.
+  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs, SHA384SUMS and
+  # SHA256SUMS, with the packages beside them, and the .asc linux-repo signed for each listing.
+  # install.sh checks the tarball against SHA384SUMS and its signature.
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
     if: needs.ci.outputs.will-release == 'true'
@@ -173,6 +173,7 @@ jobs:
           VERSION: ${{ needs.ci.outputs.next-version }}
           CHANNEL: ${{ needs.linux-packages-release.outputs.channel }}
         run: |
+          test -s dist/SHA384SUMS.asc
           test -s dist/SHA256SUMS.asc
           prefix=hyperi-agent/linux
           [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
