@@ -3,6 +3,17 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.9](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.8...v0.3.9) (2026-12-23)
+
+### Bug Fixes
+
+* **deps:** update scalo to 2.14.85 ([dc79225](https://github.com/hyperi-io/hyperi-agent/commit/dc79225025d7447e5968bda6e0f0e62cd7741e96))
+* end quietly when the output reader stops early ([09150ab](https://github.com/hyperi-io/hyperi-agent/commit/09150ab7cfecd4482a12f62dccfa7ef3d478fe7d))
+* read a log made while the agent was down from its first line ([2a50d50](https://github.com/hyperi-io/hyperi-agent/commit/2a50d500d1a19c0f6ef6781ab9d91054fcad96e9))
+* **security:** sign the update feed and macOS checksums over SHA-384 ([713d5e8](https://github.com/hyperi-io/hyperi-agent/commit/713d5e846fa005786447503dda40659b89598fcb))
+* store a first listing's file positions together ([be121e4](https://github.com/hyperi-io/hyperi-agent/commit/be121e4656a7c0e44c00ce05061245500d052b86))
+* **windows:** let go of a log file another program opens ([6e1c388](https://github.com/hyperi-io/hyperi-agent/commit/6e1c388348e04b0378e8fc86e69153006a48ab1a)), closes [#229](https://github.com/hyperi-io/hyperi-agent/issues/229)
+
 ## [0.3.8](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.7...v0.3.8) (2026-12-22)
 
 ### Bug Fixes
