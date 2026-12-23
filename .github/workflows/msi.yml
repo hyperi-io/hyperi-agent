@@ -170,7 +170,7 @@ jobs:
           $test = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File installer\test-msi.ps1 -First $env:FIRST -Second $env:SECOND"
           # Windows PowerShell reads ExitCode as null unless the handle was taken before the exit.
           $null = $test.Handle
-          if (-not $test.WaitForExit(20000)) {
+          if (-not $test.WaitForExit(15 * 60000)) {
             Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 40 |
               ForEach-Object { Write-Host "$($_.CreationDate) $($_.ProcessId) (parent $($_.ParentProcessId)) $($_.Name) $($_.CommandLine)" }
             Write-Host '::error::The MSI test did not finish in 15 minutes. Its last line is above, then the newest processes.'
