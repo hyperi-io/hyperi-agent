@@ -38,7 +38,8 @@ quality:
 test:
   enabled: true
   rust:
-    features: jemalloc,mimalloc
+    # The bench's arm check needs bench-internals, which no build below turns on.
+    features: jemalloc,mimalloc,bench-internals
   coverage: false
 build:
   enabled: true
@@ -53,6 +54,16 @@ build:
       - x86_64-unknown-linux-gnu
       - x86_64-pc-windows-msvc
       - aarch64-apple-darwin
+# What `hyperi-ci bench table` builds and runs. docs/performance.md has the steps.
+bench:
+  version: 1
+  profile: bench
+  fixtures: benches/instr/fixtures
+  sources:
+    - kind: gungraun
+      package: hyperi-agent
+      target: instr
+      features: [bench-internals, jemalloc]
 release:
   enabled: true
   channel: release

@@ -58,6 +58,8 @@ use crate::throttle::Throttle;
 use held::Held;
 pub use held::{Lease, Lender, set_lender};
 
+#[cfg(feature = "bench-internals")]
+pub(crate) mod bench;
 mod container;
 mod dns;
 mod format;
