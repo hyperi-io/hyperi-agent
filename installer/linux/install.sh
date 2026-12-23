@@ -58,18 +58,18 @@ n9yipBArJAEA6np4Zyea6WQTRjy00LzHehK8JJRDfW/s//tSyjCyYQsjBQD+MgJP9gKKp3A4Z4gILdib
 BdcBAIDc3MyGGkyf885pZ6oWDyzzA8ReanF8Bn1Q8Orh/sEO
 "
 
-# Checks the tarball against the signed SHA256SUMS beside it, and stops the install on any failure.
+# Checks the tarball against the signed SHA384SUMS beside it, and stops the install on any failure.
 verify_tarball() {
 	command -v gpgv >/dev/null || die "needs gpgv to check the tarball's signature"
-	command -v sha256sum >/dev/null || die "needs sha256sum to check the tarball"
-	fetch SHA256SUMS "${work}/SHA256SUMS"
-	fetch SHA256SUMS.asc "${work}/SHA256SUMS.asc"
+	command -v sha384sum >/dev/null || die "needs sha384sum to check the tarball"
+	fetch SHA384SUMS "${work}/SHA384SUMS"
+	fetch SHA384SUMS.asc "${work}/SHA384SUMS.asc"
 	printf '%s' "${packaging_key}" | base64 -d >"${work}/packaging.gpg"
-	env GNUPGHOME="${work}" gpgv --keyring "${work}/packaging.gpg" "${work}/SHA256SUMS.asc" "${work}/SHA256SUMS" 2>/dev/null ||
-		die "SHA256SUMS has no good signature from HyperI's packaging key"
-	sum=$(grep " hyperi-agent-linux-${arch}.tar.gz\$" "${work}/SHA256SUMS" | cut -d' ' -f1)
-	[ -n "${sum}" ] || die "SHA256SUMS doesn't list hyperi-agent-linux-${arch}.tar.gz"
-	echo "${sum}  ${work}/hyperi-agent.tar.gz" | sha256sum -c - >/dev/null 2>&1 ||
+	env GNUPGHOME="${work}" gpgv --keyring "${work}/packaging.gpg" "${work}/SHA384SUMS.asc" "${work}/SHA384SUMS" 2>/dev/null ||
+		die "SHA384SUMS has no good signature from HyperI's packaging key"
+	sum=$(grep " hyperi-agent-linux-${arch}.tar.gz\$" "${work}/SHA384SUMS" | cut -d' ' -f1)
+	[ -n "${sum}" ] || die "SHA384SUMS doesn't list hyperi-agent-linux-${arch}.tar.gz"
+	echo "${sum}  ${work}/hyperi-agent.tar.gz" | sha384sum -c - >/dev/null 2>&1 ||
 		die "the tarball doesn't match its signed checksum"
 }
 
