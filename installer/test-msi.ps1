@@ -571,7 +571,16 @@ Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the failed in
 Msiexec 'i' $First 'install-no-config.log'
 Check (-not (Test-Path $Config)) 'an install without ENDPOINT writes no config'
 Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a config'
-Msiexec 'x' $First 'uninstall-no-config.log'
+
+# A handle through a share belongs to the kernel, which Windows Installer can't close, so this
+# uninstall needs a restart. It must say so with 3010, and 1641 means Windows is going down.
+$share = '\\localhost\' + $Bin.Replace(':', '$')
+$held = [IO.File]::Open($share, 'Open', 'Read', 'Read')
+try {
+    $p = Invoke-Bounded msiexec.exe @('/x', "`"$First`"", '/qn', '/l*v', 'uninstall-no-config.log') 600 'msiexec /x (uninstall-no-config.log)'
+}
+finally { $held.Dispose() }
+Check ($p.ExitCode -eq 3010) "an uninstall with the exe held asks for a restart and does not start one (exit $($p.ExitCode))"
 Check (-not (Test-Path $EventSourceKey)) 'the uninstall removes the Application log source'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
 Write-Host 'MSI install, upgrade, uninstall, the disk-space check, the update task and the written config all checked.'

@@ -41,6 +41,9 @@
     <Launch Condition="Installed OR NOT NEWERAGENTFOUND OR ALLOWDOWNGRADE = &quot;1&quot;"
             Message="A newer HyperI Agent is already installed. ALLOWDOWNGRADE=1 replaces it with this older one." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Without it a silent install, upgrade or uninstall restarts Windows by itself when a file
+         is held by something Windows Installer can't close. It exits 3010 instead. -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
 
     <!-- Shown in Add or Remove Programs, from graphics.hyperi.io/hyperi-hound/light. -->
     <Icon Id="HyperIHound.ico" SourceFile="installer\assets\hyperi-hound.ico" />
