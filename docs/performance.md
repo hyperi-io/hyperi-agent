@@ -27,35 +27,39 @@ A plain run checks each arm's work and records nothing. To run one workload, add
 
 Each arm takes one batch of 64 log lines. Some have an email address or a password. `copy_b64` is each workload's control arm.
 
+The counts are the median of 12 reads on an Intel i7-1255U, over the 64 lines of a batch. [performance.tsv](performance.tsv) has each row whole, with its revision. An arm that adds a step includes the copy.
+
+A change is judged against the arm's noise, the spread of those reads. Three arms are over 1% and get no verdict: `read_b64`, `drop_b64` and W2's `copy_b64`. An occasional read of theirs takes 9,000 to 10,000 instructions a batch more, and the cause isn't known.
+
 W1 is the file tail (`crates/agent-core/src/file_tail.rs`).
 
-| Arm | What it does |
-| --- | --- |
-| `copy_b64` | copies the file's bytes |
-| `split_b64` | splits the bytes into lines |
-| `read_b64` | one read, from the file to the pipeline |
+| Arm | What it does | Instructions a line | Noise [%] |
+| --- | --- | ---: | ---: |
+| `copy_b64` | copies the file's bytes | 28 | 0.001 |
+| `split_b64` | splits the bytes into lines | 1,518 | 0.002 |
+| `read_b64` | one read, from the file to the pipeline | 13,207 | 1.14 |
 
 W2 is the scrub (`crates/agent-core/src/scrub.rs`).
 
-| Arm | What it does |
-| --- | --- |
-| `copy_b64` | clones the batch |
-| `secrets_b64` | then scrubs with `pii: false` |
-| `default_b64` | then scrubs as shipped, for secrets and personal data |
+| Arm | What it does | Instructions a line | Noise [%] |
+| --- | --- | ---: | ---: |
+| `copy_b64` | clones the batch | 2,169 | 6.68 |
+| `secrets_b64` | then scrubs with `pii: false` | 44,284 | 0.136 |
+| `default_b64` | then scrubs as shipped, for secrets and personal data | 61,919 | 0.030 |
 
 W3 is the filter rules (`crates/agent-core/src/filter.rs`). The rules are alternatives.
 
-| Arm | What it does |
-| --- | --- |
-| `copy_b64` | clones the batch |
-| `drop_b64` | then drops debug lines with one CEL rule |
-| `mask_b64` | then masks each request id with one CEL rule |
+| Arm | What it does | Instructions a line | Noise [%] |
+| --- | --- | ---: | ---: |
+| `copy_b64` | clones the batch | 2,170 | 0.003 |
+| `drop_b64` | then drops debug lines with one CEL rule | 13,151 | 1.15 |
+| `mask_b64` | then masks each request id with one CEL rule | 22,927 | 0.002 |
 
 W4 is the encoding. It stops where a sink hands the batch to its transport (`crates/agent-core/src/sink.rs`, `http_sink.rs` and `otlp_sink.rs`). OTLP is an alternative to HTTP.
 
-| Arm | What it does |
-| --- | --- |
-| `copy_b64` | clones the batch |
-| `json_b64` | writes each record as JSON |
-| `http_b64` | then builds the HTTP transport's records |
-| `otlp_b64` | builds OTLP log entries |
+| Arm | What it does | Instructions a line | Noise [%] |
+| --- | --- | ---: | ---: |
+| `copy_b64` | clones the batch | 2,170 | 0.004 |
+| `json_b64` | writes each record as JSON | 6,803 | 0.002 |
+| `http_b64` | then builds the HTTP transport's records | 6,864 | 0.003 |
+| `otlp_b64` | builds OTLP log entries | 6,243 | 0.047 |
