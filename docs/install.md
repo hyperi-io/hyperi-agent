@@ -11,8 +11,10 @@ Windows builds run on Windows 10 and Windows Server 2016 or later, the floor of 
 Put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
 
 ```powershell
-msiexec /i hyperi-agent-<version>.msi /qn
+msiexec /i hyperi-agent-<version>.msi /qn /norestart
 ```
+
+An install never restarts Windows. One that exits 3010 finishes at the next restart, because another program held the agent's files open. An older MSI needs `/norestart` for that, on an uninstall too.
 
 Opening the MSI shows the licence, an accept box and an Install button, and `/qn` shows no window. The MSI starts the service when a config, `ENDPOINT` or a policy sink is there at install. Otherwise start it once the config is in place, or it starts at the next boot.
 
@@ -21,7 +23,7 @@ Opened from a browser download, the unsigned MSI gets a SmartScreen warning: Mor
 With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file:
 
 ```powershell
-msiexec /i hyperi-agent-<version>.msi /qn ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
+msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
 ```
 
 - The token goes in by file alone, as MSI properties land in the install log.
@@ -81,7 +83,7 @@ On a Mac with the macOS endpoint integration at v0.2.1 or later, the agent reads
 
 A fleet installs the agent with the tool that already manages its hosts, and sets its config by policy ([managed config](managed-config.md)). With no agent.yaml, the MSI starts the service only when policy already sets `sink.type`, and on macOS launchd starts it once the profile arrives.
 
-- Intune: add the MSI as a line-of-business app, or as a Win32 app with the install command `msiexec /i hyperi-agent-<version>.msi /qn`. For the settings, import the ADMX and ADML under Configuration, Import ADMX, and set them in an Imported Administrative templates profile.
+- Intune: add the MSI as a line-of-business app, or as a Win32 app with the install command `msiexec /i hyperi-agent-<version>.msi /qn /norestart`. For the settings, import the ADMX and ADML under Configuration, Import ADMX, and set them in an Imported Administrative templates profile.
 - Configuration Manager: an application with a Windows Installer deployment type made from the MSI.
 - Group Policy: assign the MSI to computers under Computer Configuration, Policies, Software Settings, Software installation, from a share the computer accounts can read. The ADMX settings go in the same GPO or another. A newer release's package set to upgrade the older one replaces it in place, as every release shares the UpgradeCode `D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC`.
 - Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` as a root script. Where the macOS endpoint integration runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences, which its forwarder reads when it starts.
