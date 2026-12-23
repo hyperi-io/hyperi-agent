@@ -285,7 +285,7 @@ fn classify(endpoint: &str, sent: SendResult) -> Delivery {
 ///
 /// `own` is the host the resource names. A record from another host, such as a forwarded event,
 /// carries its own `host.*` attributes.
-fn log_entry(record: &Record, own: &Host) -> LogEntry {
+pub(crate) fn log_entry(record: &Record, own: &Host) -> LogEntry {
     let (body, message_key) = body(&record.event);
     let names = &*NAMES;
     let mut attributes: Vec<Header> = Vec::new();

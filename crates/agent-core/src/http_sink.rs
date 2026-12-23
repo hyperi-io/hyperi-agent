@@ -389,7 +389,7 @@ impl HttpSink {
         })
     }
 
-    fn encode(batch: &[Record]) -> Result<Vec<WireRecord>, serde_json::Error> {
+    pub(crate) fn encode(batch: &[Record]) -> Result<Vec<WireRecord>, serde_json::Error> {
         Ok(crate::sink::json_payloads(batch)?
             .into_iter()
             .map(|payload| WireRecord {
