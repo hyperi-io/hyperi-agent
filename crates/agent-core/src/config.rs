@@ -3145,7 +3145,7 @@ impl FileSection {
     ///
     /// Never for a config that passed [`AgentConfig::load`], which compiled every pattern.
     #[must_use]
-    #[allow(clippy::expect_used, reason = "patterns were compiled by validate")]
+    #[expect(clippy::expect_used, reason = "patterns were compiled by validate")]
     pub fn to_tail_config(&self, host: &Host, agent: &AgentInfo) -> FileTailConfig {
         let compile = |p: &String| Regex::new(p).expect("validated at load");
         FileTailConfig {

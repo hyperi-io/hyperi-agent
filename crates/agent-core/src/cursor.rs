@@ -519,7 +519,10 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
 
 /// Windows has no directory handle to sync. NTFS journals the rename itself.
 #[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the Unix sync, which can fail"
+)]
 pub(crate) const fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }

@@ -9,7 +9,7 @@
 //! Other programs can write to a file the agent reads, sharing it or not.
 
 #![cfg(windows)]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(clippy::unwrap_used, reason = "a failed unwrap is the test failing")]
 
 mod common;
 

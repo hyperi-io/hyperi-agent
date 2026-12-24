@@ -136,7 +136,7 @@ impl Leased {
     }
 
     /// Acts on what ended the request.
-    #[allow(
+    #[expect(
         clippy::significant_drop_tightening,
         reason = "the tail must not use or close the file until this is done with it"
     )]
@@ -214,7 +214,7 @@ impl Drop for Reader {
 }
 
 impl Lease for Reader {
-    #[allow(
+    #[expect(
         clippy::significant_drop_tightening,
         reason = "the file must not close during the read"
     )]

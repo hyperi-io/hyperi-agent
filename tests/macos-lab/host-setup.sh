@@ -22,8 +22,16 @@ die() {
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
+# Homebrew's installer as of 2026-12-02. Bump both together.
+BREW_COMMIT=d17e74230425aaad45f4c5da9c7d563744cb9b80
+BREW_SHA256=1a3e980f037257256f665a6dd3a67091d6f760e62459ea73c1bbd2e454c6530b
+
 if ! command -v brew >/dev/null; then
-	NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+	installer=$(mktemp) || die "no temporary file for Homebrew's installer"
+	curl --proto '=https' --tlsv1.2 -fsSL -o "$installer" "https://raw.githubusercontent.com/Homebrew/install/$BREW_COMMIT/install.sh"
+	echo "$BREW_SHA256  $installer" | shasum -a 256 -c - || die "Homebrew's installer doesn't match its pinned checksum"
+	NONINTERACTIVE=1 /bin/bash "$installer"
+	rm "$installer"
 fi
 command -v brew >/dev/null || die "Homebrew didn't install under /opt/homebrew"
 

@@ -1332,7 +1332,10 @@ fn with_last_good<T>(
         Ok(built) => Ok((built, None)),
         Err(refused) if copy.exists() => {
             let reason = format!("{refused:#}");
-            let built = make(&copy).map_err(|_| refused)?;
+            let built = make(&copy).map_err(|e| {
+                tracing::error!(error = %format!("{e:#}"), "the last config that started is refused too");
+                refused
+            })?;
             tracing::error!(
                 agent_event = Kind::ConfigRefused.name(),
                 config = %path.display(),

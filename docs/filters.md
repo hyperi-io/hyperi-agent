@@ -56,7 +56,7 @@ It masks these values:
 - in a script, a `$...password =` assignment
 - in 4103 and 800, a parameter named like a password
 
-Each becomes `***`, except the `net use` and `net user` password, which the scrub's own rules for it turn into `[WINDOWS_NET_USE_PASSWORD_REDACTED]` or `[WINDOWS_NET_USER_PASSWORD_REDACTED]`. Short flags such as `-p` and `-u` mean too many other things to mask.
+Each becomes `[CREDENTIAL_FIELD_REDACTED]`, except the `net use` and `net user` password, which the scrub's own rules for it turn into `[WINDOWS_NET_USE_PASSWORD_REDACTED]` or `[WINDOWS_NET_USER_PASSWORD_REDACTED]`. Short flags such as `-p` and `-u` mean too many other things to mask.
 
 The same masks cover each of these events' rendered `message`, which repeats the command line or script. They cover 4103's `ContextInfo`, which holds its host's command line, and the raw `xml` of an event that did not parse. `collection.keep_credentials: true` turns these masks off, though the scrub still masks the credentials it finds. `scrub.mode` doesn't turn them off. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text. It shows records after the source's rules and before the sink's.
 

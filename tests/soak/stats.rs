@@ -64,7 +64,7 @@ pub fn slope_per_hour(points: &[(f64, f64)]) -> Option<f64> {
     if points.len() < 2 {
         return None;
     }
-    #[allow(clippy::cast_precision_loss, reason = "a count of readings")]
+    #[expect(clippy::cast_precision_loss, reason = "a count of readings")]
     let n = points.len() as f64;
     let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
     let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
@@ -241,11 +241,10 @@ impl Ledger {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, reason = "a failed unwrap is the test failing")]
 mod tests {
     use super::*;
 
-    #[allow(clippy::cast_precision_loss, reason = "test counters")]
+    #[expect(clippy::cast_precision_loss, reason = "test counters")]
     fn series(
         points: usize,
         step_secs: f64,

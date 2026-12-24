@@ -9,12 +9,6 @@
 //! CI never runs the bench, so this finds a stale or missing count in its size table.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a case that fails to build is the test failing"
-)]
 
 #[path = "../benches/instr/arms.rs"]
 mod arms;

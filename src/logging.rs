@@ -20,12 +20,20 @@ use tracing::Level;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::LevelFilter;
 
-/// The level `LOG_LEVEL` or `RUST_LOG` names, which the config then leaves alone.
-fn env_level() -> Option<Level> {
-    ["LOG_LEVEL", "RUST_LOG"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok())
-        .and_then(|text| parse_level(&text))
+/// What `LOG_LEVEL`, else `RUST_LOG`, asks for: a level the config then leaves alone, or why it
+/// names none.
+fn env_level() -> Option<Result<Level, String>> {
+    named_level(["LOG_LEVEL", "RUST_LOG"].map(|name| (name, std::env::var(name).ok())))
+}
+
+/// The level the first variable that isn't empty names, or an error naming the variable.
+fn named_level<const N: usize>(vars: [(&str, Option<String>); N]) -> Option<Result<Level, String>> {
+    vars.into_iter()
+        .filter_map(|(name, text)| Some((name, text?)))
+        .find(|(_, text)| !text.trim().is_empty())
+        .map(|(name, text)| {
+            parse_level(&text).ok_or_else(|| format!("{name}={text:?} is not a log level"))
+        })
 }
 
 /// Starts the log: JSON or text by `LOG_FORMAT`, else by where stderr goes, with the level
@@ -40,8 +48,9 @@ pub fn init(default: Level) -> Result<()> {
         .and_then(|text| text.parse::<LogFormat>().ok())
         .unwrap_or_default()
         .resolve();
+    let named = env_level();
     let options = LoggerOptions {
-        level: env_level().unwrap_or(default),
+        level: named.clone().and_then(Result::ok).unwrap_or(default),
         format,
         // File and line help in JSON, and clutter a terminal.
         add_source: format == LogFormat::Json,
@@ -50,13 +59,17 @@ pub fn init(default: Level) -> Result<()> {
     let own_events = OwnEventsLayer::new(own_events::global())
         .with_filter(LevelFilter::INFO)
         .boxed();
-    setup_with_layers(options, vec![own_events]).context("the log is already started")
+    setup_with_layers(options, vec![own_events]).context("the log is already started")?;
+    if let Some(Err(e)) = named {
+        tracing::warn!(error = %e, "the environment's log level is ignored");
+    }
+    Ok(())
 }
 
 /// Applies the config's level to the running log. Nothing changes when the environment chose
 /// the level, when the level is already the one asked for, or when no log was started.
 pub fn apply(level: LogLevel) {
-    if env_level().is_some() {
+    if matches!(env_level(), Some(Ok(_))) {
         return;
     }
     let Some(handle) = level_handle() else {
@@ -99,6 +112,33 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(parse_level(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_variable_set_names_the_level_and_an_unknown_one_is_an_error() {
+        for (log_level, rust_log, want) in [
+            (None, None, None),
+            (Some("debug"), Some("warn"), Some(Ok(Level::DEBUG))),
+            (Some(""), Some("warn"), Some(Ok(Level::WARN))),
+            (Some(" "), None, None),
+            (
+                Some("loud"),
+                Some("warn"),
+                Some(Err(r#"LOG_LEVEL="loud" is not a log level"#.to_owned())),
+            ),
+            (
+                None,
+                Some("h2=debug"),
+                Some(Err(r#"RUST_LOG="h2=debug" is not a log level"#.to_owned())),
+            ),
+        ] {
+            let vars = [("LOG_LEVEL", log_level), ("RUST_LOG", rust_log)];
+            assert_eq!(
+                named_level(vars.map(|(name, text)| (name, text.map(str::to_owned)))),
+                want,
+                "{log_level:?} {rust_log:?}"
+            );
         }
     }
 }
