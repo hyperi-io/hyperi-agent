@@ -715,6 +715,128 @@ mod tests {
     }
 
     #[test]
+    fn the_default_scrub_masks_a_secret_behind_escapes_and_line_breaks() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        let token = concat!("9f8e7d6c5b4a", "39281706f5e4d3c2b1a0");
+        let nested = format!("GET /login?next=%2Fcb%253Faccess_token%253D{token} HTTP/1.1");
+        // (what hides the secret, line, secret)
+        let cases = [
+            (
+                "quotes .NET writes as \\u0022",
+                r#"{"Message":"body {\u0022password\u0022:\u0022hunter2\u0022,\u0022n\u0022:1}"}"#,
+                "hunter2",
+            ),
+            (
+                "the same after a syslog header",
+                r#"Dec 23 08:31:00 web1 shop[812]: {"Message":"body {\u0022password\u0022:\u0022hunter2\u0022}"}"#,
+                "hunter2",
+            ),
+            (
+                "a PowerShell line carried on by a backtick",
+                "net use \\\\srv\\share `\r\n  S3cret /user:corp\\bob",
+                "S3cret",
+            ),
+            (
+                "a cmd line carried on by a caret",
+                "net use \\\\srv\\share ^\r\n  S3cret /user:corp\\bob",
+                "S3cret",
+            ),
+            (
+                "a quote PowerShell escapes inside the value",
+                r#"$Password="a`" S3cret""#,
+                "S3cret",
+            ),
+            ("an address encoded twice", &nested, token),
+            (
+                "net use after an escaped line break",
+                r#"{"c":"cd x\r\nnet use \\\\srv\\share S3cret"}"#,
+                "S3cret",
+            ),
+            (
+                "net user after an escaped line break",
+                r#"{"c":"cd x\nnet user bob S3cret /add"}"#,
+                "S3cret",
+            ),
+            (
+                "a name after an escaped line break and tab",
+                r#"{"c":"host=db1\n\tpassword=hunter2"}"#,
+                "hunter2",
+            ),
+            (
+                "a name after an escaped ampersand",
+                r#"{"c":"user=bob\u0026password=hunter2"}"#,
+                "hunter2",
+            ),
+            (
+                "a password that looks like a second share",
+                r"net use \\srv\share \\S3cret /user:corp\bob",
+                "S3cret",
+            ),
+            ("a full-width colon", "password\u{FF1A}hunter2", "hunter2"),
+            (
+                "a header value a Python client rejects",
+                r"httpx.LocalProtocolError: Illegal header value b'Bearer hunter2\n'",
+                "hunter2",
+            ),
+            (
+                "the same with a scheme of its own",
+                r"Invalid header value b'Basic Ym9iOmh1bnRlcjI=\n'",
+                "Ym9iOmh1bnRlcjI",
+            ),
+            (
+                "a quote inside a rejected header value",
+                r"Illegal header value b'abc'S3cret'",
+                "S3cret",
+            ),
+            (
+                "a header value Python requests rejects",
+                "Invalid leading whitespace, reserved character(s), or return character(s) in header value: ' S3cret'",
+                "S3cret",
+            ),
+            (
+                "a header value Go rejects",
+                r#"net/http: invalid header field value "S3cret" for key Authorization"#,
+                "S3cret",
+            ),
+            (
+                "JSON with a blank before its colon",
+                r#"{"msg" : "x\rpassword=hunter2"}"#,
+                "hunter2",
+            ),
+        ];
+        let mut leaks = Vec::new();
+        for (what, line, secret) in cases {
+            let mut event = json!({ "message": line });
+            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            let after = event["message"].as_str().unwrap();
+            if after.contains(secret) {
+                leaks.push(format!("{what}: {after}"));
+            }
+        }
+        assert!(leaks.is_empty(), "{leaks:#?}");
+    }
+
+    #[test]
+    fn an_event_with_two_names_masked_alike_stays_an_object() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        let (bob, ann) = ("bob@corp.example", "ann@corp.example");
+        // (where the two names sit, event)
+        let cases = [
+            ("at the top", json!({ "message": "x", bob: 1, ann: 2 })),
+            (
+                "one object down",
+                json!({ "message": "x", "columns": { bob: 1, ann: 2 } }),
+            ),
+        ];
+        for (at, mut event) in cases {
+            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            assert!(event.is_object(), "{at}: {event}");
+            let text = event.to_string();
+            assert!(!text.contains(bob) && !text.contains(ann), "{at}: {text}");
+        }
+    }
+
+    #[test]
     fn a_value_allowlist_for_a_personal_data_check_spares_only_what_it_matches() {
         let section = ScrubSection {
             allow_values: vec![AllowValuesSection {
