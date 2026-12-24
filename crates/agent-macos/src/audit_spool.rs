@@ -9,10 +9,11 @@
 //! Source that reads one stream of the macOS endpoint integration's spool.
 //!
 //! The integration appends NDJSON to segments in `spool/<stream>`, named
-//! `seg.<unix minute>.<part>.ndjson`. A name never sorts below one written before it: after the clock steps back, the writer keeps the last minute and opens the next part. A segment
-//! is finished once a later one exists or its minute has passed. The source reads finished
-//! segments in name order, the order the integration's forwarder sorts them in. It skips `.last`,
-//! and `raw.fifo`, where a second reader would take records from the integration's tagger.
+//! `seg.<unix minute>.<part>.ndjson`. A name never sorts below one written before it: after the
+//! clock steps back, the writer keeps the last minute and opens the next part. A segment is
+//! finished once a later one exists or its minute has passed. The source reads finished segments
+//! in name order, the order the integration's forwarder sorts them in. It skips `.last`, and
+//! `raw.fifo`, where a second reader would take records from the integration's tagger.
 //!
 //! The stream's cursor is a position in the spool: the segment being read, the bytes read of it,
 //! and the newest segment read to its end. Once the pipeline has stored that last one and a later
