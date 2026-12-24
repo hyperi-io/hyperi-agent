@@ -307,7 +307,6 @@ fn store(body: &[u8], ledger: &Mutex<Ledger>) -> u64 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, reason = "a failed unwrap is the test failing")]
 mod tests {
     use super::*;
 

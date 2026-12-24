@@ -141,7 +141,10 @@ fn ipv4_of(address: SOCKADDR_INET) -> Option<Ipv4Addr> {
 /// What a connectivity hint says of the network. A data plan, a per-byte charge or roaming is
 /// metered.
 const fn link_of(hint: NL_NETWORK_CONNECTIVITY_HINT) -> Link {
-    #[allow(non_upper_case_globals)]
+    #[expect(
+        non_upper_case_globals,
+        reason = "the constants keep the names Windows gives them"
+    )]
     let metered = match hint.ConnectivityCost {
         NetworkConnectivityCostHintUnrestricted => {
             Some(hint.Roaming != 0 || hint.OverDataLimit != 0)
@@ -149,7 +152,10 @@ const fn link_of(hint: NL_NETWORK_CONNECTIVITY_HINT) -> Link {
         NetworkConnectivityCostHintFixed | NetworkConnectivityCostHintVariable => Some(true),
         _ => None,
     };
-    #[allow(non_upper_case_globals)]
+    #[expect(
+        non_upper_case_globals,
+        reason = "the constants keep the names Windows gives them"
+    )]
     let reach = match hint.ConnectivityLevel {
         NetworkConnectivityLevelHintNone => Reach::None,
         NetworkConnectivityLevelHintLocalAccess => Reach::Local,

@@ -107,7 +107,7 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 }
 
 #[cfg(unix)]
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "a count of descriptors or threads"
 )]
@@ -116,7 +116,6 @@ const fn count(n: usize) -> f64 {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[allow(clippy::unwrap_used, reason = "a failed unwrap is the test failing")]
 mod tests {
     use super::*;
 

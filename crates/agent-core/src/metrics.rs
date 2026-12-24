@@ -383,7 +383,6 @@ struct ManifestMetric {
 ///
 /// Never in practice: the manifest holds only strings and numbers.
 #[must_use]
-#[allow(clippy::missing_panics_doc, reason = "serialising strings can't fail")]
 pub fn manifest() -> String {
     let manifest = Manifest {
         schema_version: 1,
@@ -547,7 +546,7 @@ struct InterfaceReading {
 }
 
 /// A byte or count as a gauge value. A host's counts stay far below 2^53, where `f64` is exact.
-#[allow(clippy::cast_precision_loss, reason = "counts below 2^53 are exact")]
+#[expect(clippy::cast_precision_loss, reason = "counts below 2^53 are exact")]
 const fn as_value(n: u64) -> f64 {
     n as f64
 }

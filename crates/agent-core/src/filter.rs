@@ -309,7 +309,7 @@ pub fn credential_masks() -> Vec<FilterSection> {
         pattern: Some(format!(
             "(?i){QUOTED_FLAG}|({prefix})({CREDENTIAL_VALUE})|{URL_PASSWORD}"
         )),
-        replace: Some("${1}${3}${5}***${7}".to_owned()),
+        replace: Some("${1}${3}${5}[CREDENTIAL_FIELD_REDACTED]${7}".to_owned()),
         net_passwords: true,
         ..FilterSection::drop(expression)
     };
@@ -830,28 +830,28 @@ mod tests {
                 security,
                 command,
                 r#"cmd /c "echo e2e -Password Hunter2e2e /token:Tok3ne2e""#,
-                r#"cmd /c "echo e2e -Password *** /token:***"#,
+                r#"cmd /c "echo e2e -Password [CREDENTIAL_FIELD_REDACTED] /token:[CREDENTIAL_FIELD_REDACTED]"#,
             ),
             (
                 4688,
                 security,
                 command,
                 r"tool.exe -Password hunter2 -Verbose",
-                r"tool.exe -Password *** -Verbose",
+                r"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -Verbose",
             ),
             (
                 4688,
                 security,
                 command,
                 r"mysql --password=hunter2 db",
-                r"mysql --password=*** db",
+                r"mysql --password=[CREDENTIAL_FIELD_REDACTED] db",
             ),
             (
                 4688,
                 security,
                 command,
                 r"runner.exe /token:abc123",
-                r"runner.exe /token:***",
+                r"runner.exe /token:[CREDENTIAL_FIELD_REDACTED]",
             ),
             (
                 4688,
@@ -879,21 +879,21 @@ mod tests {
                 security,
                 command,
                 r"sc.exe config svc obj= .\bob password= S3cret",
-                r"sc.exe config svc obj= .\bob password= ***",
+                r"sc.exe config svc obj= .\bob password= [CREDENTIAL_FIELD_REDACTED]",
             ),
             (
                 4688,
                 security,
                 command,
                 r"plink.exe -pw S3cret bob@host",
-                r"plink.exe -pw *** bob@host",
+                r"plink.exe -pw [CREDENTIAL_FIELD_REDACTED] bob@host",
             ),
             (
                 4688,
                 security,
                 command,
                 r"git clone https://bob:S3cret@git.example/x.git",
-                r"git clone https://bob:***@git.example/x.git",
+                r"git clone https://bob:[CREDENTIAL_FIELD_REDACTED]@git.example/x.git",
             ),
             (
                 4688,
@@ -914,14 +914,14 @@ mod tests {
                 sysmon,
                 command,
                 r"plink.exe -pw S3cret bob@host",
-                r"plink.exe -pw *** bob@host",
+                r"plink.exe -pw [CREDENTIAL_FIELD_REDACTED] bob@host",
             ),
             (
                 1,
                 sysmon,
                 parent,
                 r"cmd.exe /c plink.exe -pw S3cret bob@host",
-                r"cmd.exe /c plink.exe -pw *** bob@host",
+                r"cmd.exe /c plink.exe -pw [CREDENTIAL_FIELD_REDACTED] bob@host",
             ),
             (
                 1,
@@ -1059,7 +1059,7 @@ mod tests {
                 security,
                 command,
                 r"cmd /c net user bob S3cret /add & plink.exe -pw hunter2 bob@host",
-                r"cmd /c net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED] /add & plink.exe -pw *** bob@host",
+                r"cmd /c net user bob [WINDOWS_NET_USER_PASSWORD_REDACTED] /add & plink.exe -pw [CREDENTIAL_FIELD_REDACTED] bob@host",
             ),
         ];
         assert_masked_in_field_and_message(&cases);
@@ -1076,14 +1076,14 @@ mod tests {
                 powershell,
                 script,
                 r#"$pw = ConvertTo-SecureString "hunter2" -AsPlainText -Force"#,
-                r"$pw = ConvertTo-SecureString *** -AsPlainText -Force",
+                r"$pw = ConvertTo-SecureString [CREDENTIAL_FIELD_REDACTED] -AsPlainText -Force",
             ),
             (
                 4104,
                 powershell,
                 script,
                 r"$AdminPassword = 'hunter2'",
-                r"$AdminPassword = ***",
+                r"$AdminPassword = [CREDENTIAL_FIELD_REDACTED]",
             ),
             (4104, powershell, script, r"$count = 3", r"$count = 3"),
             (
@@ -1105,14 +1105,14 @@ mod tests {
                 powershell,
                 "Payload",
                 "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=\"hunter2\"",
-                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=***",
+                "ParameterBinding(Connect-Thing): name=\"Name\"; value=\"bob\"\nParameterBinding(Connect-Thing): name=\"AdminPassword\"; value=[CREDENTIAL_FIELD_REDACTED]",
             ),
             (
                 4103,
                 powershell,
                 "ContextInfo",
                 "Host Application = powershell.exe -File a.ps1 -Password hunter2\n        Engine Version = 5.1",
-                "Host Application = powershell.exe -File a.ps1 -Password ***\n        Engine Version = 5.1",
+                "Host Application = powershell.exe -File a.ps1 -Password [CREDENTIAL_FIELD_REDACTED]\n        Engine Version = 5.1",
             ),
         ];
         assert_masked_in_field_and_message(&cases);
@@ -1131,141 +1131,153 @@ mod tests {
         let cases = [
             line(
                 "tool.exe \u{2013}Password hunter2 -x",
-                "tool.exe \u{2013}Password *** -x",
+                "tool.exe \u{2013}Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe \u{2014}Password hunter2 -x",
-                "tool.exe \u{2014}Password *** -x",
+                "tool.exe \u{2014}Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe \u{2015}Password hunter2 -x",
-                "tool.exe \u{2015}Password *** -x",
+                "tool.exe \u{2015}Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe -Password \u{201C}hunter 2\u{201D} -x",
-                "tool.exe -Password *** -x",
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe -Password \u{2018}hunter 2\u{2019} -x",
-                "tool.exe -Password *** -x",
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe -Password \u{201E}hunter 2\u{201C} -x",
-                "tool.exe -Password *** -x",
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe -Password\u{A0}hunter2 -x",
-                "tool.exe -Password\u{A0}*** -x",
+                "tool.exe -Password\u{A0}[CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 r#"tool.exe -Password "hun`"ter 2" -x"#,
-                "tool.exe -Password *** -x",
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 "tool.exe -Password 'it''s 2' -x",
-                "tool.exe -Password *** -x",
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
-            line(r#"tool.exe -Password "open"#, "tool.exe -Password ***"),
+            line(
+                r#"tool.exe -Password "open"#,
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED]",
+            ),
             line(
                 r#"powershell -c "tool.exe -Password ""hunter 2"" -x""#,
-                r#"powershell -c "tool.exe -Password *** -x""#,
+                r#"powershell -c "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x""#,
             ),
             line(
                 "powershell -c 'tool.exe -Password ''hunter 2'' -x'",
-                "powershell -c 'tool.exe -Password *** -x'",
+                "powershell -c 'tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x'",
             ),
             line(
                 "powershell -c 'tool.exe -Password ''it''''s 2'' -x'",
-                "powershell -c 'tool.exe -Password *** -x'",
+                "powershell -c 'tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x'",
             ),
             line(
                 r#"powershell -c "tool.exe -Password """hunter 2""" -x""#,
-                r#"powershell -c "tool.exe -Password ***"#,
+                r#"powershell -c "tool.exe -Password [CREDENTIAL_FIELD_REDACTED]"#,
             ),
             line(
                 r#"powershell -c "tool.exe -Password \"hunter 2\" -x""#,
-                r#"powershell -c "tool.exe -Password *** -x""#,
+                r#"powershell -c "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x""#,
             ),
             line(
                 r#"powershell -c "tool.exe -Password `"hunter 2`" -x""#,
-                r#"powershell -c "tool.exe -Password *** -x""#,
+                r#"powershell -c "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x""#,
             ),
             line(
                 r#"tool.exe -Password "hun""ter 2" -x"#,
-                "tool.exe -Password *** -x",
+                "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
             ),
             line(
                 r#"tool.exe -Password "" -x "foo""#,
-                r#"tool.exe -Password *** -x "foo""#,
+                r#"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x "foo""#,
             ),
             line(
                 r#"cmd /c "mysql ""--password=hunter 2"" db""#,
-                r#"cmd /c "mysql ""--password=***"" db""#,
+                r#"cmd /c "mysql ""--password=[CREDENTIAL_FIELD_REDACTED]"" db""#,
             ),
             line(
                 r#"cmd /c "mysql \"--password=hunter 2\" db""#,
-                r#"cmd /c "mysql \"--password=***" db""#,
+                r#"cmd /c "mysql \"--password=[CREDENTIAL_FIELD_REDACTED]" db""#,
             ),
             block(
                 "powershell -c 'ConvertTo-SecureString ''hunter2'' -AsPlainText'",
-                "powershell -c 'ConvertTo-SecureString *** -AsPlainText'",
+                "powershell -c 'ConvertTo-SecureString [CREDENTIAL_FIELD_REDACTED] -AsPlainText'",
             ),
             block(
                 "powershell -c '$AdminPassword = ''hunter2'''",
-                "powershell -c '$AdminPassword = ***'",
+                "powershell -c '$AdminPassword = [CREDENTIAL_FIELD_REDACTED]'",
             ),
             block(
                 "$login = @{ password=''}; $name = 'x'",
-                "$login = @{ password=***}; $name = 'x'",
+                "$login = @{ password=[CREDENTIAL_FIELD_REDACTED]}; $name = 'x'",
             ),
             block(
                 r#"$password = ""; $name = "x""#,
-                r#"$password = ***; $name = "x""#,
+                r#"$password = [CREDENTIAL_FIELD_REDACTED]; $name = "x""#,
             ),
-            line("tool.exe -Passw hunter2 -x", "tool.exe -Passw *** -x"),
+            line(
+                "tool.exe -Passw hunter2 -x",
+                "tool.exe -Passw [CREDENTIAL_FIELD_REDACTED] -x",
+            ),
             line("tool.exe -PassThru -x", "tool.exe -PassThru -x"),
             line(
                 r#"{"c":"cmd /c \"tool.exe -Password \"\"hunter 2\"\" -x\""}"#,
-                r#"{"c":"cmd /c \"tool.exe -Password ***"#,
+                r#"{"c":"cmd /c \"tool.exe -Password [CREDENTIAL_FIELD_REDACTED]"#,
             ),
             line(
                 r#"{"c":"powershell -c \"tool.exe -Password \\\"hunter 2\\\" -x\""}"#,
-                r#"{"c":"powershell -c \"tool.exe -Password ***"#,
+                r#"{"c":"powershell -c \"tool.exe -Password [CREDENTIAL_FIELD_REDACTED]"#,
             ),
             line(
                 r#"{"c":"powershell -c \"tool.exe -Password `\"hunter 2`\" -x\""}"#,
-                r#"{"c":"powershell -c \"tool.exe -Password ***"#,
+                r#"{"c":"powershell -c \"tool.exe -Password [CREDENTIAL_FIELD_REDACTED]"#,
             ),
             line(
                 r#"{"c":"tool.exe -Password \"hunter 2\" -x"}"#,
-                r#"{"c":"tool.exe -Password *** -x"}"#,
+                r#"{"c":"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x"}"#,
             ),
             line(
                 r#"{"c":"tool.exe -Password \"\" -x"}"#,
-                r#"{"c":"tool.exe -Password *** -x"}"#,
+                r#"{"c":"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x"}"#,
             ),
             line(
                 r#"{"c":"tool.exe -Password \"\"","d":"kept"}"#,
-                r#"{"c":"tool.exe -Password ***","d":"kept"}"#,
+                r#"{"c":"tool.exe -Password [CREDENTIAL_FIELD_REDACTED]","d":"kept"}"#,
             ),
             line(
                 r#"{"c":"cmd /c \"mysql \"\"--password=hunter 2\"\" db\""}"#,
-                r#"{"c":"cmd /c \"mysql \"\"--password=***"\" db\""}"#,
+                r#"{"c":"cmd /c \"mysql \"\"--password=[CREDENTIAL_FIELD_REDACTED]"\" db\""}"#,
             ),
             line(
                 r#"mysql "--password=hunter 2" db"#,
-                r#"mysql "--password=***" db"#,
+                r#"mysql "--password=[CREDENTIAL_FIELD_REDACTED]" db"#,
             ),
             line(r#"mysql "--user=bob" db"#, r#"mysql "--user=bob" db"#),
-            block("$env:PGPASSWORD = 'hunter2'", "$env:PGPASSWORD = ***"),
-            block("$cred.Password = 'hunter2'", "$cred.Password = ***"),
+            block(
+                "$env:PGPASSWORD = 'hunter2'",
+                "$env:PGPASSWORD = [CREDENTIAL_FIELD_REDACTED]",
+            ),
+            block(
+                "$cred.Password = 'hunter2'",
+                "$cred.Password = [CREDENTIAL_FIELD_REDACTED]",
+            ),
             block(
                 "$AdminPassword = \u{201C}hunter 2\u{201D}",
-                "$AdminPassword = ***",
+                "$AdminPassword = [CREDENTIAL_FIELD_REDACTED]",
             ),
             block(
                 "ConvertTo-SecureString -AsPlainText -Force -String 'hunter2'",
-                "ConvertTo-SecureString -AsPlainText -Force -String ***",
+                "ConvertTo-SecureString -AsPlainText -Force -String [CREDENTIAL_FIELD_REDACTED]",
             ),
         ];
         assert_masked_in_field_and_message(&cases);
@@ -1305,7 +1317,7 @@ mod tests {
                     "message": "Process Command Line:\tplink.exe -pw S3cret bob@host\r\n\r\nToken Elevation Type",
                 }),
                 "message",
-                "Process Command Line:\tplink.exe -pw *** bob@host\r\n\r\nToken Elevation Type",
+                "Process Command Line:\tplink.exe -pw [CREDENTIAL_FIELD_REDACTED] bob@host\r\n\r\nToken Elevation Type",
             ),
             (
                 json!({
@@ -1313,7 +1325,7 @@ mod tests {
                     "message": "Creating Scriptblock text (1 of 1):\r\n$AdminPassword = 'hunter2'\r\n\r\nScriptBlock ID: 1",
                 }),
                 "message",
-                "Creating Scriptblock text (1 of 1):\r\n$AdminPassword = ***\r\n\r\nScriptBlock ID: 1",
+                "Creating Scriptblock text (1 of 1):\r\n$AdminPassword = [CREDENTIAL_FIELD_REDACTED]\r\n\r\nScriptBlock ID: 1",
             ),
             (
                 json!({
@@ -1330,7 +1342,7 @@ mod tests {
                     "channel": "Security",
                 }),
                 "xml",
-                "<Event><EventData><Data Name='CommandLine'>tool -Password *** -x</Data>",
+                "<Event><EventData><Data Name='CommandLine'>tool -Password [CREDENTIAL_FIELD_REDACTED] -x</Data>",
             ),
         ];
         let filter = RecordFilter::new(&credential_masks(), false, Arc::new(|| {}))
@@ -1371,25 +1383,41 @@ mod tests {
                     "None".into(),
                     engine("-Password hunter2"),
                 ],
-                vec!["Available".into(), "None".into(), engine("-Password ***")],
+                vec![
+                    "Available".into(),
+                    "None".into(),
+                    engine("-Password [CREDENTIAL_FIELD_REDACTED]"),
+                ],
             ),
             (
                 403,
                 "PowerShell",
                 vec!["Stopped".into(), "Available".into(), engine("-pw hunter2")],
-                vec!["Stopped".into(), "Available".into(), engine("-pw ***")],
+                vec![
+                    "Stopped".into(),
+                    "Available".into(),
+                    engine("-pw [CREDENTIAL_FIELD_REDACTED]"),
+                ],
             ),
             (
                 600,
                 "PowerShell",
                 vec!["Registry".into(), "Started".into(), engine("/token:abc123")],
-                vec!["Registry".into(), "Started".into(), engine("/token:***")],
+                vec![
+                    "Registry".into(),
+                    "Started".into(),
+                    engine("/token:[CREDENTIAL_FIELD_REDACTED]"),
+                ],
             ),
             (
                 800,
                 "PowerShell",
                 pipeline("-Token abc123", "\"hunter2\"").to_vec(),
-                pipeline("-Token ***", "***").to_vec(),
+                pipeline(
+                    "-Token [CREDENTIAL_FIELD_REDACTED]",
+                    "[CREDENTIAL_FIELD_REDACTED]",
+                )
+                .to_vec(),
             ),
             (
                 800,
