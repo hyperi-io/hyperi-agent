@@ -84,7 +84,7 @@ The agent's own CPU time and memory come from scalo-rs's process gauges, read fo
 | `process_open_fds` | gauge | - | Open file descriptors, on Linux |
 | `process_open_handles` | gauge | - | Open handles, on Windows |
 
-The pipeline series come from the counts the heartbeat reports, so a counter and the heartbeat never disagree. `transport_send_duration_seconds` is timed on each attempt instead. Names are scalo's `ServiceMetrics` names where it has one. `transport` is the sink's `type` in the config.
+The pipeline series come from the counts the heartbeat reports, so a counter and the heartbeat never disagree. `transport_send_duration_seconds` is timed on each attempt instead. Names are scalo's `ServiceMetrics` names where it has one. The agent's own start with `agent_`. `transport` is the sink's `type` in the config.
 
 <details>
 <summary>The pipeline series</summary>
@@ -95,30 +95,30 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 | `records_filtered_total` | counter | - | `source` | Records a source read and did not send |
 | `records_delivered_total` | counter | - | `transport` | Records the sink stored |
 | `records_dlq_total` | counter | - | `transport` | Records refused for good, sent to the reject file |
-| `sink_filtered_total` | counter | - | `transport` | Records the sink's filter rules dropped |
+| `agent_sink_filtered_total` | counter | - | `transport` | Records the sink's filter rules dropped |
 | `pipeline_retries_total` | counter | - | `stage` | Source restarts, and delivery retries or holds |
 | `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, failed or timed out included |
-| `source_queue_depth` | gauge | - | `source` | Records a source queued that the pipeline hasn't taken |
-| `pipeline_oldest_unread_age_seconds` | gauge | seconds | - | Age of the oldest record not delivered or rejected |
-| `pipeline_last_delivery_timestamp_seconds` | gauge | seconds | - | Unix time of the last stored batch, 0 before one |
-| `pipeline_memory_paused` | gauge | - | - | 1 while reading is paused at the memory limit |
-| `pipeline_memory_pauses_total` | counter | - | - | Times reading paused at that limit |
-| `source_errors_total` | counter | - | `source` | Errors a source has hit, as the heartbeat counts them |
-| `source_gaps_total` | counter | - | `source` | Gap records a source has sent |
-| `source_undecodable_total` | counter | - | `source` | Records sent with bytes that didn't decode |
-| `held_deleted_bytes` | gauge | bytes | - | Bytes in deleted files that sources still hold open |
-| `tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | - | Unix time the sink's client certificate expires |
-| `scrub_findings_total` | counter | - | `rule`, `layer`, `kind` | What scrubbing found, by rule and kind |
+| `agent_source_queue_depth` | gauge | - | `source` | Records a source queued that the pipeline hasn't taken |
+| `agent_pipeline_oldest_unread_age_seconds` | gauge | seconds | - | Age of the oldest record not delivered or rejected |
+| `agent_pipeline_last_delivery_timestamp_seconds` | gauge | seconds | - | Unix time of the last stored batch, 0 before one |
+| `agent_pipeline_memory_paused` | gauge | - | - | 1 while reading is paused at the memory limit |
+| `agent_pipeline_memory_pauses_total` | counter | - | - | Times reading paused at that limit |
+| `agent_source_errors_total` | counter | - | `source` | Errors a source has hit, as the heartbeat counts them |
+| `agent_source_gaps_total` | counter | - | `source` | Gap records a source has sent |
+| `agent_source_undecodable_total` | counter | - | `source` | Records sent with bytes that didn't decode |
+| `agent_held_deleted_bytes` | gauge | bytes | - | Bytes in deleted files that sources still hold open |
+| `agent_tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | - | Unix time the sink's client certificate expires |
+| `agent_scrub_findings_total` | counter | - | `rule`, `layer`, `kind` | What scrubbing found, by rule and kind |
 
 </details>
 
 - `records_received_total` includes records read again after a reload. `records_filtered_total` counts a source's include and exclude patterns, its filter rules, and lines it could not use.
 - `pipeline_retries_total` has `stage` `source` for source restarts and `sink` for delivery attempts answered with a retry or a hold.
-- `source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet.
-- `pipeline_memory_paused` and `pipeline_memory_pauses_total` track pauses at `pipeline.memory_limit_mb`.
+- `agent_source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet.
+- `agent_pipeline_memory_paused` and `agent_pipeline_memory_pauses_total` track pauses at `pipeline.memory_limit_mb`.
 - Each gap record marks records a source could not read.
-- `source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
-- `tls_client_cert_expiry_timestamp_seconds` is as last read, and absent when the sink has no client certificate.
-- `scrub_findings_total` kinds are `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` and `log_fp`. `log_fp` is a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone. It is 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set.
+- `agent_source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
+- `agent_tls_client_cert_expiry_timestamp_seconds` is as last read, and absent when the sink has no client certificate.
+- `agent_scrub_findings_total` kinds are `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` and `log_fp`. `log_fp` is a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone. It is 1 as `skipped_rule` for a rule the running scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set.
 
 Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.
