@@ -1,6 +1,6 @@
 # hyperi-agent
 
-[![CI](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat)](LICENSE)
+[![CI](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/hyperi-io/hyperi-agent/actions/workflows/ci.yml) [![Licence](https://img.shields.io/github/license/hyperi-io/hyperi-agent)](https://github.com/hyperi-io/hyperi-agent/blob/main/LICENSE)
 
 Open source log and metrics agent for Windows, Linux and macOS. It ships over open protocols such as syslog and OTLP to a receiver you choose.
 
