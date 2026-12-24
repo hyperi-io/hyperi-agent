@@ -93,4 +93,4 @@ The scrub runs last at each source, on a record its drops let through, after the
 
 `redaction: hash` writes a keyed HMAC-SHA384 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. The key is at least 16 bytes, and a shorter one stops the agent loading. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
 
-The heartbeat's `scrub` totals what was found, and `scrub_findings_total` in [metrics.md](metrics.md) has it by rule, layer and kind. A rule that can't run on log text, such as one gated on a file path, counts as `skipped_rule`.
+The heartbeat's `scrub` totals what was found, and `agent_scrub_findings_total` in [metrics.md](metrics.md) has it by rule, layer and kind. A rule that can't run on log text, such as one gated on a file path, counts as `skipped_rule`.

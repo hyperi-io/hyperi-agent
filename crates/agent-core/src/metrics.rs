@@ -54,18 +54,18 @@ const RECORDS_DELIVERED: &str = "records_delivered_total";
 const RECORDS_DLQ: &str = "records_dlq_total";
 const PIPELINE_RETRIES: &str = "pipeline_retries_total";
 const SEND_DURATION: &str = "transport_send_duration_seconds";
-const SINK_FILTERED: &str = "sink_filtered_total";
-const SOURCE_QUEUE_DEPTH: &str = "source_queue_depth";
-const OLDEST_UNREAD_AGE: &str = "pipeline_oldest_unread_age_seconds";
-const LAST_DELIVERY: &str = "pipeline_last_delivery_timestamp_seconds";
-const MEMORY_PAUSED: &str = "pipeline_memory_paused";
-const MEMORY_PAUSES: &str = "pipeline_memory_pauses_total";
-const SOURCE_ERRORS: &str = "source_errors_total";
-const SOURCE_GAPS: &str = "source_gaps_total";
-const SOURCE_UNDECODABLE: &str = "source_undecodable_total";
-const HELD_DELETED: &str = "held_deleted_bytes";
-const CERT_EXPIRY: &str = "tls_client_cert_expiry_timestamp_seconds";
-const SCRUB_FINDINGS: &str = "scrub_findings_total";
+const SINK_FILTERED: &str = "agent_sink_filtered_total";
+const SOURCE_QUEUE_DEPTH: &str = "agent_source_queue_depth";
+const OLDEST_UNREAD_AGE: &str = "agent_pipeline_oldest_unread_age_seconds";
+const LAST_DELIVERY: &str = "agent_pipeline_last_delivery_timestamp_seconds";
+const MEMORY_PAUSED: &str = "agent_pipeline_memory_paused";
+const MEMORY_PAUSES: &str = "agent_pipeline_memory_pauses_total";
+const SOURCE_ERRORS: &str = "agent_source_errors_total";
+const SOURCE_GAPS: &str = "agent_source_gaps_total";
+const SOURCE_UNDECODABLE: &str = "agent_source_undecodable_total";
+const HELD_DELETED: &str = "agent_held_deleted_bytes";
+const CERT_EXPIRY: &str = "agent_tls_client_cert_expiry_timestamp_seconds";
+const SCRUB_FINDINGS: &str = "agent_scrub_findings_total";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Instrument {
@@ -377,7 +377,8 @@ struct ManifestMetric {
 }
 
 /// The metric manifest, in the format scalo's `/metrics/manifest` serves, as
-/// `docs/metrics-manifest.json` holds it. Names are bare: no namespace prefix.
+/// `docs/metrics-manifest.json` holds it. A name scalo has too is scalo's, and the agent's own
+/// start with `agent_`.
 ///
 /// # Panics
 ///
@@ -1541,11 +1542,11 @@ mod tests {
         let cases = [
             (
                 1_800_000_000,
-                vec!["tls_client_cert_expiry_timestamp_seconds{} seconds 1800000000"],
+                vec!["agent_tls_client_cert_expiry_timestamp_seconds{} seconds 1800000000"],
             ),
             (
                 0,
-                vec!["tls_client_cert_expiry_timestamp_seconds{} seconds 0"],
+                vec!["agent_tls_client_cert_expiry_timestamp_seconds{} seconds 0"],
             ),
             (-1, vec![]),
         ];
@@ -1618,19 +1619,30 @@ mod tests {
         let mut got = recorded(|| record_agent(&stats, "http"));
         let stamp = got
             .iter()
-            .position(|l| l.starts_with("pipeline_last_delivery_timestamp_seconds"))
+            .position(|l| l.starts_with("agent_pipeline_last_delivery_timestamp_seconds"))
             .expect("a last delivery series");
         let at: f64 = got[stamp].rsplit(' ').next().unwrap().parse().unwrap();
         assert!(at > 1.7e9, "{}", got[stamp]);
-        got[stamp] = "pipeline_last_delivery_timestamp_seconds{} seconds".to_owned();
+        got[stamp] = "agent_pipeline_last_delivery_timestamp_seconds{} seconds".to_owned();
         assert_eq!(
             got,
             [
-                "held_deleted_bytes{} bytes 4096",
-                "pipeline_last_delivery_timestamp_seconds{} seconds",
-                "pipeline_memory_paused{}  1",
-                "pipeline_memory_pauses_total{}  6",
-                "pipeline_oldest_unread_age_seconds{} seconds 0",
+                "agent_held_deleted_bytes{} bytes 4096",
+                "agent_pipeline_last_delivery_timestamp_seconds{} seconds",
+                "agent_pipeline_memory_paused{}  1",
+                "agent_pipeline_memory_pauses_total{}  6",
+                "agent_pipeline_oldest_unread_age_seconds{} seconds 0",
+                "agent_scrub_findings_total{rule=credential-field,layer=text,kind=observed}  1",
+                "agent_scrub_findings_total{rule=github-pat,layer=secret,kind=redacted}  2",
+                "agent_sink_filtered_total{transport=http}  1",
+                "agent_source_errors_total{source=app}  1",
+                "agent_source_errors_total{source=idle}  0",
+                "agent_source_gaps_total{source=app}  2",
+                "agent_source_gaps_total{source=idle}  0",
+                "agent_source_queue_depth{source=app}  0",
+                "agent_source_queue_depth{source=idle}  0",
+                "agent_source_undecodable_total{source=app}  1",
+                "agent_source_undecodable_total{source=idle}  0",
                 "pipeline_retries_total{stage=sink}  4",
                 "pipeline_retries_total{stage=source}  1",
                 "records_delivered_total{transport=http}  5",
@@ -1639,17 +1651,6 @@ mod tests {
                 "records_filtered_total{source=idle}  0",
                 "records_received_total{source=app}  3",
                 "records_received_total{source=idle}  0",
-                "scrub_findings_total{rule=credential-field,layer=text,kind=observed}  1",
-                "scrub_findings_total{rule=github-pat,layer=secret,kind=redacted}  2",
-                "sink_filtered_total{transport=http}  1",
-                "source_errors_total{source=app}  1",
-                "source_errors_total{source=idle}  0",
-                "source_gaps_total{source=app}  2",
-                "source_gaps_total{source=idle}  0",
-                "source_queue_depth{source=app}  0",
-                "source_queue_depth{source=idle}  0",
-                "source_undecodable_total{source=app}  1",
-                "source_undecodable_total{source=idle}  0",
             ]
         );
     }

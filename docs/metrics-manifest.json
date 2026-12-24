@@ -176,7 +176,7 @@
       "group": "platform"
     },
     {
-      "name": "sink_filtered_total",
+      "name": "agent_sink_filtered_total",
       "type": "counter",
       "description": "Records the sink's filter rules dropped before delivery",
       "unit": "",
@@ -186,7 +186,7 @@
       "group": "app"
     },
     {
-      "name": "source_queue_depth",
+      "name": "agent_source_queue_depth",
       "type": "gauge",
       "description": "Records a source has sent into the pipeline's channel and the pipeline has not taken out yet",
       "unit": "",
@@ -196,7 +196,7 @@
       "group": "app"
     },
     {
-      "name": "pipeline_oldest_unread_age_seconds",
+      "name": "agent_pipeline_oldest_unread_age_seconds",
       "type": "gauge",
       "description": "Age of the oldest record read and not yet delivered or rejected, 0 when none waits",
       "unit": "seconds",
@@ -204,7 +204,7 @@
       "group": "app"
     },
     {
-      "name": "pipeline_last_delivery_timestamp_seconds",
+      "name": "agent_pipeline_last_delivery_timestamp_seconds",
       "type": "gauge",
       "description": "Unix time the sink last stored a batch, 0 before the first",
       "unit": "seconds",
@@ -212,7 +212,7 @@
       "group": "app"
     },
     {
-      "name": "pipeline_memory_paused",
+      "name": "agent_pipeline_memory_paused",
       "type": "gauge",
       "description": "1 while reading is paused because process memory reached pipeline.memory_limit_mb, else 0",
       "unit": "",
@@ -220,7 +220,7 @@
       "group": "app"
     },
     {
-      "name": "pipeline_memory_pauses_total",
+      "name": "agent_pipeline_memory_pauses_total",
       "type": "counter",
       "description": "Times reading paused because process memory reached its limit",
       "unit": "",
@@ -228,7 +228,7 @@
       "group": "app"
     },
     {
-      "name": "source_errors_total",
+      "name": "agent_source_errors_total",
       "type": "counter",
       "description": "Errors a source has hit since the agent started, as the heartbeat counts them",
       "unit": "",
@@ -238,7 +238,7 @@
       "group": "app"
     },
     {
-      "name": "source_gaps_total",
+      "name": "agent_source_gaps_total",
       "type": "counter",
       "description": "Gap records a source has sent, each marking records it could not read",
       "unit": "",
@@ -248,7 +248,7 @@
       "group": "app"
     },
     {
-      "name": "source_undecodable_total",
+      "name": "agent_source_undecodable_total",
       "type": "counter",
       "description": "Records a file source sent with bytes that didn't decode in the file's encoding, each written as U+FFFD",
       "unit": "",
@@ -258,7 +258,7 @@
       "group": "app"
     },
     {
-      "name": "held_deleted_bytes",
+      "name": "agent_held_deleted_bytes",
       "type": "gauge",
       "description": "Bytes held in deleted files that running sources still have open, which the disk can't free",
       "unit": "bytes",
@@ -266,7 +266,7 @@
       "group": "app"
     },
     {
-      "name": "tls_client_cert_expiry_timestamp_seconds",
+      "name": "agent_tls_client_cert_expiry_timestamp_seconds",
       "type": "gauge",
       "description": "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
       "unit": "seconds",
@@ -274,7 +274,7 @@
       "group": "app"
     },
     {
-      "name": "scrub_findings_total",
+      "name": "agent_scrub_findings_total",
       "type": "counter",
       "description": "What scrubbing found, by rule, layer and kind: redacted, observed, allowlisted_value, excepted_field, low_entropy, malformed or log_fp (a log value a check would wrongly take for PII or a secret, left alone). A rule the running config's scrubber left out counts 1 as skipped_rule",
       "unit": "",

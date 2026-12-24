@@ -315,8 +315,8 @@ async fn assert_metrics(seen: &Seen, transport: &str) {
     assert_eq!(sum_of(&delivered, ("transport", transport)), Some(3));
     for name in [
         "transport_send_duration_seconds",
-        "pipeline_oldest_unread_age_seconds",
-        "pipeline_last_delivery_timestamp_seconds",
+        "agent_pipeline_oldest_unread_age_seconds",
+        "agent_pipeline_last_delivery_timestamp_seconds",
     ] {
         let found = metric_named(seen, name).unwrap_or_else(|| panic!("no {name}"));
         assert_eq!(found.unit, "s", "{name}");

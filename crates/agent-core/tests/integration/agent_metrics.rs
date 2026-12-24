@@ -104,7 +104,7 @@ fn records_through_a_pipeline_move_the_agent_series_and_time_each_send() {
         ("records_filtered_total", ("source", "logs"), 4),
         ("records_delivered_total", ("transport", "file"), 9),
         ("records_dlq_total", ("transport", "file"), 0),
-        ("sink_filtered_total", ("transport", "file"), 0),
+        ("agent_sink_filtered_total", ("transport", "file"), 0),
     ];
     for (name, label, want) in cases {
         assert_eq!(value_of(&series, name, label), Some(want), "{name}");
