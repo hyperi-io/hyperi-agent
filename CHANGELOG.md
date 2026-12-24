@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.11](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.10...v0.3.11) (2026-12-24)
+
+### Bug Fixes
+
+* **security:** mask nested passwords in JSON text ([fa09a2a](https://github.com/hyperi-io/hyperi-agent/commit/fa09a2a9af6c0b2b10f0061256b12fd5254a39fa))
+* **security:** mask passwords in nested quotes ([dff3f90](https://github.com/hyperi-io/hyperi-agent/commit/dff3f901e20ea7838c8f17524d21f86ab72436ef))
+
 ## [0.3.10](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.9...v0.3.10) (2026-12-23)
 
 ### Bug Fixes
