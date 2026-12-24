@@ -270,6 +270,9 @@ const CREDENTIAL_VALUE: &str = concat!(
     r#"|['\x{2018}-\x{201B}]{2}[^'\x{2018}-\x{201B}\s;,|)&}\]](?:['\x{2018}-\x{201B}]{4}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]{0,2}"#,
     // three or more quotes, masked to the end of the line
     r#"|["\x{201C}-\x{201E}]{3,}[^"\x{201C}-\x{201E}\s][^\r\n]*|['\x{2018}-\x{201B}]{3,}[^'\x{2018}-\x{201B}\s][^\r\n]*"#,
+    // three or more quotes and escapes, as JSON held as text writes nested quotes, masked to the
+    // end of the line
+    r#"|[\\`"\x{201C}-\x{201E}]{2,}["\x{201C}-\x{201E}][^\\`"\x{201C}-\x{201E}\s;,|)&}\]][^\r\n]*"#,
     // a quote escaped by a backslash or a backtick
     r#"|[\\`]["\x{201C}-\x{201E}](?:[\\`]{3}["\x{201C}-\x{201E}]|[^"\x{201C}-\x{201E}\r\n])*["\x{201C}-\x{201E}]?"#,
     // quoted, with PowerShell's backtick escape and doubled quotes
@@ -280,7 +283,7 @@ const CREDENTIAL_VALUE: &str = concat!(
 );
 /// A whole argument quoted around its flag, `"--password=hunter 2"`, as groups 1 and 2: the
 /// value runs to the closing quote.
-const QUOTED_FLAG: &str = r#"((?:^|\s)[\\`]?["\x{201C}-\x{201E}]{1,3}(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
+const QUOTED_FLAG: &str = r#"((?:^|\s)[\\`"\x{201C}-\x{201E}]*["\x{201C}-\x{201E}](?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
 /// The password in a URL's user info, `scheme://user:password@host`, as groups 5 to 7.
 const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 
@@ -1221,6 +1224,34 @@ mod tests {
             ),
             line("tool.exe -Passw hunter2 -x", "tool.exe -Passw *** -x"),
             line("tool.exe -PassThru -x", "tool.exe -PassThru -x"),
+            line(
+                r#"{"c":"cmd /c \"tool.exe -Password \"\"hunter 2\"\" -x\""}"#,
+                r#"{"c":"cmd /c \"tool.exe -Password ***"#,
+            ),
+            line(
+                r#"{"c":"powershell -c \"tool.exe -Password \\\"hunter 2\\\" -x\""}"#,
+                r#"{"c":"powershell -c \"tool.exe -Password ***"#,
+            ),
+            line(
+                r#"{"c":"powershell -c \"tool.exe -Password `\"hunter 2`\" -x\""}"#,
+                r#"{"c":"powershell -c \"tool.exe -Password ***"#,
+            ),
+            line(
+                r#"{"c":"tool.exe -Password \"hunter 2\" -x"}"#,
+                r#"{"c":"tool.exe -Password *** -x"}"#,
+            ),
+            line(
+                r#"{"c":"tool.exe -Password \"\" -x"}"#,
+                r#"{"c":"tool.exe -Password *** -x"}"#,
+            ),
+            line(
+                r#"{"c":"tool.exe -Password \"\"","d":"kept"}"#,
+                r#"{"c":"tool.exe -Password ***","d":"kept"}"#,
+            ),
+            line(
+                r#"{"c":"cmd /c \"mysql \"\"--password=hunter 2\"\" db\""}"#,
+                r#"{"c":"cmd /c \"mysql \"\"--password=***"\" db\""}"#,
+            ),
             line(
                 r#"mysql "--password=hunter 2" db"#,
                 r#"mysql "--password=***" db"#,
