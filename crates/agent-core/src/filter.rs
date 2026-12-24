@@ -263,12 +263,24 @@ const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|a
 /// A parameter binding in a pipeline output event (4103) whose name is a credential's.
 const PARAMETER_BINDING: &str =
     r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#;
-/// A quoted value, with PowerShell's backtick escape and doubled `''`, or a bare one. An
-/// unclosed quote runs to the end of the line.
-const CREDENTIAL_VALUE: &str = r#"["\x{201C}-\x{201E}](?:`.|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?|['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?|[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]\S*"#;
+/// A quoted value or a bare one. An unclosed quote runs to the end of the line.
+const CREDENTIAL_VALUE: &str = concat!(
+    // quotes doubled inside a command quoted the same way
+    r#"["\x{201C}-\x{201E}]{2}[^"\x{201C}-\x{201E}\s;,|)&}\]](?:["\x{201C}-\x{201E}]{4}|[^"\x{201C}-\x{201E}\r\n])*["\x{201C}-\x{201E}]{0,2}"#,
+    r#"|['\x{2018}-\x{201B}]{2}[^'\x{2018}-\x{201B}\s;,|)&}\]](?:['\x{2018}-\x{201B}]{4}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]{0,2}"#,
+    // three or more quotes, masked to the end of the line
+    r#"|["\x{201C}-\x{201E}]{3,}[^"\x{201C}-\x{201E}\s][^\r\n]*|['\x{2018}-\x{201B}]{3,}[^'\x{2018}-\x{201B}\s][^\r\n]*"#,
+    // a quote escaped by a backslash or a backtick
+    r#"|[\\`]["\x{201C}-\x{201E}](?:[\\`]{3}["\x{201C}-\x{201E}]|[^"\x{201C}-\x{201E}\r\n])*["\x{201C}-\x{201E}]?"#,
+    // quoted, with PowerShell's backtick escape and doubled quotes
+    r#"|["\x{201C}-\x{201E}](?:`.|["\x{201C}-\x{201E}]{2}|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?"#,
+    r#"|['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?"#,
+    // bare
+    r#"|[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]\S*"#,
+);
 /// A whole argument quoted around its flag, `"--password=hunter 2"`, as groups 1 and 2: the
 /// value runs to the closing quote.
-const QUOTED_FLAG: &str = r#"((?:^|\s)["\x{201C}-\x{201E}](?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
+const QUOTED_FLAG: &str = r#"((?:^|\s)[\\`]?["\x{201C}-\x{201E}]{1,3}(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
 /// The password in a URL's user info, `scheme://user:password@host`, as groups 5 to 7.
 const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 
@@ -1104,7 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn the_credential_masks_read_powershell_dashes_quotes_and_parameter_prefixes() {
+    fn the_credential_masks_read_powershell_dashes_nested_quotes_and_parameter_prefixes() {
         let security = "Microsoft-Windows-Security-Auditing";
         let powershell = "Microsoft-Windows-PowerShell";
         let command = "CommandLine";
@@ -1151,6 +1163,62 @@ mod tests {
                 "tool.exe -Password *** -x",
             ),
             line(r#"tool.exe -Password "open"#, "tool.exe -Password ***"),
+            line(
+                r#"powershell -c "tool.exe -Password ""hunter 2"" -x""#,
+                r#"powershell -c "tool.exe -Password *** -x""#,
+            ),
+            line(
+                "powershell -c 'tool.exe -Password ''hunter 2'' -x'",
+                "powershell -c 'tool.exe -Password *** -x'",
+            ),
+            line(
+                "powershell -c 'tool.exe -Password ''it''''s 2'' -x'",
+                "powershell -c 'tool.exe -Password *** -x'",
+            ),
+            line(
+                r#"powershell -c "tool.exe -Password """hunter 2""" -x""#,
+                r#"powershell -c "tool.exe -Password ***"#,
+            ),
+            line(
+                r#"powershell -c "tool.exe -Password \"hunter 2\" -x""#,
+                r#"powershell -c "tool.exe -Password *** -x""#,
+            ),
+            line(
+                r#"powershell -c "tool.exe -Password `"hunter 2`" -x""#,
+                r#"powershell -c "tool.exe -Password *** -x""#,
+            ),
+            line(
+                r#"tool.exe -Password "hun""ter 2" -x"#,
+                "tool.exe -Password *** -x",
+            ),
+            line(
+                r#"tool.exe -Password "" -x "foo""#,
+                r#"tool.exe -Password *** -x "foo""#,
+            ),
+            line(
+                r#"cmd /c "mysql ""--password=hunter 2"" db""#,
+                r#"cmd /c "mysql ""--password=***"" db""#,
+            ),
+            line(
+                r#"cmd /c "mysql \"--password=hunter 2\" db""#,
+                r#"cmd /c "mysql \"--password=***" db""#,
+            ),
+            block(
+                "powershell -c 'ConvertTo-SecureString ''hunter2'' -AsPlainText'",
+                "powershell -c 'ConvertTo-SecureString *** -AsPlainText'",
+            ),
+            block(
+                "powershell -c '$AdminPassword = ''hunter2'''",
+                "powershell -c '$AdminPassword = ***'",
+            ),
+            block(
+                "$login = @{ password=''}; $name = 'x'",
+                "$login = @{ password=***}; $name = 'x'",
+            ),
+            block(
+                r#"$password = ""; $name = "x""#,
+                r#"$password = ***; $name = "x""#,
+            ),
             line("tool.exe -Passw hunter2 -x", "tool.exe -Passw *** -x"),
             line("tool.exe -PassThru -x", "tool.exe -PassThru -x"),
             line(
