@@ -79,7 +79,8 @@ fn is_type(name: &str, doc: &Value) -> bool {
         "array" => doc.is_array(),
         "string" => doc.is_string(),
         "boolean" => doc.is_boolean(),
-        "integer" => doc.as_f64().is_some_and(|n| n.fract() == 0.0),
+        // As the reference has it, 1.0 is not one.
+        "integer" => doc.is_i64() || doc.is_u64(),
         other => panic!("the test reader has no type {other}"),
     }
 }

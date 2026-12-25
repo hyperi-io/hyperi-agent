@@ -268,8 +268,8 @@ fn scalar(value: &Value) -> Option<String> {
         }
         Value::Bool(on) => Some(on.to_string()),
         Value::Number(n) => {
-            let whole = n.is_i64() || n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0);
-            whole.then(|| n.to_string())
+            // A whole number with a decimal point is not written as one.
+            (n.is_i64() || n.is_u64()).then(|| n.to_string())
         }
         _ => None,
     }

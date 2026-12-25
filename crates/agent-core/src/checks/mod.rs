@@ -245,7 +245,7 @@ pub struct Loose<'a> {
 }
 
 impl Loose<'_> {
-    /// The path and what is wrong with it, as a record says it.
+    /// The path, cut to fit, and what is wrong with it, as a record says it.
     fn says(self) -> String {
         let why = match self.why {
             Distrust::Writable => "can be changed by an account that is not an administrator",
@@ -253,10 +253,9 @@ impl Loose<'_> {
             Distrust::Unread => "could not be looked at",
             Distrust::Mismatch => "is not the one this version came with",
         };
-        clean(
-            &format!("{} {why}", self.path.display()),
-            verdict::MAX_DETAIL,
-        )
+        let path = self.path.to_string_lossy();
+        let path = clean(&path, verdict::MAX_DETAIL - why.len() - 1);
+        format!("{path} {why}")
     }
 }
 

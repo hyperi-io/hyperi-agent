@@ -409,7 +409,8 @@ fn a_sites_check_loads_only_as_the_schema_has_it() {
         (owner.clone(), true),
         (setting(json!({})), true),
         (setting(json!({ "section": "s", "default": false })), true),
-        (setting(json!({ "default": 7.0 })), true),
+        (setting(json!({ "default": 7 })), true),
+        (setting(json!({ "default": 7.0 })), false),
         (setting(json!({ "default": 7.5 })), false),
         (setting(json!({ "default": [] })), false),
         (setting(json!({ "format": "toml" })), false),
@@ -425,6 +426,7 @@ fn a_sites_check_loads_only_as_the_schema_has_it() {
             setting(json!({ "service": "../nginx", "file": null, "format": null })),
             false,
         ),
+        (setting(json!({ "service": "nginx" })), false),
         (setting(json!({ "format": null })), false),
         (key(r"HKLM\SOFTWARE\Site"), true),
         (key(r"HKLM\SYSTEM\Site"), true),
@@ -521,11 +523,6 @@ fn a_sites_check_loads_only_as_the_schema_has_it() {
         let mistake = (!right).then(|| "check 1 is not valid".to_owned());
         assert_eq!(detail(&json!([row])), mistake, "{row}");
     }
-
-    // The schema takes a file and a service together, which names no one place.
-    let two_places = setting(json!({ "service": "nginx" }));
-    let two_places = json!([site_check("site.a", &two_places, &root)]);
-    assert_eq!(detail(&two_places).as_deref(), Some("check 1 is not valid"));
 
     let good = site_check("site.a", &owner, &root);
     let cases = [

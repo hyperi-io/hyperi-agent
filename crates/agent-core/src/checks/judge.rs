@@ -242,7 +242,8 @@ impl Scan<'_> {
         self.now.to_offset(UtcOffset::UTC).truncate_to_second()
     }
 
-    /// Each target and check once, in the order found, with its worst fact and the verdict on it.
+    /// Each target and check once, in the order found, with its worst fact and the verdict on it,
+    /// which has the values of them all.
     fn worst<'f>(
         &self,
         names: &Index,
@@ -258,7 +259,7 @@ impl Scan<'_> {
             let Some(check) = plan.checks.get(&fact.check) else {
                 continue;
             };
-            let verdict = if let Want::Profile(axis) = check.want {
+            let mut verdict = if let Want::Profile(axis) = check.want {
                 let (live, limits) = (tested.get(&key(fact)), plan.profile.limits(axis));
                 let names = plan.profile.names(names);
                 judge_axis(
@@ -273,11 +274,18 @@ impl Scan<'_> {
                 judge_value(fact, check)
             };
             let place = *places.entry(key(fact)).or_insert(worst.len());
-            match worst.get_mut(place) {
-                None => worst.push((fact, check, verdict)),
-                Some((_, _, held)) if verdict.grade <= held.grade => {}
-                Some(held) => *held = (fact, check, verdict),
+            let Some(held) = worst.get_mut(place) else {
+                worst.push((fact, check, verdict));
+                continue;
+            };
+            let mut values = std::mem::take(&mut held.2.values);
+            // An empty line apart, so a value that moves from one fact to the other is a change.
+            values.push(String::new());
+            values.append(&mut verdict.values);
+            if verdict.rank() > held.2.rank() {
+                *held = (fact, check, verdict);
             }
+            held.2.values = values;
         }
         worst
     }
