@@ -33,6 +33,8 @@ from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parent.parent / "compliance"
 TWIN = ROOT / "compliance.json"
+# The versions a live test asks for one by one, so one it lacks was refused.
+ASKED = ("TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3")
 AXES = ("versions", "ciphers", "groups", "signatures", "certificates")
 
 type Doc = dict[str, Any]
@@ -300,8 +302,6 @@ def load_profile(
         raise ProfileError(f"name: {doc['name']} is a built-in profile's")
     names = Names.load(names_doc, doc.get("names", {}))
     base = doc.get("extends")
-    if base is not None and base not in builtin:
-        raise ProfileError(f"extends: {base} is not a built-in profile")
     under = builtin[base] if base else {}
     axes = {key: read_axis(key, under[key], names) for key in AXES if key in under}
     for key in (key for key in AXES if key in doc):
@@ -463,18 +463,25 @@ def judge_axis(
     values = names.canonical(key, fact.get("values", [])) if readable else []
     seen = names.canonical(key, live.get("values", [])) if live else []
     extra = [name for name in seen if name not in values]
+    refused = [
+        name
+        for name in values
+        if key == "versions" and live and "values" in live
+        if name in ASKED and name not in seen
+    ]
     state = ""
     if live and "values" not in live:
         state = "failed"
     elif live:
-        state = "differs" if readable and extra else "agrees" if readable else "only"
+        state = "only" if not readable else "differs" if extra or refused else "agrees"
     if why is not None:
         verdict = unreadable(why, axis.wanted())
         verdict.found = joined(seen)
     elif not values and not seen:
         return Verdict(OTHER, "tls_off", "TLS is off", wanted=axis.wanted(), live=state)
     else:
-        shown = [*values, *(f"{name} (live)" for name in extra)]
+        shown = [f"{name} (refused)" if name in refused else name for name in values]
+        shown += [f"{name} (live)" for name in extra]
         verdict = Verdict(PASS, "met", found=joined(shown), wanted=axis.wanted())
     verdict.live, verdict.values = state, (*values, *extra)
     from_config = grade(values, key, axis, names, today)
@@ -922,7 +929,10 @@ def check_defaults(shared: Doc) -> list[str]:
                 problems.append(f"defaults/{system}.yaml: {target} is not a target")
             rows = body["rows"]
             if isinstance(rows, list):
-                keys = [(*row["os"], row["version"], row["library"], *row["config"]) for row in rows]
+                keys = [
+                    (*row["os"], row["version"], row["library"], *row["config"])
+                    for row in rows
+                ]
                 if len(set(keys)) != len(keys):
                     problems.append(f"defaults/{system}.yaml: {target} has a row twice")
                 rows = {f"row {i}": row for i, row in enumerate(rows, 1)}

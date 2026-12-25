@@ -1,5 +1,5 @@
 {
-  "about": "Of two checks that are wrong the first is named.",
+  "about": "Of two checks that are wrong the first is named, here one with no title.",
   "set": "site",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
@@ -41,8 +41,7 @@
     },
     {
       "id": "site.agent-version",
-      "title": "Agent version",
-      "severity": "loud",
+      "severity": "high",
       "target": "hyperi-agent",
       "read": {
         "package": {
@@ -55,8 +54,8 @@
     },
     {
       "id": "site.no-telnet",
-      "title": "",
-      "severity": "medium",
+      "title": "No telnet",
+      "severity": "loud",
       "target": "telnetd",
       "read": {
         "package": {
