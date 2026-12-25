@@ -544,6 +544,7 @@ if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $sta
 Check ($result -eq 0) "a host below minimum_safe takes the release past its ring (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
 Check ((Get-AgentEventText $started) -like "*below the minimum safe version $SecondVersion*") 'being below minimum_safe is in the Application log'
+Check ((Get-AgentEventText $started) -like '*Not checked*a refused config*') 'the config refused before the update is named as not checked'
 $status = Get-UpdateStatus
 Check ($status.state -eq 'current' -and $status.latest -eq $SecondVersion -and -not $status.below_minimum_safe) 'the status says current, with the feed''s version, for the heartbeat'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
@@ -569,6 +570,8 @@ Stop-Service $Service
 $result = Wait-UpdateTask $before
 Check ($result -ne 0 -and (Get-AgentVersion) -eq $SecondVersion) "a rollback that fails leaves $SecondVersion installed (task result $result)"
 Check ((Get-AgentEventText $started) -like "*putting $firstVersion back failed*") 'the failed rollback is in the Application log'
+$status = Get-UpdateStatus
+Check ($status.state -eq 'current' -and $status.rolled_back_from -eq $SecondVersion) "the status has $SecondVersion installed and its rollback (found $($status.state), $($status.rolled_back_from))"
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a failed rollback'
 Remove-Item -LiteralPath (Join-Path $UninstallKeys $malformed)
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'

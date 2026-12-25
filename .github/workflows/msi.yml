@@ -435,6 +435,18 @@ jobs:
           if ($feed.msi -ne $env:FIRST -or $feed.sha384 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash) {
             throw "feed.json does not describe $env:FIRST."
           }
+          # A Feed run since the sign job read the live feed can have changed its minimum_safe.
+          $live = "$env:PREFIX/latest/feed.json"
+          $count = aws s3api list-objects-v2 --bucket bin-repo --prefix $live --query KeyCount --output text --endpoint-url $env:R2_ENDPOINT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ([int]$count -gt 0) {
+            aws s3 cp "s3://bin-repo/$live" live.json --endpoint-url $env:R2_ENDPOINT --only-show-errors
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $minimumSafe = (Get-Content -Raw live.json | ConvertFrom-Json).minimum_safe
+            if ("$minimumSafe" -ne "$($feed.minimum_safe)") {
+              throw "The live feed's minimum_safe is '$minimumSafe' and the signed one has '$($feed.minimum_safe)'. Run the sign job again, which runs this one after it."
+            }
+          }
           $sbom = "hyperi-agent-$env:VERSION.cdx.json"
           $files = @($env:FIRST, $sbom, 'feed.json', 'feed.json.sig')
           foreach ($dir in "v$env:VERSION", 'latest') {
