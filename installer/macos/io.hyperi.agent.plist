@@ -9,7 +9,8 @@
   Copyright: (c) 2026 HYPERI PTY LIMITED
 
   Root, as macOS has no capability that reads every log without it. launchd starts the agent
-  when either path appears and restarts it whenever it stops while one is there.
+  when either path appears and restarts it whenever it stops while one is there. install.sh changes
+  the program's path to its own folder. Copies of it saved from v0.3.11 or before put the program here.
 -->
 <plist version="1.0">
 <dict>

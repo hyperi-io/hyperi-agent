@@ -1,7 +1,7 @@
 #!/bin/sh
 # Project:   hyperi-agent
 # File:      installer/linux/postinstall.sh
-# Purpose:   Creates the agent's user, then enables the service and starts it once a config is there
+# Purpose:   Creates the agent's user, enables and starts a new install, and restarts a running one
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -30,13 +30,40 @@ fi
 
 # The config is the site's, placed by its deployment tool, so the service starts only once it is there.
 config=/etc/hyperi-agent/agent.yaml
+service=hyperi-agent
+# rpm passes the number of versions installed and install.sh `upgrade`. deb and apk pass the old version second.
+upgrade=false
+case "${1:-}" in
+upgrade | [2-9]) upgrade=true ;;
+*) if [ -n "${2:-}" ]; then upgrade=true; fi ;;
+esac
+
+# A failure here would leave the package half installed, which stops the package manager's later runs.
+warn() {
+	echo "hyperi-agent: the package is installed, but the service did not $1. Look in $2." >&2
+}
+
 # The agent refuses a config others can write, as one made under umask 000 would be.
 if [ -d /etc/hyperi-agent ]; then chmod -R go-w /etc/hyperi-agent; fi
+# An upgrade restarts a running service and changes nothing about one the site stopped, disabled or masked.
 if [ -d /run/systemd/system ]; then
-	systemctl daemon-reload
-	systemctl enable hyperi-agent.service
-	if [ -f "${config}" ]; then systemctl restart hyperi-agent.service; fi
+	logs="journalctl -u ${service}"
+	systemctl daemon-reload || warn "reload its unit" "${logs}"
+	if [ "$(systemctl is-enabled "${service}.service" 2>/dev/null)" = masked ]; then
+		:
+	elif ${upgrade}; then
+		systemctl try-restart "${service}.service" || warn restart "${logs}"
+	else
+		systemctl enable "${service}.service" || warn enable "${logs}"
+		if [ -f "${config}" ]; then systemctl restart "${service}.service" || warn start "${logs}"; fi
+	fi
 elif command -v rc-update >/dev/null; then
-	rc-update add hyperi-agent default >/dev/null
-	if [ -f "${config}" ]; then rc-service hyperi-agent restart; fi
+	if ${upgrade}; then
+		if rc-service "${service}" status >/dev/null 2>&1; then
+			rc-service "${service}" restart || warn restart "the syslog"
+		fi
+	else
+		rc-update add "${service}" default >/dev/null || warn enable "the syslog"
+		if [ -f "${config}" ]; then rc-service "${service}" restart || warn start "the syslog"; fi
+	fi
 fi

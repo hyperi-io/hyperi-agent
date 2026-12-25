@@ -7,7 +7,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
-# On macOS, `sudo sh install.sh --uninstall` removes the agent and keeps its config and state.
+# `sudo sh install.sh --uninstall` removes the agent on macOS, or a tarball install on Linux, and keeps its config and state.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
 # without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
@@ -73,11 +73,19 @@ verify_tarball() {
 		die "the tarball doesn't match its signed checksum"
 }
 
+# Unpacks the tarball as root's own files. With the owners stored in it, a local user holding one of
+# those uids could change what runs next.
+unpack() {
+	tar -xzof "${work}/hyperi-agent.tar.gz" -C "${work}"
+}
+
 tarball() {
 	fetch "hyperi-agent-linux-${arch}.tar.gz" "${work}/hyperi-agent.tar.gz"
 	${local_pkgs} || verify_tarball
-	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"
-	sh "${work}/preinstall.sh"
+	unpack
+	kind=install
+	[ -e /usr/bin/hyperi-agent ] && kind=upgrade
+	sh "${work}/preinstall.sh" "${kind}"
 	install -m 0755 "${work}/hyperi-agent" /usr/bin/hyperi-agent
 	mkdir -p /etc/hyperi-agent
 	chmod 0755 /etc/hyperi-agent
@@ -86,7 +94,34 @@ tarball() {
 	elif command -v openrc-run >/dev/null; then
 		install -m 0755 "${work}/hyperi-agent.openrc" /etc/init.d/hyperi-agent
 	fi
-	sh "${work}/postinstall.sh"
+	sh "${work}/postinstall.sh" "${kind}"
+}
+
+# True when the package manager put the agent here.
+packaged() {
+	if command -v dpkg >/dev/null; then
+		dpkg -S /usr/bin/hyperi-agent >/dev/null 2>&1
+	elif command -v rpm >/dev/null; then
+		rpm -qf /usr/bin/hyperi-agent >/dev/null 2>&1
+	elif command -v apk >/dev/null; then
+		apk info -e hyperi-agent >/dev/null 2>&1
+	else
+		return 1
+	fi
+}
+
+# Removes a tarball install, as preremove.sh and the package manager do a package.
+tarball_uninstall() {
+	if packaged; then die "remove the hyperi-agent package with the package manager"; fi
+	if [ -d /run/systemd/system ]; then
+		systemctl disable --now hyperi-agent.service || true
+	elif command -v rc-update >/dev/null; then
+		rc-service hyperi-agent stop || true
+		rc-update del hyperi-agent default || true
+	fi
+	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
+	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
 }
 
 # The apk repo's signing key, base64 of its DER, carried for the same reason.
@@ -102,7 +137,8 @@ repo_key() {
 	esac
 	[ "$(printf '%s' "${body}" | tr -d ' \r\n')" = "$(printf '%s' "$3" | tr -d ' \r\n')" ] ||
 		die "${keys}/$1 isn't the key this script carries"
-	cp "${work}/$1" "$2"
+	# apt reads the key as its own user, and `cp` would keep the mode of a key already there.
+	install -m 0644 "${work}/$1" "$2"
 }
 
 # HyperI's update key (installer/update-key.txt) as a DER public key, base64 encoded.
@@ -127,6 +163,10 @@ verify_macos() {
 label=io.hyperi.agent
 plist="/Library/LaunchDaemons/${label}.plist"
 support="/Library/Application Support/HyperI/Agent"
+# Only root can write here. Homebrew on an Intel Mac gives /usr/local/bin to a user, who could then
+# replace what launchd runs as root, so that folder has only a link for the command line.
+program="${support}/bin/hyperi-agent"
+command_link=/usr/local/bin/hyperi-agent
 logs=/Library/Logs/HyperI
 
 # True while the service is running.
@@ -166,9 +206,10 @@ finish() {
 	fi
 }
 
-# Unloads the daemon and waits until launchd lets it go, as a bootstrap before then fails.
+# Unloads the daemon and waits until launchd lets it go, as a bootstrap before then fails. bootout
+# fails for a daemon that is not loaded and for one still stopping, so only the label's absence counts.
 macos_stop() {
-	launchctl bootout "system/${label}" 2>/dev/null || return 0
+	launchctl bootout "system/${label}" 2>/dev/null || true
 	n=0
 	while launchctl print "system/${label}" >/dev/null 2>&1; do
 		n=$((n + 1))
@@ -177,32 +218,33 @@ macos_stop() {
 	done
 }
 
-# /usr/local/bin, as it's on the default PATH for validate and tap, and outside what SIP protects.
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" /usr/local/bin/hyperi-agent "${logs}"/agent.log* "${logs}/agent-launchd.log"
-		rmdir "${logs}" 2>/dev/null || true
+		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log"
+		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
 		return
 	fi
-	umask 022
 	# Asks the hardware, as Rosetta reports an Intel shell on Apple silicon.
 	[ "$(sysctl -in hw.optional.arm64)" = 1 ] || die "hyperi-agent runs on Apple silicon Macs only"
 	name="hyperi-agent-macos-aarch64.tar.gz"
 	fetch "${name}" "${work}/hyperi-agent.tar.gz"
 	${local_pkgs} || verify_macos
-	tar -xzf "${work}/hyperi-agent.tar.gz" -C "${work}"
+	unpack
 	kind=install
-	[ -e /usr/local/bin/hyperi-agent ] && kind=upgrade
+	# v0.3.11 and before put the program itself where the link goes.
+	if [ -e "${program}" ] || [ -e "${command_link}" ]; then kind=upgrade; fi
 	sh "${work}/preinstall.sh" "${kind}"
 	macos_stop
-	mkdir -p /usr/local/bin "${support}" "${logs}"
-	chmod 0755 "${support}"
-	install -o root -g wheel -m 0755 "${work}/hyperi-agent" /usr/local/bin/hyperi-agent
-	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
+	mkdir -p /usr/local/bin "${logs}"
+	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}"
+	install -o root -g wheel -m 0755 "${work}/hyperi-agent" "${program}"
+	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
+	sed "s|<string>${command_link}</string>|<string>${program}</string>|" "${work}/${label}.plist" >"${work}/daemon.plist"
+	install -o root -g wheel -m 0644 "${work}/daemon.plist" "${plist}"
 	launchctl bootstrap system "${plist}"
-	finish "$(/usr/local/bin/hyperi-agent --version)" "${support}/agent.yaml" "${logs}/agent.log"
+	finish "$("${program}" --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }
 
 # The rpm signatures are Ed25519, which rpm before 4.16 can't verify (EL8, SLES 15).
@@ -215,6 +257,8 @@ rpm_verifies() {
 }
 
 main() {
+# The files installed are for every user to read, whatever the caller's umask.
+umask 022
 action=install
 case "${1:-}" in
 '') ;;
@@ -232,7 +276,10 @@ if [ "${os}" = macos ]; then
 	macos
 	exit 0
 fi
-[ "${action}" = install ] || die "remove the hyperi-agent package with the package manager"
+if [ "${action}" = uninstall ]; then
+	tarball_uninstall
+	exit 0
+fi
 
 case "$(uname -m)" in
 x86_64 | amd64) deb_arch=amd64 arch=x86_64 ;;
@@ -251,7 +298,7 @@ case " ${distro} " in
 	if ${local_pkgs}; then
 		dpkg -i "${base}/hyperi-agent_${deb_arch}.deb"
 	else
-		mkdir -p /etc/apt/keyrings
+		install -d -m 0755 /etc/apt/keyrings
 		repo_key hyperi-packages.asc /etc/apt/keyrings/hyperi-packages.asc "${packaging_key}"
 		echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] ${repo}/apt ${suite} main" >/etc/apt/sources.list.d/hyperi-agent.list
 		apt-get update -qq

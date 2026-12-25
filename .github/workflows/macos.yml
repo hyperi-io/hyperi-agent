@@ -29,6 +29,10 @@ name: macOS
 permissions:
   contents: read
 
+# As hyperi-ci's own jobs install it: no dependency newer than a week, but our own packages.
+env:
+  HYPERCI_INSTALL: uvx --python 3.15 --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci
+
 jobs:
   # Apple silicon only, built and installed natively, with no secrets.
   build:
@@ -53,7 +57,6 @@ jobs:
         run: brew install protobuf
 
       - name: Install uv
-        if: inputs.release-version != ''
         # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
@@ -63,18 +66,20 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release-version }}
         run: |
-          uvx --python 3.15 hyperi-ci stamp-version "$RELEASE_VERSION" --no-stamp-cmd
+          ${{ env.HYPERCI_INSTALL }} stamp-version "$RELEASE_VERSION" --no-stamp-cmd
           cargo update --workspace
 
       # COPYFILE_DISABLE keeps macOS metadata files out of the tarball. The agent uses macOS's own
-      # allocator, as jemalloc is only for the musl Linux build.
+      # allocator, as jemalloc is only for the musl Linux build. The files are stored as root's,
+      # because root unpacks them and runs what is inside.
       - name: Build and pack the agent
         run: |
           cargo build --release --locked
           [ "$(lipo -archs target/release/hyperi-agent)" = "${{ matrix.lipo }}" ] || { echo "the runner built $(lipo -archs target/release/hyperi-agent)"; exit 1; }
           mkdir -p pack dist
-          cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist installer/linux/preinstall.sh pack/
-          env COPYFILE_DISABLE=1 tar -czf dist/hyperi-agent-macos-${{ matrix.arch }}.tar.gz -C pack .
+          cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist installer/linux/preinstall.sh LICENSE pack/
+          ${{ env.HYPERCI_INSTALL }} licenses notices -o pack/THIRD-PARTY-NOTICES
+          env COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname root --gname wheel -czf dist/hyperi-agent-macos-${{ matrix.arch }}.tar.gz -C pack .
 
       # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.
       - name: Write the SBOM

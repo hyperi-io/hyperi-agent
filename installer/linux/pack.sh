@@ -9,6 +9,7 @@
 # Run from the repo root with nfpm on the path: pack.sh <version> <binary folder> <out folder> <channel>.
 # The binaries are named hyperi-agent-x86_64 and hyperi-agent-aarch64, and either may be absent.
 # Each has an SBOM beside it, hyperi-agent-<arch>.cdx.json, which is copied out with the packages.
+# The folder also holds THIRD-PARTY-NOTICES, the licences of the linked crates, for every package.
 set -eu
 
 version="${1:?the version}"
@@ -27,6 +28,7 @@ for arch in x86_64 aarch64; do
 	[ -f "${binary}" ] || continue
 	mkdir -p target/package
 	install -m 0755 "${binary}" target/package/hyperi-agent
+	install -m 0644 LICENSE "${bin}/THIRD-PARTY-NOTICES" target/package/
 	goarch=amd64
 	[ "${arch}" = aarch64 ] && goarch=arm64
 	for format in deb rpm apk; do
@@ -38,9 +40,9 @@ for arch in x86_64 aarch64; do
 		VERSION="${version}" ARCH="${goarch}" nfpm package --config "${here}/nfpm.yaml" --packager "${format}" --target "${out}/${name}"
 	done
 	tmp=$(mktemp -d)
-	cp target/package/hyperi-agent "${tmp}/"
+	cp target/package/hyperi-agent target/package/LICENSE target/package/THIRD-PARTY-NOTICES "${tmp}/"
 	cp "${here}/hyperi-agent.service" "${here}/hyperi-agent.openrc" "${here}/preinstall.sh" "${here}/postinstall.sh" "${tmp}/"
-	tar -czf "${out}/hyperi-agent-linux-${arch}.tar.gz" -C "${tmp}" .
+	tar --owner=0 --group=0 --numeric-owner -czf "${out}/hyperi-agent-linux-${arch}.tar.gz" -C "${tmp}" .
 	cp "${bin}/hyperi-agent-${arch}.cdx.json" "${out}/hyperi-agent-linux-${arch}.cdx.json"
 	rm -rf "${tmp}"
 done

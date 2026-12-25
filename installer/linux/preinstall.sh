@@ -11,7 +11,7 @@
 set -eu
 
 # deb passes `upgrade` and rpm `2` on an upgrade, which keeps its state and may be the fix for a full disk.
-# install.sh passes `upgrade` on macOS when the agent is there.
+# install.sh passes `upgrade` for a tarball when the agent is there.
 case "${1:-}" in
 upgrade | 2) exit 0 ;;
 *) ;;
