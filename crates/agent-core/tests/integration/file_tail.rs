@@ -617,45 +617,53 @@ async fn a_large_file_whose_first_bytes_keep_changing_is_not_sent_whole_each_tim
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_log_truncated_under_a_writer_that_keeps_its_offset_loses_no_line() {
-    let fixture = Fixture::new();
-    let log = fixture.log("app.log");
-    let old = lines("old", 0..200);
-    append(&log, &old);
-    let offset = fs::metadata(&log).unwrap().len();
-    assert!(offset > 1024, "the hole is past the line limit");
-    let running = fixture.start_bulk(fixture.tail_config("*.log"));
-    assert!(eventually(WAIT, || fixture.delivered().len() == 200).await);
+    for identity in [Identity::Native, Identity::Fingerprint] {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        append(&log, &lines("old", 0..200));
+        let offset = fs::metadata(&log).unwrap().len();
+        assert!(offset > 1024, "the hole is past the line limit");
+        let mut tail = fixture.tail_config("*.log");
+        tail.identity = identity;
+        let running = fixture.start_bulk(tail);
+        assert!(eventually(WAIT, || fixture.delivered().len() == 200).await);
 
-    fs::write(&log, b"").unwrap();
-    write_at(&log, offset, b"new-0\nnew-1\n");
-    let all_in = eventually(WAIT, || {
-        fixture.delivered().last().is_some_and(|m| m == "new-1")
-    })
-    .await;
-    running.stop().await;
-    let delivered = fixture.delivered();
-    assert!(all_in, "{:?}", &delivered[200..]);
-    let new: Vec<&String> = delivered[200..]
-        .iter()
-        .filter(|m| !m.starts_with("possible gap in"))
-        .collect();
-    assert_eq!(new, ["new-0", "new-1"], "and the hole makes no record");
+        fs::write(&log, b"").unwrap();
+        write_at(&log, offset, b"new-0\nnew-1\n");
+        let all_in = eventually(WAIT, || {
+            fixture.delivered().last().is_some_and(|m| m == "new-1")
+        })
+        .await;
+        running.stop().await;
+        let delivered = fixture.delivered();
+        assert!(all_in, "{identity:?}: {:?}", &delivered[200..]);
+        let new: Vec<&String> = delivered[200..]
+            .iter()
+            .filter(|m| !m.starts_with("possible gap in"))
+            .collect();
+        assert_eq!(
+            new,
+            ["new-0", "new-1"],
+            "{identity:?}: the hole is no record"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
     // A file of one read exactly, and one of more, end in padding as a smaller one does.
     let cases = [
-        (Start::Oldest, 64 << 10),
-        (Start::Now, 64 << 10),
-        (Start::Oldest, 1 << 20),
-        (Start::Oldest, 3 << 20),
-        (Start::Now, 3 << 20),
+        (Start::Oldest, 64 << 10, "one\n"),
+        (Start::Now, 64 << 10, "one\n"),
+        (Start::Now, 64 << 10, ""),
+        (Start::Oldest, 1 << 20, "one\n"),
+        (Start::Oldest, 3 << 20, "one\n"),
+        (Start::Now, 3 << 20, "one\n"),
     ];
-    for (start, size) in cases {
+    for (start, size, first) in cases {
         let fixture = Fixture::new();
         let log = fixture.log("smtp.log");
-        let mut text = b"one\n".to_vec();
+        let mut text = first.as_bytes().to_vec();
         let mut padded = text.clone();
         padded.resize(size, 0);
         fs::write(&log, padded).unwrap();
@@ -663,7 +671,7 @@ async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
         tail.start = start;
         tail.close_after_idle_polls = 3;
         let running = fixture.start(tail);
-        assert!(eventually(WAIT, || fixture.stored_offsets() == [4]).await);
+        assert!(eventually(WAIT, || fixture.stored_offsets() == [first.len() as u64]).await);
         let mut want: Vec<String> = Vec::new();
         if start == Start::Oldest {
             want.push("one".into());
@@ -687,6 +695,57 @@ async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
         running.stop().await;
         assert_eq!(fixture.delivered(), want, "{start:?} {size}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_padded_log_too_old_to_read_is_read_from_its_text_once_written() {
+    let fixture = Fixture::new();
+    let old = fixture.log("old.log");
+    let mut padded = b"one\n".to_vec();
+    padded.resize(64 << 10, 0);
+    fs::write(&old, padded).unwrap();
+    File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(7200))
+        .unwrap();
+    append(&fixture.log("fresh.log"), &lines("fresh", 0..1));
+    let mut tail = fixture.tail_config("*.log");
+    tail.start = Start::Now;
+    tail.ignore_older = Some(Duration::from_secs(3600));
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || !fixture.stored_streams().is_empty()).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    write_at(&old, 4, b"two\n");
+    let all_in = eventually(WAIT, || fixture.delivered() == ["two"]).await;
+    running.stop().await;
+    assert!(all_in, "{:?}", fixture.delivered());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_renamed_while_stopped_is_found_through_a_trusted_link() {
+    let fixture = Fixture::new();
+    let real = fixture.log("data");
+    fs::create_dir(&real).unwrap();
+    let linked = fixture.log("app");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    append(&real.join("app.log"), &lines("before", 0..1));
+    let mut tail = fixture.tail_config("app/app.log");
+    tail.start = Start::Now;
+    let running = fixture.start(tail.clone());
+    assert!(eventually(WAIT, || fixture.has_listed()).await);
+    running.stop().await;
+
+    append(&real.join("app.log"), &lines("late", 0..2));
+    fs::rename(real.join("app.log"), real.join("app.log.1")).unwrap();
+    let running = fixture.start(tail);
+    let all_in = eventually(WAIT, || fixture.delivered().len() >= 2).await;
+    running.stop().await;
+    assert!(all_in, "{:?}", fixture.delivered());
+    assert_eq!(fixture.delivered(), lines("late", 0..2));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

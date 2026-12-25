@@ -276,6 +276,10 @@ fn discovering(root: &Path) -> ServicesSource {
 }
 
 fn run(fixture: &Fixture, discovered: ServicesSource) -> crate::common::Running {
+    run_all(fixture, vec![Arc::new(discovered)])
+}
+
+fn run_all(fixture: &Fixture, sources: Vec<Arc<dyn Source>>) -> crate::common::Running {
     let sink = FileSink::new(NdjsonFile::new(
         fixture.out(),
         Rotation {
@@ -283,11 +287,7 @@ fn run(fixture: &Fixture, discovered: ServicesSource) -> crate::common::Running 
             keep: 1,
         },
     ));
-    fixture.start_sources(
-        vec![Arc::new(discovered)],
-        Arc::new(sink),
-        pipeline_config(),
-    )
+    fixture.start_sources(sources, Arc::new(sink), pipeline_config())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -307,22 +307,28 @@ async fn a_rescan_restarts_a_service_whose_logs_changed_and_stops_one_that_went(
     fs::write(root.join("default.conf"), conf(&[&one])).unwrap();
     fs::write(root.join("installed"), "-\n").unwrap();
     append(&one.join("app.log"), &["first".into()]);
-    let running = run(&fixture, discovering(&root));
+    let other = FileTailSource::new(fixture.tail_config("*.log"));
+    let running = run_all(
+        &fixture,
+        vec![Arc::new(discovering(&root)), Arc::new(other)],
+    );
     assert!(eventually(Duration::from_secs(10), || fixture.delivered() == ["first"]).await);
-    // The restart starts after the first line only once its cursor (offset 6, past "first\n") is
-    // stored.
+    // A restart takes its cursor from memory, which has it only after the file does. Commits go
+    // one at a time, so another source's later one shows the first line's (offset 6) is there.
     assert!(eventually(WAIT, || fixture.stored_offsets().contains(&6)).await);
+    append(&fixture.log("other.log"), &["other-line".into()]);
+    assert!(eventually(WAIT, || fixture.stored_offsets().contains(&11)).await);
 
     fs::write(root.join("default.conf"), conf(&[&one, &two])).unwrap();
     append(&two.join("app.log"), &["second".into()]);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
 
     fs::write(root.join("installed"), "").unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
     append(&one.join("app.log"), &["after it went".into()]);
     tokio::time::sleep(Duration::from_secs(1)).await;
     running.stop().await;
-    assert_eq!(fixture.delivered(), vec!["first", "second"]);
+    assert_eq!(fixture.delivered(), vec!["first", "other-line", "second"]);
 }
 
 /// A child that runs until shutdown, or fails at once when its log is named `fails`.
