@@ -18,7 +18,7 @@ umask 022
 label=io.hyperi.agent
 support="/Library/Application Support/HyperI/Agent"
 agent_log=/Library/Logs/HyperI/agent.log
-agent_bin=/usr/local/bin/hyperi-agent
+agent_bin="${support}/bin/hyperi-agent"
 
 usage() {
 	echo "usage: hyperi-agent-lab <verb>. Verbs: test-install install uninstall config status logs [N] hup kill sleep-wake SECONDS" >&2

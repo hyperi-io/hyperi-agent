@@ -18,15 +18,18 @@
 //! gap record and reads from now.
 //!
 //! `log` reports records it dropped as a `lossEvent`, which is sent as the integration sends it,
-//! with a gap record ahead of it. The agent's own records are dropped: its TLS checks log through
-//! securityd, which the default predicate reads.
+//! with a gap record ahead of it. macOS drops live records while nobody reads the stream, and
+//! `log show` still holds them. So a loss the stream reports, or a send that waited 5 seconds for
+//! the pipeline, ends the stream, and reading resumes as after a restart. The agent's own records
+//! are dropped: its TLS checks log through securityd, which the default predicate reads.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::BufReader;
 use std::process::{ChildStdout, Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use agent_core::child::Running;
 use agent_core::config::{StartSection, UnifiedLogSection};
@@ -71,6 +74,16 @@ const RESUME_MICROS: i64 = 2_000_000;
 /// The most records held while `log show` looks for the last record sent. Past it they are sent,
 /// some of them a second time.
 const HELD_MAX: usize = 10_000;
+
+/// How long a send waits for the pipeline before the live stream is taken to have dropped records.
+const STALL: Duration = Duration::from_secs(5);
+
+/// The first wait before the live stream is opened again. It doubles up to [`REOPEN_MAX`].
+const REOPEN_MIN: Duration = Duration::from_secs(1);
+
+/// The longest wait before the live stream is opened again. A stream that ran longer than this
+/// starts the doubling over.
+const REOPEN_MAX: Duration = Duration::from_secs(60);
 
 /// One unified log source's settings.
 #[derive(Debug, Clone)]
@@ -129,6 +142,7 @@ fn local_host_name(name: &str) -> String {
 pub struct UnifiedLogSource {
     config: Arc<UnifiedLogConfig>,
     stream: StreamId,
+    stall: Duration,
 }
 
 impl UnifiedLogSource {
@@ -157,6 +171,7 @@ impl UnifiedLogSource {
         Ok(Self {
             config: Arc::new(config),
             stream,
+            stall: STALL,
         })
     }
 }
@@ -182,6 +197,8 @@ impl Source for UnifiedLogSource {
             ),
             ctx,
             last: RefCell::new(Position::Oldest),
+            stall: self.stall,
+            stale: Cell::new(false),
         };
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || run.run(&handle))
@@ -252,6 +269,10 @@ struct Run {
     ctx: SourceCtx,
     /// The position last sent, or stored before a restart, which a dropped record keeps.
     last: RefCell<Position>,
+    /// How long a send may wait before the live stream is `stale`.
+    stall: Duration,
+    /// The live stream lost records after `last`, or may have.
+    stale: Cell<bool>,
 }
 
 impl Run {
@@ -260,7 +281,32 @@ impl Run {
     }
 
     fn follow(&self, handle: &Handle) -> Result<(), Halt> {
-        let catch_up = self.starting_position()?;
+        let mut catch_up = self.starting_position()?;
+        let mut wait = REOPEN_MIN;
+        loop {
+            let opened = Instant::now();
+            self.stale.set(false);
+            self.read(catch_up.as_ref(), handle)?;
+            if opened.elapsed() > REOPEN_MAX {
+                wait = REOPEN_MIN;
+            }
+            // macOS keeps what is logged meanwhile, and the next `log show` reads it.
+            let stopped = handle.block_on(async {
+                tokio::time::timeout(wait, self.ctx.shutdown.cancelled())
+                    .await
+                    .is_ok()
+            });
+            if stopped {
+                return Ok(());
+            }
+            wait = (wait * 2).min(REOPEN_MAX);
+            catch_up = Some(self.last.borrow().clone());
+        }
+    }
+
+    /// Catches up from `catch_up`, then follows the live stream until a shutdown or until the
+    /// stream is stale.
+    fn read(&self, catch_up: Option<&Position>, handle: &Handle) -> Result<(), Halt> {
         let mut stream = self.start(&self.stream_args(), handle)?;
         let mut line = Vec::new();
         // `log stream` prints a line of its own once the stream is open.
@@ -268,7 +314,7 @@ impl Run {
             Ok(Line::Complete) => Some(line.clone()),
             _ => None,
         };
-        let resume = match &catch_up {
+        let resume = match catch_up {
             Some(Position::After(after, Some(id))) => Some(Resume {
                 after: *after,
                 id: id.clone(),
@@ -282,8 +328,11 @@ impl Run {
             resume,
         };
         let outcome = catch_up
-            .map_or(Ok(()), |from| self.show(&from, &mut overlap, handle))
+            .map_or(Ok(()), |from| self.show(from, &mut overlap, handle))
             .and_then(|()| {
+                if self.stale.get() {
+                    return Ok(());
+                }
                 if let Some(line) = first.take() {
                     self.entry(&line, None, Some(&mut overlap))?;
                 }
@@ -292,6 +341,13 @@ impl Run {
         let ended = stream.finish();
         outcome?;
         if self.ctx.shutdown.is_cancelled() {
+            return Ok(());
+        }
+        if self.stale.get() {
+            tracing::warn!(
+                source = %self.config.name,
+                "the live unified log may have dropped records, so `log show` reads them again"
+            );
             return Ok(());
         }
         Err(Halt::Failed(format!(
@@ -432,7 +488,7 @@ impl Run {
         })
     }
 
-    /// Sends every record `stdout` carries, until it closes.
+    /// Sends every record `stdout` carries, until it closes or the live stream is stale.
     fn forward(
         &self,
         stdout: &mut BufReader<ChildStdout>,
@@ -441,6 +497,10 @@ impl Run {
     ) -> Result<(), Halt> {
         let mut line = Vec::new();
         loop {
+            // `log show` reads what is stored, so it runs to its end.
+            if noting.is_none() && self.stale.get() {
+                return Ok(());
+            }
             match read_capped_line(stdout, &mut line, MAX_RECORD_BYTES) {
                 Ok(Line::End) => return Ok(()),
                 Ok(Line::Complete) => {
@@ -473,6 +533,7 @@ impl Run {
         mut noting: Option<&mut Overlap>,
         skipping: Option<&mut Overlap>,
     ) -> Result<(), Halt> {
+        let streamed = noting.is_none();
         let entry = match parse_entry(line, &self.config.event_host) {
             Ok(Some(entry)) => entry,
             Ok(None) => return Ok(()),
@@ -522,8 +583,13 @@ impl Run {
             self.emit.stats.note_dropped();
             return Ok(());
         }
-        let position = Position::After(entry.micros, Some(id.clone()));
+        let mut position = Position::After(entry.micros, Some(id.clone()));
         if entry.loss {
+            if streamed {
+                // What was lost lies after the last record sent.
+                position = self.last.borrow().clone();
+                self.stale.set(true);
+            }
             let message = entry.event["message"].as_str().unwrap_or("records lost");
             let gap = self.emit.gap(
                 "unified_log_loss",
@@ -561,7 +627,12 @@ impl Run {
 
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
         self.last.replace(position.clone());
-        self.emit.send(record, position.encode())
+        let asked = Instant::now();
+        self.emit.send(record, position.encode())?;
+        if asked.elapsed() >= self.stall {
+            self.stale.set(true);
+        }
+        Ok(())
     }
 }
 
@@ -746,6 +817,8 @@ mod tests {
             config: Arc::new(config),
             ctx,
             last: RefCell::new(Position::Oldest),
+            stall: STALL,
+            stale: Cell::new(false),
         };
         (run, receiver)
     }
@@ -1103,15 +1176,14 @@ mod tests {
         );
     }
 
-    /// A stand-in for `log` that prints `show.ndjson` for `show`, and the banner then
-    /// `stream.ndjson` for `stream`, noting each call's arguments and the names in its
-    /// environment.
+    /// A stand-in for `log` whose nth `show` prints `show.<n>`, and whose nth `stream` prints the
+    /// banner then `stream.<n>`, noting each call's arguments and the names in its environment.
     #[cfg(unix)]
     fn fake_log(dir: &std::path::Path) -> OsString {
         use std::os::unix::fs::PermissionsExt;
         let script = dir.join("log");
         let text = format!(
-            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\ncase \"$1\" in\n  help) exit 64 ;;\n  show) cat '{d}/show.ndjson' ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.ndjson'; exec sleep 30 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\nn=$(grep -c \"^$1\" '{d}/calls')\ncase \"$1\" in\n  help) exit 64 ;;\n  show) [ ! -e '{d}/show.'$n ] || cat '{d}/show.'$n ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.'$n 2>/dev/null; exec sleep 30 ;;\nesac\n",
             d = dir.display()
         );
         std::fs::write(&script, text).unwrap();
@@ -1119,20 +1191,186 @@ mod tests {
         script.into_os_string()
     }
 
+    /// How long a test waits for what must come.
+    const WAIT: Duration = Duration::from_secs(60);
+
+    /// `at` as `log` prints a time.
+    fn stamp(at: OffsetDateTime) -> String {
+        format!(
+            "{} {:02}:{:02}:{:02}.{:06}+0000",
+            at.date(),
+            at.hour(),
+            at.minute(),
+            at.second(),
+            at.microsecond()
+        )
+    }
+
+    /// A record logged at `when`. `log` prints its `tick` alike in both readers, and its time can
+    /// differ.
+    fn at(when: &str, tick: u64) -> String {
+        with_all(&[
+            ("timestamp", &format!("\"{when}\"")),
+            ("machTimestamp", &tick.to_string()),
+        ])
+    }
+
+    /// The verb of each call the `fake_log` in `dir` has had.
+    #[cfg(unix)]
+    fn calls(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("calls"))
+            .unwrap()
+            .lines()
+            .map(|c| c.split(' ').next().unwrap().to_owned())
+            .collect()
+    }
+
+    /// A source on the `fake_log` in `dir`, over a pipeline with room for `room` records, resuming
+    /// from 5 seconds before `now`. A send that waits `stall` makes the stream stale.
+    #[cfg(unix)]
+    struct Started {
+        rx: mpsc::Receiver<Envelope>,
+        registry: Arc<agent_core::source_stats::SourceRegistry>,
+        shutdown: CancellationToken,
+        task: JoinHandle<Result<(), SourceError>>,
+    }
+
+    #[cfg(unix)]
+    impl Started {
+        fn new(dir: &std::path::Path, now: OffsetDateTime, room: usize, stall: Duration) -> Self {
+            let mut config = config();
+            config.program = fake_log(dir);
+            let mut source = UnifiedLogSource::try_new(config).unwrap();
+            source.stall = stall;
+            let cursor = Position::After(micros(now) - 5_000_000, None).encode();
+            let (out, rx) = mpsc::channel(room);
+            let shutdown = CancellationToken::new();
+            let registry = Arc::default();
+            let task = source.spawn(SourceCtx {
+                cursors: Cursors::from([(StreamId("unified_log:syslog".into()), cursor)]),
+                stored: StoredCursors::default(),
+                out,
+                shutdown: shutdown.clone(),
+                start_no: 1,
+                registry: Arc::clone(&registry),
+            });
+            Self {
+                rx,
+                registry,
+                shutdown,
+                task,
+            }
+        }
+
+        async fn take(&mut self, count: usize) -> Vec<Envelope> {
+            let mut got = Vec::new();
+            while got.len() < count {
+                let envelope = tokio::time::timeout(WAIT, self.rx.recv()).await;
+                got.push(envelope.unwrap().unwrap());
+            }
+            got
+        }
+
+        async fn stop(self) {
+            self.shutdown.cancel();
+            drop(self.rx);
+            self.task.await.unwrap().unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_loss_the_stream_reports_is_read_back_through_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc();
+        let ago = |millis: i64| stamp(now - time::Duration::milliseconds(millis));
+        let minute_on = stamp(now + time::Duration::MINUTE);
+        let (sent, missed) = (at(&ago(900), 1), at(&ago(600), 2));
+        let loss = with_all(&[
+            ("eventType", r#""lossEvent""#),
+            ("timestamp", &format!("\"{}\"", ago(300))),
+            ("machTimestamp", "3"),
+        ]);
+        let behind = at(&ago(200), 4);
+        for (name, lines) in [
+            ("stream.1", vec![&sent, &loss, &behind]),
+            ("show.2", vec![&sent, &missed, &behind]),
+            ("stream.2", vec![&at(&minute_on, 5)]),
+        ] {
+            let text: String = lines.into_iter().flat_map(|l| [l.as_str(), "\n"]).collect();
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let mut source = Started::new(dir.path(), now, 64, STALL);
+        let got = source.take(6).await;
+        source.stop().await;
+        let shown: Vec<&Value> = got
+            .iter()
+            .map(|e| &e.record.as_ref().unwrap().event)
+            .map(|event| event.get("reason").unwrap_or_else(|| &event["time"]))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                &Value::from(rfc3339(&ago(900))),
+                &Value::from("unified_log_loss"),
+                &Value::from(rfc3339(&ago(300))),
+                &Value::from(rfc3339(&ago(600))),
+                &Value::from(rfc3339(&ago(200))),
+                &Value::from(rfc3339(&minute_on)),
+            ],
+            "what the stream dropped and printed after the loss comes from `log show`"
+        );
+        assert_eq!(
+            (&got[1].cursor, &got[2].cursor),
+            (&got[0].cursor, &got[0].cursor),
+            "the loss keeps the cursor behind the records it dropped"
+        );
+        assert_eq!(calls(dir.path())[1..], ["stream", "show", "stream", "show"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_blocked_send_ends_the_stream_and_show_reads_what_it_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc();
+        let ago = |millis: i64| stamp(now - time::Duration::milliseconds(millis));
+        let (first, second, dropped) = (at(&ago(900), 1), at(&ago(600), 2), at(&ago(300), 3));
+        let stream = format!("{first}\n{second}\n");
+        std::fs::write(dir.path().join("stream.1"), &stream).unwrap();
+        let show = format!("{stream}{dropped}\n");
+        std::fs::write(dir.path().join("show.2"), show).unwrap();
+        // The first record fills the pipeline, so the second waits.
+        let mut source = Started::new(dir.path(), now, 1, Duration::from_millis(50));
+        let queued = tokio::time::timeout(WAIT, async {
+            while source.registry.source("syslog").snapshot("syslog").depth < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        queued.await.unwrap();
+        // Past the stall, and past the first wait before the stream opens again.
+        tokio::time::sleep(REOPEN_MIN * 2).await;
+        assert_eq!(
+            calls(dir.path())[1..],
+            ["stream", "show"],
+            "nothing restarts while the pipeline takes nothing"
+        );
+        let times: Vec<Value> = source
+            .take(3)
+            .await
+            .into_iter()
+            .map(|e| e.record.unwrap().event["time"].clone())
+            .collect();
+        assert_eq!(
+            times,
+            [rfc3339(&ago(900)), rfc3339(&ago(600)), rfc3339(&ago(300))]
+        );
+        source.stop().await;
+    }
+
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_restart_catches_up_through_show_then_follows_the_stream() {
         let dir = tempfile::tempdir().unwrap();
-        let stamp = |at: OffsetDateTime| {
-            format!(
-                "{} {:02}:{:02}:{:02}.{:06}+0000",
-                at.date(),
-                at.hour(),
-                at.minute(),
-                at.second(),
-                at.microsecond()
-            )
-        };
         let now = OffsetDateTime::now_utc();
         let second = time::Duration::SECOND;
         let (older, both, newer) = (
@@ -1140,18 +1378,11 @@ mod tests {
             stamp(now - second),
             stamp(now + second * 60),
         );
-        // `log` prints one record's tick alike in both readers, and its time can differ.
-        let at = |when: &str, tick: u64| {
-            with_all(&[
-                ("timestamp", &format!("\"{when}\"")),
-                ("machTimestamp", &tick.to_string()),
-            ])
-        };
         let show = format!("{}\n{}\n", at(&older, 1), at(&both, 2));
-        std::fs::write(dir.path().join("show.ndjson"), show).unwrap();
+        std::fs::write(dir.path().join("show.1"), show).unwrap();
         let both_streamed = stamp(now - second + time::Duration::milliseconds(40));
         let stream = format!("{}\n{}\n", at(&both_streamed, 2), at(&newer, 3));
-        std::fs::write(dir.path().join("stream.ndjson"), stream).unwrap();
+        std::fs::write(dir.path().join("stream.1"), stream).unwrap();
         let mut config = config();
         config.program = fake_log(dir.path());
         let source = UnifiedLogSource::try_new(config).unwrap();
@@ -1183,12 +1414,11 @@ mod tests {
             [rfc3339(&older), rfc3339(&both), rfc3339(&newer)],
             "the record both printed is sent once"
         );
-        let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
-        let calls: Vec<&str> = calls
-            .lines()
-            .map(|c| c.split(' ').next().unwrap())
-            .collect();
-        assert_eq!(calls, ["help", "stream", "show"], "the stream opens first");
+        assert_eq!(
+            calls(dir.path()),
+            ["help", "stream", "show"],
+            "the stream opens first"
+        );
         // The shell sets PWD, SHLVL and `_` itself.
         let env = std::fs::read_to_string(dir.path().join("env")).unwrap();
         let passed: Vec<&str> = env
@@ -1250,8 +1480,6 @@ mod tests {
 /// this account can't read the log.
 #[cfg(all(test, target_os = "macos"))]
 mod on_macos {
-    use std::time::Duration;
-
     use agent_core::cursor::{Cursors, StoredCursors};
     use agent_core::source::Envelope;
     use tokio::sync::mpsc;
@@ -1364,6 +1592,53 @@ mod on_macos {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_record_logged_while_the_pipeline_is_blocked_still_arrives() {
+        // More lines than the pipeline, the pipe and the read buffer hold between them.
+        const LINES: usize = 400;
+        if !readable() {
+            return;
+        }
+        let tag = format!("hyperi-agent-blocked-{}", std::process::id());
+        let source = source(&tag);
+        let (mut rx, shutdown, mut task) = start(&source, Cursors::new());
+        let _stop = shutdown.clone().drop_guard();
+        let writer = tokio::spawn({
+            let message = format!("{tag} open");
+            async move {
+                loop {
+                    write(&message);
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
+        });
+        until(&mut rx, &mut task, "open").await;
+        writer.abort();
+        let filler = "x".repeat(400);
+        for n in 0..LINES {
+            write(&format!("{tag} {filler} line-{n}"));
+        }
+        tokio::time::sleep(STALL * 2).await;
+        let mut missing: HashSet<String> = (0..LINES).map(|n| format!("line-{n}")).collect();
+        while !missing.is_empty() {
+            let envelope = tokio::time::timeout(Duration::from_secs(120), rx.recv()).await;
+            let Ok(Some(envelope)) = envelope else {
+                panic!("{} of {LINES} lines never came", missing.len())
+            };
+            if let Some(message) = envelope
+                .record
+                .as_ref()
+                .and_then(|r| r.event["message"].as_str())
+                .and_then(|m| m.rsplit(' ').next())
+            {
+                missing.remove(message);
+            }
+        }
+        shutdown.cancel();
+        drop(rx);
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
