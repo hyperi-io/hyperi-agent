@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Config test case",
+  "description": "A service's files, with the facts every reader of services/ has to give for them, in any order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["about", "service", "version", "package", "config", "files", "facts"],
+  "properties": {
+    "about": { "type": "string" },
+    "service": { "description": "An id in services/.", "type": "string" },
+    "version": { "description": "The installed version. Empty when it isn't known.", "type": "string" },
+    "package": { "description": "The package it came from.", "type": "string" },
+    "config": { "description": "The config that is read first.", "type": "string" },
+    "files": {
+      "description": "Every file there is, by path: its text, or what is wrong with it.",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "denied": { "description": "The reader has no permission.", "const": true },
+              "writable": { "description": "An account that is not an administrator can change it.", "const": true },
+              "fill": { "description": "A comment this many bytes long.", "type": "integer", "minimum": 1 }
+            }
+          }
+        ]
+      }
+    },
+    "library": {
+      "description": "What the host's TLS library uses, by check. A check left out isn't known.",
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "facts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["check", "method"],
+        "oneOf": [{ "required": ["values"] }, { "required": ["unreadable"] }, { "required": ["off"] }],
+        "properties": {
+          "check": { "type": "string" },
+          "method": { "description": "config when a setting gave any of it, or default.", "enum": ["config", "default"] },
+          "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "off": { "const": true },
+          "unreadable": { "enum": ["permission_denied", "not_found", "too_large", "not_set", "untrusted", "error"] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,62 @@
+# Project:   hyperi-agent
+# File:      compliance/services/httpd.yaml
+# Purpose:   Apache httpd's TLS settings, by check
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# https://httpd.apache.org/docs/2.4/mod/mod_ssl.html. Red Hat's build (package httpd) follows
+# OpenSSL where SSLProtocol isn't set, and sets SSLCipherSuite PROFILE=SYSTEM. TLS 1.3 needs 2.4.37.
+# The distributions build OpenSSL without SSL 3.0, so `all` leaves it out here.
+
+schema: 1
+id: httpd
+name: Apache httpd
+packages: [httpd, httpd-core, apache2, apache2-bin]
+config:
+  - path: /etc/httpd/conf/httpd.conf
+  - path: /etc/apache2/apache2.conf
+  - path: /etc/apache2/httpd.conf
+format: apache
+each: VirtualHost
+when:
+  - { key: SSLEngine, is: ["on"] }
+checks:
+  tls.versions:
+    - key: SSLProtocol
+      kind: toggles
+      all:
+        - { from: "2.4.37", values: [TLSv1, TLSv1.1, TLSv1.2, TLSv1.3] }
+      default:
+        - { package: [httpd, httpd-core], library: true }
+        - { from: "2.4.37", values: [TLSv1, TLSv1.1, TLSv1.2, TLSv1.3] }
+  tls.ciphers:
+    - key: SSLCipherSuite
+      unless: TLSv1.3
+      split: ":, "
+      skip: ["!", "+", "-", "@"]
+      drop: [SSL]
+      suites: tls12
+      library: [DEFAULT, PROFILE=SYSTEM]
+      default:
+        - { library: true }
+    - key: SSLCipherSuite TLSv1.3
+      split: ":"
+      suites: tls13
+      default:
+        - { library: true }
+  tls.groups:
+    - key: [SSLOpenSSLConfCmd Groups, SSLOpenSSLConfCmd Curves]
+      split: ":"
+      default:
+        - { library: true }
+  tls.signatures:
+    - key: SSLOpenSSLConfCmd SignatureAlgorithms
+      split: ":"
+      default:
+        - { library: true }
+  tls.certificate:
+    - key: SSLCertificateFile
+      kind: certificate
+      repeat: true
+      relative_to: ServerRoot

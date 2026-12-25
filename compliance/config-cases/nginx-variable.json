@@ -1,0 +1,80 @@
+{
+  "about": "A value no one can look up is given as it is, and the judge says it isn't recognised.",
+  "service": "nginx",
+  "version": "1.24.0",
+  "package": "nginx",
+  "config": "/etc/nginx/nginx.conf",
+  "files": {
+    "/etc/nginx/nginx.conf": "http {\n    ssl_protocols TLSv1.3 $extra;\n    server { listen 443 ssl; ssl_certificate /etc/ssl/web1.pem; }\n}\n",
+    "/etc/ssl/web1.pem": "-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n",
+    "/etc/ssl/web1.key": {
+      "denied": true
+    }
+  },
+  "library": {
+    "tls.versions": [
+      "TLSv1.2",
+      "TLSv1.3"
+    ],
+    "tls.ciphers": [
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "TLS_AES_128_GCM_SHA256",
+      "ECDHE-RSA-AES256-GCM-SHA384"
+    ],
+    "tls.groups": [
+      "X25519MLKEM768",
+      "X25519",
+      "P-256"
+    ],
+    "tls.signatures": [
+      "mldsa87",
+      "ecdsa_secp384r1_sha384",
+      "rsa_pss_rsae_sha256"
+    ]
+  },
+  "facts": [
+    {
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.3",
+        "$extra"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "check": "tls.groups",
+      "method": "default",
+      "values": [
+        "X25519MLKEM768",
+        "X25519",
+        "P-256"
+      ]
+    },
+    {
+      "check": "tls.signatures",
+      "method": "default",
+      "values": [
+        "mldsa87",
+        "ecdsa_secp384r1_sha384",
+        "rsa_pss_rsae_sha256"
+      ]
+    },
+    {
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "EC-P384"
+      ]
+    }
+  ]
+}

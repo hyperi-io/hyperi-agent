@@ -1,0 +1,82 @@
+{
+  "about": "A snippet that two servers include counts in both, so no default stands in. Quotes, comments and a path from the config's folder are read as nginx does.",
+  "service": "nginx",
+  "version": "1.24.0",
+  "package": "nginx",
+  "config": "/etc/nginx/nginx.conf",
+  "files": {
+    "/etc/nginx/nginx.conf": "# ssl_protocols TLSv1;\nhttp {\n    include conf.d/*.conf;   # sites\n}\n",
+    "/etc/nginx/conf.d/a.conf": "server { listen 443 ssl; include snippets/tls.conf; }\n",
+    "/etc/nginx/conf.d/b.conf": "server {\n    listen 443 ssl;\n    include 'snippets/tls.conf';\n}\n",
+    "/etc/nginx/conf.d/c.conf.off": "server { listen 443 ssl; ssl_protocols SSLv3; }\n",
+    "/etc/nginx/snippets/tls.conf": "ssl_protocols 'TLSv1.3';\nssl_ecdh_curve auto;\nssl_certificate certs/rsa.pem;\nssl_certificate certs/ec.pem;\n",
+    "/etc/nginx/certs/rsa.pem": "-----BEGIN CERTIFICATE-----\nMIIDETCCAfmgAwIBAgIUDThzL4/z6EAT9uyC2yx4SudDbvowDQYJKoZIhvcNAQEL\nBQAwFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIw\nNTEwODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwggEiMA0GCSqG\nSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDNxNMEEnAXgKpkyx6R0HwXdY2Pp4nXGwhG\n8Wfkzo+N6dqrJXevFKTVqEAij3EDjBd/Vosw75w2QmNzicDla3plA5HY8AhbLVhd\nwZzyDo14CQGXJC9JRQ9UYqKQCflj3Swo3hxKoTTng4/5Te49LnuKW8sKA3VvDNXK\niBNJ3vHhzhL6bkGXIcvxd1oTz4NU5R50adnGYoweCCzEeP6F1lz1mgOK2l0aEACg\nTF0uXQZ9igDHczuzGepXOEF6SEzn0c24hRsoQhOm2EQiHgcrcO0nQ6/AbwyXdQwU\n8PbkTqsphJSDhx2Xznscr4QZ2bID0lOTCux/8TIjD0N09lcbUARfAgMBAAGjUzBR\nMB0GA1UdDgQWBBSUmM+/RMD+QMK+zdS3icDTfGybTzAfBgNVHSMEGDAWgBSUmM+/\nRMD+QMK+zdS3icDTfGybTzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA\nA4IBAQCfYnP4mQEZsojizqp9vCWgeIbOZICXTcBhyHNqBWsueBMVjylFDejptM04\n9ipP9WoeNt7EkzlO40+Hl4YSGl5TUF0wE130TtXs6fJhwCiL2aAGVqM7+UFhyFk6\nOYExPZBSMgw162G9BlwNodw2hCDHviAEpfNcmp9oDA9UWD71F5Y26ic7hfBsgAxY\nSqXMmE5+zWEpyHepisXU8n3qgqqZu5snTz2UP1XCD3nzxzOAiWYxOvMXwQZ0mfeQ\nHUJUlt/t87sDbxkgWj3oiziFuQiHGMY+SE5gVFS90a2G/84ufLVU/oxBluXobU9S\n5ey9muw/tBRftUjrZWST6OS8H+sO\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n",
+    "/etc/nginx/certs/ec.pem": "-----BEGIN EC PARAMETERS-----\nBgUrgQQAIg==\n-----END EC PARAMETERS-----\n-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n"
+  },
+  "library": {
+    "tls.versions": [
+      "TLSv1.2",
+      "TLSv1.3"
+    ],
+    "tls.ciphers": [
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "TLS_AES_128_GCM_SHA256",
+      "ECDHE-RSA-AES256-GCM-SHA384"
+    ],
+    "tls.groups": [
+      "X25519MLKEM768",
+      "X25519",
+      "P-256"
+    ],
+    "tls.signatures": [
+      "mldsa87",
+      "ecdsa_secp384r1_sha384",
+      "rsa_pss_rsae_sha256"
+    ]
+  },
+  "facts": [
+    {
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.3"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "X25519MLKEM768",
+        "X25519",
+        "P-256"
+      ]
+    },
+    {
+      "check": "tls.signatures",
+      "method": "default",
+      "values": [
+        "mldsa87",
+        "ecdsa_secp384r1_sha384",
+        "rsa_pss_rsae_sha256"
+      ]
+    },
+    {
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-2048",
+        "EC-P384"
+      ]
+    }
+  ]
+}

@@ -828,12 +828,14 @@ def shared_files() -> Doc:
     """Return the shared files as one document, which is what the JSON twin holds."""
     profiles = sorted((ROOT / "profiles").glob("*.yaml"))
     defaults = sorted((ROOT / "defaults").glob("*.yaml"))
+    services = sorted((ROOT / "services").glob("*.yaml"))
     return {
         "schema": 1,
         "profiles": {path.stem: read_yaml(path) for path in profiles},
         "names": read_yaml(ROOT / "names.yaml"),
         "checks": read_yaml(ROOT / "checks.yaml"),
         "defaults": {path.stem: read_yaml(path) for path in defaults},
+        "services": {path.stem: read_yaml(path) for path in services},
     }
 
 
@@ -894,6 +896,28 @@ def check_defaults(shared: Doc) -> list[str]:
     return problems
 
 
+def check_services(shared: Doc) -> list[str]:
+    """Return what is wrong with the services, and with the cases of their configs."""
+    known = {check["id"] for check in shared["checks"]["checks"]}
+    problems = []
+    for name, doc in shared["services"].items():
+        rule("service").validate(doc)
+        if doc["id"] != name:
+            problems.append(f"services/{name}.yaml is named {doc['id']}")
+        problems += [
+            f"services/{name}.yaml: {check} is not a check"
+            for check in sorted(doc["checks"].keys() - known)
+        ]
+    for path in sorted((ROOT / "config-cases").glob("*.json")):
+        case = json.loads(path.read_text(encoding="utf-8"))
+        rule("config-case").validate(case)
+        checks = shared["services"].get(case["service"], {}).get("checks", {})
+        told = {fact["check"] for fact in case["facts"]}
+        if told != checks.keys():
+            problems.append(f"config-cases/{path.name}: not a fact for each check")
+    return problems
+
+
 def main() -> int:
     """Check the shared files, or write what is generated from them."""
     parser = argparse.ArgumentParser(description=main.__doc__)
@@ -905,7 +929,7 @@ def main() -> int:
         if doc["name"] != name:
             problems.append(f"profiles/{name}.yaml is named {doc['name']}")
     rule("checks").validate(shared["checks"])
-    problems += check_defaults(shared)
+    problems += check_defaults(shared) + check_services(shared)
     if write:
         TWIN.write_text(pretty(shared), encoding="utf-8", newline="\n")
     elif not TWIN.is_file() or TWIN.read_text(encoding="utf-8") != pretty(shared):

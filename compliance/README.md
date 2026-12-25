@@ -8,9 +8,11 @@ What hyperi-agent and the edge integrations share, so one report reads them all:
 | `names.yaml` | Each algorithm's IANA name, code point and other spellings |
 | `checks.yaml` | The checks, by stable id |
 | `defaults/` | What a stock OS uses, by the exact version measured |
-| `compliance.json` | The four above as one JSON file |
+| [`services/`](services/README.md) | Where a service keeps its settings |
+| `compliance.json` | The five above as one JSON file |
 | `schema/` | JSON Schemas for the files, records and state |
 | `cases/` | What a reader found, and the records it has to give |
+| `config-cases/` | A service's files, and the facts a reader has to give |
 | `examples/` | The product record, at start and daily |
 
 `compliance.json` is for a reporter with no YAML reader. `uv run scripts/compliance.py` runs every case through a reference judge and checks the JSON file. An integration copies this folder from a release tag and never edits its copy.
