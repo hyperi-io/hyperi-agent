@@ -48,7 +48,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 - Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
 - The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are the OS's count of packets an interface discarded with no error: `/proc/net/dev` on Linux, `InDiscards` and `OutDiscards` on Windows. macOS counts receive drops only, so `direction=transmit` has no series there.
 - Linux, macOS and Windows report the same series, with the modes and the macOS drops above the only differences.
-- The host is read on a separate thread, apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, with one warning for the stall. A read that never returns doesn't hold up a stop.
+- The host is read apart from the agent series, and its filesystems apart from the rest. While a filesystem read hangs, such as on a dead network mount, no filesystem is reported and one warning says so. A read that never returns doesn't hold up a stop. An unmounted filesystem leaves no gauge behind.
 
 ## Which filesystems and interfaces
 

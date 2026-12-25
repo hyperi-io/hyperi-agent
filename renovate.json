@@ -12,6 +12,11 @@
       "description": "metrics-util follows metrics.",
       "matchPackageNames": ["metrics-util"],
       "allowedVersions": "<0.21"
+    },
+    {
+      "description": "Some gauges reach scalo's provider only through the opentelemetry crate scalo sets it on, so it moves when scalo's does.",
+      "matchPackageNames": ["opentelemetry", "opentelemetry-proto"],
+      "allowedVersions": "<0.34"
     }
   ]
 }
