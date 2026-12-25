@@ -423,6 +423,8 @@ async fn start_now_reads_a_file_made_while_the_agent_was_down_from_its_first_byt
             let file = File::options().write(true).open(&past).unwrap();
             file.set_modified(two_hours_ago).unwrap();
         }
+        // A file made in the millisecond of the first listing counts as made after it.
+        tokio::time::sleep(Duration::from_millis(20)).await;
         let mut tail = fixture.tail_config("*.log");
         tail.start = Start::Now;
         tail.ignore_older = ignore_older;
