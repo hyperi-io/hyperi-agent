@@ -12,9 +12,7 @@ use std::ptr;
 
 use agent_core::checks::facts::Unreadable;
 use windows_registry::{Key, LOCAL_MACHINE, Type};
-use windows_sys::Win32::System::Registry::{
-    HKEY_LOCAL_MACHINE, KEY_READ, REG_OPTION_OPEN_LINK, RegOpenKeyExW,
-};
+use windows_sys::Win32::System::Registry::{KEY_READ, REG_OPTION_OPEN_LINK, RegOpenKeyExW};
 
 use crate::acl::check_key;
 
@@ -118,44 +116,61 @@ pub fn open(path: &str) -> Opened {
 
 /// The key at `path`, which the account `also` gives for a key may write beside administrators.
 fn open_with(path: &str, also: impl Fn(&str) -> Option<&'static str>) -> Opened {
-    let mut at = path;
-    loop {
-        let is_program = is_program(at);
-        let opened = if is_program {
-            open_itself(at)
-        } else {
-            LOCAL_MACHINE.open(at).map_err(|e| e.code().0)
+    let mut found: Option<(&str, Key)> = None;
+    let ends = path.match_indices('\\').map(|(end, _)| end);
+    for end in ends.chain([path.len()]) {
+        let at = &path[..end];
+        let next = match &found {
+            None => below(LOCAL_MACHINE, "", at),
+            Some((parent, key)) => below(key, parent, at),
         };
-        match opened {
-            Ok(key) => {
-                if is_program && is_link(&key) {
-                    return Err(Unreadable::Untrusted);
-                }
-                let values_alone = is_program && at == path;
-                check_key(key.as_raw(), at, also(at), values_alone).map_err(|e| {
-                    tracing::debug!("a check could not trust this registry key: {e}");
-                    Unreadable::Untrusted
-                })?;
-                return Ok((at == path).then_some(key));
-            }
-            Err(MISSING) => {
-                (at, _) = at.rsplit_once('\\').ok_or(Unreadable::NotFound)?;
-            }
-            Err(code) => return Err(reason(code)),
+        match next? {
+            Some(key) => found = Some((at, key)),
+            None => break,
         }
+    }
+    let (at, key) = found.ok_or(Unreadable::NotFound)?;
+    let values_alone = is_program(at) && at == path;
+    check_key(key.as_raw(), at, also(at), values_alone).map_err(|e| untrusted(&e))?;
+    Ok((at == path).then_some(key))
+}
+
+/// The key at `path`, directly below `parent` at `parent_path`. A link is followed only where
+/// administrators alone can change `parent`, as whoever makes a link picks the key it leads to.
+fn below(parent: &Key, parent_path: &str, path: &str) -> Opened {
+    let name = path.rsplit_once('\\').map_or(path, |(_, name)| name);
+    let key = match open_itself(parent, name) {
+        Err(MISSING) => return Ok(None),
+        key => key.map_err(reason)?,
+    };
+    if !is_link(&key) {
+        return Ok(Some(key));
+    }
+    if is_program(path) {
+        return Err(Unreadable::Untrusted);
+    }
+    check_key(parent.as_raw(), parent_path, None, false).map_err(|e| untrusted(&e))?;
+    match parent.open(name) {
+        Err(e) if e.code().0 == MISSING => Ok(None),
+        key => key.map(Some).map_err(|e| reason(e.code().0)),
     }
 }
 
-/// The key at `path` where that is a link too, and not the key it leads to.
-fn open_itself(path: &str) -> Result<Key, i32> {
-    let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+fn untrusted(why: &str) -> Unreadable {
+    tracing::debug!("a check could not trust this registry key: {why}");
+    Unreadable::Untrusted
+}
+
+/// The key `name` in `parent`, where that is a link too, and not the key it leads to.
+fn open_itself(parent: &Key, name: &str) -> Result<Key, i32> {
+    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     let mut key = ptr::null_mut();
     #[allow(unsafe_code)]
-    // SAFETY: path is NUL-terminated, and key is a local the call fills.
+    // SAFETY: parent is open, name is NUL-terminated, and key is a local the call fills.
     let status = unsafe {
         RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            path.as_ptr(),
+            parent.as_raw(),
+            name.as_ptr(),
             REG_OPTION_OPEN_LINK,
             KEY_READ,
             &raw mut key,
@@ -367,9 +382,22 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_told_from_the_key_it_leads_to() {
-        // Windows makes this one a link at each boot.
-        assert!(is_link(&open_itself(r"SYSTEM\CurrentControlSet").unwrap()));
-        assert!(!is_link(&open_itself("SYSTEM").unwrap()));
+    fn a_link_is_followed_only_from_a_key_administrators_alone_can_change() {
+        // Windows makes both links: this one at each boot, and the user's when the profile loads.
+        let system = LOCAL_MACHINE.open("SYSTEM").unwrap();
+        assert!(is_link(&open_itself(&system, "CurrentControlSet").unwrap()));
+        assert!(!is_link(&open_itself(LOCAL_MACHINE, "SYSTEM").unwrap()));
+        let set = below(&system, "SYSTEM", r"SYSTEM\CurrentControlSet");
+        assert!(!is_link(&set.unwrap().unwrap()));
+
+        let own = CURRENT_USER.open("Software").unwrap();
+        assert!(is_link(&open_itself(&own, "Classes").unwrap()));
+        let classes = below(&own, "Software", r"Software\Classes");
+        assert_eq!(classes.err(), Some(Unreadable::Untrusted));
+
+        // A program's key is never a link, whoever made it.
+        let program = format!(r"{}\CurrentControlSet", UNINSTALL[0]);
+        let linked = below(&system, "SYSTEM", &program);
+        assert_eq!(linked.err(), Some(Unreadable::Untrusted));
     }
 }
