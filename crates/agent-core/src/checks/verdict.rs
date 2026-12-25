@@ -8,6 +8,8 @@
 
 //! What one fact comes to against a profile's axis or a check's wanted value.
 
+use std::cmp::Reverse;
+
 use time::Date;
 
 use super::facts::{Fact, Found, Unreadable};
@@ -69,7 +71,7 @@ pub(super) struct Verdict {
     pub until: String,
     /// What the live test said of the config.
     pub live: &'static str,
-    /// Every value found.
+    /// Every value found, by every fact on the target and check.
     pub values: Vec<String>,
 }
 
@@ -92,6 +94,13 @@ impl Verdict {
             wanted,
             ..Self::default()
         }
+    }
+
+    /// How bad it is beside another on the same target and check: a value that is not set is the
+    /// least of the unknowns, and the first date the worst of the warnings.
+    pub(super) fn rank(&self) -> (Grade, bool, Reverse<&str>) {
+        let is_known = self.code != Unreadable::NotSet.code();
+        (self.grade, is_known, Reverse(&self.until))
     }
 
     /// The hash of every value found, as a list in a record can be cut.
