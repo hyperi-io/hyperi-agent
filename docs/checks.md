@@ -28,7 +28,7 @@ The host's own libraries are read from:
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
-The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Options on a service's command line, such as PostgreSQL's `-c`, aren't read: turn on the live test to see what they change.
+The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Options on a service's command line, such as PostgreSQL's `-c`, aren't read and neither is a second copy started by hand beside the package's. Turn on the live test to see what the options change.
 
 What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. On openSUSE Leap 16 the suites of `PROFILE=SYSTEM` are listed as the crypto policy's, but its OpenSSL reads the name as `DEFAULT`, and only the live test shows that.
 

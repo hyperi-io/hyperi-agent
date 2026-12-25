@@ -137,7 +137,13 @@ fn a_setting_is_the_last_one_openssl_would_take() {
         ("CipherString = DEFAULT@SECLEVEL=2", ciphers, &["-"]),
         ("CipherString = DEFAULT:@SECLEVEL=2", ciphers, &["-"]),
         ("CipherString = AES128-SHA", ciphers, &["AES128-SHA", "-"]),
-        ("MaxProtocol = TLSv1.2", versions, &["-"]),
+        ("MaxProtocol = TLSv1.2", versions, &["TLSv1.2", "-"]),
+        ("MaxProtocol = TLSv1.3", versions, &["-"]),
+        (
+            "MaxProtocol = TLSv1.2\nCipherSuites = TLS_AES_128_GCM_SHA256\nCipherString = AES128-SHA",
+            ciphers,
+            &["AES128-SHA"],
+        ),
         ("MinProtocol = None", versions, &["-"]),
         (
             "MinProtocol = TLSv1.2\nTLS.MinProtocol = TLSv1.3",

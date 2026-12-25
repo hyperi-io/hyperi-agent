@@ -99,12 +99,24 @@ impl Shared {
     /// in could meet a rule that asks for it.
     pub fn drop_unused_groups(&self, facts: &mut [Fact]) {
         let library = |fact: &Fact| (fact.target.id.clone(), fact.target.version.clone());
+        let versions = || facts.iter().filter(|fact| fact.check == "tls.versions");
+        // OpenSSL's newest version is known where any is. Windows' may be one that isn't told.
+        let is_bounded = |fact: &Fact| {
+            let is_openssl = fact.target.id.as_str() == service::OPENSSL;
+            is_openssl
+                && versions().any(|one| {
+                    let is_same =
+                        library(one) == library(fact) && one.target.role == fact.target.role;
+                    is_same && matches!(one.found, Found::Values(_))
+                })
+        };
         // Whether each library may use TLS 1.3 at either end.
         let mut may_use = BTreeMap::new();
-        for fact in facts.iter().filter(|fact| fact.check == "tls.versions") {
+        for fact in versions() {
             *may_use.entry(library(fact)).or_insert(false) |= match &fact.found {
                 Found::Values(values) => values.iter().any(|version| version == "TLSv1.3"),
                 Found::Off => false,
+                Found::Unreadable(Unreadable::NotSet) => !is_bounded(fact),
                 Found::Unreadable(_) => true,
             };
         }

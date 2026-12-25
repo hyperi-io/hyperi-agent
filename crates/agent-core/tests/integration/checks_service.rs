@@ -499,6 +499,20 @@ fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
             all,
             values(all),
         ),
+        // A newest version is set and no oldest.
+        (
+            vec![values("TLSv1.2"), Found::Unreadable(Unreadable::NotSet)],
+            all,
+            values("x25519"),
+        ),
+        (
+            vec![
+                values("TLSv1.2"),
+                Found::Unreadable(Unreadable::PermissionDenied),
+            ],
+            all,
+            values(all),
+        ),
         (vec![], all, values(all)),
     ] {
         let mut facts: Vec<Fact> = (versions.iter())
@@ -532,7 +546,7 @@ fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
 }
 
 #[test]
-fn a_service_takes_the_librarys_groups_by_its_own_versions() {
+fn a_service_takes_the_librarys_groups_and_suites_by_its_own_versions() {
     let shared = Shared::built_in().unwrap();
     let os = |check: &str, names: &str| {
         let id = TargetId::new("os-openssl").unwrap();
@@ -559,7 +573,18 @@ fn a_service_takes_the_librarys_groups_by_its_own_versions() {
     };
     let facts = host.tls_facts(
         &shared,
-        vec![os("tls.versions", "TLSv1.2"), os("tls.groups", all)],
+        vec![
+            os("tls.versions", "TLSv1.2"),
+            os("tls.groups", all),
+            os("tls.ciphers", "ECDHE-RSA-AES256-GCM-SHA384"),
+        ],
+    );
+    // The library has no suite of TLS 1.3's to give the server that uses it.
+    let not_known = Found::Unreadable(Unreadable::NotSet);
+    let mut suites = facts.iter().filter(|fact| fact.check == "tls.ciphers");
+    assert!(
+        suites.any(|fact| fact.target.id.as_str() == "nginx" && fact.found == not_known),
+        "{facts:#?}"
     );
     let groups: Vec<String> = (facts.iter())
         .filter(|fact| fact.check == "tls.groups")

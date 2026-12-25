@@ -1317,7 +1317,8 @@ impl Reader<'_> {
         row.values.clone()
     }
 
-    /// What the TLS library uses, cut to one kind of cipher suite.
+    /// What the TLS library uses, cut to one kind of cipher suite. One it has none of isn't known,
+    /// as the library left it out for its own versions and not the service's.
     fn library(&self, check: &str, suites: Option<Suites>) -> Option<Vec<String>> {
         let is_wanted = |name: &&String| match suites {
             None => true,
@@ -1325,7 +1326,8 @@ impl Reader<'_> {
             Some(Suites::Tls13) => is_tls13(name),
         };
         let values = self.at.library.uses.get(check)?;
-        Some(values.iter().filter(is_wanted).cloned().collect())
+        let values: Vec<String> = values.iter().filter(is_wanted).cloned().collect();
+        (!values.is_empty()).then_some(values)
     }
 }
 

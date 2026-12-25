@@ -321,7 +321,8 @@ impl Settings {
         Ok(self.command(command)?.map_or_default(names))
     }
 
-    /// The versions between the two bounds. With no lower one the library's own holds.
+    /// The versions between the two bounds. With no lower one the library's own holds, and all
+    /// that is known is the newest, where that is an older one than the library's.
     fn versions(&self) -> Result<Given, Unreadable> {
         if self.0.contains_key("protocol") {
             return Err(Unreadable::Error);
@@ -335,7 +336,14 @@ impl Settings {
         };
         let newest = bound("maxprotocol")?.unwrap_or(0);
         let Some(oldest) = bound("minprotocol")? else {
-            return Ok(Given::default());
+            let newest = VERSIONS.get(newest).filter(|_| newest > 0);
+            return Ok(Given {
+                values: newest
+                    .iter()
+                    .map(|version| (**version).to_owned())
+                    .collect(),
+                is_whole: false,
+            });
         };
         let between = VERSIONS.get(newest..=oldest).ok_or(Unreadable::Error)?;
         Ok(Given {
