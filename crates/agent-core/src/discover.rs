@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::catalogue::{Catalogue, Origin};
 use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride, SourceSection};
-use crate::cursor::{Cursors, StreamId};
+use crate::cursor::StreamId;
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
 
@@ -425,13 +425,10 @@ impl Source for ServicesSource {
                     match build(&found.section) {
                         Ok(source) => {
                             tracing::info!(source = %name, reason = %found.reason, "reading a discovered service");
-                            let mut cursors: Cursors = ctx
-                                .cursors
-                                .iter()
-                                .filter(|(stream, _)| source.owns(stream))
-                                .map(|(s, c)| (s.clone(), c.clone()))
-                                .collect();
-                            cursors.extend(ctx.stored.matching(|stream| source.owns(stream)).await);
+                            let cursors = ctx.stored.matching(|stream| source.owns(stream)).await;
+                            if ctx.shutdown.is_cancelled() {
+                                break;
+                            }
                             let own = stop.child_token();
                             let child_ctx = SourceCtx {
                                 cursors,

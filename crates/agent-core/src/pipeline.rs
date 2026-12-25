@@ -569,6 +569,9 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
     loop {
         restarts.borrow_and_update();
         let cursors = acked.matching(|stream| source.owns(stream)).await;
+        if shutdown.is_cancelled() {
+            return;
+        }
         let start_no = start_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let run = shutdown.child_token();
         let ctx = SourceCtx {
@@ -1813,6 +1816,25 @@ mod tests {
 
         shutdown.cancel();
         supervisor.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_source_waiting_for_a_commit_is_not_started_once_the_agent_stops() {
+        let source = Arc::new(NotesStarts {
+            starts: Mutex::new(Vec::new()),
+        });
+        let stats = Arc::new(PipelineStats::default());
+        let shutdown = CancellationToken::new();
+        let shared = supervisor(&shutdown, PipelineConfig::default(), &stats);
+        let acked = shared.acked.clone();
+        let commit = acked.committing().await;
+        let supervisor = tokio::spawn(supervise(source.clone(), shared));
+        tokio::task::yield_now().await;
+
+        shutdown.cancel();
+        drop(commit);
+        supervisor.await.unwrap();
+        assert!(source.starts.lock().unwrap().is_empty());
     }
 
     /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
