@@ -34,7 +34,7 @@ pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> 
             )
             .map_err(|e| e.to_string())
     };
-    read(path, trust).map_err(|(why, text)| match why {
+    read(path, Place::Any, trust).map_err(|(why, text)| match why {
         Unreadable::Untrusted => Unread::Untrusted(text),
         _ => Unread::Failed(text),
     })
@@ -50,11 +50,45 @@ pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreada
     read_where(path, |path| {
         let as_root = check_trusted_path_owned_by(path, "root");
         let by_one = |owner: &String| check_trusted_path_owned_by(path, owner).is_ok();
+        #[cfg(unix)]
+        if as_root.is_ok() && !owners.is_empty() {
+            return shared(path);
+        }
         as_root.or_else(|e| {
             let is_trusted = owners.iter().any(by_one);
             is_trusted.then_some(()).ok_or_else(|| e.to_string())
         })
     })
+}
+
+/// Whether an account other than root and the agent can read root's file at `path`. A service's
+/// own config can name any file, and the agent can read ones the service can't.
+#[cfg(unix)]
+fn shared(path: &Path) -> Trust {
+    use std::os::unix::fs::MetadataExt;
+
+    let about = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let is_ours = || pwd_grp::getgroups().map_or(true, |groups| groups.contains(&about.gid()));
+    let by_group = || about.mode() & 0o040 != 0 && !has_acl(path) && !is_ours();
+    let is_shared = about.mode() & 0o004 != 0 || by_group();
+    let why = || "can be read by root and the agent alone".to_owned();
+    is_shared.then_some(()).ok_or_else(why)
+}
+
+/// Whether an ACL names more accounts that can read the file at `path`, which its mode shows as
+/// its group's right.
+#[cfg(target_os = "linux")]
+fn has_acl(path: &Path) -> bool {
+    rustix::fs::getxattr_query(path, ACL).is_ok_and(|size| size > 0)
+}
+
+#[cfg(target_os = "linux")]
+const ACL: &str = "system.posix_acl_access";
+
+/// macOS leaves the mode as it was.
+#[cfg(all(unix, not(target_os = "linux")))]
+const fn has_acl(_: &Path) -> bool {
+    false
 }
 
 /// A file of at most 4 MiB that any account may have written, such as a certificate.
@@ -75,7 +109,7 @@ pub fn read_where(
     path: &Path,
     trust: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<Vec<u8>, Unreadable> {
-    read(path, trust).map_err(|(why, text)| {
+    read(path, Place::LocalDisk, trust).map_err(|(why, text)| {
         tracing::debug!(path = %path.display(), "a check could not read this file: it {text}");
         why
     })
@@ -84,22 +118,106 @@ pub fn read_where(
 /// Whether the accounts that can change a file are ones to trust.
 type Trust = Result<(), String>;
 
-fn read(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, (Unreadable, String)> {
+/// Where a file may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Wherever the path leads.
+    Any,
+    /// A disk of this host, and no network mount, FUSE or kernel filesystem.
+    LocalDisk,
+}
+
+type Failed = (Unreadable, String);
+
+fn read(path: &Path, place: Place, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, Failed> {
     let failed = |e: std::io::Error| (reason(&e), format!("cannot be opened: {e}"));
-    let not_a_file = || (Unreadable::Error, "is not a regular file".to_owned());
     if !std::fs::metadata(path).map_err(failed)?.is_file() {
         return Err(not_a_file());
     }
+    let file = match place {
+        Place::Any => open(path).map_err(failed)?,
+        Place::LocalDisk => open_local(path)?,
+    };
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err(not_a_file());
+    }
+    read_checked(file, path, trust)
+}
+
+fn not_a_file() -> Failed {
+    (Unreadable::Error, "is not a regular file".to_owned())
+}
+
+fn open(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     // A pipe put there since is opened without waiting for its other end.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let file = options.open(path).map_err(failed)?;
-    if !file.metadata().map_err(failed)?.is_file() {
+    options.open(path)
+}
+
+/// Opens a regular file on a local disk. `O_PATH` finds the file without opening it, so a device
+/// put in its place is never opened.
+#[cfg(target_os = "linux")]
+fn open_local(path: &Path) -> Result<File, Failed> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let failed = |e: std::io::Error| (reason(&e), format!("cannot be opened: {e}"));
+    let found = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)
+        .map_err(failed)?;
+    if !found.metadata().map_err(failed)?.is_file() {
         return Err(not_a_file());
     }
-    read_checked(file, path, trust)
+    let on = rustix::fs::fstatfs(&found).map_err(|e| failed(e.into()))?;
+    if NOT_LOCAL.contains(&on.f_type) {
+        return Err(not_local());
+    }
+    open(Path::new(&format!("/proc/self/fd/{}", found.as_raw_fd()))).map_err(failed)
+}
+
+/// The `f_type` of each network, FUSE and kernel filesystem, from statfs(2) and `linux/magic.h`.
+#[cfg(target_os = "linux")]
+const NOT_LOCAL: [rustix::fs::FsWord; 14] = [
+    0x6969,      // NFS
+    0x517b,      // SMB
+    0xff53_4d42, // CIFS
+    0xfe53_4d42, // SMB2
+    0x5346_414f, // AFS
+    0x6b41_4653, // the kernel's AFS
+    0x00c3_6400, // Ceph
+    0x0102_1997, // 9P
+    0x6573_5546, // FUSE
+    0x0187,      // autofs
+    0x9fa0,      // proc
+    0x6265_6572, // sysfs
+    0x6462_6720, // debugfs
+    0x7472_6163, // tracefs
+];
+
+#[cfg(target_os = "macos")]
+fn open_local(path: &Path) -> Result<File, Failed> {
+    let failed = |e: std::io::Error| (reason(&e), format!("cannot be opened: {e}"));
+    let file = open(path).map_err(failed)?;
+    let on = rustix::fs::fstatfs(&file).map_err(|e| failed(e.into()))?;
+    if on.f_flags & libc::MNT_LOCAL.cast_unsigned() == 0 {
+        return Err(not_local());
+    }
+    Ok(file)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn not_local() -> Failed {
+    (Unreadable::Error, "is not on a local disk".to_owned())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn open_local(path: &Path) -> Result<File, Failed> {
+    open(path).map_err(|e| (reason(&e), format!("cannot be opened: {e}")))
 }
 
 pub fn reason(e: &std::io::Error) -> Unreadable {
@@ -116,7 +234,7 @@ fn read_checked(
     file: File,
     path: &Path,
     trust: impl Fn(&Path) -> Trust,
-) -> Result<Vec<u8>, (Unreadable, String)> {
+) -> Result<Vec<u8>, Failed> {
     let failed = |e: std::io::Error| (reason(&e), format!("cannot be read: {e}"));
     trust(path).map_err(|e| (Unreadable::Untrusted, e))?;
     if !is_file_at(&file, path).map_err(failed)? {
@@ -194,7 +312,48 @@ mod tests {
         let missing = dir.path().join("missing");
         assert_eq!(read_public(&missing), Err(Unreadable::NotFound));
         assert_eq!(read_public(dir.path()), Err(Unreadable::Error));
+        // A regular file to `stat`, and not one on a disk.
+        let kernels = Path::new("/proc/self/status");
+        assert!(kernels.metadata().unwrap().is_file());
+        assert_eq!(read_public(kernels), Err(Unreadable::Error));
         fs::write(&file, vec![0; (4 << 20) + 1]).unwrap();
         assert_eq!(read_public(&file), Err(Unreadable::TooLarge));
+    }
+
+    #[test]
+    fn a_file_only_the_agent_may_read_is_not_one_a_service_may_name() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("agent.token");
+        fs::write(&file, "text").unwrap();
+        // The test's own group stands for the agent's.
+        for (mode, is_shared) in [(0o600, false), (0o640, false), (0o644, true), (0o604, true)] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(shared(&file).is_ok(), is_shared, "{mode:o}");
+        }
+
+        // One account given the right to read shows as the group's.
+        #[cfg(target_os = "linux")]
+        {
+            const NOBODY: u32 = 65534;
+            let entries: [(u16, u16, u32); 5] = [
+                (0x01, 6, u32::MAX),
+                (0x02, 4, NOBODY),
+                (0x04, 0, u32::MAX),
+                (0x10, 4, u32::MAX),
+                (0x20, 0, u32::MAX),
+            ];
+            let mut acl = 2_u32.to_le_bytes().to_vec();
+            for (tag, right, who) in entries {
+                acl.extend([tag.to_le_bytes(), right.to_le_bytes()].concat());
+                acl.extend(who.to_le_bytes());
+            }
+            assert!(!has_acl(&file));
+            rustix::fs::setxattr(&file, ACL, &acl, rustix::fs::XattrFlags::empty()).unwrap();
+            let mode = file.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o640);
+            assert!(has_acl(&file));
+        }
     }
 }

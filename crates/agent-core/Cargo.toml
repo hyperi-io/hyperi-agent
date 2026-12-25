@@ -60,7 +60,7 @@ fs-mistrust.workspace = true
 pwd-grp.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 axum.workspace = true

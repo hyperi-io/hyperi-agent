@@ -32,7 +32,7 @@ use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::discover::Service;
 use crate::platform::Platform;
 use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id, id_scope};
-use crate::secret::Untrusted;
+use crate::secret::{Distrust, Untrusted};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::{hashes, product};
 
@@ -128,9 +128,10 @@ impl ChecksSource {
         }
     }
 
-    /// The first file in use that more than an administrator may control: the config, then the
-    /// program.
-    fn loose(&self) -> Option<Loose<'_>> {
+    /// The first file in use that more than an administrator may control: the config, the
+    /// program, then each site definition beside the config, which can say where a service's
+    /// own config is.
+    fn loose(&self) -> Option<(PathBuf, Distrust)> {
         let Settings {
             config, program, ..
         } = &*self.settings;
@@ -138,10 +139,21 @@ impl ChecksSource {
         let program = program
             .as_deref()
             .unwrap_or_else(|| Path::new(product::NAME));
-        (config.as_deref().into_iter().chain([program])).find_map(|path| {
-            let Untrusted { why, detail } = self.platform.check_admin_only(path).err()?;
+        let beside = config
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|dir| dir.join("services.d"));
+        let definitions = beside.and_then(|dir| std::fs::read_dir(dir).ok());
+        let definitions = definitions
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path());
+        let used = config.as_deref().into_iter().chain([program]);
+        (used.map(Path::to_path_buf).chain(definitions)).find_map(|path| {
+            let Untrusted { why, detail } = self.platform.check_admin_only(&path).err()?;
             tracing::warn!(path = %path.display(), error = %detail, "the checks did not run: an administrator may not control this file alone");
-            Some(Loose { path, why })
+            Some((path, why))
         })
     }
 }
@@ -198,7 +210,6 @@ impl Source for ChecksSource {
                     () = shutdown.cancelled() => return Ok(()),
                     scanned = scan => scanned.map_err(failed)?,
                 };
-                let is_late = scanned.is_err();
                 let sent = match scanned {
                     Ok((after, sent)) => {
                         cursors = after;
@@ -224,14 +235,6 @@ impl Source for ChecksSource {
                             return Ok(());
                         },
                     }
-                }
-                if is_late {
-                    // What it finds is out of date, so nothing of it is kept.
-                    tokio::select! {
-                        () = shutdown.cancelled() => return Ok(()),
-                        ended = registry.checking().lock_owned() => drop(ended),
-                    }
-                    next = next.max(Instant::now() + GAP);
                 }
             }
             shutdown.cancelled().await;
@@ -343,6 +346,7 @@ impl Runner {
         self.set_up()?;
         let now = (self.source.clock)();
         let loose = self.source.loose();
+        let loose = loose.as_ref().map(|(path, why)| Loose { path, why: *why });
         let mut out = Vec::new();
         for (set, plan) in [Set::Tls, Set::Site].into_iter().zip(&self.plans) {
             let on = self.source.is_on(set);

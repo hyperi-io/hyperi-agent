@@ -30,6 +30,12 @@ use crate::discover::Service as Discovered;
 
 /// What `range` counts between, in order.
 const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
+/// Most copies of one service read, as the service's own account can make more.
+const MAX_COPIES: usize = 32;
+
+/// Most addresses taken from one config, which can list any number.
+const MAX_ADDRESSES: usize = 64;
+
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
 /// The target of the library that services use.
@@ -311,10 +317,16 @@ impl OnHost<'_> {
         };
         let mut facts = Vec::new();
         for (service, copies) in installed {
-            for (instance, config) in copies {
+            for (number, (instance, config)) in copies.iter().take(MAX_COPIES + 1).enumerate() {
+                // The first past the cap says that there are more.
+                let config = if number < MAX_COPIES {
+                    config.as_deref().map_err(|why| *why)
+                } else {
+                    Err(Unreadable::TooLarge)
+                };
                 let copy = Copied {
                     instance: instance.as_deref(),
-                    config: config.as_deref().map_err(|why| *why),
+                    config,
                 };
                 let mut told = self::facts(service, shared, self.files, copy, &packages, &library);
                 if let Ok(config) = copy.config
@@ -600,6 +612,9 @@ impl Service {
         let mut out: Vec<Door> = Vec::new();
         for block in reader.blocks(&tree) {
             for door in reader.doors(&block, own) {
+                if out.len() == MAX_ADDRESSES {
+                    return out;
+                }
                 if out.iter().all(|held| held.at != door.at) {
                     out.push(door);
                 }

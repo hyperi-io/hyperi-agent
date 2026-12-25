@@ -36,6 +36,7 @@ const LICENSING: &str = "S-1-5-80-123231216-2592883651-3715271367-3753151631-417
 const CRYPTO_OPERATORS: &str = "S-1-5-32-569";
 const TERMINAL_USERS: &str = "S-1-5-13";
 /// The group Windows Server lets change the settings of Remote Desktop.
+/// A member can set `TSUserEnabled` to 0 and have what a Remote Desktop user wrote believed.
 const TERMINAL_MANAGERS: &str = "S-1-5-32-577";
 
 /// The account stock Windows lets write the key at `path` beside its administrators.
@@ -136,7 +137,7 @@ fn open_with(path: &str, also: impl Fn(&str) -> Option<&'static str>) -> Opened 
 }
 
 /// The key at `path`, directly below `parent` at `parent_path`. A link is followed only where
-/// administrators alone can change `parent`, as whoever makes a link picks the key it leads to.
+/// administrators alone can change it and `parent`, as whoever does picks the key it leads to.
 fn below(parent: &Key, parent_path: &str, path: &str) -> Opened {
     let name = path.rsplit_once('\\').map_or(path, |(_, name)| name);
     let key = match open_itself(parent, name) {
@@ -149,7 +150,9 @@ fn below(parent: &Key, parent_path: &str, path: &str) -> Opened {
     if is_program(path) {
         return Err(Unreadable::Untrusted);
     }
-    check_key(parent.as_raw(), parent_path, None, false).map_err(|e| untrusted(&e))?;
+    for (key, at) in [(parent, parent_path), (&key, path)] {
+        check_key(key.as_raw(), at, None, false).map_err(|e| untrusted(&e))?;
+    }
     match parent.open(name) {
         Err(e) if e.code().0 == MISSING => Ok(None),
         key => key.map(Some).map_err(|e| reason(e.code().0)),

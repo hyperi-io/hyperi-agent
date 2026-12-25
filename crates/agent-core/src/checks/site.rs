@@ -12,7 +12,7 @@
 //! check is compared or looked up, and never run, matched as a pattern or put in a command.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
@@ -32,6 +32,16 @@ const FOLDER_INCLUDES: [&str; 3] = ["includedir", "include_dir", "include_if_exi
 /// What one OS's host gives a site's checks. A reader an OS has none of answers
 /// [`Unreadable::Error`].
 pub trait SiteHost {
+    /// Whether files in `folder` may be looked for. On Windows a link to a share is not followed,
+    /// as that signs in to the share.
+    ///
+    /// # Errors
+    ///
+    /// Why they may not.
+    fn may_look_in(&self, _folder: &Path) -> Result<(), Unreadable> {
+        Ok(())
+    }
+
     /// The config file at `path`, where an administrator alone can change it and either every
     /// local user can read it or it is on the agent's own list.
     ///
@@ -341,6 +351,10 @@ impl Lines<'_> {
     fn include(&mut self, names: &str, section: &str) {
         for name in words(names) {
             let pattern = self.folder.join(&name);
+            if let Err(why) = self.host.may_look_in(fixed_folder(&pattern)) {
+                self.given.unread = Some(why);
+                continue;
+            }
             let files = pattern
                 .to_str()
                 .and_then(|pattern| glob::glob(pattern).ok());
@@ -363,6 +377,21 @@ impl Lines<'_> {
             }
         }
     }
+}
+
+/// Whether part of a path is a name with a wildcard, which a drive such as `\\?\C:` is not.
+fn is_wild(part: Component<'_>) -> bool {
+    let Component::Normal(name) = part else {
+        return false;
+    };
+    name.to_string_lossy().contains(['*', '?', '['])
+}
+
+/// The folder of `pattern` above its first wildcard.
+fn fixed_folder(pattern: &Path) -> &Path {
+    let is_fixed = |folder: &&Path| !folder.components().any(is_wild);
+    let mut above = pattern.ancestors().skip(1);
+    above.find(is_fixed).unwrap_or(pattern)
 }
 
 /// The first word of `line` and what follows it, past one `=`.

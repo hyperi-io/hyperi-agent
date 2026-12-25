@@ -14,10 +14,11 @@
 //! the way is held to the same rule as the folders, and so are the folders above its target.
 
 use std::fs::OpenOptions;
+use std::io::ErrorKind;
 use std::mem::MaybeUninit;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
 
 use agent_core::secret::{Distrust, Readers, Untrusted};
@@ -116,6 +117,21 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
     check_trusting(path, Readers::Anyone, &|sid| is_trusted(sid, SYSTEM, None))
 }
 
+/// Whether an administrator alone can repoint each folder link above `path`, which is on no
+/// share. Nothing is asked of `path` itself.
+///
+/// # Errors
+///
+/// As [`check`].
+pub(crate) fn check_way_to(path: &Path) -> Result<(), Untrusted> {
+    if let Some(Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    {
+        return Err(writable(format!("{}: is on a share", path.display())));
+    }
+    check_links(&folders_above(path), &|sid| is_trusted(sid, SYSTEM, None)).map(|_| ())
+}
+
 /// Whether every local user can read the file at `path`, by the groups they are all in.
 ///
 /// # Errors
@@ -170,10 +186,8 @@ fn check_trusting(
     readers: Readers,
     trusted: &dyn Fn(&str) -> bool,
 ) -> Result<(), Untrusted> {
-    let writable = |detail| Untrusted {
-        why: Distrust::Writable,
-        detail,
-    };
+    let mut folders = folders_above(path);
+    let linked = check_links(&folders, trusted)?;
     let named = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
     if named.file_type().is_symlink() {
@@ -188,20 +202,6 @@ fn check_trusting(
     if readers == Readers::OwnerOnly {
         file.refuse(READS, trusted, "read").map_err(writable)?;
     }
-    let mut folders = folders_above(path);
-    let mut linked = false;
-    for folder in &folders {
-        let is_link = std::fs::symlink_metadata(folder)
-            .map_err(|e| format!("{}: cannot be examined: {e}", folder.display()))?
-            .file_type()
-            .is_symlink();
-        if is_link {
-            linked = true;
-            Descriptor::of_link(folder)?
-                .refuse(CHANGES_LINK, trusted, "repoint")
-                .map_err(|e| writable(format!("{}: a link, and {e}", folder.display())))?;
-        }
-    }
     if linked {
         let resolved = std::fs::canonicalize(path)
             .map_err(|e| format!("{}: cannot be resolved: {e}", path.display()))?;
@@ -213,6 +213,33 @@ fn check_trusting(
             .map_err(|e| writable(format!("{}: {e}", folder.display())))?;
     }
     Ok(())
+}
+
+const fn writable(detail: String) -> Untrusted {
+    Untrusted {
+        why: Distrust::Writable,
+        detail,
+    }
+}
+
+/// Whether any of `folders`, the nearest to a file first, is a link, each of which `trusted`
+/// accounts alone can repoint. It goes from the root down to the first that isn't there, because
+/// looking through a link to a share signs in to that share.
+fn check_links(folders: &[PathBuf], trusted: &dyn Fn(&str) -> bool) -> Result<bool, Untrusted> {
+    let mut linked = false;
+    for folder in folders.iter().rev() {
+        let about = match std::fs::symlink_metadata(folder) {
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            about => about.map_err(|e| format!("{}: cannot be examined: {e}", folder.display()))?,
+        };
+        if about.file_type().is_symlink() {
+            linked = true;
+            Descriptor::of_link(folder)?
+                .refuse(CHANGES_LINK, trusted, "repoint")
+                .map_err(|e| writable(format!("{}: a link, and {e}", folder.display())))?;
+        }
+    }
+    Ok(linked)
 }
 
 fn folders_above(path: &Path) -> Vec<PathBuf> {

@@ -181,6 +181,12 @@ fn a_junction_on_the_way_is_refused_when_others_can_repoint_it_or_empty_its_targ
         icacls(at, &args);
     }
     check(&file, Readers::Anyone).unwrap();
+
+    // Refused before anything looks through it, as what it leads to is gone.
+    icacls(&link, &["/grant", &format!("{USERS}:(WD)"), "/L"]);
+    std::fs::remove_dir_all(&open).unwrap();
+    let why = check(&file, Readers::Anyone).unwrap_err();
+    assert!(why.contains("may repoint it"), "{why}");
 }
 
 #[test]

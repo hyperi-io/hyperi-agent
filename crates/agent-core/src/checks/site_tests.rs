@@ -19,6 +19,11 @@ use crate::discover;
 struct TestHost;
 
 impl SiteHost for TestHost {
+    fn may_look_in(&self, folder: &Path) -> Result<(), Unreadable> {
+        let is_share = folder.ends_with("share.d");
+        (!is_share).then_some(()).ok_or(Unreadable::Untrusted)
+    }
+
     fn config(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
         if path.ends_with("private.conf") {
             return Err(Unreadable::PermissionDenied);
@@ -163,6 +168,7 @@ fn a_default_stands_in_only_where_each_include_was_read() {
             &["yes", "!permission_denied"],
         ),
         ("words", "Include private.conf\n", &["!permission_denied"]),
+        ("words", "Include share.d/*/x*.conf\n", &["!untrusted"]),
         ("words", "Include loop.conf\n", &["unset"]),
         ("key-value", "!includedir app.d\n", &["!error"]),
         ("ini", "include_dir = 'app.d'\nmode=1\n", &["1", "!error"]),

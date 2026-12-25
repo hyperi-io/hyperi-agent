@@ -15,7 +15,7 @@ What hyperi-agent and the edge integrations share.
 | `config-cases/` | A service's files, and the facts a reader has to give |
 | `examples/` | The product record |
 
-In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. Of `config-cases/` it checks the form, and a reader's tests the facts. An integration copies this folder from a release tag and never edits its copy.
+In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. An integration copies this folder from a release tag and never edits its copy.
 
 ## Two halves
 
@@ -58,7 +58,7 @@ groups:
 - A site's profile can't take a built-in's name. The hash in each record covers its lists and its own names.
 - A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names one, in the order `schema/profile.schema.json` gives.
 
-A reporting profile never changes what the agent's own connections accept. The two built-ins carry scalo's lists.
+A reporting profile never changes what the agent's own connections accept.
 
 ## Results
 
@@ -78,9 +78,9 @@ The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `m
 
 Each finding's id starts with `device.hostname`, the name set on the host, never the network's. On a Mac it's LocalHostName without `.local`.
 
-The live test asks a running service for its TLS versions, cipher suites and groups, on loopback or the host's own address in its config. `check.live` says `differs` when the service takes something the config leaves out or rejects a TLS version it lists, `only` with no config to read, else `agrees`.
+The live test asks a running service for its TLS versions, cipher suites and groups, on loopback or the host's own address in its config. `check.live` says `differs` when the service takes something the config leaves out or rejects a TLS version it lists, `only` with no config to read, else `agrees`. It doesn't prove who answered: any local account can listen on a stopped service's port above 1023.
 
-It's off by default, and hyperi-agent alone has it. A rejected version changes no result, nor does a test that can't run (`failed`). It has a deadline and a read limit and drops nothing from the service's log. PostgreSQL logs a line for each connection and each version it rejects: 7 for 5 connections a scan with stock settings.
+It's off by default, and hyperi-agent alone has it. A rejected version changes no result, nor does a test that can't run (`failed`). It has a deadline and a read limit and drops nothing from the service's log. PostgreSQL logs a line for each connection and each version it rejects.
 
 ## When records go
 
@@ -105,19 +105,20 @@ Hijacking a check must gain nothing that didn't already take an administrator.
 - The profile, the check file, the program, the job and every folder above them can be written by an administrator alone. The reporter checks that at each run, and otherwise sends one summary, `untrusted`, that names the first such path and leaves out the profile and `checker_hash`. It judges no fact, leaves the state alone, and always gives `interval`. A long path is cut, never the reason. An error it didn't expect goes out the same way, as `error`. The state can be written by an administrator and the job's own account.
 - hyperi-agent checks in its own process, with no job, script or child.
 - An integration's job is a oneshot of the OS's own scheduler, or on a Mac a child of the forwarder's LaunchDaemon with a time limit. It runs under a low-rights account that nothing else uses. It holds no credential, and starts only the programs on a fixed list, each by full path, with a clean environment. On Linux systemd takes its network away.
-- An integration writes records where its own account and an administrator alone can write, and the forwarder knows them by that place. A marker in a record proves nothing. A receiver that can tell which host sent a record should check `device` against it.
+- An integration writes records where its own account and an administrator alone can write, and the forwarder knows them by that place. A receiver that can tell which host sent a record should check `device` against it.
 - `checker_hash` shows drift between hosts, not tampering. The host's audit rules watch the program, the profile, the job and the state for that. A host whose summary stops is a finding.
 
 ## What a reader may open
 
-- A regular file on a local disk, checked after it is open. A read or the whole run has a time limit. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write, else it's `untrusted`.
+- A regular file on a local disk (no network mount, FUSE or `/proc`), checked after it is open. A read or the whole run has a time limit. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write, else it's `untrusted`.
 - Stock Windows lets other accounts write some keys. These alone are accepted, and what is read there is compared or reported, never opened as a path:
   - Cryptographic Operators (`S-1-5-32-569`) on `Cryptography\Configuration\Local\SSL`, and `NT SERVICE\sppsvc` on `Windows NT\CurrentVersion`.
   - Terminal Server User (`S-1-5-13`) on the Uninstall keys, while `TSUserEnabled` in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` is 0.
-  - `S-1-5-32-577` on that `Terminal Server` key, for `TSUserEnabled` alone. A member could set it to 0 and have what a Remote Desktop user wrote believed.
+  - `S-1-5-32-577` on that `Terminal Server` key, for `TSUserEnabled` alone.
   - Anyone's right to make links (`0x20`) in a program's own Uninstall key, as it changes no value there.
-- `CREATOR OWNER` (`S-1-3-0`) on a key is ignored. A link is followed only from a key administrators alone can change, and never at a program's Uninstall key.
+- `CREATOR OWNER` (`S-1-3-0`) on a key is ignored. A link is followed only where administrators alone can change it and the key it is in, and never at a program's Uninstall key.
 - For a site's own check, a file every local user can read, or one on the reporter's own list.
+- A service's own config can include a file, but never one that root and the agent alone can read.
 - Never a private key, a password store or the agent's secrets. From a file that holds a key and certificates, it takes the `CERTIFICATE` blocks.
 - A record holds a value a site's check looked for when the check lists it or compares it as a version, or it's a plain word such as `yes`. Any other from a file or the registry is `a value not shown`. A package's, a service's and a file's own facts are always shown. The state holds hashes, never a value. No record holds a line of a file or a parser's own error text.
 - A site's own check picks from the readers in `schema/checks.schema.json`. None runs a command.

@@ -19,10 +19,11 @@ use agent_core::checks::site::{self, SiteHost};
 use agent_core::checks::{
     Check, FileAspect, FileProperty, Registry, ServiceAspect, ServiceProperty,
 };
+use agent_core::secret::{Distrust, Untrusted};
 use windows_service::service::{ServiceAccess, ServiceStartType, ServiceState};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
-use crate::acl::{check_admin_only, every_user_reads, owner};
+use crate::acl::{check_admin_only, check_way_to, every_user_reads, owner};
 use crate::trusted_key::{Data, UNINSTALL, open, value};
 
 /// `ERROR_SERVICE_DOES_NOT_EXIST` and `ERROR_ACCESS_DENIED`.
@@ -37,7 +38,25 @@ pub fn site_facts(checks: &[Check]) -> Vec<Fact> {
 struct WindowsHost;
 
 impl SiteHost for WindowsHost {
+    fn may_look_in(&self, folder: &Path) -> Result<(), Unreadable> {
+        check_way_to(&folder.join("any")).map_err(|Untrusted { why, detail }| {
+            tracing::debug!(folder = %folder.display(), "a check did not look in this folder: {detail}");
+            match why {
+                Distrust::Unread => Unreadable::Error,
+                _ => Unreadable::Untrusted,
+            }
+        })
+    }
+
     fn config(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
+        self.may_look_in(path.parent().unwrap_or(path))?;
+        // A file that is a link is not opened either.
+        if let Err(Untrusted { why, detail }) = check_admin_only(path)
+            && why != Distrust::Unread
+        {
+            tracing::debug!(path = %path.display(), "a check did not open this file: {detail}");
+            return Err(Unreadable::Untrusted);
+        }
         let bytes = read_where(path, |path| check_admin_only(path).map_err(|e| e.detail))?;
         match every_user_reads(path) {
             Ok(true) => Ok(bytes),
@@ -50,11 +69,15 @@ impl SiteHost for WindowsHost {
     /// a domain controller to find.
     fn file(&self, file: &FileProperty) -> Result<String, Unreadable> {
         let path = Path::new(&file.path);
-        std::fs::metadata(path).map_err(|e| match e.kind() {
+        self.may_look_in(path.parent().unwrap_or(path))?;
+        let about = std::fs::symlink_metadata(path).map_err(|e| match e.kind() {
             ErrorKind::NotFound => Unreadable::NotFound,
             ErrorKind::PermissionDenied => Unreadable::PermissionDenied,
             _ => Unreadable::Error,
         })?;
+        if about.file_type().is_symlink() {
+            return Err(Unreadable::Untrusted);
+        }
         match file.property {
             FileAspect::Owner => owner(path).map_err(|_| Unreadable::Error),
             FileAspect::Group | FileAspect::Mode => Err(Unreadable::Error),
@@ -193,6 +216,52 @@ mod tests {
         std::fs::write(&own, "a = 1").unwrap();
         // The user can change it, and other users can't read it.
         WindowsHost.config(&own).unwrap_err();
+    }
+
+    #[test]
+    fn nothing_is_looked_up_through_a_link_others_can_repoint_or_on_a_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("app.ini"), "a = 1").unwrap();
+        let link = dir.path().join("link");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, &folder])
+            .status();
+        assert!(made.unwrap().success());
+        let linked = dir.path().join("linked.ini");
+        std::os::windows::fs::symlink_file(folder.join("app.ini"), &linked).unwrap();
+
+        // The account that made the link is not one an administrator alone controls.
+        let cases = [
+            (folder.join("app.ini"), None),
+            (
+                folder.join("none").join("app.ini"),
+                Some(Unreadable::NotFound),
+            ),
+            (link.join("app.ini"), Some(Unreadable::Untrusted)),
+            (linked, Some(Unreadable::Untrusted)),
+            (
+                r"\\127.0.0.1\none\app.ini".into(),
+                Some(Unreadable::Untrusted),
+            ),
+            (
+                r"\\?\UNC\127.0.0.1\none\app.ini".into(),
+                Some(Unreadable::Untrusted),
+            ),
+        ];
+        for (path, why) in cases {
+            let property = FileAspect::Owner;
+            let file = WindowsHost.file(&FileProperty {
+                path: path.display().to_string(),
+                property,
+            });
+            assert_eq!(file.err(), why, "{}", path.display());
+            let may = WindowsHost.may_look_in(path.parent().unwrap());
+            let is_refused = why == Some(Unreadable::Untrusted) && !path.ends_with("linked.ini");
+            assert_eq!(may.is_err(), is_refused, "{}", path.display());
+        }
     }
 
     #[test]

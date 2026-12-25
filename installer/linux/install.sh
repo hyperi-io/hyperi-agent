@@ -237,8 +237,9 @@ macos() {
 	if [ -e "${program}" ] || [ -e "${command_link}" ]; then kind=upgrade; fi
 	sh "${work}/preinstall.sh" "${kind}"
 	macos_stop
-	mkdir -p /usr/local/bin "${logs}"
-	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}"
+	mkdir -p /usr/local/bin
+	[ ! -L "${logs}" ] || die "${logs} is a link, and an uninstall would delete what it leads to"
+	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}" "${logs}"
 	install -o root -g wheel -m 0755 "${work}/hyperi-agent" "${program}"
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
 	sed "s|<string>${command_link}</string>|<string>${program}</string>|" "${work}/${label}.plist" >"${work}/daemon.plist"

@@ -11,6 +11,7 @@
 //! A snippet that two servers include counts in both, so a file is read each time it is named.
 //! The caps are the catalogue's.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -47,6 +48,48 @@ pub trait Files {
     fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable>;
 }
 
+/// Most names one folder may hold to be listed.
+const MAX_NAMES: usize = 10_000;
+
+/// Most names one config's includes may list in all. Each listing costs one more, so a folder
+/// named over and over runs out too.
+const MAX_LISTED: usize = 100_000;
+
+/// The files of a host, with [`MAX_LISTED`] names to list between them.
+struct Counted<'a> {
+    files: &'a dyn Files,
+    left: Cell<usize>,
+}
+
+impl<'a> Counted<'a> {
+    const fn new(files: &'a dyn Files) -> Self {
+        Self {
+            files,
+            left: Cell::new(MAX_LISTED),
+        }
+    }
+}
+
+impl Files for Counted<'_> {
+    fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
+        self.files.text(path, owners)
+    }
+
+    fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
+        self.files.certificate(path)
+    }
+
+    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+        if self.left.get() == 0 {
+            return Err(Unreadable::TooLarge);
+        }
+        let names = self.files.list(dir);
+        let cost = 1 + names.as_ref().map_or(0, Vec::len);
+        self.left.set(self.left.get().saturating_sub(cost));
+        names
+    }
+}
+
 /// The files of the host this process runs on.
 #[derive(Debug, Clone, Copy)]
 pub struct HostFiles;
@@ -66,7 +109,11 @@ impl Files for HostFiles {
             let entry = entry.map_err(|e| reason(&e))?;
             Ok(entry.file_name().to_string_lossy().into_owned())
         };
+        let entries = entries.take(MAX_NAMES + 1);
         let mut names = entries.map(name).collect::<Result<Vec<_>, _>>()?;
+        if names.len() > MAX_NAMES {
+            return Err(Unreadable::TooLarge);
+        }
         names.sort();
         Ok(names)
     }
@@ -127,8 +174,9 @@ impl Tree {
         config: &Path,
         data_folder: impl FnOnce() -> Option<PathBuf>,
     ) -> Self {
+        let files = Counted::new(files);
         let mut reader = Reader {
-            files,
+            files: &files,
             owners,
             root: dir_of(config).to_path_buf(),
             defines: BTreeMap::new(),
@@ -307,7 +355,8 @@ impl Reader<'_> {
             return self.nothing(Unreadable::Error);
         }
         self.count += 1;
-        if self.chain.len() > MAX_DEPTH || self.count > MAX_FILES {
+        let is_full = self.bytes > MAX_TOTAL_BYTES;
+        if self.chain.len() > MAX_DEPTH || self.count > MAX_FILES || is_full {
             return self.nothing(Unreadable::TooLarge);
         }
         let text = match self.files.text(path, self.owners) {
@@ -427,8 +476,10 @@ impl Reader<'_> {
             return self.nothing(Unreadable::Error);
         }
         let mut pattern = resolve(&self.root, what);
-        if self.files.list(&pattern).is_ok() {
-            pattern.push("*");
+        match self.files.list(&pattern) {
+            Ok(_) => pattern.push("*"),
+            Err(Unreadable::TooLarge) => return self.nothing(Unreadable::TooLarge),
+            Err(_) => {}
         }
         self.include(Syntax::Apache, &pattern, missing)
     }
@@ -538,4 +589,60 @@ pub(super) fn expand(files: &dyn Files, pattern: &Path) -> Result<Vec<PathBuf>, 
     }
     found.sort();
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One folder of `names`, none ending in `.conf`, and a config that lists it `times` over.
+    struct Folder {
+        names: usize,
+        line: &'static str,
+        times: usize,
+        listed: Cell<usize>,
+    }
+
+    impl Files for Folder {
+        fn text(&self, path: &Path, _: &[String]) -> Result<String, Unreadable> {
+            if path.ends_with("main") {
+                Ok(self.line.repeat(self.times))
+            } else {
+                Err(Unreadable::NotFound)
+            }
+        }
+
+        fn certificate(&self, _: &Path) -> Result<Vec<u8>, Unreadable> {
+            Err(Unreadable::NotFound)
+        }
+
+        fn list(&self, _: &Path) -> Result<Vec<String>, Unreadable> {
+            self.listed.update(|listed| listed + 1);
+            Ok((0..self.names).map(|n| format!("n{n}")).collect())
+        }
+    }
+
+    #[test]
+    fn a_folder_listed_over_and_over_ends_the_read() {
+        let cases = [
+            (Syntax::KeyValue, "include_dir '/many'\n", 1),
+            (Syntax::Nginx, "include /many/*.conf;\n", 1),
+            (Syntax::Apache, "IncludeOptional /many\n", 2),
+        ];
+        for (syntax, line, lists) in cases {
+            for (names, times, most) in [(5_000, 1_000, MAX_LISTED / 5_000), (0, 3, 3 * lists)] {
+                let files = Folder {
+                    names,
+                    line,
+                    times,
+                    listed: Cell::new(0),
+                };
+                let config = Path::new("/etc/main");
+                let tree = Tree::read(&files, syntax, &[], config, || None);
+                let is_cut = tree.faults.contains(&Unreadable::TooLarge);
+                assert_eq!(is_cut, names > 0, "{syntax:?}, {names} names");
+                assert!(files.listed.get() <= most, "{syntax:?}: {:?}", files.listed);
+            }
+        }
+    }
 }

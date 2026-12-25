@@ -154,6 +154,7 @@ fn told(rows: &[Row]) -> Vec<Told> {
 }
 
 struct Rig {
+    config: std::path::PathBuf,
     fixture: Fixture,
     host: Arc<FakeHost>,
     sink: Arc<Taker>,
@@ -169,6 +170,7 @@ fn at(after: Span) -> OffsetDateTime {
 impl Rig {
     fn new(facts: Vec<Fact>) -> Self {
         Self {
+            config: "/etc/hyperi-agent/agent.yaml".into(),
             fixture: Fixture::new(),
             host: Arc::default(),
             sink: Arc::default(),
@@ -183,7 +185,7 @@ impl Rig {
     fn source(&self, boot: &str, section: ChecksSection) -> ChecksSource {
         let settings = Settings {
             section,
-            config: Some("/etc/hyperi-agent/agent.yaml".into()),
+            config: Some(self.config.clone()),
             program: Some("/usr/bin/hyperi-agent".into()),
             boot: boot.into(),
             checker_hash: Some("a".repeat(64)),
@@ -415,7 +417,11 @@ async fn a_clock_set_back_makes_the_state_count_as_none() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_scan_that_cannot_run_sends_one_summary_and_leaves_the_state() {
-    let rig = Rig::new(vec![good("nginx")]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("services.d")).unwrap();
+    std::fs::write(dir.path().join("services.d/web.yaml"), "").unwrap();
+    let mut rig = Rig::new(vec![good("nginx")]);
+    rig.config = dir.path().join("agent.yaml");
     let running = rig.start("boot-1", tls_on("cnsa2"));
     assert_eq!(rig.scan().await.len(), 2);
     running.stop().await;
@@ -427,6 +433,7 @@ async fn a_scan_that_cannot_run_sends_one_summary_and_leaves_the_state() {
         (tls_on(broken), None, "profile_error"),
         (tls_on("cnsa2"), Some("agent.yaml"), "untrusted"),
         (tls_on("cnsa2"), Some("hyperi-agent"), "untrusted"),
+        (tls_on("cnsa2"), Some("web.yaml"), "untrusted"),
     ];
     for (minute, (section, open, code)) in (1i64..).zip(cases) {
         *rig.host.open.lock().unwrap() = open;
@@ -492,7 +499,7 @@ async fn a_sites_own_check_is_judged_beside_the_tls_checks() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_scan_that_hangs_is_told_after_a_minute_and_no_other_starts_until_it_ends() {
+async fn a_scan_that_hangs_is_told_at_every_interval_and_no_other_starts_until_it_ends() {
     for read in ["setup", "settings"] {
         let rig = Rig::new(vec![good("nginx")]);
         let registry = Arc::<SourceRegistry>::default();
@@ -548,11 +555,15 @@ async fn a_scan_that_hangs_is_told_after_a_minute_and_no_other_starts_until_it_e
             why.ends_with("an earlier scan has not ended"),
             "{read}: {why}"
         );
+        // A host with nothing more to say would read as one that is not checked.
         for _ in 0..3 {
-            tokio::time::advance(Duration::from_hours(1)).await;
-            tokio::task::yield_now().await;
+            while sent.is_empty() {
+                tokio::task::yield_now().await;
+                tokio::time::advance(Duration::from_secs(1)).await;
+            }
+            let why = told(sent.recv().await);
+            assert!(why.ends_with("has not ended"), "{read}: {why}");
         }
-        assert!(sent.try_recv().is_err(), "{read}");
         assert_eq!((rig.host.held(), rig.asked()), (1, asked), "{read}");
 
         // The next one starts over, as the state never saw the one that hung.
