@@ -1,0 +1,371 @@
+{
+  "about": "A name that starts as an RSA size does and isn't one is a name like any other.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-certificate-names",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-keys",
+    "version": "1",
+    "names": {
+      "certificates": {
+        "RSA-PSS": {}
+      }
+    },
+    "certificates": [
+      "RSA-PSS",
+      "RSA-3072"
+    ]
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-PSS"
+      ]
+    },
+    {
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-03072"
+      ]
+    },
+    {
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-4096"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "nginx, Certificate key: meets site-keys",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-keys"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-keys",
+        "version": "1",
+        "hash": "464fab3df54d556c21e0a46139909af7cde31d140f7cb3b3c1881fc5e4e6b3de"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-certificate-names",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-PSS",
+        "wanted": "RSA-PSS, RSA-3072",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "PostgreSQL, Certificate key: could not be checked (not recognised: RSA-03072)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/postgresql/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-keys"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "not recognised: RSA-03072"
+      },
+      "profile": {
+        "name": "site-keys",
+        "version": "1",
+        "hash": "464fab3df54d556c21e0a46139909af7cde31d140f7cb3b3c1881fc5e4e6b3de"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-certificate-names",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-03072",
+        "wanted": "RSA-PSS, RSA-3072",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "etcd, Certificate key: meets site-keys",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/etcd/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-keys"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-keys",
+        "version": "1",
+        "hash": "464fab3df54d556c21e0a46139909af7cde31d140f7cb3b3c1881fc5e4e6b3de"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-certificate-names",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-4096",
+        "wanted": "RSA-PSS, RSA-3072",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "TLS compliance, site-keys: 3 checked, 2 passed, 0 warned, 0 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-keys"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unknown",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-keys",
+        "version": "1",
+        "hash": "464fab3df54d556c21e0a46139909af7cde31d140f7cb3b3c1881fc5e4e6b3de"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-certificate-names",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 3,
+        "passed": 2,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "nginx/tls.certificate": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "68c8e017fdb4880b0b276605be9003f9cb6a9504b8b83edac2ccf9d0de420ca1",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "postgresql/tls.certificate": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "213b90afa16720bfb99a048cb1ee5dbbabbac2208b272724b3e2efa6fe6eb482",
+        "name": "PostgreSQL",
+        "kind": "service"
+      },
+      "etcd/tls.certificate": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "0b148fa2dc7776427473cdc114f72f78ce17e11dcd4963ca638b7ee009af9c5d",
+        "name": "etcd",
+        "kind": "service"
+      }
+    }
+  }
+}

@@ -7,7 +7,8 @@ What hyperi-agent and the edge integrations share, so one report reads them all:
 | `profiles/` | The built-in reporting profiles, `cnsa2` and `cnsa2-strict` |
 | `names.yaml` | Each algorithm's IANA name, code point and other spellings |
 | `checks.yaml` | The checks, by stable id |
-| `compliance.json` | The three above as one JSON file |
+| `defaults/` | What a stock OS uses, by the exact version measured |
+| `compliance.json` | The four above as one JSON file |
 | `schema/` | JSON Schemas for the files, records and state |
 | `cases/` | What a reader found, and the records it has to give |
 | `examples/` | The product record, at start and daily |
@@ -28,7 +29,8 @@ A judge passes when each case gives the same records, whatever the key order and
 - An empty list is never a pass. A service with TLS off is `off`, a key set nowhere is `not_set`, and a package that isn't installed has no values. A path or a package database that is missing is `not_found`.
 - A setting is every value its key is given, in the file and in each file it includes. `default` stands in only when all of them were read.
 - A running service with a config that can't be read gives an unreadable fact, never none.
-- Two facts on one target and check make one record, the worst.
+- Two facts on one target and check make one record, the worst. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings.
+- A default comes from `defaults/` by the exact OS version, and by the library's own version where the row has one. No row is `not_set`.
 - A package version has no epoch and no distro revision. One that isn't plain numbers and dots is unknown.
 - More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
 - An OS target has its id and name from `targets` in `checks.yaml`, so a host keeps its findings when it moves from an integration to hyperi-agent. The target id of a site's own check is its check id without `site.`.
@@ -83,7 +85,7 @@ The live test is the belt to the config's braces: it asks the running service on
 
 Each product says at start and once a day what it is, in `schema/product.schema.json`:
 
-> hyperi-agent `<version>` by HyperI started, https://hyperi.io/open-source/hyperi-agent/
+> hyperi-agent `<version>` by HyperI started, <https://hyperi.io/open-source/hyperi-agent/>
 
 It's one record of our own on the path the product's records take. A customer's events are never changed or added to. hyperi-agent puts the same text and `product` in its start record, in its own layout, and `product` in its heartbeat.
 
@@ -92,7 +94,7 @@ It's one record of our own on the path the product's records take. A customer's 
 A periodic job on every host is what malware looks for, so hijacking one must gain nothing that didn't already take an administrator.
 
 - A profile and a check are data. No value from one is ever run, put in a command line, used as a pattern or followed as a link. Neither file can use a YAML alias or nest more than 16 deep.
-- The profile, the check file, the program, the job and every folder above them can be written by an administrator alone. The reporter checks that at each run, and doesn't run otherwise. The state can be written by an administrator and the job's own account.
+- The profile, the check file, the program, the job and every folder above them can be written by an administrator alone. The reporter checks that at each run, and doesn't run otherwise. It sends one summary, `untrusted`, that names the first such path and leaves out the profile and `checker_hash`, as neither can be trusted. The state can be written by an administrator and the job's own account.
 - hyperi-agent checks inside its own process, with no job, script or child process.
 - An integration's job is a oneshot of the OS's own scheduler, under a low-rights account that nothing else on the host uses. It holds no credential, and starts only the programs on a fixed list, each by its full path, with a clean environment. On Linux systemd takes its network away.
 - An integration writes records where its own account and an administrator alone can write, and the forwarder knows them by that place. A marker in a record proves nothing, as any user can log one. The receiver checks `device` against the host that sent it.
@@ -103,6 +105,7 @@ This can't stop someone who is already an administrator on the host.
 ## What a reader may open
 
 - A regular file on a local disk, checked after it is open, up to 4 MiB and 5 seconds. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write.
+- Stock Windows lets two more accounts write to two keys, and those are accepted: Cryptographic Operators (`S-1-5-32-569`) on `Cryptography\Configuration\Local\SSL`, and `NT SERVICE\sppsvc` on `Windows NT\CurrentVersion`. What is read there is compared or reported, and never opened as a path.
 - For a site's own check, a file every local user can read, or one on the reporter's own list, such as `sshd_config`.
 - Never a private key, a password store or the agent's own secrets. From a file that holds a key and certificates, it takes the `CERTIFICATE` blocks.
 - A record holds a value a site's check looked for when the check lists it, or it's a version or a plain word such as `yes`. Any other is `a value not shown`, as it could be a password. The state holds hashes of values and never a value. No record holds a line of a file or a parser's own error text.

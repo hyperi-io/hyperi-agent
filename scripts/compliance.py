@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -27,6 +27,8 @@ from typing import Any, Self
 
 import jsonschema
 import yaml
+from jsonschema import validators
+from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parent.parent / "compliance"
@@ -75,12 +77,20 @@ MAX_NAME, MAX_VALUE, MAX_DETAIL, MAX_TEXT = 64, 256, 500, 800
 MAX_PART = 150
 # More values than this and a fact is too large to judge.
 MAX_VALUES = 512
+CODE = r"0x[0-9A-F]{4}"
 VERSION = r"\d{1,9}(\.\d{1,9}){0,7}"
 # What a config setting can say without being on the check's list and still be shown.
 PLAIN_WORDS = frozenset(
     ("yes", "no", "on", "off", "true", "false", "enabled", "disabled", "none")
 )
 NOT_SHOWN = "a value not shown"
+# Why a reporter would not run with something it uses.
+UNTRUSTED = {
+    "writable": "can be changed by an account that is not an administrator",
+    "link": "is a link",
+    "unread": "could not be looked at",
+    "mismatch": "is not the one this version came with",
+}
 
 
 class ProfileError(ValueError):
@@ -98,6 +108,17 @@ class ChecksError(ValueError):
 def norm(name: str) -> str:
     """Return the form in which two spellings of a name are equal."""
     return re.sub(r"[-. ]", "_", name.lower())
+
+
+def rsa_bits(name: str) -> int | None:
+    """Return the size in an RSA key's name, or None for any other name."""
+    size = re.fullmatch(r"rsa_([1-9]\d{2,4})", norm(name))
+    return int(size[1]) if size else None
+
+
+def word(value: str | int | bool) -> str:
+    """Return a value of a check as JSON writes it, a text without its quotes."""
+    return value if isinstance(value, str) else json.dumps(value)
 
 
 def width(text: str) -> int:
@@ -159,10 +180,11 @@ def match(name: str, entries: Sequence[str]) -> str | None:
     """Return the entry that takes name, an RSA entry taking its size or larger."""
     if name in entries:
         return name
-    if not name.startswith("RSA-"):
+    bits = rsa_bits(name)
+    if bits is None:
         return None
-    sizes = [int(entry[4:]) for entry in entries if entry.startswith("RSA-")]
-    fits = [size for size in sizes if size <= int(name[4:])]
+    sizes = [size for size in map(rsa_bits, entries) if size is not None]
+    fits = [size for size in sizes if size <= bits]
     return f"RSA-{max(fits)}" if fits else None
 
 
@@ -188,9 +210,8 @@ class Names:
         """Return the IANA name for any spelling of it."""
         if not name.isascii():
             return None
-        rsa = re.fullmatch(r"rsa_(\d{3,5})", norm(name))
-        if axis == "certificates" and rsa:
-            return f"RSA-{rsa[1]}"
+        if axis == "certificates" and (bits := rsa_bits(name)):
+            return f"RSA-{bits}"
         return self.index[axis].get(norm(name))
 
     def canonical(self, axis: str, values: Sequence[str]) -> list[str]:
@@ -288,11 +309,24 @@ def load_profile(
     return Profile(doc["name"], doc["version"], axes, doc.get("names", {})), names
 
 
+def pattern(
+    _: Any, regex: str, value: Any, __: Doc
+) -> Iterator[jsonschema.ValidationError]:
+    """Match as ECMA-262 does, where `$` is the end and never before a last newline."""
+    if isinstance(value, str) and not re.search(regex.replace("$", r"\Z"), value):
+        yield jsonschema.ValidationError(f"{value!r} does not match {regex!r}")
+
+
+def rule(name: str, registry: Registry | None = None) -> Validator:
+    """Return the validator of one schema."""
+    exact = validators.extend(jsonschema.Draft202012Validator, {"pattern": pattern})
+    formats = jsonschema.FormatChecker()
+    return exact(schema(name), format_checker=formats, registry=registry or Registry())
+
+
 def mistakes(name: str, doc: Any) -> list[list[Any]]:
     """Return the path to each part of doc that breaks a schema."""
-    formats = jsonschema.FormatChecker()
-    rule = jsonschema.Draft202012Validator(schema(name), format_checker=formats)
-    return [list(e.absolute_path) for e in rule.iter_errors(doc)]
+    return [list(e.absolute_path) for e in rule(name).iter_errors(doc)]
 
 
 def load_checks(rows: list[Doc]) -> dict[str, Doc]:
@@ -319,7 +353,7 @@ def load_checks(rows: list[Doc]) -> dict[str, Doc]:
 
 def load_state(doc: Any, now: datetime) -> Doc | None:
     """Return the last scan's state, or None for one that can't be right."""
-    if not jsonschema.Draft202012Validator(schema("state")).is_valid(doc):
+    if not rule("state").is_valid(doc):
         return None
     try:
         full = datetime.fromisoformat(doc["full"])
@@ -488,7 +522,7 @@ def shown(value: str, check: Doc) -> str:
     kind, wanted = next(iter(check["want"].items()))
     if kind == "present":
         return "present"
-    listed = {str(entry).lower() for entry in as_list(wanted)}
+    listed = {word(entry).lower() for entry in as_list(wanted)}
     safe = (
         next(iter(check["read"])) in ("package", "file", "service")
         or value.lower() in listed | PLAIN_WORDS
@@ -504,7 +538,7 @@ def judge_value(fact: Doc, check: Doc) -> Verdict:
         asked = "present" if wanted else "absent"
     else:
         lead = {"one_of": "", "none_of": "none of ", "at_least": "at least "}[kind]
-        asked = lead + joined([str(entry) for entry in as_list(wanted)])
+        asked = lead + joined([word(entry) for entry in as_list(wanted)])
     why = why_unreadable(fact)
     if why is None and kind != "present" and not fact["values"]:
         why = "not_set"
@@ -521,7 +555,7 @@ def judge_value(fact: Doc, check: Doc) -> Verdict:
         outside = [v for v in values if v not in odd and version_key(v) < floor]
         wrong = bool(outside)
     else:
-        listed = {str(entry).lower() for entry in as_list(wanted)}
+        listed = {word(entry).lower() for entry in as_list(wanted)}
         outside = [v for v in values if (v.lower() in listed) == (kind == "none_of")]
         wrong = bool(outside)
     said = list(dict.fromkeys(shown(value, check) for value in values)) or ["absent"]
@@ -653,7 +687,7 @@ class Scan:
         """Return the record that closes the scan."""
         uid = self.uid("summary", f"{self.case['set']}.summary")
         severity = {PASS: 1, OTHER: 1, FAIL: 4}.get(verdict.result, 2)
-        if verdict.code in (ProfileError.code, ChecksError.code):
+        if verdict.code in (ProfileError.code, ChecksError.code, "untrusted"):
             severity = 4
         reason = "start" if start else "interval"
         out = self.record(uid, f"{title} summary", reason, verdict, severity, said)
@@ -683,18 +717,32 @@ def judge_all(
     return list(worst.values())
 
 
+def refused(case: Doc, title: str, counts: Doc) -> Doc:
+    """Return the one record of a reporter that would not run, which repeats no list."""
+    path, why = case["untrusted"]["path"], UNTRUSTED[case["untrusted"]["why"]]
+    detail = clean(f"{path} {why}", MAX_DETAIL)
+    scan = Scan(case | {"checker_hash": ""}, {"name": "", "version": "", "hash": ""})
+    said = f"{title}: nothing was checked, as {detail}"
+    return scan.summary(
+        title, False, Verdict(UNKNOWN, "untrusted", detail), counts, said
+    )
+
+
 def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
     """Return the records one scan sends, and the state the next scan needs."""
+    title = shared["checks"]["sets"].get(case["set"], case["set"])
+    counts = {"checks": 0} | dict.fromkeys(COUNTED.values(), 0)
+    if "untrusted" in case:
+        return [refused(case, title, counts)], case.get("state")
     now = datetime.fromisoformat(case["now"]).astimezone(UTC)
     before = load_state(case.get("state"), now)
     start = before is None or before["boot"] != case["boot"]
-    title = shared["checks"]["sets"].get(case["set"], case["set"])
-    counts = {"checks": 0} | dict.fromkeys(COUNTED.values(), 0)
     doc = case.get("profile", {"schema": 1, "name": case["set"], "version": "0"})
+    is_there = not isinstance(doc, str) or doc in shared["profiles"]
     if isinstance(doc, str):
         doc = shared["profiles"].get(doc, {"name": doc})
     try:
-        if "schema" not in doc:
+        if not is_there:
             raise ProfileError("this reporter has no profile of that name")
         profile, names = load_profile(doc, shared["profiles"], shared["names"])
         ours = {check["id"]: check for check in shared["checks"]["checks"]}
@@ -779,11 +827,13 @@ def read_yaml(path: Path) -> Doc:
 def shared_files() -> Doc:
     """Return the shared files as one document, which is what the JSON twin holds."""
     profiles = sorted((ROOT / "profiles").glob("*.yaml"))
+    defaults = sorted((ROOT / "defaults").glob("*.yaml"))
     return {
         "schema": 1,
         "profiles": {path.stem: read_yaml(path) for path in profiles},
         "names": read_yaml(ROOT / "names.yaml"),
         "checks": read_yaml(ROOT / "checks.yaml"),
+        "defaults": {path.stem: read_yaml(path) for path in defaults},
     }
 
 
@@ -795,13 +845,13 @@ def pretty(doc: Any) -> str:
 def check_case(path: Path, shared: Doc, write: bool) -> list[str]:
     """Return what is wrong with one case, filling in its records if it has none."""
     case = json.loads(path.read_text(encoding="utf-8"))
-    jsonschema.validate(case, schema("case"))
+    rule("case").validate(case)
     records, state = run_scan(case, shared)
-    rule = jsonschema.Draft202012Validator(schema("record"))
+    judged = rule("record")
     problems = []
     for sent in records:
         size = len(json.dumps(sent, separators=(",", ":")))
-        problems += [f"{e.json_path} {e.message}" for e in rule.iter_errors(sent)]
+        problems += [f"{e.json_path} {e.message}" for e in judged.iter_errors(sent)]
         if size > 7000:
             problems.append(f"a record is {size} bytes, over 7000")
     want = {"records": records, "state_after": state}
@@ -816,12 +866,32 @@ def check_examples() -> list[str]:
     """Return what is wrong with the examples of the product record."""
     record = Resource.from_contents(schema("record"))
     registry = Registry().with_resource("record.schema.json", record)
-    rule = jsonschema.Draft202012Validator(schema("product"), registry=registry)
+    product = rule("product", registry)
     return [
         f"examples/{path.name}: {e.json_path} {e.message}"
         for path in sorted((ROOT / "examples").glob("product-*.json"))
-        for e in rule.iter_errors(json.loads(path.read_text(encoding="utf-8")))
+        for e in product.iter_errors(json.loads(path.read_text(encoding="utf-8")))
     ]
+
+
+def check_defaults(shared: Doc) -> list[str]:
+    """Return what is wrong with the measured defaults."""
+    names, problems = Names.load(shared["names"]), []
+    for system, doc in shared["defaults"].items():
+        rule("defaults").validate(doc)
+        for target, rows in doc["targets"].items():
+            if target not in shared["checks"]["targets"]:
+                problems.append(f"defaults/{system}.yaml: {target} is not a target")
+            for version, row in rows.items():
+                at = f"defaults/{system}.yaml: {target} {version}"
+                for axis in (axis for axis in AXES if axis in row):
+                    problems += [
+                        f"{at}: {value} is not a name in names.yaml"
+                        for value in row[axis]
+                        if (names.find(axis, value) or value) != value
+                        or not (names.find(axis, value) or re.fullmatch(CODE, value))
+                    ]
+    return problems
 
 
 def main() -> int:
@@ -834,7 +904,8 @@ def main() -> int:
         load_profile(doc, {}, shared["names"])
         if doc["name"] != name:
             problems.append(f"profiles/{name}.yaml is named {doc['name']}")
-    jsonschema.validate(shared["checks"], schema("checks"))
+    rule("checks").validate(shared["checks"])
+    problems += check_defaults(shared)
     if write:
         TWIN.write_text(pretty(shared), encoding="utf-8", newline="\n")
     elif not TWIN.is_file() or TWIN.read_text(encoding="utf-8") != pretty(shared):

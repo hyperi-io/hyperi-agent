@@ -1,0 +1,88 @@
+{
+  "about": "So does one that is a link, before anything was ever sent.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-untrusted-link",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-windows",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "files1.example",
+    "uid": "22222222222222222222222222222222",
+    "os": {
+      "name": "Windows Server 2022",
+      "type": "windows"
+    }
+  },
+  "profile": "cnsa2",
+  "untrusted": {
+    "path": "C:\\Program Files\\HyperI\\compliance.json",
+    "why": "link"
+  },
+  "facts": [],
+  "records": [
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance: nothing was checked, as C:\\Program Files\\HyperI\\compliance.json is a link",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          ""
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "untrusted",
+        "status_detail": "C:\\Program Files\\HyperI\\compliance.json is a link"
+      },
+      "profile": {
+        "name": "",
+        "version": "",
+        "hash": ""
+      },
+      "report": {
+        "schema": 1,
+        "reason": "interval",
+        "scan_uid": "scan-untrusted-link",
+        "checker_hash": "",
+        "interval_secs": 3600,
+        "checks": 0,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": null
+}

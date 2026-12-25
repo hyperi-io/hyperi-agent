@@ -112,7 +112,7 @@
         "schema": { "const": 1 },
         "reason": { "enum": ["start", "change", "daily", "interval"] },
         "scan_uid": { "description": "The same on every record of one scan.", "$ref": "#/$defs/short" },
-        "checker_hash": { "description": "SHA-256 of the program that checked, as it read itself. It shows drift between hosts, not tampering.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "checker_hash": { "description": "SHA-256 of the program that checked, as it read itself. It shows drift between hosts, not tampering. Empty when the check would not run because something it uses is not trusted.", "type": "string", "pattern": "^([0-9a-f]{64})?$" },
         "interval_secs": { "type": "integer", "minimum": 300 },
         "checks": { "type": "integer", "minimum": 0 },
         "passed": { "type": "integer", "minimum": 0 },
