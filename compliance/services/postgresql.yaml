@@ -31,7 +31,7 @@ packages:
   - postgresql17
   - postgresql16
   - postgresql
-processes: [postgres]
+processes: [postgres, postmaster]
 owners: [postgres]
 config:
   - { path: /etc/postgresql/*/*/postgresql.conf, version: 1 }

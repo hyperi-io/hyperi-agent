@@ -303,8 +303,9 @@ pub trait Platform: Send + Sync {
         Err(Unreadable::Error)
     }
 
-    /// Whether a process of one of `names` runs on the host itself, and not in a container.
-    fn is_running(&self, _names: &[String]) -> bool {
+    /// Whether root or one of `owners` runs a process of one of `names` on the host itself, and
+    /// not in a container.
+    fn is_running(&self, _names: &[String], _owners: &[String]) -> bool {
         false
     }
 

@@ -6207,7 +6207,8 @@
           "path": "/etc/apache2/apache2.conf"
         },
         {
-          "path": "/etc/apache2/httpd.conf"
+          "path": "/etc/apache2/httpd.conf",
+          "last": "/etc/apache2/sysconfig.d/include.conf"
         }
       ],
       "format": "apache",
@@ -6610,7 +6611,8 @@
         "postgresql"
       ],
       "processes": [
-        "postgres"
+        "postgres",
+        "postmaster"
       ],
       "owners": [
         "postgres"

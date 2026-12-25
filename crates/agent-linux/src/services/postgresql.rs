@@ -92,11 +92,11 @@ fn unit_copies(host: &dyn Host) -> Vec<Installed> {
         .collect()
 }
 
-/// Each data folder of a host with no unit, one per version.
+/// Each data folder of a host with no unit, one per version. The `postgres` account can fill
+/// that folder, so it is never listed.
 fn data_folders(host: &dyn Host) -> Vec<Installed> {
-    let versions = host.list_dir(Path::new(DATA)).unwrap_or_default();
-    let copies = versions.into_iter().filter_map(|version| {
-        let folder = data_folder(&version);
+    let copies = (1..100).filter_map(|version| {
+        let folder = data_folder(&version.to_string());
         host.exists(&folder.join("PG_VERSION")).then(|| Installed {
             instance: Some(format!("postgresql-{version}")),
             detail: format!("data folder {} is present", folder.display()),

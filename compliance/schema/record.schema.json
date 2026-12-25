@@ -132,7 +132,7 @@
       "required": ["hostname", "uid", "os"],
       "properties": {
         "hostname": {
-          "description": "The name set on the host. On Linux the first line of /etc/hostname that isn't blank or a comment, or the kernel's name where that is missing, localhost, localhost.localdomain or under .localhost. On a Mac LocalHostName without .local.",
+          "description": "The name set on the host. On Linux the first line of /etc/hostname that isn't blank or a comment, or the kernel's name where that is missing, over 253 bytes, more than letters, digits, `-`, `.` and `_`, localhost, localhost.localdomain or under either. On a Mac LocalHostName without .local. On Windows the computer's DNS host name.",
           "type": "string",
           "pattern": "^[!-~]{1,253}$"
         },

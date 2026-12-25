@@ -180,8 +180,8 @@ impl Platform for LinuxPlatform {
     }
 
     #[cfg(target_os = "linux")]
-    fn is_running(&self, names: &[String]) -> bool {
-        processes::is_running(names)
+    fn is_running(&self, names: &[String], owners: &[String]) -> bool {
+        processes::is_running(names, owners)
     }
 
     fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
@@ -211,7 +211,9 @@ impl Platform for LinuxPlatform {
 fn set_name(text: &str) -> Option<&str> {
     let mut lines = text.lines().map(str::trim);
     let name = lines.find(|line| !line.is_empty() && !line.starts_with('#'))?;
-    let is_name = name.len() <= 253 && name.bytes().all(|b| b.is_ascii_graphic());
+    // systemd fills in a `?` itself.
+    let is_name = name.len() <= 253
+        && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
     let lower = name.to_ascii_lowercase();
     let is_local = lower == "localhost.localdomain"
         || lower.rsplit('.').next() == Some("localhost")
@@ -415,6 +417,7 @@ mod tests {
             assert_eq!(set_name(text), name, "{text:?}");
         }
         assert_eq!(set_name(&"a".repeat(254)), None);
+        assert_eq!(set_name("web-????"), None);
     }
 
     /// The names of the sources picked, and the system journal's matches when there is one.

@@ -84,6 +84,8 @@ pub struct Place {
     pub version: Option<VersionAt>,
     /// The data folder of a config that names none.
     pub folder: Option<String>,
+    /// A file the service reads after its config, where there is one.
+    pub last: Option<PathBuf>,
 }
 
 /// Where a service's version is.
@@ -110,7 +112,11 @@ struct Flags {
 impl Flags {
     /// The names, or None where the file doesn't say.
     fn read(&self, files: &dyn Files) -> Option<BTreeSet<String>> {
-        let text = files.text(&self.file, &[]).ok()?;
+        let text = (files.text(&self.file, &[]))
+            .inspect_err(|why| {
+                tracing::debug!(file = %self.file.display(), ?why, "a service's start flags were not read");
+            })
+            .ok()?;
         let set = shell_setting(&text, &self.key)?;
         if set.contains(['$', '`']) {
             return None;
@@ -315,8 +321,8 @@ pub struct OnHost<'a> {
     pub files: &'a dyn Files,
     /// The installed copies of the packages it is asked for.
     pub packages: &'a dyn Fn(&[&str]) -> Result<Packages, Unreadable>,
-    /// Whether a process of one of the names it is given runs on the host.
-    pub is_running: &'a dyn Fn(&[String]) -> bool,
+    /// Whether a process of a service's runs on the host.
+    pub is_running: &'a dyn Fn(&Service) -> bool,
     /// Whether to ask each running service what it accepts too.
     pub live: bool,
 }
@@ -386,6 +392,16 @@ impl OnHost<'_> {
         facts
     }
 
+    /// The facts of the OS's libraries, `os`, and of its services. A service sets its own versions,
+    /// so it takes a library's groups before those the library itself can't use are dropped.
+    #[must_use]
+    pub fn tls_facts(&self, shared: &Shared, mut os: Vec<Fact>) -> Vec<Fact> {
+        let services = self.facts(shared, &os);
+        shared.drop_unused_groups(&mut os);
+        os.extend(services);
+        os
+    }
+
     /// Each installed copy of `service` with its config, or None where there is none. One that
     /// runs and that discovery can't place has the config a site gives it, or none found.
     fn copies(&self, service: &Service) -> Option<Vec<FoundCopy>> {
@@ -393,7 +409,7 @@ impl OnHost<'_> {
         let site = self.overrides.get(&service.id);
         let given = site.and_then(|site| site.config.as_ref());
         let Ok(copies) = one.installed() else {
-            let is_running = (self.is_running)(&service.processes);
+            let is_running = (self.is_running)(service);
             let config = given.cloned().ok_or(Unreadable::NotFound);
             return is_running.then(|| vec![(None, config)]);
         };
@@ -680,9 +696,21 @@ impl Service {
 
     fn tree(&self, files: &dyn Files, config: &Path) -> Tree {
         let flags = self.flags.as_ref().and_then(|flags| flags.read(files));
-        Tree::read(files, self.syntax, &self.owners, config, flags, || {
-            self.data_folder(files, config)
-        })
+        let place = (self.config.iter()).find(|place| {
+            config
+                .to_str()
+                .is_some_and(|path| stars(&place.path, path).is_some())
+        });
+        let last = place.and_then(|place| place.last.as_deref());
+        Tree::read(
+            files,
+            self.syntax,
+            &self.owners,
+            config,
+            last,
+            flags,
+            || self.data_folder(files, config),
+        )
     }
 
     /// The version the config at `config` says it is for, by its path, or a file in its data
@@ -694,8 +722,7 @@ impl Service {
         match at {
             VersionAt::Star(number) => Some((*stars.get(number.checked_sub(1)?)?).to_owned()),
             VersionAt::File(name) => {
-                let folder = self.data_folder(files, config);
-                let file = folder.map_or_else(|| config.with_file_name(name), |at| at.join(name));
+                let file = self.tree(files, config).folder.join(name);
                 let text = files.text(&file, &self.owners).ok()?;
                 Some(text.trim().to_owned())
             }

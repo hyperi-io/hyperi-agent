@@ -164,18 +164,19 @@ pub(super) struct Tree {
     pub folder: PathBuf,
     /// The names Apache starts with defined, where the host says so.
     flags: Option<BTreeSet<String>>,
-    /// The names its config defines.
-    defined: BTreeSet<String>,
+    /// The names its config defines or undefines, and whether a line undefines one.
+    defined: BTreeMap<String, bool>,
 }
 
 impl Tree {
-    /// Reads `config` and what it includes. `data_folder` is asked for PostgreSQL's when the
-    /// config names none.
+    /// Reads `config`, what it includes and then `last`, which may not be there. `data_folder` is
+    /// asked for PostgreSQL's when the config names none.
     pub(super) fn read(
         files: &dyn Files,
         syntax: Syntax,
         owners: &[String],
         config: &Path,
+        last: Option<&Path>,
         flags: Option<BTreeSet<String>>,
         data_folder: impl FnOnce() -> Option<PathBuf>,
     ) -> Self {
@@ -185,6 +186,8 @@ impl Tree {
             owners,
             root: dir_of(config).to_path_buf(),
             defines: BTreeMap::new(),
+            undone: BTreeSet::new(),
+            unsure: 0,
             chain: Vec::new(),
             count: 0,
             bytes: 0,
@@ -200,13 +203,23 @@ impl Tree {
             let auto = reader.root.join("postgresql.auto.conf");
             nodes.extend(reader.file(syntax, &auto, Missing::IsFine));
         }
+        if let Some(last) = last {
+            nodes.extend(reader.file(syntax, last, Missing::IsFine));
+        }
+        let undone = reader.undone;
+        let defined = (reader.defines.into_keys())
+            .map(|name| {
+                let is_undone = undone.contains(&name);
+                (name, is_undone)
+            })
+            .collect();
         Self {
             syntax,
             nodes,
             faults: reader.faults,
             folder: reader.root,
             flags,
-            defined: reader.defines.into_keys().collect(),
+            defined,
         }
     }
 
@@ -299,9 +312,6 @@ impl Tree {
     /// How the settings in one of Apache's blocks count, or None when they never do.
     fn standing_of(&self, node: &Node) -> Option<Standing> {
         let test = node.args.first().map_or("", String::as_str);
-        let is_mod_ssl = |test: &str| {
-            test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
-        };
         match node.name.to_ascii_lowercase().as_str() {
             "ifmodule" if is_mod_ssl(test) => Some(Standing::Holds),
             // TLS is off without the module, whatever its settings say.
@@ -314,18 +324,32 @@ impl Tree {
         }
     }
 
-    /// How an `IfDefine` counts. The config may define a name after the block that asks for it.
+    /// How an `IfDefine` counts. The config may define a name after the block that asks for it,
+    /// and one can be given on Apache's command line, so a block for a name nobody has is kept.
     fn if_defined(&self, test: &str) -> Option<Standing> {
         let Some(flags) = &self.flags else {
             return Some(Standing::MayHold);
         };
         let name = test.strip_prefix('!').unwrap_or(test);
-        let is_flag = flags.contains(name);
-        if !is_flag && self.defined.contains(name) {
-            return Some(Standing::MayHold);
+        let is_not = test.starts_with('!');
+        match (flags.contains(name), self.defined.get(name)) {
+            (true, Some(true)) | (false, Some(_)) => Some(Standing::MayHold),
+            (true, _) => (!is_not).then_some(Standing::Holds),
+            (false, None) if is_not => Some(Standing::Holds),
+            (false, None) => Some(Standing::MayHold),
         }
-        (is_flag != test.starts_with('!')).then_some(Standing::Holds)
     }
+}
+
+const fn is_mod_ssl(test: &str) -> bool {
+    test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
+}
+
+/// Whether what is in one of Apache's blocks may not count at all.
+fn is_conditional(node: &Node) -> bool {
+    let name = node.name.to_ascii_lowercase();
+    let has_mod_ssl = name == "ifmodule" && node.args.first().is_some_and(|test| is_mod_ssl(test));
+    name.starts_with("if") && !has_mod_ssl
 }
 
 fn held(node: &Node) -> Given {
@@ -347,8 +371,12 @@ struct Reader<'a> {
     owners: &'a [String],
     /// Where a relative path starts, which is Apache's `ServerRoot` once that is set.
     root: PathBuf,
-    /// Apache's `Define` lines.
-    defines: BTreeMap<String, String>,
+    /// Apache's `Define` lines. One in a block that may not apply leaves the value not known.
+    defines: BTreeMap<String, Option<String>>,
+    /// The names Apache's `UnDefine` lines take away.
+    undone: BTreeSet<String>,
+    /// How many of Apache's blocks that may not apply are round the line being read.
+    unsure: usize,
     /// The files being read, each included by the one before.
     chain: Vec<PathBuf>,
     count: usize,
@@ -431,6 +459,13 @@ impl Reader<'_> {
     }
 
     fn apache(&mut self, text: &str) -> Vec<Node> {
+        let unsure = self.unsure;
+        let out = self.apache_lines(text);
+        self.unsure = unsure;
+        out
+    }
+
+    fn apache_lines(&mut self, text: &str) -> Vec<Node> {
         // The blocks that are open, the innermost last.
         let mut open: Vec<Node> = Vec::new();
         let mut out = Vec::new();
@@ -440,6 +475,7 @@ impl Reader<'_> {
                 let Some(block) = open.pop().filter(|b| b.name.eq_ignore_ascii_case(name)) else {
                     return self.nothing(Unreadable::Error);
                 };
+                self.unsure -= usize::from(is_conditional(&block));
                 vec![block]
             } else {
                 let tag = line.strip_prefix('<');
@@ -448,6 +484,7 @@ impl Reader<'_> {
                     tag.is_some(),
                 );
                 if node.block {
+                    self.unsure += usize::from(is_conditional(&node));
                     open.push(node);
                     continue;
                 }
@@ -464,7 +501,11 @@ impl Reader<'_> {
 
     fn directive(&self, line: &str, block: bool) -> Node {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let filled = substitute(rest, &|name| self.defines.get(name).cloned(), Unset::Keep);
+        let filled = substitute(
+            rest,
+            &|name| self.defines.get(name).cloned().flatten(),
+            Unset::Keep,
+        );
         Node {
             name: name.to_owned(),
             args: words(&filled.unwrap_or_default()),
@@ -481,10 +522,21 @@ impl Reader<'_> {
         match node.name.to_ascii_lowercase().as_str() {
             "include" => return self.apache_include(first, Missing::IsFault),
             "includeoptional" => return self.apache_include(first, Missing::IsFine),
-            "serverroot" => self.root = PathBuf::from(first),
+            "serverroot" => {
+                if self.unsure > 0 && self.root != Path::new(first) {
+                    self.fault(Unreadable::Error);
+                }
+                self.root = PathBuf::from(first);
+            }
             "define" => {
-                let value = node.args.get(1).cloned().unwrap_or_default();
-                self.defines.insert(first.clone(), value);
+                let value = Some(node.args.get(1).cloned().unwrap_or_default());
+                let is_sure = self.unsure == 0 || self.defines.get(first) == Some(&value);
+                self.defines
+                    .insert(first.clone(), value.filter(|_| is_sure));
+            }
+            "undefine" => {
+                self.defines.insert(first.clone(), None);
+                self.undone.insert(first.clone());
             }
             _ => {}
         }
@@ -650,7 +702,7 @@ mod tests {
         let cases = [
             ("SSL", holds, may),
             ("!SSL", never, may),
-            ("OTHER", never, may),
+            ("OTHER", may, may),
             ("!OTHER", holds, may),
             ("LATE", may, may),
             ("!LATE", may, may),
@@ -671,6 +723,7 @@ mod tests {
                     Syntax::Apache,
                     &[],
                     Path::new("/etc/main"),
+                    None,
                     flags,
                     || None,
                 );
@@ -679,6 +732,52 @@ mod tests {
                 assert_eq!(given.map(|given| given.standing), wanted, "{test}");
             }
         }
+    }
+
+    #[test]
+    fn a_define_that_may_not_apply_leaves_no_value_and_an_undefined_flag_may_hold() {
+        let protocols = |text: &str| {
+            let files = Folder {
+                names: 0,
+                line: text.to_owned(),
+                times: 1,
+                listed: Cell::new(0),
+            };
+            let flags = Some(BTreeSet::from(["SSL".to_owned()]));
+            let config = Path::new("/etc/main");
+            let tree = Tree::read(&files, Syntax::Apache, &[], config, None, flags, || None);
+            let mut given = tree.top(None);
+            given.retain(|given| given.name == "sslprotocol");
+            let told: Vec<_> = (given.into_iter())
+                .map(|given| (given.words.join(" "), given.standing))
+                .collect();
+            (told, tree.faults)
+        };
+        let (holds, may) = (Standing::Holds, Standing::MayHold);
+        for (text, words, standing) in [
+            ("<IfDefine X>\nDefine P b\n</IfDefine>\n", "${P}", holds),
+            ("<IfDefine X>\nDefine P a\n</IfDefine>\n", "a", holds),
+            (
+                "<IfModule mod_ssl.c>\nDefine P b\n</IfModule>\n",
+                "b",
+                holds,
+            ),
+            ("<If \"x\">\n</If>\nDefine P b\n", "b", holds),
+            ("UnDefine P\n", "${P}", holds),
+            ("UnDefine SSL\n", "a", may),
+        ] {
+            let line = "SSLProtocol ${P}\n";
+            let line = if standing == may {
+                format!("<IfDefine SSL>\n{line}</IfDefine>\n")
+            } else {
+                line.to_owned()
+            };
+            let (told, faults) = protocols(&format!("Define P a\n{text}{line}"));
+            assert_eq!(told, [(words.to_owned(), standing)], "{text}");
+            assert_eq!(faults, [], "{text}");
+        }
+        let moved = "ServerRoot /a\n<IfDefine X>\nServerRoot /b\n</IfDefine>\n";
+        assert_eq!(protocols(moved).1, [Unreadable::Error]);
     }
 
     #[test]
@@ -697,7 +796,7 @@ mod tests {
                     listed: Cell::new(0),
                 };
                 let config = Path::new("/etc/main");
-                let tree = Tree::read(&files, syntax, &[], config, None, || None);
+                let tree = Tree::read(&files, syntax, &[], config, None, None, || None);
                 let is_cut = tree.faults.contains(&Unreadable::TooLarge);
                 assert_eq!(is_cut, names > 0, "{syntax:?}, {names} names");
                 assert!(files.listed.get() <= most, "{syntax:?}: {:?}", files.listed);

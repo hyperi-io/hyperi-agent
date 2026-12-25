@@ -243,14 +243,16 @@ pub fn logical_lines(text: &str, comments: &str) -> Vec<String> {
 }
 
 /// What a file of shell settings, such as `/etc/sysconfig/apache2`, last sets `name` to. A `$` in
-/// it is left as written.
+/// it is left as written. None where nothing does, or where the last line to adds to it.
 #[must_use]
 pub fn shell_setting(text: &str, name: &str) -> Option<String> {
     let value = |line| {
-        let word = words(line).into_iter().next()?;
-        Some(word.strip_prefix(name)?.strip_prefix('=')?.to_owned())
+        let word = words(line).into_iter().find(|word| word != "export")?;
+        let rest = word.strip_prefix(name)?;
+        let set = rest.strip_prefix('=').map(str::to_owned);
+        (set.is_some() || rest.starts_with("+=")).then_some(set)
     };
-    text.lines().rev().find_map(value)
+    text.lines().rev().find_map(value).flatten()
 }
 
 /// The words of a line, split on white space. A word may be quoted with `"` or `'`, and a

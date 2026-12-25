@@ -255,6 +255,19 @@ fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
         versions("/srv/pg/postgresql.conf", None, &files),
         given("postgresql", "17.2", 2)
     );
+    // Alpine's config can name another data folder than the highest there.
+    let alpine = "/etc/postgresql/postgresql.conf";
+    let at = |named: &str| {
+        let files = json!({
+            (alpine): format!("ssl = on\n{named}"),
+            "/var/lib/postgresql/14/data/PG_VERSION": "14",
+            "/var/lib/postgresql/16/data/PG_VERSION": "16",
+        });
+        versions(alpine, None, &Held::deserialize(files).unwrap())
+    };
+    assert_eq!(at(""), given("postgresql", "16", 2));
+    let named = "data_directory = '/var/lib/postgresql/14/data'";
+    assert_eq!(at(named), given("postgresql", "14", 2));
     let hostile = Held::deserialize(json!({
         "/var/lib/pgsql/data/postgresql.conf": conf,
         "/var/lib/pgsql/data/PG_VERSION": { "owner": "postgres", "text": "s3cret" },
@@ -330,10 +343,10 @@ fn package(version: &str) -> Package {
 }
 
 /// A service discovery finds, with a config or why it has none.
-struct FoundService(&'static str, Vec<Copy>);
+pub struct FoundService(pub &'static str, pub Vec<Copy>);
 
 /// A copy's instance and config.
-type Copy = (Option<&'static str>, Result<&'static str, &'static str>);
+pub type Copy = (Option<&'static str>, Result<&'static str, &'static str>);
 
 impl discover::Service for FoundService {
     fn id(&self) -> &str {
@@ -386,7 +399,7 @@ fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<St
                 vec![package("1.28.0")],
             )]))
         },
-        is_running: &|names| names.contains(&"nginx".to_owned()),
+        is_running: &|service| service.id == "nginx",
     };
     let facts = host.facts(&shared, os).into_iter().map(|fact| {
         let Target {
@@ -516,6 +529,47 @@ fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
         shared.drop_unused_groups(&mut facts);
         assert_eq!(facts[1].found, values(left), "{id} {version}");
     }
+}
+
+#[test]
+fn a_service_takes_the_librarys_groups_by_its_own_versions() {
+    let shared = Shared::built_in().unwrap();
+    let os = |check: &str, names: &str| {
+        let id = TargetId::new("os-openssl").unwrap();
+        let mut target = Target::new(id, "OpenSSL default".to_owned(), Kind::Os);
+        target.version = "3.5.5".to_owned();
+        let names = names.split(' ').map(str::to_owned).collect();
+        Fact::new(target, check, Method::Config, Found::Values(names))
+    };
+    let all = "X25519MLKEM768 x25519 ffdhe2048";
+    let conf = "http {\nserver { listen 443 ssl; ssl_protocols TLSv1.3; }\n\
+                server { listen 444 ssl; ssl_protocols TLSv1.2; } }";
+    let copies = vec![(None, Ok("/etc/nginx/nginx.conf"))];
+    let nginx: Arc<dyn discover::Service> = Arc::new(FoundService("nginx", copies));
+    let host = OnHost {
+        live: false,
+        found: &[nginx],
+        overrides: &BTreeMap::new(),
+        files: &Held::deserialize(json!({ "/etc/nginx/nginx.conf": conf })).unwrap(),
+        packages: &|_| {
+            let nginx = vec![package("1.28.0")];
+            Ok(BTreeMap::from([("nginx".to_owned(), nginx)]))
+        },
+        is_running: &|_| false,
+    };
+    let facts = host.tls_facts(
+        &shared,
+        vec![os("tls.versions", "TLSv1.2"), os("tls.groups", all)],
+    );
+    let groups: Vec<String> = (facts.iter())
+        .filter(|fact| fact.check == "tls.groups")
+        .map(|fact| match &fact.found {
+            Found::Values(names) => format!("{} {}", fact.target.id.as_str(), names.join(" ")),
+            found => format!("{found:?}"),
+        })
+        .collect();
+    let whole = format!("nginx {all}");
+    assert_eq!(groups, ["os-openssl x25519", &whole, "nginx x25519"]);
 }
 
 #[test]

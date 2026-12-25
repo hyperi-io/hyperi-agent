@@ -17,6 +17,10 @@ They read the TLS versions, cipher suites, key exchange groups, signature algori
 - `cnsa2-strict` takes the post-quantum names alone, with no classical fallback.
 - A profile of your own.
 
+A profile only decides what a record says. The agent's own connections follow [`sink.tls`](delivery.md).
+
+## Where the settings are read
+
 The host's own libraries are read from:
 
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
@@ -24,11 +28,11 @@ The host's own libraries are read from:
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
-The services are nginx, Apache and PostgreSQL, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that runs outside a container and that discovery can't find is `not_found` until an override names its config. What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. On openSUSE Leap 16 the suites of `PROFILE=SYSTEM` are listed as the crypto policy's, but its OpenSSL reads the name as `DEFAULT`, and only the live test shows that.
+The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Options on a service's command line, such as PostgreSQL's `-c`, aren't read: turn on the live test to see what they change.
+
+What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. On openSUSE Leap 16 the suites of `PROFILE=SYSTEM` are listed as the crypto policy's, but its OpenSSL reads the name as `DEFAULT`, and only the live test shows that.
 
 A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. The agent doesn't read the rpm database of EL 8, so most of what nginx and Apache leave to their defaults is `not_set` there. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
-
-A profile only decides what a record says. The agent's own connections follow [`sink.tls`](delivery.md).
 
 ## Asking the running services
 

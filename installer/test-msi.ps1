@@ -107,6 +107,7 @@ foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
 # Windows ships these off, and the install turns them on as the edge-integration-windows WEF GPO does.
 $ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
 function ChannelOn([string] $name) { (Get-WinEvent -ListLog $name).IsEnabled }
+foreach ($name in $ShippedOff) { & wevtutil.exe sl $name /e:false }
 $OriginalOn = @{}
 foreach ($name in $ShippedOff) { $OriginalOn[$name] = ChannelOn $name }
 

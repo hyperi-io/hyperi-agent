@@ -15,7 +15,8 @@ processes: [httpd, apache2, httpd-prefork, httpd-worker, httpd-event]
 config:
   - path: /etc/httpd/conf/httpd.conf
   - path: /etc/apache2/apache2.conf
-  - path: /etc/apache2/httpd.conf
+  # openSUSE's start script writes the files APACHE_CONF_INCLUDE_FILES names there.
+  - { path: /etc/apache2/httpd.conf, last: /etc/apache2/sysconfig.d/include.conf }
 format: apache
 each: VirtualHost
 # openSUSE's TLS settings are all in an IfDefine, and its start script defines what this file names.

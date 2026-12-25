@@ -420,8 +420,7 @@ impl Runner {
         if on {
             facts = self.source.platform.check_facts(&request);
             if set == Set::Tls {
-                self.shared.drop_unused_groups(&mut facts);
-                facts.extend(self.on_host(|host| host.facts(&self.shared, &facts)));
+                facts = self.on_host(|host| host.tls_facts(&self.shared, facts));
             } else {
                 let own =
                     |host: &OnHost<'_>| site::service_facts(&plan.written, &self.shared, host);
@@ -472,7 +471,10 @@ impl Runner {
             overrides: &self.source.settings.overrides,
             files: &HostFiles,
             packages: &|names| self.source.platform.packages(names),
-            is_running: &|names| self.source.platform.is_running(names),
+            is_running: &|service| {
+                let platform = &self.source.platform;
+                platform.is_running(&service.processes, &service.owners)
+            },
         })
     }
 

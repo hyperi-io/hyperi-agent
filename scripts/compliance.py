@@ -921,11 +921,12 @@ def check_examples() -> list[str]:
 
 def check_names(shared: Doc) -> list[str]:
     """Return each group whose first OpenSSL for TLS 1.2 is no version."""
-    since = {n: str(r.get("tls12", "never")) for n, r in shared["names"]["groups"].items()}
+    since = {n: r.get("tls12", "never") for n, r in shared["names"]["groups"].items()}
     return [
         f"names.yaml: {name} has tls12 {value}"
         for name, value in since.items()
-        if not re.fullmatch(r"never|[0-9]+(\.[0-9]+)*", value)
+        if not isinstance(value, str)
+        or not re.fullmatch(r"never|[0-9]+(\.[0-9]+)*", value)
     ]
 
 

@@ -14,11 +14,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use agent_core::catalogue::Catalogue;
 use agent_core::checks::facts::{Fact, FactRequest, Found, Kind, Method, Target, TargetId};
 use agent_core::checks::source::{ChecksSource, Settings};
 use agent_core::checks::state::stamp;
+use agent_core::config::ConfigError;
 use agent_core::config::{ChecksSection, CollectionSection, SourceSection, TlsChecksSection};
 use agent_core::cursor::{CursorStore, Cursors};
+use agent_core::discover::Service;
 use agent_core::platform::{BuildError, DefaultPaths, Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::secret::{Distrust, Untrusted};
@@ -31,6 +34,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::checks::{record_problems, schema};
+use crate::checks_service::FoundService;
 use crate::common::{Fixture, Running, WAIT, agent, eventually, host, pipeline_config};
 
 /// A host whose facts are those the clock was last read with, so no scan sees half a change.
@@ -40,6 +44,8 @@ struct FakeHost {
     asked: AtomicUsize,
     /// The file an account that is not an administrator can change.
     open: Mutex<Option<&'static str>>,
+    /// Whether an nginx runs that discovery can't place.
+    runs: AtomicBool,
     /// The read that hangs, and how many threads it holds.
     stuck: (Mutex<(Option<&'static str>, usize)>, Condvar),
 }
@@ -99,6 +105,14 @@ impl Platform for FakeHost {
             FactRequest::Site(checks) => checks.iter().any(|check| check.id == fact.check),
         };
         facts.iter().filter(is_asked).cloned().collect()
+    }
+
+    fn services(&self, _: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        Ok(vec![Arc::new(FoundService("nginx", vec![]))])
+    }
+
+    fn is_running(&self, names: &[String], _: &[String]) -> bool {
+        self.runs.load(Ordering::SeqCst) && names.contains(&"nginx".to_owned())
     }
 
     fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
@@ -295,6 +309,19 @@ fn tls_on(profile: impl Into<Value>) -> ChecksSection {
         },
         ..ChecksSection::default()
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_that_runs_where_discovery_cant_place_it_is_told_of() {
+    let rig = Rig::new(vec![good("postfix")]);
+    rig.host.runs.store(true, Ordering::SeqCst);
+    let running = rig.start("boot-1", tls_on("cnsa2-strict"));
+    let told = rig.scan().await;
+    let lost = told
+        .iter()
+        .filter(|(control, _, code)| code == "not_found" && control != "tls.summary");
+    assert_eq!(lost.count(), 5, "{told:?}");
+    running.kill().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -531,7 +558,9 @@ async fn a_scan_that_hangs_is_told_at_every_interval_and_no_other_starts_until_i
             // The source sets its next scan by the clock as it first runs.
             tokio::task::yield_now().await;
             tokio::time::advance(Duration::from_secs(3_600)).await;
+            let since = std::time::Instant::now();
             while rig.host.held() == 0 {
+                assert!(since.elapsed() < WAIT, "{read}: no scan started");
                 tokio::task::yield_now().await;
                 std::thread::sleep(Duration::from_millis(1));
             }
