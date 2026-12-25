@@ -66,4 +66,9 @@ elif command -v rc-update >/dev/null; then
 		rc-update add "${service}" default >/dev/null || warn enable "the syslog"
 		if [ -f "${config}" ]; then rc-service "${service}" restart || warn start "the syslog"; fi
 	fi
+elif command -v systemctl >/dev/null && ! ${upgrade}; then
+	# An image being built has no systemd running, and enable changes files alone.
+	if [ "$(systemctl is-enabled "${service}.service" 2>/dev/null)" != masked ]; then
+		systemctl enable "${service}.service" || warn enable "the image's /etc/systemd/system"
+	fi
 fi

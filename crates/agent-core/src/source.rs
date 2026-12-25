@@ -49,8 +49,8 @@ pub struct SourceCtx {
     /// Cancelled at shutdown, and when the pipeline starts the source again from its stored
     /// cursors.
     pub shutdown: CancellationToken,
-    /// Rises with every start of every source: all supervisors draw it from one counter, so a
-    /// restarted source always gets a higher number than its earlier start.
+    /// From [`SourceRegistry::next_start`], so a restarted source always gets a higher number
+    /// than its earlier start.
     pub start_no: u32,
     /// Where a source finds its counts, by its configured name, for the heartbeat.
     pub registry: Arc<SourceRegistry>,

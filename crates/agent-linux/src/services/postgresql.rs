@@ -138,13 +138,14 @@ impl Handler for PostgreSql {
             return Some(Err(format!("unit {unit_name} is gone")));
         };
         let Some(data) = unit
-            .var("PGDATA")
-            .map(PathBuf::from)
-            .or_else(|| unit.path_after(&["-D"]))
+            .path_after(&["-D"])
+            .or_else(|| unit.var("PGDATA").map(PathBuf::from))
         else {
-            return Some(Err(format!(
+            let mut why = vec![format!(
                 "unit {unit_name} sets no PGDATA and starts postgres with no -D"
-            )));
+            )];
+            why.extend(unit.refused);
+            return Some(Err(why.join("; ")));
         };
         let conf = data.join("postgresql.conf");
         Some(if host.exists(&conf) {
@@ -184,7 +185,13 @@ impl Handler for PostgreSql {
         let units = units_of(host, installed);
         let debian = installed.instance.as_deref().and_then(cluster_of);
         resolve_logs(&mut found, &values, config, &units, debian);
-        found.done(host, reader.passed)
+        let mut passed = reader.passed;
+        if debian.is_none()
+            && let Some(unit) = Unit::read(host, &unit_name(installed))
+        {
+            passed.refused.extend(unit.refused);
+        }
+        found.done(host, passed)
     }
 }
 

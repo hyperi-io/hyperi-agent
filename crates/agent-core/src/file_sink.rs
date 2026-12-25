@@ -13,6 +13,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use file_id::{FileId, get_file_id};
 use serde::Serialize;
 use tokio::time::Instant;
 
@@ -39,7 +40,8 @@ pub struct NdjsonFile {
 struct Inner {
     path: PathBuf,
     rotation: Rotation,
-    file: Mutex<Option<File>>,
+    /// The open file and the id it had, to notice one deleted or replaced.
+    file: Mutex<Option<(File, Option<FileId>)>>,
 }
 
 impl NdjsonFile {
@@ -91,19 +93,21 @@ impl NdjsonFile {
 impl Inner {
     fn write(&self, body: &[u8]) -> io::Result<()> {
         let mut slot = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut file = match slot.take() {
-            Some(file) => file,
+        let same = |id: &Option<FileId>| id.is_some() && get_file_id(&self.path).ok() == *id;
+        let mut live = match slot.take().filter(|(_, id)| same(id)) {
+            Some(live) => live,
             None => self.open()?,
         };
-        let mut len = file.metadata()?.len();
+        // Its end, not where the last write stopped: someone may have emptied it since.
+        let mut len = live.0.seek(SeekFrom::End(0))?;
         if len >= self.rotation.max_bytes {
-            drop(file);
+            drop(live);
             self.rotate()?;
-            file = self.open()?;
+            live = self.open()?;
             len = 0;
         }
-        append_whole(&mut file, body, len)?;
-        *slot = Some(file);
+        append_whole(&mut live.0, body, len)?;
+        *slot = Some(live);
         drop(slot);
         Ok(())
     }
@@ -113,7 +117,7 @@ impl Inner {
     /// again.
     /// It is opened for writing, not appending, because Windows refuses `set_len` on an
     /// append-only handle, and this sink is the file's only writer.
-    fn open(&self) -> io::Result<File> {
+    fn open(&self) -> io::Result<(File, Option<FileId>)> {
         let parent = self.path.parent().filter(|p| !p.as_os_str().is_empty());
         if let Some(parent) = parent {
             create_private_dir(parent)?;
@@ -131,7 +135,7 @@ impl Inner {
         }
         file.seek(SeekFrom::End(0))?;
         sync_dir(parent.unwrap_or_else(|| Path::new(".")))?;
-        Ok(file)
+        Ok((file, get_file_id(&self.path).ok()))
     }
 
     fn rotate(&self) -> io::Result<()> {
@@ -275,10 +279,46 @@ mod tests {
             lines(&dir.path().join("out/events.ndjson.2")),
             vec![r#""aaaaaaaaaa""#, r#""bbbbbbbbbb""#]
         );
+
+        file.append(&["ffffffffffffffffffff"]).await.unwrap();
+        file.append(&["g"]).await.unwrap();
+        assert_eq!(
+            lines(&dir.path().join("out/events.ndjson.2")),
+            vec![r#""c""#, r#""dddddddddddddddddddd""#]
+        );
         assert!(
             !dir.path().join("out/events.ndjson.3").exists(),
             "kept more than 2 rotated files"
         );
+    }
+
+    #[tokio::test]
+    async fn a_live_file_deleted_moved_or_emptied_by_someone_else_is_written_from_its_start() {
+        type Meddle = fn(&Path) -> io::Result<()>;
+        let meddles: [(&str, Meddle); 3] = [
+            ("deleted", |path| fs::remove_file(path)),
+            ("moved", |path| fs::rename(path, path.with_extension("old"))),
+            ("emptied", |path| File::create(path).map(drop)),
+        ];
+        for (name, meddle) in meddles {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.ndjson");
+            let rotation = Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            };
+            let file = NdjsonFile::new(&path, rotation);
+            file.append(&["before"]).await.unwrap();
+            meddle(&path).unwrap();
+            for line in ["one", "two"] {
+                file.append(&[line]).await.unwrap();
+            }
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                "\"one\"\n\"two\"\n",
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -312,6 +352,7 @@ mod tests {
     struct Filling {
         data: Vec<u8>,
         room: usize,
+        syncs: bool,
     }
 
     impl Write for Filling {
@@ -332,7 +373,11 @@ mod tests {
 
     impl Appendable for Filling {
         fn sync(&mut self) -> io::Result<()> {
-            Ok(())
+            if self.syncs {
+                Ok(())
+            } else {
+                Err(io::Error::other("input/output error"))
+            }
         }
 
         fn cut_to(&mut self, len: u64) -> io::Result<()> {
@@ -346,11 +391,17 @@ mod tests {
         let mut file = Filling {
             data: b"one\n".to_vec(),
             room: 5,
+            syncs: true,
         };
         assert!(append_whole(&mut file, b"two two two\n", 4).is_err());
         assert_eq!(file.data, b"one\n", "the partial line stayed");
 
         file.room = 100;
+        file.syncs = false;
+        assert!(append_whole(&mut file, b"two two two\n", 4).is_err());
+        assert_eq!(file.data, b"one\n", "a line that may not be on disk stayed");
+
+        file.syncs = true;
         append_whole(&mut file, b"two two two\n", 4).unwrap();
         assert_eq!(file.data, b"one\ntwo two two\n");
     }
@@ -363,7 +414,7 @@ mod tests {
             max_bytes: u64::MAX,
             keep: 1,
         };
-        let mut file = NdjsonFile::new(&path, rotation).inner.open().unwrap();
+        let (mut file, _) = NdjsonFile::new(&path, rotation).inner.open().unwrap();
         file.write_all(b"kept\npartial").unwrap();
         file.cut_to(5).unwrap();
         file.write_all(b"next\n").unwrap();

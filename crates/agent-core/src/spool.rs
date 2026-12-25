@@ -38,9 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::file_sink::NdjsonFile;
-use crate::pipeline::{
-    PipelineStats, RejectEntry, SinkDown, asked_wait, deliver_by, estimate_bytes,
-};
+use crate::pipeline::{Backoff, PipelineStats, RejectEntry, SinkDown, deliver_by, estimate_bytes};
 use crate::record::Record;
 use crate::sink::{Delivery, Sink};
 
@@ -54,6 +52,10 @@ const GAUGE_EVERY: Duration = Duration::from_secs(1);
 /// How full the spool's volume may get, as a fraction, before the spool takes no more and the
 /// sources hold. What is left is for the host.
 const MAX_VOLUME_USED: f64 = 0.98;
+
+/// The longest a failing sink that names no wait is left alone. The spool fills meanwhile, so it
+/// is tried sooner than the pipeline's longest backoff.
+const LONGEST_REST: Duration = Duration::from_secs(30);
 
 /// How often the volume is looked at, in seconds.
 const VOLUME_CHECK_SECS: u64 = 30;
@@ -103,6 +105,7 @@ pub(crate) struct SenderParts {
     pub stats: Arc<PipelineStats>,
     pub transport: &'static str,
     pub attempt_timeout: Duration,
+    pub backoff_min: Duration,
     pub backoff_max: Duration,
     pub max_events: usize,
     pub max_bytes: usize,
@@ -119,7 +122,6 @@ pub(crate) struct SinkSender {
     state: Mutex<SenderState>,
 }
 
-#[derive(Default)]
 struct SenderState {
     /// The endpoint took the start record, so a record it refuses is the record's fault.
     confirmed: bool,
@@ -133,13 +135,25 @@ struct SenderState {
     narrowed: Vec<usize>,
     /// The sink is left alone until then.
     not_before: Option<Instant>,
+    /// The waits between failures that name none.
+    backoff: Backoff,
 }
 
 impl SinkSender {
     pub(crate) fn new(parts: SenderParts) -> Self {
+        let longest = parts.backoff_max.min(LONGEST_REST);
+        let state = SenderState {
+            confirmed: false,
+            rejects_in_a_row: 0,
+            sink_down: SinkDown::default(),
+            settled: HashSet::new(),
+            narrowed: Vec::new(),
+            not_before: None,
+            backoff: Backoff::new(parts.backoff_min.min(longest), longest),
+        };
         Self {
             parts,
-            state: Mutex::new(SenderState::default()),
+            state: Mutex::new(state),
         }
     }
 
@@ -167,6 +181,7 @@ impl SinkSender {
             Delivery::Delivered => {
                 let mut state = self.state();
                 state.confirmed = true;
+                state.backoff.reset();
                 state.sink_down.note_delivered();
                 None
             }
@@ -181,15 +196,20 @@ impl SinkSender {
         }
     }
 
-    /// Notes a failure, and leaves the sink alone for the wait it asked for.
+    /// Notes a failure, and leaves the sink alone for the wait it asked for or the next backoff.
     fn failed(&self, after: Option<Duration>, reason: &str) -> SendResult {
         self.state()
             .sink_down
             .note_failed(self.parts.sink_failing_after, reason);
-        let Some(wait) = after.filter(|d| !d.is_zero()).map(asked_wait) else {
-            return SendResult::Backpressured;
-        };
-        self.state().not_before = Some(Instant::now() + wait);
+        self.rest(after)
+    }
+
+    /// Sends nothing more for `after`, or for the next backoff.
+    fn rest(&self, after: Option<Duration>) -> SendResult {
+        let mut state = self.state();
+        let wait = state.backoff.next(after);
+        state.not_before = Some(Instant::now() + wait);
+        drop(state);
         SendResult::RetryAfter(wait)
     }
 
@@ -263,6 +283,7 @@ impl SinkSender {
                     self.parts.stats.record_delivery(take as u64);
                     let mut state = self.state();
                     state.rejects_in_a_row = 0;
+                    state.backoff.reset();
                     state.sink_down.note_delivered();
                 }
                 Delivery::Retry { after, reason } => {
@@ -286,7 +307,7 @@ impl SinkSender {
                     }
                     if !self.reject(&rest[0], &reason).await {
                         again();
-                        return SendResult::Backpressured;
+                        return self.rest(None);
                     }
                     *settled += 1;
                     if self.too_many_rejects()
@@ -570,13 +591,9 @@ fn settings(config: &SpoolConfig, parts: &SenderParts) -> TieredSinkConfig {
         max_usage_percent: MAX_VOLUME_USED,
         poll_interval_secs: VOLUME_CHECK_SECS,
     });
-    // A failing sink is tried again after the pipeline's longest backoff, at most scalo's
-    // default, and never sooner than a send can take.
-    let reset = parts
-        .backoff_max
-        .min(Duration::from_millis(settings.circuit_reset_timeout_ms))
-        .max(parts.attempt_timeout);
-    settings.circuit_reset_timeout_ms = millis(reset);
+    // The sender paces a failing sink itself. scalo's breaker counts each pass the sender holds
+    // off as a failure, so a receiver asking for 2 s would get nothing for 30 s.
+    settings.circuit_failure_threshold = u32::MAX;
     settings
 }
 
@@ -845,6 +862,7 @@ mod tests {
             stats: Arc::default(),
             transport: "test",
             attempt_timeout: Duration::from_secs(30),
+            backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(300),
             max_events: 500,
             max_bytes: 1 << 20,
@@ -947,7 +965,7 @@ mod tests {
         let cases = [
             (retry(Some(Duration::from_secs(600))), 600, 750),
             (hold(), 300, 375),
-            (retry(None), 0, 0),
+            (retry(None), 0, 1),
         ];
         for (answer, least, most) in cases {
             let dir = tempfile::tempdir().unwrap();
@@ -970,6 +988,70 @@ mod tests {
             sender.send_batch(&records).await;
             assert_eq!(tries(), 3, "{answer:?}: a sink that is ready is tried");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sink_that_keeps_failing_is_tried_less_often_and_at_once_after_it_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let failing = Arc::clone(&down);
+        let sink = Scripted::new(Duration::ZERO, move |_| {
+            if failing.load(Ordering::Relaxed) {
+                Delivery::Retry {
+                    after: None,
+                    reason: "no route".into(),
+                }
+            } else {
+                Delivery::Delivered
+            }
+        });
+        let sender = sender(&sink, dir.path());
+        let records = spooled(3);
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(600) {
+            sender.send_batch(&records).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Half of 30 s to all of it apart, after five growing waits.
+        let tries = sink.requests.lock().unwrap().len();
+        assert!((20..=50).contains(&tries), "{tries} tries in ten minutes");
+
+        down.store(false, Ordering::Relaxed);
+        while !matches!(sender.send_batch(&records).await, SendResult::Ok) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(sender.state().backoff.current(), Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn a_receiver_that_asks_for_a_second_gets_the_records_after_about_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = std::sync::atomic::AtomicBool::new(false);
+        let sink = Scripted::new(Duration::ZERO, move |batch| {
+            if message(&batch[0]) != "start" && !asked.swap(true, Ordering::Relaxed) {
+                return Delivery::Retry {
+                    after: Some(Duration::from_secs(1)),
+                    reason: "429".into(),
+                };
+            }
+            Delivery::Delivered
+        });
+        let config = SpoolConfig::left_over(dir.path().join("spool"));
+        let spool = Spool::open(&config, || sender(&sink, dir.path()))
+            .await
+            .unwrap();
+        let (_, piece) = Unsettled::default().piece(cursor("a", 1), HashMap::new());
+        let started = std::time::Instant::now();
+        spool.send(&spooled(3), piece).await.unwrap();
+        while sink.batches().len() < 2 {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "nothing was sent after the wait"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        spool.close(Duration::from_secs(5)).await;
     }
 
     #[tokio::test]
@@ -995,7 +1077,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_sink_that_panics_keeps_the_batch_for_the_next_pass() {
         let dir = tempfile::tempdir().unwrap();
         let panicked = std::sync::atomic::AtomicBool::new(false);
@@ -1008,7 +1090,8 @@ mod tests {
         });
         let sender = sender(&sink, dir.path());
         let first = sender.send_batch(&spooled(3)).await;
-        assert!(matches!(first, SendResult::Backpressured), "{first:?}");
+        assert!(matches!(first, SendResult::RetryAfter(_)), "{first:?}");
+        tokio::time::sleep(Duration::from_secs(1)).await;
         let second = sender.send_batch(&spooled(3)).await;
         assert!(matches!(second, SendResult::Ok), "{second:?}");
         assert_eq!(sender.parts.stats.snapshot().delivered, 3);

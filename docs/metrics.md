@@ -94,7 +94,7 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 | `records_received_total` | counter | - | `source` | Records a source read, dropped and reread ones included |
 | `records_filtered_total` | counter | - | `source` | Records a source read and did not send |
 | `records_delivered_total` | counter | - | `transport` | Records the sink stored |
-| `records_dlq_total` | counter | - | `transport` | Records refused for good, sent to the reject file |
+| `records_dlq_total` | counter | - | `transport` | Records rejected for good, sent to the reject file |
 | `agent_sink_filtered_total` | counter | - | `transport` | Records the sink's filter rules dropped |
 | `pipeline_retries_total` | counter | - | `stage` | Source restarts, and delivery retries or holds |
 | `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, failed or timed out included |
@@ -104,7 +104,7 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 | `agent_pipeline_memory_paused` | gauge | - | - | 1 while reading is paused at the memory limit |
 | `agent_pipeline_memory_pauses_total` | counter | - | - | Times reading paused at that limit |
 | `agent_source_errors_total` | counter | - | `source` | Errors a source has hit, as the heartbeat counts them |
-| `agent_source_gaps_total` | counter | - | `source` | Gap records a source has sent |
+| `agent_source_gaps_total` | counter | - | `source` | Gap records sent, for what a source couldn't read |
 | `agent_source_undecodable_total` | counter | - | `source` | Records sent with bytes that didn't decode |
 | `agent_held_deleted_bytes` | gauge | bytes | - | Bytes in deleted files that sources still hold open |
 | `agent_tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | - | Unix time the sink's client certificate expires |
@@ -116,7 +116,6 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 - `pipeline_retries_total` has `stage` `source` for source restarts and `sink` for delivery attempts answered with a retry or a hold.
 - `agent_source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet.
 - `agent_pipeline_memory_paused` and `agent_pipeline_memory_pauses_total` track pauses at `pipeline.memory_limit_mb`.
-- Each gap record marks records a source could not read.
 - `agent_pipeline_oldest_unread_age_seconds` counts a record in the disk queue from when it was queued.
 - `agent_source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
 - `agent_tls_client_cert_expiry_timestamp_seconds` is the certificate the sink loaded. It's absent when the sink has none, and 0 after a reload removes it, so an expiry alert needs `> 0`.

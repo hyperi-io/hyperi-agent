@@ -126,14 +126,13 @@ clap.workspace = true
 scalo = { workspace = true, features = ["config-reload", "logger", "shutdown"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 time.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "signal"] }
+tokio = { workspace = true, features = ["net", "io-std", "io-util", "signal"] }
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["net", "io-util"] }
 
 # The harness builds on Linux only. The rev is the one grippo-rs counts with.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

@@ -61,20 +61,24 @@ jobs:
           $channel = (Select-String -Path .hyperi-ci.yaml -Pattern '^\s+channel:\s*(\S+)').Matches[0].Groups[1].Value
           $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
           $base = "https://downloads.hyperi.io/$prefix/latest"
-          Invoke-WebRequest -Uri "$base/feed.json" -OutFile current.json
-          Invoke-WebRequest -Uri "$base/feed.json.sig" -OutFile current.json.sig
+          # The query keeps a cache from answering with an older feed.
+          $fresh = "run=$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Invoke-WebRequest -Uri "$base/feed.json?$fresh" -OutFile current.json
+          Invoke-WebRequest -Uri "$base/feed.json.sig?$fresh" -OutFile current.json.sig
           $bytes = [IO.File]::ReadAllBytes("$PWD/current.json")
           $signature = [Convert]::FromBase64String((Get-Content -Raw current.json.sig).Trim())
-          $verified = $false
-          foreach ($key in ((Get-Content -Raw installer/update-key.txt).Trim() -split ',')) {
-            $rsa = [Security.Cryptography.RSA]::Create()
-            $rsa.ImportParameters([Security.Cryptography.RSAParameters]@{ Modulus = [Convert]::FromBase64String($key.Trim()); Exponent = [byte[]](1, 0, 1) })
-            # v0.3.8's feed is signed over SHA-256.
-            foreach ($hash in 'SHA384', 'SHA256') {
-              if ($rsa.VerifyData($bytes, $signature, $hash, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { $verified = $true }
+          function Test-Signed([byte[]] $Bytes, [byte[]] $Signature) {
+            foreach ($key in ((Get-Content -Raw installer/update-key.txt).Trim() -split ',')) {
+              $rsa = [Security.Cryptography.RSA]::Create()
+              $rsa.ImportParameters([Security.Cryptography.RSAParameters]@{ Modulus = [Convert]::FromBase64String($key.Trim()); Exponent = [byte[]](1, 0, 1) })
+              # v0.3.8's feed is signed over SHA-256.
+              foreach ($hash in 'SHA384', 'SHA256') {
+                if ($rsa.VerifyData($Bytes, $Signature, $hash, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { return $true }
+              }
             }
+            return $false
           }
-          if (-not $verified) { throw "$base/feed.json is not signed by a committed update key." }
+          if (-not (Test-Signed $bytes $signature)) { throw "$base/feed.json is not signed by a committed update key." }
           # Dates stay the text the update task reads, where the default makes each a DateTime.
           $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -DateKind String
           if ($feed.channel -ne $channel) { throw "$base/feed.json is for $($feed.channel), not $channel." }
@@ -106,11 +110,12 @@ jobs:
           }
           $feed.expires = [DateTime]::UtcNow.AddDays(90).ToString($utc, [Globalization.CultureInfo]::InvariantCulture)
 
-          $feed | ConvertTo-Json -Depth 4 | Set-Content -Encoding ascii feed.json
+          $feed | ConvertTo-Json -Depth 4 -EscapeHandling EscapeNonAscii | Set-Content -Encoding ascii feed.json
           $signer = [Security.Cryptography.RSA]::Create()
           $signer.ImportFromPem($env:UPDATE_SIGNING_KEY)
           $signed = $signer.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
             [Security.Cryptography.HashAlgorithmName]::SHA384, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          if (-not (Test-Signed ([IO.File]::ReadAllBytes("$PWD/feed.json")) $signed)) { throw 'UPDATE_SIGNING_KEY is not a committed update key, so every host would refuse this feed.' }
           [Convert]::ToBase64String($signed) | Set-Content -Encoding ascii -NoNewline feed.json.sig
           Get-Content feed.json
           "prefix=$prefix" | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
@@ -121,6 +126,8 @@ jobs:
           path: |
             feed.json
             feed.json.sig
+            current.json
+          overwrite: true
           if-no-files-found: error
 
   # Holds the R2 keys and uploads the signed feed to latest/ alone. Each v<version>/ keeps the
@@ -155,6 +162,12 @@ jobs:
           R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
           PREFIX: ${{ needs.sign.outputs.prefix }}
         run: |
+          aws s3 cp "s3://bin-repo/$PREFIX/latest/feed.json" live.json --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          # The live feed may already be this one, when an earlier upload stopped before its signature.
+          if ! cmp -s live.json current.json && ! cmp -s live.json feed.json; then
+            echo '::error::the live feed changed after the sign job read it, so run the workflow again'
+            exit 1
+          fi
           for file in feed.json feed.json.sig; do
             aws s3 cp "$file" "s3://bin-repo/$PREFIX/latest/$file" --endpoint-url "$R2_ENDPOINT" --only-show-errors
           done

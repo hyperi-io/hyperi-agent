@@ -91,6 +91,9 @@ const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-185329
 ///
 /// Names the account and the right that fail the check, or the call that could not be made.
 pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
+    // A relative path names none of the folders above where it starts.
+    let path = &std::path::absolute(path)
+        .map_err(|e| format!("{}: has no full path: {e}", path.display()))?;
     let named = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
     if named.file_type().is_symlink() {

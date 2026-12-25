@@ -7,7 +7,7 @@
 #
 # Only top-level settings are read. log_path is syslog when unset, info_log_path follows log_path
 # and debug_log_path follows info_log_path. /dev/stderr and /dev/stdout are read from the journal
-# of the unit.
+# of the unit. A value ends at its first space, where a comment may follow it.
 
 id: dovecot
 name: Dovecot
@@ -19,9 +19,9 @@ config:
   - file: /etc/dovecot/dovecot.conf
 format: keyvalue
 values:
-  log: { setting: log_path, default: syslog }
-  info: { setting: info_log_path, default: "{log}" }
-  debug: { setting: debug_log_path, default: "{info}" }
+  log: { setting: log_path, word: 1, default: syslog }
+  info: { setting: info_log_path, word: 1, default: "{log}" }
+  debug: { setting: debug_log_path, word: 1, default: "{info}" }
 logs:
   - part: log
     each: { value: log }

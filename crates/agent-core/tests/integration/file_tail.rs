@@ -1772,6 +1772,47 @@ async fn csv_lines_split_with_quotes_and_a_line_that_does_not_split_goes_out_wit
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stray_quote_in_a_csv_log_holds_500_lines_and_no_more() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.csv");
+    tail.format = Format::Csv { columns: None };
+    tail.max_line_bytes = 1 << 20;
+    let mut lines = strings(&["id", "\"open"]);
+    lines.extend((0..600).map(|n| n.to_string()));
+    append(&fixture.log("x.csv"), &lines);
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 102).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(events[0]["parse_error"], "a quoted field is not closed");
+    assert_eq!(events[1]["fields"]["id"], "499");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_csv_file_first_seen_empty_has_its_header_read_past_a_byte_order_mark() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.csv");
+    tail.format = Format::Csv { columns: None };
+    let log = fixture.log("x.csv");
+    fs::write(&log, "").unwrap();
+    let running = fixture.start(tail.clone());
+    let cursors = fixture.dir.path().join("state/cursors/cursors.json");
+    let stored = || fs::read_to_string(&cursors).is_ok_and(|text| text.contains("cursor_hex"));
+    assert!(eventually(WAIT, stored).await);
+    running.stop().await;
+
+    fs::write(&log, "\u{feff}id,name\n1,a\n").unwrap();
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    assert_eq!(
+        events[0]["fields"],
+        serde_json::json!({"id": "1", "name": "a"})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn csv_columns_from_the_config_name_the_fields_of_a_file_with_no_header() {
     let fixture = Fixture::new();
     let mut tail = fixture.tail_config("*.csv");

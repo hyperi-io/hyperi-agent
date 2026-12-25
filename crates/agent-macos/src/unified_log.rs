@@ -330,7 +330,8 @@ impl Run {
         let outcome = catch_up
             .map_or(Ok(()), |from| self.show(from, &mut overlap, handle))
             .and_then(|()| {
-                if self.stale.get() {
+                // What the stream holds would store a cursor past what a shutdown left unread.
+                if self.stale.get() || self.ctx.shutdown.is_cancelled() {
                     return Ok(());
                 }
                 if let Some(line) = first.take() {
@@ -1176,14 +1177,15 @@ mod tests {
         );
     }
 
-    /// A stand-in for `log` whose nth `show` prints `show.<n>`, and whose nth `stream` prints the
-    /// banner then `stream.<n>`, noting each call's arguments and the names in its environment.
+    /// A stand-in for `log` whose nth `show` prints `show.<n>` and then hangs where `hang.<n>` is,
+    /// and whose nth `stream` prints the banner then `stream.<n>`. It notes each call's arguments
+    /// and the names in its environment.
     #[cfg(unix)]
     fn fake_log(dir: &std::path::Path) -> OsString {
         use std::os::unix::fs::PermissionsExt;
         let script = dir.join("log");
         let text = format!(
-            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\nn=$(grep -c \"^$1\" '{d}/calls')\ncase \"$1\" in\n  help) exit 64 ;;\n  show) [ ! -e '{d}/show.'$n ] || cat '{d}/show.'$n ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.'$n 2>/dev/null; exec sleep 30 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\nn=$(grep -c \"^$1\" '{d}/calls')\ncase \"$1\" in\n  help) exit 64 ;;\n  show) [ ! -e '{d}/show.'$n ] || cat '{d}/show.'$n; [ ! -e '{d}/hang.'$n ] || exec sleep 30 ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.'$n 2>/dev/null; exec sleep 30 ;;\nesac\n",
             d = dir.display()
         );
         std::fs::write(&script, text).unwrap();
@@ -1372,18 +1374,40 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_during_the_catch_up_sends_nothing_from_the_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc();
+        let (old, live) = (stamp(now - time::Duration::SECOND), stamp(now));
+        std::fs::write(dir.path().join("show.1"), format!("{}\n", at(&old, 1))).unwrap();
+        std::fs::write(dir.path().join("hang.1"), "").unwrap();
+        std::fs::write(dir.path().join("stream.1"), format!("{}\n", at(&live, 2))).unwrap();
+        let mut source = Started::new(dir.path(), now, 64, STALL);
+        let sent = source.take(1).await.remove(0).record.unwrap();
+        assert_eq!(sent.event["time"], rfc3339(&old));
+        source.shutdown.cancel();
+        let after = tokio::time::timeout(WAIT, source.rx.recv()).await.unwrap();
+        assert!(
+            after.is_none(),
+            "its cursor is past what `log show` had left: {after:?}"
+        );
+        source.task.await.unwrap().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_restart_catches_up_through_show_then_follows_the_stream() {
         let dir = tempfile::tempdir().unwrap();
         let now = OffsetDateTime::now_utc();
         let second = time::Duration::SECOND;
         let (older, both, newer) = (
             stamp(now - second * 2),
-            stamp(now - second),
+            // Ahead, so it is near the moment the stream opens however long that takes.
             stamp(now + second * 60),
+            stamp(now + second * 90),
         );
         let show = format!("{}\n{}\n", at(&older, 1), at(&both, 2));
         std::fs::write(dir.path().join("show.1"), show).unwrap();
-        let both_streamed = stamp(now - second + time::Duration::milliseconds(40));
+        let both_streamed = stamp(now + second * 60 + time::Duration::milliseconds(40));
         let stream = format!("{}\n{}\n", at(&both_streamed, 2), at(&newer, 3));
         std::fs::write(dir.path().join("stream.1"), stream).unwrap();
         let mut config = config();

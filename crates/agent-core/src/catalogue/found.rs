@@ -219,22 +219,27 @@ fn literal(segment: &str) -> Option<String> {
     Some(out)
 }
 
-/// A glob matching what `raw` names. A variable, found by `variable` as the length of the one at
-/// the start of its argument (0 for none), becomes `*`, and every other glob character is
-/// escaped.
+/// A glob matching what `raw` names, with `*` for each variable and other glob characters escaped.
+///
+/// `variable` gives the length of the variable at the start of its argument, 0 for none. Variables
+/// side by side share one `*`, as a glob rejects `**` inside a name.
 #[must_use]
 pub fn glob_pattern(raw: &str, variable: fn(&str) -> usize) -> String {
     let mut out = String::new();
     let mut rest = raw;
+    let mut after_variable = false;
     while let Some(c) = rest.chars().next() {
         let len = variable(rest);
         if len > 0 {
-            out.push('*');
+            if !after_variable {
+                out.push('*');
+            }
             rest = &rest[len..];
         } else {
             out.push_str(&escape_glob(&c.to_string()));
             rest = &rest[c.len_utf8()..];
         }
+        after_variable = len > 0;
     }
     out
 }
@@ -303,6 +308,8 @@ mod tests {
             ("/v/${site}/a.log", "/v/*/a.log"),
             ("/v/[old]/a$.log", "/v/[[]old]/a$.log"),
             ("/v/${unclosed", "/v/${unclosed"),
+            ("/v/$year$month${day}.log", "/v/*.log"),
+            ("/v/*$a", "/v/[*]*"),
         ];
         for (raw, want) in dollar {
             assert_eq!(glob_pattern(raw, dollar_variable), want, "{raw}");
@@ -310,10 +317,13 @@ mod tests {
         let percent = [
             ("/v/log.%m", "/v/log.*"),
             ("postgresql-%Y-%m-%d.log", "postgresql-*-*-*.log"),
+            // PostgreSQL's own default.
+            ("postgresql-%Y-%m-%d_%H%M%S.log", "postgresql-*-*-*_*.log"),
             ("/v/100%", "/v/100%"),
         ];
         for (raw, want) in percent {
             assert_eq!(glob_pattern(raw, percent_variable), want, "{raw}");
+            assert!(glob::Pattern::new(want).is_ok(), "{want}");
         }
     }
 

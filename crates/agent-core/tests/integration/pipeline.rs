@@ -397,7 +397,10 @@ mod disk_full {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use agent_core::config::FilterSection;
     use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
+    use agent_core::file_tail::FileTailSource;
+    use agent_core::filter::{FilteredSource, RecordFilter};
     use agent_core::record::Record;
     use agent_core::sink::{Delivery, DeliveryFuture, Sink};
     use tokio::time::Instant;
@@ -511,6 +514,49 @@ mod disk_full {
             expected,
             "the 20 committed lines are not replayed, the 40 uncommitted are"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_dropped_line_stored_after_a_failed_commit_keeps_the_streams_numbers() {
+        logs::capture();
+        let fixture = Fixture::new();
+        block(&cursor_temp(&fixture));
+        let log = fixture.log("app.log");
+        append(&log, &lines("a", 0..3));
+        let rules = [FilterSection::drop(
+            r#"event.message.startsWith("gone")"#.to_owned(),
+        )];
+        let start = || {
+            let sink = FileSink::new(NdjsonFile::new(
+                fixture.out(),
+                Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ));
+            let filter = RecordFilter::new(&rules, false, Arc::new(|| {}))
+                .unwrap()
+                .unwrap();
+            let tail = Arc::new(FileTailSource::new(fixture.tail_config("*.log")));
+            let source = Arc::new(FilteredSource::new(tail, filter));
+            fixture.start_sources(vec![source], Arc::new(sink), pipeline_config())
+        };
+        let running = start();
+        assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
+        let marker = fixture.dir.path().display().to_string();
+        let failed = || !logs::matching(&marker, "cursors not stored").is_empty();
+        assert!(eventually(WAIT, failed).await, "no commit failed");
+        fs::remove_dir(cursor_temp(&fixture)).unwrap();
+        append(&log, &["gone".to_owned()]);
+        assert!(eventually(WAIT, || cursor_file(&fixture).exists()).await);
+        running.stop().await;
+
+        append(&log, &["b".to_owned()]);
+        let running = start();
+        assert!(eventually(WAIT, || fixture.delivered().len() == 4).await);
+        running.stop().await;
+        let seqs: Vec<u64> = super::numbered(&fixture).iter().map(|n| n.2).collect();
+        assert_eq!(seqs, [1, 2, 3, 4]);
     }
 
     /// Takes every record except "bad", which the receiver refuses.

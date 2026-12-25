@@ -26,8 +26,8 @@ use scalo::sensitive::SensitiveString;
 use scalo::tls::ClientTlsConfig;
 pub use scalo::transport::OtlpProtocol;
 use scalo::transport::{
-    Header, OtlpConfig, OtlpTransport, PayloadFormat, ProxyConfig, Record as LogEntry, RecordMeta,
-    SendResult, TransportSender,
+    Header, OtlpConfig, OtlpTransport, PayloadFormat, Record as LogEntry, RecordMeta, SendResult,
+    TransportSender,
 };
 use serde_json::Value;
 use tokio::time::Instant;
@@ -187,11 +187,7 @@ pub fn transport_config(
         service_name: Some(SERVICE_NAME.to_owned()),
         resource_attributes,
         tls: tls_config(config)?,
-        proxy: match &config.proxy {
-            ProxySetting::None => ProxyConfig::None,
-            ProxySetting::System => ProxyConfig::System,
-            ProxySetting::Url(url) => ProxyConfig::Url(SensitiveString::new(url.as_str())),
-        },
+        proxy: config.proxy.to_scalo(),
         ..OtlpConfig::default()
     })
 }
@@ -347,14 +343,21 @@ fn body(event: &Value) -> (String, Option<&'static str>) {
     (event.to_string(), None)
 }
 
-/// The level of an event as a name OTLP's severity mapping reads: the agent's own `level`,
-/// journald's syslog `PRIORITY`, or a Windows event's numeric level. `None` where an event has
-/// none, which leaves the severity unspecified.
+/// The level of an event as a name OTLP's severity mapping reads: `level`, journald's syslog
+/// `PRIORITY`, or a Windows event's numeric level.
+///
+/// `None` where an event has none, which leaves the severity unspecified. The macOS unified log's
+/// `Default` and `Fault` are not names OTLP has.
 fn severity(event: &Value) -> Option<String> {
     if let Some(level) = event.get("level").and_then(Value::as_str)
         && !level.is_empty()
     {
-        return Some(level.to_ascii_lowercase());
+        let level = level.to_ascii_lowercase();
+        return Some(match level.as_str() {
+            "default" => "notice".to_owned(),
+            "fault" => "crit".to_owned(),
+            _ => level,
+        });
     }
     let number = |value: Option<&Value>| match value? {
         Value::String(text) => text.trim().parse::<u64>().ok(),
@@ -558,6 +561,8 @@ mod tests {
         let cases = [
             (json!({ "level": "Error" }), Some("error")),
             (json!({ "level": "" }), None),
+            (json!({ "level": "Default" }), Some("notice")),
+            (json!({ "level": "Fault" }), Some("crit")),
             (json!({ "PRIORITY": "0" }), Some("emerg")),
             (json!({ "PRIORITY": "3" }), Some("err")),
             (json!({ "PRIORITY": 6 }), Some("info")),
@@ -711,7 +716,7 @@ mod tests {
             "{:?}",
             config("https://u:hunter2@c.example:4317", OtlpProtocol::Grpc)
         );
-        for fake in ["hunter2", "key-456"] {
+        for fake in ["hunter2", "key-456", "pp-proxy"] {
             assert!(!shown.contains(fake), "{fake} in {shown}");
         }
         assert!(shown.contains("x-api-key"), "{shown}");

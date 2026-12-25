@@ -155,7 +155,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value client_identity (R
 
 cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
-public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
 
 Default: cnsa2
 
@@ -315,7 +315,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value client_ide
 
 cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
-public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
 
 Default: cnsa2
 

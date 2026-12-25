@@ -23,6 +23,7 @@ use agent_core::discover::{
 };
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
+use agent_core::pipeline::{PipelineConfig, PipelineStats};
 use agent_core::source::{Source, SourceCtx, SourceError};
 use agent_core::source_stats::SourceRegistry;
 
@@ -204,12 +205,17 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         ServiceOverride {
             config: None,
             paths: vec!["/var/fixed/*.txt".into()],
+            filters: Some(vec![
+                serde_json::from_value(serde_json::json!({ "expression": "true" })).unwrap(),
+            ]),
             ..ServiceOverride::default()
         },
     )]);
     let report = discover(&catalogue(), &services, &fixed);
     assert_eq!(names(&report), vec!["testsvc-files"]);
     assert_eq!(paths(&report.found[0]), vec!["/var/fixed/*.txt"]);
+    let filters = report.found[0].section.filters();
+    assert_eq!(filters.len(), 1, "the override's filters go with its paths");
 
     fs::write(root.join("installed"), "a\nb\n").unwrap();
     let report = discover(&catalogue(), &services, &fixed);
@@ -331,6 +337,47 @@ async fn a_rescan_restarts_a_service_whose_logs_changed_and_stops_one_that_went(
     assert_eq!(fixture.delivered(), vec!["first", "other-line", "second"]);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_restarted_with_lines_in_the_batch_sends_each_of_them_once() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    let (one, two) = (root.join("one"), root.join("two"));
+    fs::create_dir_all(&one).unwrap();
+    fs::create_dir_all(&two).unwrap();
+    let conf = format!("log_dir = {}\n", one.display());
+    fs::write(root.join("default.conf"), &conf).unwrap();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    append(&one.join("app.log"), &["first".into()]);
+    let stats = Arc::new(PipelineStats::default());
+    // The batch stays open until the stop, so the restart happens around it.
+    let config = PipelineConfig {
+        max_wait: Duration::from_mins(10),
+        ..pipeline_config()
+    };
+    let sink = FileSink::new(fixture.out_file());
+    let running = fixture.start_counting(
+        vec![Arc::new(discovering(&root))],
+        Arc::new(sink),
+        config,
+        Arc::clone(&stats),
+    );
+    let read = |lines: u64| {
+        let source = stats.sources.find("testsvc-main");
+        source.is_some_and(|s| s.snapshot("testsvc-main").read >= lines)
+    };
+    assert!(eventually(WAIT, || read(1)).await);
+
+    append(&two.join("app.log"), &["second".into()]);
+    let both = format!("{conf}log_dir = {}\n", two.display());
+    fs::write(root.join("default.conf"), both).unwrap();
+    // `first` again and `second`.
+    assert!(eventually(WAIT, || read(3)).await);
+    running.stop().await;
+    let mut delivered = fixture.delivered();
+    delivered.sort();
+    assert_eq!(delivered, ["first", "second"]);
+}
+
 /// A child that runs until shutdown, or fails at once when its log is named `fails`.
 struct Child(String);
 
@@ -364,8 +411,9 @@ impl Source for Child {
 async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_rescan_has_passed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("installed"), "a\nb\n").unwrap();
+    fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
     fs::write(root.join("a.conf"), "log_dir = /x\npart = reads\n").unwrap();
+    fs::write(root.join("c.conf"), "log_dir = /x\npart = configured\n").unwrap();
     fs::write(
         root.join("b.conf"),
         "log_dir = /x\npart = fails\nrefused = /x/e.log not read\n",
@@ -387,7 +435,7 @@ async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_resc
             listed(),
             rescan,
             Arc::clone(&build),
-            HashSet::new(),
+            HashSet::from(["testsvc-c-configured".to_owned()]),
         );
         let (out, _receiver) = tokio::sync::mpsc::channel(1);
         let shutdown = tokio_util::sync::CancellationToken::new();
@@ -404,7 +452,10 @@ async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_resc
 
     // The rescan is longer than the test waits, so only the failure itself can be what is noted.
     let (task, shutdown) = start(WAIT * 10);
-    let noted = || count("testsvc-b-fails").is_some_and(|s| s.errors > 0);
+    let noted = || {
+        count("testsvc-b-fails").is_some_and(|s| s.errors > 0)
+            && count("testsvc-a-reads").is_some_and(|s| s.read > 0)
+    };
     assert!(eventually(WAIT, noted).await);
     let reads = count("testsvc-a-reads").unwrap();
     assert_eq!((reads.read, reads.dropped), (1, 0), "still running");
@@ -420,6 +471,10 @@ async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_resc
     let (task, _shutdown) = start(Duration::from_millis(50));
     let ended = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
     assert_eq!(ended.unwrap_err().source_name, "testsvc-b-fails");
+    assert!(
+        count("testsvc-c-configured").is_none(),
+        "a source the config names is not run twice"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

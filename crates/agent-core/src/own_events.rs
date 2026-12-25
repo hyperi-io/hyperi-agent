@@ -314,7 +314,9 @@ impl Outbox {
     fn push(&self, queued: Queued) {
         let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         if queue.len() >= QUEUE_MAX {
-            self.overflow.fetch_add(1, Ordering::Relaxed);
+            // A note stands for the events it counts, so its count carries to the next note.
+            self.overflow
+                .fetch_add(queued.dropped.unwrap_or(1), Ordering::Relaxed);
             return;
         }
         queue.push_back(queued);
@@ -759,11 +761,31 @@ mod tests {
                 dropped: None,
             });
         }
-        assert_eq!(outbox.take_all().len(), QUEUE_MAX);
+        outbox.flush(Instant::now());
+        assert_eq!(
+            outbox.take_all().len(),
+            QUEUE_MAX,
+            "no room for the note yet"
+        );
         outbox.flush(Instant::now());
         let note = records(&outbox);
         assert_eq!(note.len(), 1);
         assert_eq!(note[0].event["dropped"], 3);
+    }
+
+    #[test]
+    fn a_parser_panic_keeps_the_events_text_and_names_the_panic() {
+        let outbox = emitting(|| {
+            let parsed: Result<(), String> =
+                crate::parse_guard::catch_parse("dns", || panic!("bad length"));
+            assert!(parsed.is_err());
+        });
+        let sent = records(&outbox);
+        assert_eq!(
+            sent[0].event["message"],
+            "parser panicked; the record is sent unparsed"
+        );
+        assert_eq!(sent[0].event["fields"]["panic"], "bad length");
     }
 
     #[test]

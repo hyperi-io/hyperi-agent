@@ -1,6 +1,6 @@
 # Managed config
 
-Group Policy on Windows and managed preferences on macOS can set any key an agent.yaml can, so a fleet is configured from the tools that already run it. With no agent.yaml at all, the agent starts from policy alone, as long as policy sets a sink.
+Group Policy on Windows and managed preferences on macOS can set any key agent.yaml can, apart from credentials and header values, so a fleet is configured from the tools that already run it. With no agent.yaml at all, the agent starts from policy alone, as long as policy sets a sink.
 
 | Layer | Wins over |
 |---|---|

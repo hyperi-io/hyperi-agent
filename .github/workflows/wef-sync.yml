@@ -39,6 +39,7 @@ jobs:
       - name: Check the copies
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             uv run scripts/sync_wef.py --pinned --check

@@ -23,17 +23,20 @@ use tracing_subscriber::filter::LevelFilter;
 /// What `LOG_LEVEL`, else `RUST_LOG`, asks for: a level the config then leaves alone, or why it
 /// names none.
 fn env_level() -> Option<Result<Level, String>> {
-    named_level(["LOG_LEVEL", "RUST_LOG"].map(|name| (name, std::env::var(name).ok())))
+    let var = |name| std::env::var(name).ok();
+    named_level(var("LOG_LEVEL").as_deref(), var("RUST_LOG").as_deref())
 }
 
-/// The level the first variable that isn't empty names, or an error naming the variable.
-fn named_level<const N: usize>(vars: [(&str, Option<String>); N]) -> Option<Result<Level, String>> {
-    vars.into_iter()
-        .filter_map(|(name, text)| Some((name, text?)))
-        .find(|(_, text)| !text.trim().is_empty())
-        .map(|(name, text)| {
-            parse_level(&text).ok_or_else(|| format!("{name}={text:?} is not a log level"))
+/// The level `LOG_LEVEL` names, or an error when it names none, and without one the level
+/// `RUST_LOG` names. A `RUST_LOG` of filter directives such as `h2=debug` names none, and scalo
+/// applies it on top of the level.
+fn named_level(log_level: Option<&str>, rust_log: Option<&str>) -> Option<Result<Level, String>> {
+    log_level
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| {
+            parse_level(text).ok_or_else(|| format!("LOG_LEVEL={text:?} is not a log level"))
         })
+        .or_else(|| rust_log.and_then(parse_level).map(Ok))
 }
 
 /// Starts the log: JSON or text by `LOG_FORMAT`, else by where stderr goes, with the level
@@ -116,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_variable_set_names_the_level_and_an_unknown_one_is_an_error() {
+    fn log_level_goes_first_and_rust_log_directives_are_no_error() {
         for (log_level, rust_log, want) in [
             (None, None, None),
             (Some("debug"), Some("warn"), Some(Ok(Level::DEBUG))),
@@ -127,15 +130,11 @@ mod tests {
                 Some("warn"),
                 Some(Err(r#"LOG_LEVEL="loud" is not a log level"#.to_owned())),
             ),
-            (
-                None,
-                Some("h2=debug"),
-                Some(Err(r#"RUST_LOG="h2=debug" is not a log level"#.to_owned())),
-            ),
+            (None, Some("h2=debug"), None),
+            (Some("debug"), Some("h2=info"), Some(Ok(Level::DEBUG))),
         ] {
-            let vars = [("LOG_LEVEL", log_level), ("RUST_LOG", rust_log)];
             assert_eq!(
-                named_level(vars.map(|(name, text)| (name, text.map(str::to_owned)))),
+                named_level(log_level, rust_log),
                 want,
                 "{log_level:?} {rust_log:?}"
             );

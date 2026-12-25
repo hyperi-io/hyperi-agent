@@ -7,7 +7,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Runs as root in a privileged container with systemd as PID 1, or
-# OpenRC installed, and with curl, gpg and gpgv for the tarball. $1 is the folder holding install.sh
+# OpenRC installed, and with curl, gpg, gpgv and sha384sum for the tarball. $1 is the folder holding install.sh
 # and the packages, and $2 one holding the same binary packed as the next version.
 set -eu
 # A host's usual umask. Some runners hand containers 000, and the agent refuses a world-writable config.
@@ -96,6 +96,17 @@ HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install failed"
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }' \
 	"the service runs after the install"
+if [ -d /run/systemd/system ]; then
+	[ "$(systemctl is-enabled hyperi-agent)" = enabled ] || fail "the install left the service disabled"
+	# An empty /run is what an image being built has.
+	systemctl disable hyperi-agent
+	# shellcheck disable=SC2016 # the inner shell expands it.
+	unshare -m sh -c 'mount -t tmpfs tmpfs /run && sh "$1" install' - "$(dirname "$0")/postinstall.sh" || fail "the install failed with no systemd running"
+	[ "$(systemctl is-enabled hyperi-agent)" = enabled ] || fail "an install with no systemd running left the service disabled"
+else
+	rc-update show default | grep -q hyperi-agent || fail "the install left the service disabled"
+fi
+echo "ok: the install enables the service"
 modes="$(stat -c %a /etc/hyperi-agent) $(stat -c %a /etc/hyperi-agent/agent.yaml)"
 [ "${modes}" = "755 644" ] || fail "the install left the config's folder and file at ${modes}, not 755 644"
 echo "ok: the install took group and world write off the site's config"
@@ -219,11 +230,6 @@ pidof hyperi-agent >/dev/null && fail "the removal left the agent running"
 [ -f /etc/hyperi-agent/agent.yaml ] || fail "the removal took the site config"
 echo "ok: the removal stopped the agent and kept the config"
 
-if ! command -v sha384sum >/dev/null; then
-	echo "skip: there is no sha384sum here, which a tarball install needs"
-	exit 0
-fi
-
 # The tarball, which a distro without a package takes. install.sh carries a throwaway key here, and
 # fetches a file:// URL as it does a download, so its checks run.
 rm -f /etc/os-release
@@ -275,6 +281,15 @@ refuses "unpacked as uid 0 0" "${work}/other"
 
 HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "the signed tarball did not install"
 wait_for "${running}" "the service runs after a signed tarball install"
+pid=$(agent_pid)
+chmod 0750 /etc/hyperi-agent
+chgrp hyperi-agent /etc/hyperi-agent
+HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "the tarball did not install over itself"
+wait_for "${running}" "the service runs after a tarball upgrade"
+[ "$(agent_pid)" != "${pid}" ] || fail "the tarball's upgrade left the old agent running"
+[ "$(stat -c %a /etc/hyperi-agent)" = 750 ] || fail "the tarball's upgrade opened the site's config folder to everyone"
+[ ! -e /usr/bin/hyperi-agent.new ] || fail "the tarball's upgrade left its copy"
+echo "ok: a tarball upgrade restarts the service and leaves the config folder's mode"
 sh "${work}/install.sh" --uninstall || fail "the tarball's removal failed"
 for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent; do
 	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"

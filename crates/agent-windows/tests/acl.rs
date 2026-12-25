@@ -182,6 +182,20 @@ fn a_junction_on_the_way_is_refused_when_others_can_repoint_it_or_empty_its_targ
 }
 
 #[test]
+fn a_relative_path_is_held_to_the_folders_it_starts_from() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("agent.yaml"), "sink: {}\n").unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    let file = Path::new("agent.yaml");
+    check(file, Readers::Anyone).unwrap();
+    icacls(dir.path(), &["/grant", &format!("{USERS}:(DC)")]);
+    let why = check(file, Readers::Anyone).unwrap_err();
+    assert!(why.contains("delete or rename what is in"), "{why}");
+    // Windows can't delete the folder a process is in.
+    std::env::set_current_dir(std::env::temp_dir()).unwrap();
+}
+
+#[test]
 fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
     use agent_core::catalogue::Unread;
     use agent_windows::services::{Machine, RegistryMachine};

@@ -9,7 +9,7 @@ The agent reads a site's definitions from:
 
 A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
 
-Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. It is off until `discover.services` selects something. `all` takes in a site's definitions too. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
+Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `discover.services` selects something, and `all` takes in a site's definitions too. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
 
 ## Writing one
 
@@ -82,13 +82,31 @@ logs:
 
 A `registry` value can name its own `registry_key`, under `HKLM` or, when it starts with `HKU\`, under `HKEY_USERS`.
 
+## IIS
+
+Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. A default install reads the HTTP.sys error log and warns about the rest. To read the site logs, give the agent's account read access once, from an administrator's PowerShell:
+
+```powershell
+$agent = 'NT SERVICE\HyperIAgent'
+$config = "$env:SystemRoot\System32\inetsrv\config"
+icacls $config /grant "${agent}:(RX)"
+icacls "$config\applicationHost.config" /grant "${agent}:(R)"
+icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /T
+```
+
+- Where the sites log somewhere else, run the last command on that folder.
+- A site added later needs no new grant, because its folder takes the rights of the one above.
+- The agent finds the logs at its next look, within 5 minutes by default (`discover.rescan_secs`).
+
+`validate --explain` runs with your rights, not the service's. Look for a log the service can't open in `agent.log`.
+
 ## Profiles
 
 A log part can offer named sets of filter rules in `profiles`, and the definition names the one used by default in `default_profile`. `discover.overrides.<id>.profile` picks another, and an unknown name is a config error that lists the ones the service has. `discover.overrides.<id>.filters` replaces whichever set applies.
 
 The built-in DNS Server definition reads `LogLevel`, `LogFilePath` and `EnableLogFileRollover` from the DNS service's registry parameters. It reads nothing while `LogLevel` is 0, and reads `LogFilePath*` when rollover is on, as the server then adds a timestamp to the name. A path changed with `Set-DnsServerDiagnostics` or DNS Manager takes effect at once but leaves `LogFilePath` in the registry as it was. After moving the log, set that value to the new path too. The log's date order comes from the short date format of the LocalSystem profile (`sShortDate`), and an unreadable one is read month first with a warning. Its profiles:
 
-- `targeted`, the default: the client's query and the answer to the client. The server's own upstream queries and the answers it gets are dropped. Each record keeps `dns.type`, `dns.question.name` and `dns.question.type`, `dns.response_code`, `network.transport` and the client's `source.ip` or `destination.ip`.
+- `targeted`, the default: the client's query and the answer to the client. The server's own upstream queries and the answers it gets are dropped. Each record keeps `dns.type`, `dns.op_code`, `dns.question.name` and `dns.question.type`, `dns.response_code`, `network.transport` and the client's `source.ip` or `destination.ip`.
 - `standard`: the answer to the client alone, one record per lookup.
 - `full`: every packet.
 
@@ -100,6 +118,6 @@ To check a definition:
 hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
 ```
 
-Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, no config found, or a log refused and the reason. A definition that does not parse stops the config load, naming the file and the key.
+Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, no config found, or a log rejected and the reason. A definition that doesn't parse stops the config load, naming the file and the key.
 
 Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.

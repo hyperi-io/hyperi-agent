@@ -20,7 +20,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub fn catch_parse<T>(parser: &str, parse: impl FnOnce() -> T) -> Result<T, String> {
     catch_unwind(AssertUnwindSafe(parse)).map_err(|payload| {
         let message = panic_message(payload.as_ref());
-        tracing::error!(parser, %message, "parser panicked; the record is sent unparsed");
+        // A field named `message` would replace the event's own text.
+        tracing::error!(parser, panic = %message, "parser panicked; the record is sent unparsed");
         format!("{parser} parser panicked: {message}")
     })
 }

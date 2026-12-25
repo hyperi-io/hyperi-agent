@@ -1261,6 +1261,55 @@ fn a_file_that_fails_the_trust_check_is_named_in_the_refusals_beside_the_logs_fo
 
 #[cfg(unix)]
 #[test]
+fn an_include_that_was_not_read_leaves_the_default_logs_and_a_refused_one_only_some() {
+    let each = |lookup: &str| format!("[{{ part: p, each: {lookup} }}]");
+    let documented = each("{ setting: acc, word: 1, documented: true }");
+    let default = each("{ setting: acc, default: /v/dflt.log }");
+    let unset = "[{ part: p, when: [{ setting: acc, is: unset }], file: /v/p.log }]".to_owned();
+    let main = "#  TAG: acc\n#Default:\n# acc /v/doc.log\ninclude /c/more.conf\n";
+    let read = Mem::default()
+        .file("/c/a.conf", main)
+        .file("/c/more.conf", "b 1\n");
+    // A folder in the file's place fails the read, as a file the agent may not open does.
+    let unreadable = Mem::default()
+        .file("/c/a.conf", main)
+        .file("/c/more.conf/x", "");
+    let refused = read.clone().distrust("/c/more.conf");
+    for (logs, found, past_refused) in [
+        (documented, "-/p /v/doc.log", true),
+        (default, "-/p /v/dflt.log", false),
+        (unset, "-/p /v/p.log", true),
+    ] {
+        let body = format!(
+            "os: linux\ninstalled: [file: /c/a.conf]\nconfig: [file: /c/a.conf]\n\
+             format: keyvalue\nlogs: {logs}"
+        );
+        check(&logs, run(&body, &read), Ok(&[found]));
+        check(&logs, run(&body, &unreadable), Ok(&[found]));
+        let want: Want<'_> = if past_refused {
+            Ok(&[found])
+        } else {
+            Err(&["/c/more.conf"])
+        };
+        check(&logs, run(&body, &refused), want);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_yaml_config_of_comments_alone_sets_nothing_and_its_drop_ins_are_still_read() {
+    let body = "os: linux\ninstalled: [file: /c/k.yaml]\nconfig: [file: /c/k.yaml]\n\
+                format: yaml\nlogs: [{ part: p, each: { setting: dir, default: /v/dflt } }]";
+    for text in ["", "# dir: /v/no\n"] {
+        let host = Mem::default().file("/c/k.yaml", text);
+        check(text, run(body, &host), Ok(&["-/p /v/dflt"]));
+        let host = host.file("/c/k.yaml.d/a.yaml", "dir: /v/drop\n");
+        check(text, run(body, &host), Ok(&["-/p /v/drop"]));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_config_its_service_account_owns_is_read_only_when_the_definition_names_that_account() {
     let body = |owners: &str| {
         format!(
@@ -1277,7 +1326,15 @@ fn a_config_its_service_account_owns_is_read_only_when_the_definition_names_that
     // A log a config names is held to the account the config was read by trusting.
     let held: Want<'_> = Ok(&["-/p /v/a.log owned by svc"]);
     let free: Want<'_> = Ok(&["-/p /v/a.log"]);
+    let unreadable = Mem::default()
+        .file("/c/a.conf/x", "")
+        .owned_by("/c/a.conf", "svc");
     let cases = [
+        (
+            "config_owners: [svc, other]\n",
+            &unreadable,
+            Err(&["/c/a.conf: cannot be read"][..]),
+        ),
         ("", &svc, refused),
         ("config_owners: [other]\n", &svc, refused),
         ("config_owners: [svc]\n", &svc, held),

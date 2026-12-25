@@ -25,6 +25,8 @@ const MAX_TOTAL_BYTES: usize = 16 << 20;
 const MAX_DEPTH: usize = 16;
 /// Most files one include pattern may name.
 const MAX_MATCHES: usize = 2000;
+/// Most folders one config's include patterns may list, a repeated one counted each time.
+const MAX_LISTINGS: usize = 2000;
 /// Deepest block nesting parsed.
 pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
 /// Lines of a `TAG:` block searched for its `Default:`.
@@ -73,6 +75,10 @@ pub struct Reader<'a> {
     host: &'a dyn Probe,
     seen: HashSet<PathBuf>,
     bytes: usize,
+    /// Whether a file passed the total, so no more are opened.
+    full: bool,
+    /// Folder listings left to the config's includes.
+    listings: usize,
     /// What was passed over.
     pub passed: Passed,
 }
@@ -85,6 +91,8 @@ impl<'a> Reader<'a> {
             host,
             seen: HashSet::new(),
             bytes: 0,
+            full: false,
+            listings: MAX_LISTINGS,
             passed: Passed::default(),
         }
     }
@@ -133,7 +141,7 @@ impl<'a> Reader<'a> {
                 }),
                 Item::Include { patterns, required } => {
                     let files = self.expand_all(&patterns);
-                    if files.is_empty() && required {
+                    if files.is_empty() && required && self.listings > 0 {
                         self.passed.notes.push(format!(
                             "{}: an include matches no file: {}",
                             path.display(),
@@ -151,10 +159,15 @@ impl<'a> Reader<'a> {
     /// The first of `patterns` that names files.
     pub fn expand_all(&mut self, patterns: &[PathBuf]) -> Vec<PathBuf> {
         for pattern in patterns {
-            let (files, cut) = expand_counted(self.host, pattern);
-            if cut {
+            // The note was made as the last listing went, one for them all.
+            if self.listings == 0 {
+                return Vec::new();
+            }
+            let (files, notes) = expand_noted(self.host, pattern, &mut self.listings);
+            self.passed.notes.extend(notes);
+            if self.listings == 0 {
                 self.passed.notes.push(format!(
-                    "{} names more than {MAX_MATCHES} files: the rest are not read",
+                    "includes list more than {MAX_LISTINGS} folders: those after {} are not read",
                     pattern.display()
                 ));
             }
@@ -168,7 +181,7 @@ impl<'a> Reader<'a> {
     /// The text of `path`, once: a file already read, over the cap, unreadable or failing the
     /// file trust check is `None`.
     pub fn read_once(&mut self, path: &Path) -> Option<String> {
-        if !self.seen.insert(path.to_path_buf()) {
+        if self.full || !self.seen.insert(path.to_path_buf()) {
             return None;
         }
         if self.seen.len() > MAX_FILES {
@@ -183,8 +196,9 @@ impl<'a> Reader<'a> {
         }
         match self.host.read_text(path) {
             Ok(text) if self.bytes + text.len() > MAX_TOTAL_BYTES => {
+                self.full = true;
                 self.passed.notes.push(format!(
-                    "more than {MAX_TOTAL_BYTES} bytes of config: {} not read",
+                    "more than {MAX_TOTAL_BYTES} bytes of config: {} and those after it not read",
                     path.display()
                 ));
                 None
@@ -317,15 +331,22 @@ fn has_wildcard(segment: &str) -> bool {
 /// wildcard may sit in any segment.
 #[must_use]
 pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
-    expand_counted(host, pattern).0
+    expand_noted(host, pattern, &mut { usize::MAX }).0
 }
 
-/// What [`expand`] gives, and whether the cap on one pattern cut it.
-fn expand_counted(host: &dyn Probe, pattern: &Path) -> (Vec<PathBuf>, bool) {
+/// What [`expand`] gives, and a note for the cap being reached or the pattern's own folder not
+/// being listed. Each folder it lists comes off `listings`, and none is listed once that is 0.
+fn expand_noted(
+    host: &dyn Probe,
+    pattern: &Path,
+    listings: &mut usize,
+) -> (Vec<PathBuf>, Vec<String>) {
+    let mut notes = Vec::new();
     if !pattern.is_absolute() {
-        return (Vec::new(), false);
+        return (Vec::new(), notes);
     }
     let mut cut = false;
+    let mut literal = true;
     let mut current = vec![PathBuf::from("/")];
     for part in pattern.components() {
         let Component::Normal(segment) = part else {
@@ -337,8 +358,17 @@ fn expand_counted(host: &dyn Probe, pattern: &Path) -> (Vec<PathBuf>, bool) {
         for dir in &current {
             match &matcher {
                 None => next.push(dir.join(segment.as_ref())),
+                Some(Ok(_)) if *listings == 0 => break,
                 Some(Ok(wanted)) => {
-                    for name in host.list_dir(dir).unwrap_or_default() {
+                    *listings -= 1;
+                    let names = host.list_dir(dir).unwrap_or_else(|why| {
+                        // Under a wildcard, `dir` may as well be a file.
+                        if literal && host.exists(dir) {
+                            notes.push(format!("{}: {why}", dir.display()));
+                        }
+                        Vec::new()
+                    });
+                    for name in names {
                         if wanted.matches_with(&name, SEGMENT) {
                             next.push(dir.join(name));
                         }
@@ -347,13 +377,20 @@ fn expand_counted(host: &dyn Probe, pattern: &Path) -> (Vec<PathBuf>, bool) {
                 Some(Err(_)) => {}
             }
         }
+        literal &= matcher.is_none();
         cut |= next.len() > MAX_MATCHES;
         next.truncate(MAX_MATCHES);
         current = next;
     }
     current.retain(|path| host.exists(path));
     current.sort();
-    (current, cut)
+    if cut {
+        notes.push(format!(
+            "{} names more than {MAX_MATCHES} files: the rest are not read",
+            pattern.display()
+        ));
+    }
+    (current, notes)
 }
 
 /// What [`substitute`] does with a variable the lookup does not know.
@@ -511,6 +548,10 @@ pub fn yaml_settings(text: &str, origin: &str) -> Result<Vec<Setting>, String> {
     )
     .map_err(|e| format!("is not valid YAML: {e}"))?
     .value;
+    // An empty file, or one of comments alone, sets nothing.
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
     tree_settings(&value).ok_or_else(|| "is not a YAML mapping".to_owned())
 }
 
@@ -609,8 +650,11 @@ enum Token {
     Close,
 }
 
-/// The statements of a brace format. `c_comments` also reads `//` and `/* */` comments, as
-/// BIND does, and `#` always starts one.
+/// The statements of a brace format, as BIND reads it with `c_comments` and as nginx does without.
+///
+/// BIND has `//` and `/* */` comments. In nginx a quote opens only at a word's start, and a `}`
+/// inside a word is part of it, and the body of a `*_by_lua_block` is Lua and is passed over. `#`
+/// starts a comment in both.
 ///
 /// # Errors
 ///
@@ -647,21 +691,84 @@ fn tokenize(text: &str, c_comments: bool) -> Result<Vec<Token>, String> {
                 i += 1;
             }
             '{' => {
+                let lua = !c_comments && statement_name(&tokens).ends_with("_by_lua_block");
                 tokens.push(Token::Open);
                 i += 1;
+                if lua {
+                    i = lua_end(&chars, i)?;
+                }
             }
             '}' => {
                 tokens.push(Token::Close);
                 i += 1;
             }
             _ => {
-                let (word, end) = word_at(&chars, i)?;
+                let (word, end) = word_at(&chars, i, c_comments)?;
                 tokens.push(Token::Word(word));
                 i = end;
             }
         }
     }
     Ok(tokens)
+}
+
+/// The first word of the statement `tokens` ends in, empty between statements.
+fn statement_name(tokens: &[Token]) -> &str {
+    let words = tokens.iter().rev();
+    match words.take_while(|t| matches!(t, Token::Word(_))).last() {
+        Some(Token::Word(name)) => name,
+        _ => "",
+    }
+}
+
+/// Where the `}` is that closes the Lua block whose body starts at `from`. A brace in a string or
+/// a comment doesn't count.
+fn lua_end(chars: &[char], from: usize) -> Result<usize, String> {
+    let mut depth = 0_usize;
+    let mut i = from;
+    while let Some(c) = chars.get(i) {
+        match c {
+            '"' | '\'' => {
+                i += 1;
+                while chars.get(i).is_some_and(|q| q != c && *q != '\n') {
+                    i += if chars[i] == '\\' { 2 } else { 1 };
+                }
+            }
+            '-' if chars.get(i + 1) == Some(&'-') => {
+                i = lua_long(chars, i + 2)?.unwrap_or_else(|| skip_line(chars, i));
+            }
+            '[' => i = lua_long(chars, i)?.unwrap_or(i),
+            '{' => depth += 1,
+            '}' if depth == 0 => return Ok(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    Err("a Lua block never ends".into())
+}
+
+/// The last character of the long bracket that opens at `from`, as `[[text]]` or `[=[text]=]`,
+/// and `None` where none opens.
+fn lua_long(chars: &[char], from: usize) -> Result<Option<usize>, String> {
+    let bracket = |at: usize| chars.get(at) == Some(&'[');
+    if !bracket(from) {
+        return Ok(None);
+    }
+    let level = chars[from + 1..].iter().take_while(|c| **c == '=').count();
+    let text = from + level + 2;
+    if !bracket(text - 1) {
+        return Ok(None);
+    }
+    let close: Vec<char> = std::iter::once(']')
+        .chain(std::iter::repeat_n('=', level))
+        .chain([']'])
+        .collect();
+    chars[text..]
+        .windows(close.len())
+        .position(|w| w == close)
+        .map(|at| Some(text + at + close.len() - 1))
+        .ok_or_else(|| "a Lua long bracket never ends".into())
 }
 
 fn skip_line(chars: &[char], from: usize) -> usize {
@@ -672,13 +779,13 @@ fn skip_line(chars: &[char], from: usize) -> usize {
 }
 
 /// The word starting at `from` and where it ends. A `${name}` stays inside the word.
-fn word_at(chars: &[char], from: usize) -> Result<(String, usize), String> {
+fn word_at(chars: &[char], from: usize, bind: bool) -> Result<(String, usize), String> {
     let mut word = String::new();
     let mut i = from;
     while i < chars.len() {
         let c = chars[i];
         match c {
-            '"' | '\'' => {
+            '"' | '\'' if bind || i == from => {
                 i += 1;
                 loop {
                     match chars.get(i) {
@@ -696,19 +803,15 @@ fn word_at(chars: &[char], from: usize) -> Result<(String, usize), String> {
                 }
                 i += 1;
             }
-            '$' if chars.get(i + 1) == Some(&'{') => {
-                let end = chars[i..]
-                    .iter()
-                    .position(|x| *x == '}')
-                    .map_or(chars.len(), |n| i + n + 1);
-                word.extend(&chars[i..end]);
-                i = end;
+            '$' if !bind && chars.get(i + 1) == Some(&'{') => {
+                word.push_str("${");
+                i += 2;
             }
             '\\' if i + 1 < chars.len() => {
                 word.push(chars[i + 1]);
                 i += 2;
             }
-            c if c.is_whitespace() || matches!(c, ';' | '{' | '}') => break,
+            c if c.is_whitespace() || matches!(c, ';' | '{') || (bind && c == '}') => break,
             c => {
                 word.push(c);
                 i += 1;
@@ -1005,6 +1108,9 @@ mod tests {
 
         fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
             let folder = format!("{}/", path.to_string_lossy().trim_end_matches('/'));
+            if self.0.contains_key(path.to_string_lossy().as_ref()) {
+                return Err("cannot be listed".to_owned());
+            }
             let mut names: Vec<String> = self
                 .0
                 .keys()
@@ -1089,6 +1195,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn an_include_folder_that_cannot_be_listed_is_noted() {
+        let host = Files::default().with("/c/a", "").with("/c/d/x.conf", "");
+        for (pattern, want) in [
+            ("/c/a/*", vec!["/c/a: cannot be listed"]),
+            ("/c/none/*", vec![]),
+            ("/c/*/*.conf", vec![]),
+        ] {
+            let mut reader = Reader::new(&host);
+            reader.expand_all(&[pattern.into()]);
+            assert_eq!(reader.passed.notes, want, "{pattern}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn includes_stop_at_each_cap_and_a_loop_reads_each_file_once() {
         let chain = |links: usize| {
             let mut host = Files::default();
@@ -1132,11 +1253,30 @@ mod tests {
             )]
         );
 
+        // One folder named over and over, whose files are read the first time.
+        let again = "include /r/*.conf\n".repeat(MAX_LISTINGS + 5);
+        let repeats = Files::default()
+            .with("/r/one.conf", "n 1")
+            .with("/s/after", "n 2")
+            .with("/s/root", &format!("{again}include /s/after"));
+        let (values, passed) = read(&repeats, "/s/root");
+        assert_eq!(values, ["1"]);
+        assert_eq!(
+            passed.notes,
+            [format!(
+                "includes list more than {MAX_LISTINGS} folders: those after /r/*.conf are not read"
+            )]
+        );
+
         let big = "a".repeat(MAX_TOTAL_BYTES / 2 + 1);
         let heavy = Files::default()
-            .with("/b/root", "include /b/one\ninclude /b/two")
+            .with(
+                "/b/root",
+                "include /b/one\ninclude /b/two\ninclude /b/three",
+            )
             .with("/b/one", &format!("x {big}"))
-            .with("/b/two", &format!("y {big}"));
+            .with("/b/two", &format!("y {big}"))
+            .with("/b/three", "z 3");
         let (values, passed) = read(&heavy, "/b/root");
         assert_eq!(values.len(), 1, "the second file passes the total");
         assert!(
@@ -1185,6 +1325,47 @@ mod tests {
         let nodes = parse_blocks(bind, true).unwrap();
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].children[0].children[0].name, "file");
+    }
+
+    #[test]
+    fn an_nginx_word_keeps_a_quote_or_brace_that_does_not_start_it() {
+        for (text, want) in [
+            ("a /what's-new.html;", "/what's-new.html"),
+            ("a x'y;z'w;", "x'y"),
+            ("a /v}/x;", "/v}/x"),
+            ("a 'b;c';", "b;c"),
+            ("a x${b}/c;", "x${b}/c"),
+            ("a ${b; access_log /v/x;", "${b"),
+        ] {
+            let nodes = parse_blocks(text, false).unwrap();
+            assert_eq!(nodes[0].args, [want], "{text}");
+        }
+        let bind = parse_blocks("a { b x};", true).unwrap();
+        assert_eq!(bind[0].children[0].args, ["x"]);
+        assert!(parse_blocks("a { b x};", false).is_err());
+    }
+
+    #[test]
+    fn the_lua_in_an_nginx_block_is_passed_over() {
+        for lua in [
+            "local o = {timeout=5}",
+            "ngx.say({a={}}) -- don't }",
+            r#"local s = "}" .. '\'}'"#,
+            "--[[ } ]] local s = [=[ ]] } ]=]",
+            "local n = t[1]",
+            "",
+        ] {
+            let text = format!("content_by_lua_block {{ {lua}\n}} access_log /v/x;");
+            let nodes = parse_blocks(&text, false).unwrap();
+            assert_eq!(nodes.len(), 2, "{lua}");
+            assert_eq!(nodes[1].args, ["/v/x"], "{lua}");
+        }
+        let set = parse_blocks("set_by_lua_block $x { return {} } a b;", false).unwrap();
+        assert_eq!((set[0].args.len(), set[1].name.as_str()), (1, "a"));
+        for open in ["{ (", "{ \"}", "{ [[ }", "{ {}"] {
+            let why = parse_blocks(&format!("log_by_lua_block {open}"), false).unwrap_err();
+            assert!(why.contains("never ends"), "{open}: {why}");
+        }
     }
 
     #[test]

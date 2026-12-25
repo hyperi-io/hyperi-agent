@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, words};
+use super::found::dollar_variable;
 use super::probe::{Probe, Unread};
 
 /// The folder of administrator drop-ins for a unit.
@@ -39,7 +40,7 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
-    /// Each unit file or drop-in not read because it fails the file trust check, and why.
+    /// Each unit file or drop-in not read, and why.
     pub refused: Vec<String>,
 }
 
@@ -63,12 +64,21 @@ impl Unit {
         match host.read_text(path) {
             Ok(text) => self.apply(&text),
             Err(Unread::Untrusted(why)) => self.refused.push(refusal(path, &why)),
-            Err(Unread::Failed(_)) => {}
+            Err(why @ Unread::Failed(_)) => {
+                self.refused
+                    .push(format!("unit file {} not read: {why}", path.display()));
+            }
         }
     }
 
     fn apply(&mut self, text: &str) {
-        for line in logical_lines(text, "#;") {
+        // systemd skips a comment line inside a continued line too.
+        let kept: String = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(['#', ';']))
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        for line in logical_lines(&kept, "") {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
@@ -78,6 +88,7 @@ impl Unit {
                     let command = value.trim_start_matches(['-', '@', '+', '!', ':']);
                     self.exec_start = words(command);
                 }
+                "Environment" if value.is_empty() => self.env.clear(),
                 "Environment" => {
                     for pair in words(value) {
                         if let Some((name, val)) = pair.split_once('=') {
@@ -91,13 +102,24 @@ impl Unit {
     }
 
     /// The absolute path that follows one of `flags` in the start command, as `-c path`,
-    /// `--config path` or `--config=path`. A `$VAR` is filled from the unit's environment.
+    /// `--config path` or `--config=path`. A `$VAR` is filled from the unit's environment, and
+    /// one that is a whole word becomes an argument for each word it holds, as systemd does.
     #[must_use]
     pub fn path_after(&self, flags: &[&str]) -> Option<PathBuf> {
         let args: Vec<Option<String>> = self
             .exec_start
             .iter()
-            .map(|w| substitute(w, &|name| self.env.get(name).cloned(), Unset::Fail))
+            .flat_map(|word| {
+                let filled = substitute(word, &|name| self.env.get(name).cloned(), Unset::Fail);
+                let whole = !word.starts_with("${") && dollar_variable(word) == word.len();
+                match filled {
+                    Some(text) if whole => text
+                        .split_whitespace()
+                        .map(|arg| Some(arg.to_owned()))
+                        .collect(),
+                    filled => vec![filled],
+                }
+            })
             .collect();
         let found = args.iter().enumerate().find_map(|(i, word)| {
             let word = word.as_deref()?;
@@ -131,7 +153,7 @@ mod tests {
 
     #[test]
     fn the_config_flag_is_found_in_each_shape_the_unit_may_use() {
-        let cases: [(&str, Option<&str>); 9] = [
+        let cases: [(&str, Option<&str>); 13] = [
             (
                 "[Service]\nExecStart=/usr/sbin/nginx -c /etc/nginx/n.conf -g 'daemon on;'\n",
                 Some("/etc/nginx/n.conf"),
@@ -147,6 +169,22 @@ mod tests {
             (
                 "Environment=\"CONFIG=/etc/haproxy/haproxy.cfg\" PIDFILE=/run/h.pid\nExecStart=/usr/sbin/haproxy -Ws -f $CONFIG -p $PIDFILE\n",
                 Some("/etc/haproxy/haproxy.cfg"),
+            ),
+            (
+                "ExecStart=/usr/sbin/x \\\n# note\n ; another\n  -c /etc/x.conf\n",
+                Some("/etc/x.conf"),
+            ),
+            (
+                "Environment=\"OPTS=-q -c /etc/x.conf\"\nExecStart=/usr/sbin/x $OPTS\n",
+                Some("/etc/x.conf"),
+            ),
+            (
+                "Environment=\"OPTS=-c /etc/x.conf\"\nExecStart=/usr/sbin/x ${OPTS}\n",
+                None,
+            ),
+            (
+                "Environment=C=/etc/x.conf\nEnvironment=\nExecStart=/usr/sbin/x -c $C\n",
+                None,
             ),
             ("ExecStart=/usr/sbin/haproxy -f ${CONFIG}\n", None),
             (

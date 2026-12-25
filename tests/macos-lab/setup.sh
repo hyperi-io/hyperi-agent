@@ -59,20 +59,22 @@ auth="${home}/.ssh/authorized_keys"
 # Drops this script's key lines from authorized_keys, in place so the owner and mode stay.
 drop_key_lines() {
 	[ -f "${auth}" ] || return 0
-	[ ! -L "${auth}" ] || die "${auth} is a symlink"
 	kept=$(mktemp "${TMPDIR:-/tmp}/hyperi-lab.XXXXXX")
-	grep -vF "${mark}" "${auth}" >"${kept}" || true
+	# 1 says no line is left. Anything above is a failed read, which must not empty the file.
+	grep -vF "${mark}" "${auth}" >"${kept}" || [ "$?" -eq 1 ] || die "couldn't read ${auth}"
 	cat "${kept}" >"${auth}"
 	rm -f "${kept}"
 }
 
 if [ "${mode}" = remove ]; then
-	drop_key_lines
 	rm -f "${sudoers}" "${helper}"
+	[ ! -L "${auth}" ] || die "root access is removed. ${auth} is a symlink, so take the lab key line out of it by hand"
+	drop_key_lines
 	echo "removed the lab key line, ${sudoers} and ${helper}. ${home}/hyperi-agent-lab stays."
 	exit 0
 fi
 
+[ ! -L "${auth}" ] || die "${auth} is a symlink"
 [ "${ack}" = yes ] || die "this gives whoever holds the matching private key root on this Mac. Rerun with --i-understand-this-grants-root, and never on a Mac you work from."
 [ -n "${key}" ] || die "give the public key as one quoted argument"
 [ "$(printf '%s\n' "${key}" | wc -l | tr -d ' ')" -eq 1 ] || die "the public key must be one line"

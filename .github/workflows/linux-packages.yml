@@ -106,6 +106,7 @@ jobs:
         with:
           name: linux-binary-${{ inputs.release-version || 'checkout' }}-${{ matrix.arch }}
           path: dist/
+          overwrite: true
           if-no-files-found: error
 
   # nfpm packs every format and arch from the one spec, on one runner.
@@ -154,12 +155,14 @@ jobs:
         with:
           name: linux-packages${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
           path: dist/
+          overwrite: true
           if-no-files-found: error
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-next-${{ inputs.release-version || 'checkout' }}
           path: next/
+          overwrite: true
           if-no-files-found: error
 
   # Installs through install.sh in a container booted with its distro's service manager, then
@@ -175,18 +178,18 @@ jobs:
           - image: ubuntu:26.04
             # The Azure mirror GitHub runners use, as archive.ubuntu.com can take past 10 min from them.
             boot: mount -o remount,rw /sys/fs/cgroup && sed -i -e 's|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|' -e 's|http://security.ubuntu.com|http://azure.archive.ubuntu.com|' /etc/apt/sources.list.d/ubuntu.sources && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps curl gpg gpgv >/dev/null && exec /usr/lib/systemd/systemd
-            # degraded still means boot finished; containers often have one failed unit.
+            # degraded still means boot finished, as containers often have one failed unit.
             ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: rockylinux/rockylinux:10
             boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng curl gnupg2 >/dev/null && exec /usr/lib/systemd/systemd
-            # degraded still means boot finished; containers often have one failed unit.
+            # degraded still means boot finished, as containers often have one failed unit.
             ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: rockylinux/rockylinux:10
             runner: linux-arm64
             boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng curl gnupg2 >/dev/null && exec /usr/lib/systemd/systemd
             ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
           - image: alpine:3.24
-            boot: apk add -q openrc && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
+            boot: apk add -q openrc coreutils curl gnupg gpgv && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
             ready: test -f /ready
             init: --init
     runs-on: ${{ inputs.test-runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private'][matrix.runner || 'linux-x64'].light }}

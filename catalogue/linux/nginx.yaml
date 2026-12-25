@@ -5,10 +5,8 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# A config naming no error_log or access_log falls back to /var/log/nginx/error.log and
-# access.log, the paths distribution packages build in. A syslog target on unix:/dev/log or the
-# journal's dev-log socket is read from the journal. An if= condition on access_log is not
-# evaluated.
+# A syslog target on unix:/dev/log or the journal's dev-log socket is read from the journal. An
+# if= condition on access_log is not evaluated.
 
 id: nginx
 name: nginx
@@ -24,6 +22,7 @@ config:
   - file: /usr/local/nginx/conf/nginx.conf
   - file: /usr/local/etc/nginx/nginx.conf
 format: nginx
+# The defaults are the paths distribution packages build in.
 logs:
   - part: error
     each: { directive: error_log, default: /var/log/nginx/error.log }

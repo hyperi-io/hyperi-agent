@@ -292,7 +292,15 @@ fn default_event_log(
             tracing::debug!(%overlay, path = %path.display(), "overlay skipped: no file");
             continue;
         }
-        match read_query_list(&path) {
+        let read = read_query_list(&path);
+        // On its own, so one that doesn't parse leaves the rest of the selection.
+        let parsed = read.and_then(|text| {
+            let whole = query::merge(&[&text]).and_then(|(xml, _)| query::from_query_list(&xml));
+            whole
+                .map(|_| text)
+                .map_err(|e| format!("{}: {e}", path.display()))
+        });
+        match parsed {
             Ok(text) => {
                 lists.push(text);
                 on.push(format!("{overlay} ({reason})"));
@@ -522,7 +530,7 @@ mod tests {
                 "{}",
                 true,
                 Some("hyperi-wef-overlay-dc.xml"),
-                None,
+                Some((49, "overlays none")),
             ),
             row(
                 "a level file that does not parse",

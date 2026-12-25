@@ -284,8 +284,13 @@ impl Running {
     /// process death would take with it, stops instead of polling into the next start.
     pub async fn kill(self) {
         self.task.abort();
-        let _ = self.task.await;
+        let ended = self.task.await;
         self.shutdown.cancel();
+        if let Err(e) = ended
+            && e.is_panic()
+        {
+            std::panic::resume_unwind(e.into_panic());
+        }
     }
 }
 
