@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reporting profile",
+  "description": "What a TLS setting is compared with. An axis left out sets nothing, and with extends an axis adds to the base's unless it says replace.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "version"],
+  "properties": {
+    "schema": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "version": { "type": "string", "pattern": "^[A-Za-z0-9.-]{1,32}$" },
+    "title": { "type": "string", "pattern": "^[ -~]{1,200}$" },
+    "source": { "type": "string", "pattern": "^https://[!-~]{1,192}$" },
+    "extends": { "enum": ["cnsa2", "cnsa2-strict"] },
+    "names": {
+      "description": "Names this release does not know, so a new algorithm needs no new release.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "versions": { "$ref": "#/$defs/names" },
+        "ciphers": { "$ref": "#/$defs/names" },
+        "groups": { "$ref": "#/$defs/names" },
+        "signatures": { "$ref": "#/$defs/names" },
+        "certificates": { "$ref": "#/$defs/names" }
+      }
+    },
+    "versions": { "$ref": "#/$defs/axis" },
+    "ciphers": { "$ref": "#/$defs/axis" },
+    "groups": { "$ref": "#/$defs/axis" },
+    "signatures": { "$ref": "#/$defs/axis" },
+    "certificates": { "$ref": "#/$defs/axis" }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$" },
+    "date": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$", "format": "date" },
+    "list": {
+      "oneOf": [
+        { "$ref": "#/$defs/name" },
+        { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/name" } }
+      ]
+    },
+    "axis": {
+      "oneOf": [
+        { "$ref": "#/$defs/list" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow": { "description": "Passes.", "$ref": "#/$defs/list" },
+            "until": {
+              "description": "Passes with a warning up to and including the date, then fails.",
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "date"],
+                "properties": { "name": { "$ref": "#/$defs/name" }, "date": { "$ref": "#/$defs/date" } }
+              }
+            },
+            "require": {
+              "description": "Has to be there. With from, its absence is a warning before that date.",
+              "oneOf": [
+                { "$ref": "#/$defs/name" },
+                {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "oneOf": [
+                      { "$ref": "#/$defs/name" },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name", "from"],
+                        "properties": { "name": { "$ref": "#/$defs/name" }, "from": { "$ref": "#/$defs/date" } }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "replace": { "description": "Takes the place of the base's axis.", "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "names": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string", "pattern": "^0x[0-9A-F]{4}$" },
+          "also": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/name" } }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,375 @@
+{
+  "about": "A version with no setting that fits is told apart from a wrong setting.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-version-limit",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-windows",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "files1.example",
+    "uid": "22222222222222222222222222222222",
+    "os": {
+      "name": "Windows Server 2022",
+      "type": "windows"
+    }
+  },
+  "profile": "cnsa2-strict",
+  "facts": [
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "values": [
+        "TLS 1.2",
+        "TLS 1.3"
+      ],
+      "available": [
+        "TLS 1.0",
+        "TLS 1.1",
+        "TLS 1.2",
+        "TLS 1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "registry",
+      "values": [
+        "curve25519",
+        "nistP256",
+        "nistP384"
+      ],
+      "available": [
+        "curve25519",
+        "nistP256",
+        "nistP384"
+      ]
+    },
+    {
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "TLS_AES_128_GCM_SHA256",
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256"
+      ],
+      "fixed": true
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Windows default, TLS versions: does not meet cnsa2-strict (not allowed: TLSv1.2)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/os-schannel/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "cnsa2-strict"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: TLSv1.2"
+      },
+      "profile": {
+        "name": "cnsa2-strict",
+        "version": "2026-12-25",
+        "hash": "9d2870496a9ffc4f10bb2f77f7e672ea9c8fc46b8a08f29fd482b8731a710ec9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLSv1.2, TLSv1.3",
+        "wanted": "TLSv1.3",
+        "outside": "TLSv1.2",
+        "until": "",
+        "method": "registry",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Windows default, Key exchange groups: does not meet cnsa2-strict (not allowed: x25519, secp256r1, secp384r1, missing: MLKEM1024, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/os-schannel/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "cnsa2-strict"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "not allowed: x25519, secp256r1, secp384r1, missing: MLKEM1024, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "cnsa2-strict",
+        "version": "2026-12-25",
+        "hash": "9d2870496a9ffc4f10bb2f77f7e672ea9c8fc46b8a08f29fd482b8731a710ec9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519, secp256r1, secp384r1",
+        "wanted": "MLKEM1024",
+        "outside": "x25519, secp256r1, secp384r1",
+        "until": "",
+        "method": "registry",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "etcd, Cipher suites: does not meet cnsa2-strict (not allowed: TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/etcd/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "cnsa2-strict"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "not allowed: TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "cnsa2-strict",
+        "version": "2026-12-25",
+        "hash": "9d2870496a9ffc4f10bb2f77f7e672ea9c8fc46b8a08f29fd482b8731a710ec9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256",
+        "wanted": "TLS_AES_256_GCM_SHA384",
+        "outside": "TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256",
+        "until": "",
+        "method": "default",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, cnsa2-strict: 3 checked, 0 passed, 0 warned, 3 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2-strict"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2-strict",
+        "version": "2026-12-25",
+        "hash": "9d2870496a9ffc4f10bb2f77f7e672ea9c8fc46b8a08f29fd482b8731a710ec9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 3,
+        "passed": 0,
+        "warned": 0,
+        "failed": 3,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "os-schannel/tls.versions": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "339c4303e18d75a3e14beee5d6d62227ee357b32d6853402409f32477a1797de",
+        "name": "Windows default",
+        "kind": "os"
+      },
+      "os-schannel/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "03ec53961ce85a649186060b48decdd5fb81ec82c97b25ea568b054547c62800",
+        "name": "Windows default",
+        "kind": "os"
+      },
+      "etcd/tls.ciphers": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "231646632f7663f74cef4f7856a439370e1e5b2621cb9d3d6aef3881ab2d9d2b",
+        "name": "etcd",
+        "kind": "service"
+      }
+    }
+  }
+}

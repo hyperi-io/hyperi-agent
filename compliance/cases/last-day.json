@@ -1,0 +1,361 @@
+{
+  "about": "The last day still passes.",
+  "set": "tls",
+  "now": "2031-12-31T23:59:59Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-last-day",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": "cnsa2",
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "MLKEM1024",
+        "SecP384r1MLKEM1024",
+        "P-384"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.signatures",
+      "method": "config",
+      "values": [
+        "ECDSA+SHA384",
+        "mldsa87"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "EC-P384"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2031-12-31T23:59:59Z",
+      "severity_id": 2,
+      "message": "nginx, Key exchange groups: meets cnsa2 for now (SecP384r1MLKEM1024 until 2031-12-31, secp384r1 until 2031-12-31)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "allowed_until",
+        "status_detail": "SecP384r1MLKEM1024 until 2031-12-31, secp384r1 until 2031-12-31"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "MLKEM1024, SecP384r1MLKEM1024, secp384r1",
+        "wanted": "MLKEM1024, SecP384r1MLKEM1024 until 2031-12-31, secp384r1 until 2031-12-31",
+        "outside": "",
+        "until": "2031-12-31",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2031-12-31T23:59:59Z",
+      "severity_id": 2,
+      "message": "nginx, Signature algorithms: meets cnsa2 for now (ecdsa_secp384r1_sha384 until 2031-12-31)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.signatures",
+        "title": "Signature algorithms"
+      },
+      "compliance": {
+        "control": "tls.signatures",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "allowed_until",
+        "status_detail": "ecdsa_secp384r1_sha384 until 2031-12-31"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "ecdsa_secp384r1_sha384, mldsa87",
+        "wanted": "mldsa87, ecdsa_secp384r1_sha384 until 2031-12-31",
+        "outside": "",
+        "until": "2031-12-31",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2031-12-31T23:59:59Z",
+      "severity_id": 2,
+      "message": "nginx, Certificate key: meets cnsa2 for now (EC-P384 until 2031-12-31)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "allowed_until",
+        "status_detail": "EC-P384 until 2031-12-31"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "EC-P384",
+        "wanted": "ML-DSA-87, EC-P384 until 2031-12-31",
+        "outside": "",
+        "until": "2031-12-31",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2031-12-31T23:59:59Z",
+      "severity_id": 2,
+      "message": "TLS compliance, cnsa2: 3 checked, 0 passed, 3 warned, 0 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "warn",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 3,
+        "passed": 0,
+        "warned": 3,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2031-12-31T23:59:59Z",
+    "results": {
+      "nginx/tls.groups": {
+        "status_id": 2,
+        "status_code": "allowed_until",
+        "seen": "1242d1df7c21e54c62f522b52ec3810781c9325c2614265154c92a5645b0746b",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.signatures": {
+        "status_id": 2,
+        "status_code": "allowed_until",
+        "seen": "95b6af072299fbc5d179b9f758de282111a8a092faab5ee7bf2ddca4b219e0c2",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.certificate": {
+        "status_id": 2,
+        "status_code": "allowed_until",
+        "seen": "62561a5599e0c5a3d30c72688673dbbd51d16873b8204af7019acb519f4abc5c",
+        "name": "nginx",
+        "kind": "service"
+      }
+    }
+  }
+}

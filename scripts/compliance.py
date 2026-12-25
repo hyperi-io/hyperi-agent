@@ -1,0 +1,849 @@
+# /// script
+# requires-python = ">=3.15"
+# dependencies = ["pyyaml>=6.0.5,<7", "jsonschema>=4.26.0,<5"]
+# ///
+# Project:   hyperi-agent
+# File:      scripts/compliance.py
+# Purpose:   The reference compliance judge, and the check that compliance/ agrees with itself
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Usage: uv run scripts/compliance.py [--write]
+# It checks every case and the JSON twin, and exits 1 on a difference. --write renders the twin
+# and fills in the records of a case that has none.
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Self
+
+import jsonschema
+import yaml
+from referencing import Registry, Resource
+
+ROOT = Path(__file__).resolve().parent.parent / "compliance"
+TWIN = ROOT / "compliance.json"
+AXES = ("versions", "ciphers", "groups", "signatures", "certificates")
+
+type Doc = dict[str, Any]
+
+PASS, WARN, UNKNOWN, FAIL, OTHER = "pass", "warn", "unknown", "fail", "other"
+STATUS = {
+    UNKNOWN: (0, "Unknown"),
+    PASS: (1, "Pass"),
+    WARN: (2, "Warning"),
+    FAIL: (3, "Fail"),
+    OTHER: (99, "Other"),
+}
+# The summary takes the last of these any check has.
+WORSE = (OTHER, PASS, WARN, UNKNOWN, FAIL)
+COUNTED = {
+    PASS: "passed",
+    WARN: "warned",
+    FAIL: "failed",
+    UNKNOWN: "unreadable",
+    OTHER: "not_in_use",
+}
+SEVERITY = {"low": 2, "medium": 3, "high": 4, "critical": 5}
+UNREADABLE = {
+    "permission_denied": "the reader has no permission",
+    "not_found": "its settings were not found",
+    "timeout": "reading it took too long",
+    "too_large": "its settings are over the size limit",
+    "not_set": "it is not set, and this version's default is not known",
+    "untrusted": "an account that is not an administrator can change its settings",
+    "error": "its settings could not be read",
+}
+SAYS = {
+    PASS: "{target}, {title}: meets {against}",
+    WARN: "{target}, {title}: meets {against} for now ({detail})",
+    FAIL: "{target}, {title}: does not meet {against} ({detail})",
+    UNKNOWN: "{target}, {title}: could not be checked ({detail})",
+    OTHER: "{target}, {title}: does not apply ({detail})",
+}
+FULL_EVERY = timedelta(hours=24)
+MAX_NAME, MAX_VALUE, MAX_DETAIL, MAX_TEXT = 64, 256, 500, 800
+# A list inside a detail, which leaves room for the words around it.
+MAX_PART = 150
+# More values than this and a fact is too large to judge.
+MAX_VALUES = 512
+VERSION = r"\d{1,9}(\.\d{1,9}){0,7}"
+# What a config setting can say without being on the check's list and still be shown.
+PLAIN_WORDS = frozenset(
+    ("yes", "no", "on", "off", "true", "false", "enabled", "disabled", "none")
+)
+NOT_SHOWN = "a value not shown"
+
+
+class ProfileError(ValueError):
+    """A profile that can't be used, with the reason."""
+
+    code = "profile_error"
+
+
+class ChecksError(ValueError):
+    """A site's check file that can't be used, with the reason."""
+
+    code = "checks_error"
+
+
+def norm(name: str) -> str:
+    """Return the form in which two spellings of a name are equal."""
+    return re.sub(r"[-. ]", "_", name.lower())
+
+
+def width(text: str) -> int:
+    """Return the length of text in JSON, where a quote or a backslash takes two."""
+    return len(text) + text.count('"') + text.count("\\")
+
+
+def clean(value: Any, limit: int = MAX_VALUE) -> str:
+    """Return value as printable ASCII, cut to limit characters of JSON."""
+    text = re.sub(r"[^\x20-\x7e]", "?", str(value)[:limit])
+    while width(text) > limit:
+        text = text[:-1]
+    return text
+
+
+def joined(items: Sequence[str], limit: int = MAX_TEXT) -> str:
+    """Return items as one list, saying how many did not fit in limit."""
+    text = ", ".join(items)
+    kept = len(items)
+    while width(text) > limit:
+        kept -= 1
+        text = ", ".join(items[:kept]) + f" and {len(items) - kept} more"
+    return text
+
+
+def as_list(value: Any) -> list[Any]:
+    """Return one item, or a list of them, as a list."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+@dataclass(frozen=True, slots=True)
+class Axis:
+    """What one axis of a profile takes.
+
+    Attributes:
+        allow: Names that pass.
+        until: Names that pass with a warning, up to and including a date.
+        require: Names that must be there, each from a date or always.
+    """
+
+    allow: tuple[str, ...] = ()
+    until: tuple[tuple[str, date], ...] = ()
+    require: tuple[tuple[str, date | None], ...] = ()
+
+    def wanted(self) -> str:
+        """Return each accepted name, with its last day where it has one."""
+        return joined([*self.allow, *(f"{n} until {day}" for n, day in self.until)])
+
+    def accepts(self, name: str, today: date) -> bool:
+        """Return whether a name passes today, with a warning or without."""
+        return bool(match(name, self.allow)) or any(
+            match(name, [n]) and today <= day for n, day in self.until
+        )
+
+
+def match(name: str, entries: Sequence[str]) -> str | None:
+    """Return the entry that takes name, an RSA entry taking its size or larger."""
+    if name in entries:
+        return name
+    if not name.startswith("RSA-"):
+        return None
+    sizes = [int(entry[4:]) for entry in entries if entry.startswith("RSA-")]
+    fits = [size for size in sizes if size <= int(name[4:])]
+    return f"RSA-{max(fits)}" if fits else None
+
+
+@dataclass(frozen=True, slots=True)
+class Names:
+    """Every spelling of every known name, per axis."""
+
+    index: dict[str, dict[str, str]]
+
+    @classmethod
+    def load(cls, *docs: Mapping[str, Any]) -> Self:
+        """Return the names of docs, an earlier one winning over a later one."""
+        index: dict[str, dict[str, str]] = {axis: {} for axis in AXES}
+        for doc in docs:
+            for axis, rows in doc.items():
+                for name, row in rows.items() if axis in index else ():
+                    code = [row["code"]] if "code" in row else []
+                    for spelling in [name, *row.get("also", []), *code]:
+                        index[axis].setdefault(norm(spelling), name)
+        return cls(index)
+
+    def find(self, axis: str, name: str) -> str | None:
+        """Return the IANA name for any spelling of it."""
+        if not name.isascii():
+            return None
+        rsa = re.fullmatch(r"rsa_(\d{3,5})", norm(name))
+        if axis == "certificates" and rsa:
+            return f"RSA-{rsa[1]}"
+        return self.index[axis].get(norm(name))
+
+    def canonical(self, axis: str, values: Sequence[str]) -> list[str]:
+        """Return values by IANA name, each once, in the order found."""
+        found = (self.find(axis, v) or clean(v, MAX_NAME) for v in values)
+        return list(dict.fromkeys(found))
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    """A profile with its base merged in."""
+
+    name: str
+    version: str
+    axes: dict[str, Axis]
+    names: Doc
+
+    def digest(self) -> str:
+        """Return the SHA-256 of the lists and names, the same in every reporter."""
+        lines = [f"{self.name} {self.version}"]
+        for key in AXES:
+            for name, row in sorted(self.names.get(key, {}).items()):
+                also = ",".join(norm(other) for other in row.get("also", []))
+                lines.append(f"{key} name {norm(name)} {row.get('code', '-')} {also}")
+        for key in AXES:
+            axis = self.axes.get(key, Axis())
+            lines += [f"{key} allow {n}" for n in axis.allow]
+            lines += [f"{key} until {n} {day}" for n, day in axis.until]
+            lines += [f"{key} require {n} {day or '-'}" for n, day in axis.require]
+        return hashlib.sha256("\n".join(lines).encode("ascii")).hexdigest()
+
+
+def read_axis(key: str, value: Any, names: Names) -> Axis:
+    """Return one axis with every name looked up."""
+
+    def known(name: str) -> str:
+        found = names.find(key, name)
+        if found is None:
+            raise ProfileError(f"{key}: {clean(name, MAX_NAME)} is not a known name")
+        return found
+
+    body = value if isinstance(value, dict) else {"allow": value}
+    until = [
+        (known(entry["name"]), date.fromisoformat(entry["date"]))
+        for entry in as_list(body.get("until"))
+    ]
+    require: list[tuple[str, date | None]] = []
+    for entry in as_list(body.get("require")):
+        if isinstance(entry, dict):
+            starts = date.fromisoformat(entry["from"])
+            require.append((known(entry["name"]), starts))
+        else:
+            require.append((known(entry), None))
+    allow = [known(name) for name in as_list(body.get("allow"))]
+    return Axis(tuple(allow), tuple(until), tuple(require))
+
+
+def merge(base: Axis, more: Axis) -> Axis:
+    """Return base with more added, a name now allowed losing its end date."""
+    allow = tuple(dict.fromkeys([*base.allow, *more.allow]))
+    until = {n: day for n, day in [*base.until, *more.until] if n not in allow}
+    require = dict([*base.require, *more.require])
+    return Axis(allow, tuple(until.items()), tuple(require.items()))
+
+
+def load_profile(
+    doc: Doc, builtin: Mapping[str, Doc], names_doc: Doc
+) -> tuple[Profile, Names]:
+    """Return the profile doc describes, and the names it can use.
+
+    Raises:
+        ProfileError: The profile breaks its schema, has a name nothing knows or takes a
+            built-in's name.
+    """
+    rule = schema("profile")
+    for key in doc:
+        if key not in rule["properties"]:
+            raise ProfileError(f"{clean(key, MAX_NAME)} is not a key of a profile")
+    try:
+        jsonschema.validate(doc, rule, format_checker=jsonschema.FormatChecker())
+    except jsonschema.ValidationError as e:
+        where = e.absolute_path[0] if e.absolute_path else "the profile"
+        raise ProfileError(f"{where} is not valid") from e
+    if doc["name"] in builtin and doc != builtin[doc["name"]]:
+        raise ProfileError(f"name: {doc['name']} is a built-in profile's")
+    names = Names.load(names_doc, doc.get("names", {}))
+    base = doc.get("extends")
+    if base is not None and base not in builtin:
+        raise ProfileError(f"extends: {base} is not a built-in profile")
+    under = builtin[base] if base else {}
+    axes = {key: read_axis(key, under[key], names) for key in AXES if key in under}
+    for key in (key for key in AXES if key in doc):
+        axis = read_axis(key, doc[key], names)
+        replaces = isinstance(doc[key], dict) and doc[key].get("replace", False)
+        axes[key] = axis if replaces or key not in axes else merge(axes[key], axis)
+    return Profile(doc["name"], doc["version"], axes, doc.get("names", {})), names
+
+
+def load_checks(rows: list[Doc]) -> dict[str, Doc]:
+    """Return a site's checks by id.
+
+    Raises:
+        ChecksError: One breaks the schema, is not in the set site or is there twice.
+    """
+    try:
+        jsonschema.validate({"schema": 1, "checks": rows}, schema("checks"))
+    except jsonschema.ValidationError as e:
+        path = list(e.absolute_path)
+        where = f"check {path[1] + 1}" if len(path) > 1 else "the file"
+        raise ChecksError(f"{where} is not valid") from e
+    checks: dict[str, Doc] = {}
+    for check in rows:
+        if not check["id"].startswith("site.") or "read" not in check:
+            raise ChecksError(f"{check['id']} is not a site's own check")
+        if "profile" in check["want"]:
+            raise ChecksError(f"{check['id']} asks for a profile")
+        if check["id"] in checks:
+            raise ChecksError(f"{check['id']} is there twice")
+        checks[check["id"]] = check
+    return checks
+
+
+def load_state(doc: Any, now: datetime) -> Doc | None:
+    """Return the last scan's state, or None for one that can't be right."""
+    if not jsonschema.Draft202012Validator(schema("state")).is_valid(doc):
+        return None
+    try:
+        full = datetime.fromisoformat(doc["full"])
+    except ValueError:
+        return None
+    return doc if full <= now else None
+
+
+@dataclass(slots=True)
+class Verdict:
+    """What one check found."""
+
+    result: str
+    code: str
+    detail: str = ""
+    found: str = ""
+    wanted: str = ""
+    outside: str = ""
+    until: str = ""
+    live: str = ""
+    values: tuple[str, ...] = ()
+
+    def seen(self) -> str:
+        """Return the SHA-256 of every value found, as a list in a record can be cut."""
+        return hashlib.sha256("\n".join(self.values).encode("ascii")).hexdigest()
+
+
+def why_unreadable(fact: Doc) -> str | None:
+    """Return why a fact has nothing to judge, or None when it has."""
+    if "unreadable" in fact:
+        return fact["unreadable"]
+    if len(fact.get("values", [])) > MAX_VALUES:
+        return "too_large"
+    return None
+
+
+def unreadable(code: str, wanted: str) -> Verdict:
+    """Return the verdict on a fact nothing could read."""
+    return Verdict(UNKNOWN, code, UNREADABLE[code], wanted=wanted)
+
+
+@dataclass(slots=True)
+class Grades:
+    """The names of one fact by what the profile says of each."""
+
+    refused: list[str] = field(default_factory=list)
+    expired: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
+    dated: list[tuple[str, date]] = field(default_factory=list)
+
+
+def grade(
+    found: Sequence[str], key: str, axis: Axis, names: Names, today: date
+) -> Grades:
+    """Sort names by what the axis says of each."""
+    grades = Grades()
+    until = dict(axis.until)
+    for name in found:
+        if names.find(key, name) is None:
+            grades.unknown.append(name)
+        elif not match(name, axis.allow):
+            entry = match(name, list(until))
+            if entry is None:
+                grades.refused.append(name)
+            elif today > until[entry]:
+                grades.expired.append(name)
+            else:
+                grades.dated.append((name, until[entry]))
+    return grades
+
+
+def version_limited(
+    fact: Doc, key: str, axis: Axis, names: Names, absent: Sequence[str], today: date
+) -> bool:
+    """Return whether no setting of the installed version meets the profile."""
+    if fact.get("fixed", False):
+        return True
+    if "available" not in fact:
+        return False
+    available = names.canonical(key, fact["available"])
+    none_fits = not any(axis.accepts(name, today) for name in available)
+    return none_fits or any(name not in available for name in absent)
+
+
+def judge_axis(
+    fact: Doc, live: Doc | None, key: str, profile: Profile, names: Names, today: date
+) -> Verdict:
+    """Judge one TLS fact, with the live test of it where there was one."""
+    axis = profile.axes.get(key)
+    if axis is None:
+        return Verdict(OTHER, "not_in_profile", "the profile sets nothing for it")
+    off = fact.get("off", False)
+    why = why_unreadable(fact)
+    if why is None and not off and not fact["values"]:
+        why = "not_set"
+    readable = why is None
+    values = names.canonical(key, fact.get("values", [])) if readable else []
+    seen = names.canonical(key, live.get("values", [])) if live else []
+    extra = [name for name in seen if name not in values]
+    state = ""
+    if live and "values" not in live:
+        state = "failed"
+    elif live:
+        state = "differs" if readable and extra else "agrees" if readable else "only"
+    if why is not None:
+        verdict = unreadable(why, axis.wanted())
+        verdict.found = joined(seen)
+    elif not values and not seen:
+        return Verdict(OTHER, "tls_off", "TLS is off", wanted=axis.wanted(), live=state)
+    else:
+        shown = [*values, *(f"{name} (live)" for name in extra)]
+        verdict = Verdict(PASS, "met", found=joined(shown), wanted=axis.wanted())
+    verdict.live, verdict.values = state, (*values, *extra)
+    from_config = grade(values, key, axis, names, today)
+    both = grade([*values, *extra], key, axis, names, today)
+    missing = [(n, day) for n, day in axis.require if readable and n not in values]
+    absent = [name for name, day in missing if day is None or today >= day]
+    verdict.outside = joined([*both.refused, *both.expired])
+    if both.refused or both.expired or absent:
+        parts = [
+            f"{said}: {joined(found, MAX_PART)}"
+            for said, found in (
+                ("not allowed", both.refused),
+                ("no longer allowed", both.expired),
+                ("missing", absent),
+            )
+            if found
+        ]
+        verdict.result = FAIL
+        if version_limited(fact, key, axis, names, absent, today):
+            verdict.code = "version_limit"
+            parts.append("this version has no setting that meets the profile")
+        elif readable and not (from_config.refused or from_config.expired or absent):
+            verdict.code = "live_differs"
+            parts.append("the config does not show it, the running service does")
+        else:
+            first = "expired" if both.expired else "missing"
+            verdict.code = "not_allowed" if both.refused else first
+        if not readable:
+            parts.append("seen by the live test alone, as the config was not read")
+        verdict.detail = joined(parts, MAX_DETAIL)
+    elif readable and both.unknown:
+        verdict.result, verdict.code = UNKNOWN, "unrecognized"
+        verdict.detail = f"not recognised: {joined(both.unknown, MAX_PART)}"
+    elif readable and (both.dated or missing):
+        last_days = [day for _, day in both.dated]
+        last_days += [day - timedelta(days=1) for _, day in missing if day]
+        verdict.until = min(last_days).isoformat()
+        parts = [f"{name} until {day}" for name, day in both.dated]
+        parts += [f"{name} needed from {day}" for name, day in missing]
+        verdict.result, verdict.code = WARN, "allowed_until"
+        verdict.detail = joined(parts, MAX_DETAIL)
+    return verdict
+
+
+def version_key(text: str) -> list[int]:
+    """Return the numbers of a dotted version, so that 1.0 and 1.0.0 are equal."""
+    parts = [int(part) for part in text.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return parts
+
+
+def shown(value: str, check: Doc) -> str:
+    """Return a value, or words in its place where it could be a secret."""
+    kind, wanted = next(iter(check["want"].items()))
+    if kind == "present":
+        return "present"
+    listed = {str(entry).lower() for entry in as_list(wanted)}
+    safe = (
+        next(iter(check["read"])) in ("package", "file", "service")
+        or value.lower() in listed | PLAIN_WORDS
+        or (kind == "at_least" and re.fullmatch(VERSION, value))
+    )
+    return value if safe else NOT_SHOWN
+
+
+def judge_value(fact: Doc, check: Doc) -> Verdict:
+    """Judge a fact that is not about TLS against what its check wants."""
+    kind, wanted = next(iter(check["want"].items()))
+    if kind == "present":
+        asked = "present" if wanted else "absent"
+    else:
+        lead = {"one_of": "", "none_of": "none of ", "at_least": "at least "}[kind]
+        asked = lead + joined([str(entry) for entry in as_list(wanted)])
+    why = why_unreadable(fact)
+    if why is None and kind != "present" and not fact["values"]:
+        why = "not_set"
+    if why is not None:
+        return unreadable(why, asked)
+    values = [clean(value) for value in fact["values"]]
+    odd: list[str] = []
+    if kind == "present":
+        outside: list[str] = []
+        wrong = bool(values) != wanted
+    elif kind == "at_least":
+        odd = [v for v in values if not re.fullmatch(VERSION, v)]
+        floor = version_key(wanted)
+        outside = [v for v in values if v not in odd and version_key(v) < floor]
+        wrong = bool(outside)
+    else:
+        listed = {str(entry).lower() for entry in as_list(wanted)}
+        outside = [v for v in values if (v.lower() in listed) == (kind == "none_of")]
+        wrong = bool(outside)
+    said = list(dict.fromkeys(shown(value, check) for value in values)) or ["absent"]
+    verdict = Verdict(PASS, "met", found=joined(said), wanted=asked)
+    verdict.values = tuple(values)
+    if wrong:
+        verdict.result, verdict.code = FAIL, "not_allowed"
+        verdict.outside = joined(
+            list(dict.fromkeys(shown(value, check) for value in outside))
+        )
+        found = joined(said, MAX_PART)
+        verdict.detail = f"found {found}, wanted {joined([asked], MAX_PART)}"
+    elif odd:
+        verdict.result, verdict.code = UNKNOWN, "unrecognized"
+        verdict.detail = "its value is not a plain version number"
+    return verdict
+
+
+@dataclass(frozen=True, slots=True)
+class Scan:
+    """What every record of one scan says about it."""
+
+    case: Doc
+    reference: Doc
+
+    def uid(self, target: str, check: str) -> str:
+        """Return the id of one finding, which no other host shares."""
+        device = self.case["device"]
+        return f"{device['hostname'].lower()}/{device['uid']}/{target}/{check}"
+
+    def record(
+        self,
+        uid: str,
+        title: str,
+        reason: str,
+        verdict: Verdict,
+        severity: int,
+        said: str,
+    ) -> Doc:
+        """Return the fields a check record and a summary share."""
+        activity = 1 if reason == "start" else 2
+        if verdict.code == "removed":
+            activity = 3
+        status_id, status = STATUS[verdict.result]
+        now = datetime.fromisoformat(self.case["now"]).astimezone(UTC)
+        return {
+            "activity_id": activity,
+            "category_uid": 2,
+            "class_name": "Compliance Finding",
+            "class_uid": 2003,
+            "type_uid": 200300 + activity,
+            "time": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "severity_id": severity,
+            "message": clean(said, MAX_TEXT),
+            "metadata": {
+                "version": "1.10.0",
+                "product": {"vendor_name": "HyperI", **self.case["product"]},
+            },
+            "device": self.case["device"],
+            "finding_info": {"uid": uid, "title": title},
+            "compliance": {
+                "control": uid.rsplit("/", 1)[1],
+                "standards": [self.reference["name"]],
+                "status_id": status_id,
+                "status": status,
+                "status_code": verdict.code,
+                "status_detail": verdict.detail,
+            },
+            "profile": self.reference,
+            "report": {
+                "schema": 1,
+                "reason": reason,
+                "scan_uid": self.case["scan_uid"],
+                "checker_hash": self.case["checker_hash"],
+            },
+        }
+
+    def check(
+        self,
+        check: Doc,
+        target: Doc,
+        method: str,
+        reason: str,
+        verdict: Verdict,
+        lost: bool = False,
+    ) -> Doc:
+        """Return the record of one check on one target.
+
+        Args:
+            check: The check, with its id and title.
+            target: What it looked at.
+            method: Where the value came from.
+            reason: Why the record is sent.
+            verdict: What the check found.
+            lost: Whether the last scan could still tell, which makes an unknown matter
+                as much as a failure.
+        """
+        failed = SEVERITY[check.get("severity", "high")]
+        unsure = failed if lost else 2
+        severity = {FAIL: failed, WARN: 2, UNKNOWN: unsure}.get(verdict.result, 1)
+        uid = self.uid(target["id"], check["id"])
+        says = SAYS[verdict.result]
+        if verdict.code == "removed":
+            says = "{target}, {title}: is no longer checked"
+        said = says.format(
+            target=target["name"],
+            title=check["title"],
+            against=self.reference["name"],
+            detail=verdict.detail,
+        )
+        out = self.record(uid, check["title"], reason, verdict, severity, said)
+        out["target"] = {
+            key: clean(target.get(key, ""))
+            for key in ("id", "name", "kind", "version", "path", "role")
+        }
+        out["check"] = {
+            "found": verdict.found,
+            "wanted": verdict.wanted,
+            "outside": verdict.outside,
+            "until": verdict.until,
+            "method": method,
+            "live": verdict.live,
+        }
+        return out
+
+    def summary(
+        self, title: str, start: bool, verdict: Verdict, counts: Doc, said: str
+    ) -> Doc:
+        """Return the record that closes the scan."""
+        uid = self.uid("summary", f"{self.case['set']}.summary")
+        severity = {PASS: 1, OTHER: 1, FAIL: 4}.get(verdict.result, 2)
+        if verdict.code in (ProfileError.code, ChecksError.code):
+            severity = 4
+        reason = "start" if start else "interval"
+        out = self.record(uid, f"{title} summary", reason, verdict, severity, said)
+        out["report"] |= {"interval_secs": self.case["interval_secs"]} | counts
+        return out
+
+
+def judge_all(
+    case: Doc, checks: Mapping[str, Doc], profile: Profile, names: Names, today: date
+) -> list[tuple[Doc, Doc, Verdict]]:
+    """Return each target and check once, with its worst fact and the verdict on it."""
+    tested = {
+        (fact["target"]["id"], fact["check"]): fact
+        for fact in case["facts"]
+        if fact["method"] == "live"
+    }
+    worst: dict[tuple[str, str], tuple[Doc, Doc, Verdict]] = {}
+    for fact in (fact for fact in case["facts"] if fact["method"] != "live"):
+        check, key = checks[fact["check"]], (fact["target"]["id"], fact["check"])
+        if axis := check["want"].get("profile"):
+            verdict = judge_axis(fact, tested.get(key), axis, profile, names, today)
+        else:
+            verdict = judge_value(fact, check)
+        ranks = WORSE.index(verdict.result)
+        if key not in worst or ranks > WORSE.index(worst[key][2].result):
+            worst[key] = (fact, check, verdict)
+    return list(worst.values())
+
+
+def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
+    """Return the records one scan sends, and the state the next scan needs."""
+    now = datetime.fromisoformat(case["now"]).astimezone(UTC)
+    before = load_state(case.get("state"), now)
+    start = before is None or before["boot"] != case["boot"]
+    title = shared["checks"]["sets"].get(case["set"], case["set"])
+    counts = {"checks": 0} | dict.fromkeys(COUNTED.values(), 0)
+    doc = case.get("profile", {"schema": 1, "name": case["set"], "version": "0"})
+    if isinstance(doc, str):
+        doc = shared["profiles"].get(doc, {"name": doc})
+    try:
+        if "schema" not in doc:
+            raise ProfileError("this reporter has no profile of that name")
+        profile, names = load_profile(doc, shared["profiles"], shared["names"])
+        ours = {check["id"]: check for check in shared["checks"]["checks"]}
+        checks = load_checks(case["checks"]) if "checks" in case else ours
+    except (ProfileError, ChecksError) as e:
+        label, version = clean(doc.get("name", ""), MAX_NAME), doc.get("version", "")
+        what = f"profile {label}"
+        if isinstance(e, ChecksError):
+            label, version, what = title, "", "the check file"
+        scan = Scan(case, {"name": label, "version": clean(version, 32), "hash": ""})
+        verdict = Verdict(UNKNOWN, e.code, clean(e, MAX_DETAIL))
+        said = f"{title}: nothing was checked, as {what} can't be used ({e})"
+        return [scan.summary(title, start, verdict, counts, said)], before
+    reference = {
+        "name": profile.name,
+        "version": profile.version,
+        "hash": profile.digest(),
+    }
+    if "checks" in case:
+        reference = {"name": title, "version": "", "hash": case["checks_hash"]}
+    scan = Scan(case, reference)
+    old = before["results"] if before else {}
+    daily = not start and now - datetime.fromisoformat(before["full"]) >= FULL_EVERY
+    sent, results, worst = [], {}, OTHER
+    for fact, check, verdict in judge_all(case, checks, profile, names, now.date()):
+        target = fact["target"]
+        counts["checks"] += 1
+        counts[COUNTED[verdict.result]] += 1
+        worst = max(worst, verdict.result, key=WORSE.index)
+        row = f"{target['id']}/{check['id']}"
+        result = {
+            "status_id": STATUS[verdict.result][0],
+            "status_code": verdict.code,
+            "seen": verdict.seen(),
+            "name": clean(target["name"]),
+            "kind": target["kind"],
+        }
+        results[row] = result
+        was = old.get(row, {})
+        reason = "start" if start else "daily" if daily else ""
+        if not start and any(
+            was.get(key) != result[key] for key in ("status_id", "status_code", "seen")
+        ):
+            reason = "change"
+        if reason:
+            lost = was.get("status_id", 0) != 0
+            method = fact["method"]
+            sent.append(scan.check(check, target, method, reason, verdict, lost))
+    for row, was in old.items():
+        if row not in results:
+            target_id, check_id = row.split("/")
+            gone = {"id": target_id, "name": was["name"], "kind": was["kind"]}
+            check = checks.get(check_id, {"id": check_id, "title": check_id})
+            verdict = Verdict(OTHER, "removed", "it is no longer there to check")
+            reason = "start" if start else "change"
+            sent.append(scan.check(check, gone, "", reason, verdict))
+    about = f"{title}, {profile.name}" if "checks" not in case else title
+    said = (
+        f"{about}: {counts['checks']} checked, "
+        f"{counts['passed']} passed, {counts['warned']} warned, "
+        f"{counts['failed']} failed, {counts['unreadable']} could not be checked, "
+        f"{counts['not_in_use']} not applicable"
+    )
+    closing = Verdict(worst, {PASS: "met", OTHER: "none_apply"}.get(worst, worst))
+    sent.append(scan.summary(title, start, closing, counts, said))
+    full = sent[-1]["time"] if start or daily else before["full"]
+    state = {"schema": 1, "boot": case["boot"], "full": full, "results": results}
+    return sent, state
+
+
+def schema(name: str) -> Doc:
+    """Return one of the schemas."""
+    path = ROOT / "schema" / f"{name}.schema.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_yaml(path: Path) -> Doc:
+    """Return a YAML file."""
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def shared_files() -> Doc:
+    """Return the shared files as one document, which is what the JSON twin holds."""
+    profiles = sorted((ROOT / "profiles").glob("*.yaml"))
+    return {
+        "schema": 1,
+        "profiles": {path.stem: read_yaml(path) for path in profiles},
+        "names": read_yaml(ROOT / "names.yaml"),
+        "checks": read_yaml(ROOT / "checks.yaml"),
+    }
+
+
+def pretty(doc: Any) -> str:
+    """Return doc as the text the repo keeps."""
+    return json.dumps(doc, indent=2, ensure_ascii=True) + "\n"
+
+
+def check_case(path: Path, shared: Doc, write: bool) -> list[str]:
+    """Return what is wrong with one case, filling in its records if it has none."""
+    case = json.loads(path.read_text(encoding="utf-8"))
+    jsonschema.validate(case, schema("case"))
+    records, state = run_scan(case, shared)
+    rule = jsonschema.Draft202012Validator(schema("record"))
+    problems = []
+    for sent in records:
+        size = len(json.dumps(sent, separators=(",", ":")))
+        problems += [f"{e.json_path} {e.message}" for e in rule.iter_errors(sent)]
+        if size > 7000:
+            problems.append(f"a record is {size} bytes, over 7000")
+    want = {"records": records, "state_after": state}
+    if write and "records" not in case:
+        path.write_text(pretty(case | want), encoding="utf-8", newline="\n")
+    elif {key: case.get(key) for key in want} != want:
+        problems.append("the judge gives other records")
+    return [f"cases/{path.name}: {problem}" for problem in problems]
+
+
+def check_examples() -> list[str]:
+    """Return what is wrong with the examples of the product record."""
+    record = Resource.from_contents(schema("record"))
+    registry = Registry().with_resource("record.schema.json", record)
+    rule = jsonschema.Draft202012Validator(schema("product"), registry=registry)
+    return [
+        f"examples/{path.name}: {e.json_path} {e.message}"
+        for path in sorted((ROOT / "examples").glob("product-*.json"))
+        for e in rule.iter_errors(json.loads(path.read_text(encoding="utf-8")))
+    ]
+
+
+def main() -> int:
+    """Check the shared files, or write what is generated from them."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--write", action="store_true")
+    write = parser.parse_args().write
+    shared, problems = shared_files(), []
+    for name, doc in shared["profiles"].items():
+        load_profile(doc, {}, shared["names"])
+        if doc["name"] != name:
+            problems.append(f"profiles/{name}.yaml is named {doc['name']}")
+    jsonschema.validate(shared["checks"], schema("checks"))
+    if write:
+        TWIN.write_text(pretty(shared), encoding="utf-8", newline="\n")
+    elif not TWIN.is_file() or TWIN.read_text(encoding="utf-8") != pretty(shared):
+        problems.append("compliance.json is not what --write renders")
+    problems += check_examples()
+    cases = sorted((ROOT / "cases").glob("*.json"))
+    for path in cases:
+        problems += check_case(path, shared, write)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    print(f"{len(cases)} cases, {len(problems)} problems")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

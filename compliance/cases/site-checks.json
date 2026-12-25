@@ -1,0 +1,608 @@
+{
+  "about": "A site's own checks, none of them about TLS, on the same record.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-checks",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.ssh-root-login",
+      "title": "SSH root login",
+      "severity": "critical",
+      "target": "SSH server",
+      "read": {
+        "setting": {
+          "file": "/etc/ssh/sshd_config",
+          "format": "words",
+          "key": "PermitRootLogin",
+          "default": "prohibit-password"
+        }
+      },
+      "want": {
+        "one_of": [
+          "no",
+          "prohibit-password"
+        ]
+      }
+    },
+    {
+      "id": "site.agent-version",
+      "title": "Agent version",
+      "severity": "low",
+      "target": "hyperi-agent",
+      "read": {
+        "package": {
+          "name": "hyperi-agent"
+        }
+      },
+      "want": {
+        "at_least": "0.4.0"
+      }
+    },
+    {
+      "id": "site.no-telnet",
+      "title": "Telnet server",
+      "severity": "medium",
+      "target": "telnetd",
+      "read": {
+        "package": {
+          "name": "telnetd"
+        }
+      },
+      "want": {
+        "present": false
+      }
+    },
+    {
+      "id": "site.shadow-mode",
+      "title": "Password file mode",
+      "target": "shadow",
+      "read": {
+        "file": {
+          "path": "/etc/shadow",
+          "property": "mode"
+        }
+      },
+      "want": {
+        "one_of": [
+          "0640",
+          "0600",
+          "0000"
+        ]
+      }
+    },
+    {
+      "id": "site.cache-memory",
+      "title": "Cache memory",
+      "severity": "low",
+      "target": "cache",
+      "read": {
+        "setting": {
+          "file": "/etc/cache.conf",
+          "format": "key-value",
+          "key": "memory"
+        }
+      },
+      "want": {
+        "at_least": "512"
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "ssh-root-login",
+        "name": "SSH server",
+        "kind": "site",
+        "path": "/etc/ssh/sshd_config"
+      },
+      "check": "site.ssh-root-login",
+      "method": "config",
+      "values": [
+        "no"
+      ]
+    },
+    {
+      "target": {
+        "id": "agent-version",
+        "name": "hyperi-agent",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.agent-version",
+      "method": "config",
+      "values": [
+        "0.4.10"
+      ]
+    },
+    {
+      "target": {
+        "id": "no-telnet",
+        "name": "telnetd",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.no-telnet",
+      "method": "config",
+      "values": []
+    },
+    {
+      "target": {
+        "id": "shadow-mode",
+        "name": "shadow",
+        "kind": "site",
+        "path": "/etc/shadow"
+      },
+      "check": "site.shadow-mode",
+      "method": "config",
+      "values": [
+        "0640"
+      ]
+    },
+    {
+      "target": {
+        "id": "cache-memory",
+        "name": "cache",
+        "kind": "site",
+        "path": "/etc/cache.conf"
+      },
+      "check": "site.cache-memory",
+      "method": "config",
+      "values": [
+        "1024"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "SSH server, SSH root login: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/ssh-root-login/site.ssh-root-login",
+        "title": "SSH root login"
+      },
+      "compliance": {
+        "control": "site.ssh-root-login",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "ssh-root-login",
+        "name": "SSH server",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/ssh/sshd_config",
+        "role": ""
+      },
+      "check": {
+        "found": "no",
+        "wanted": "no, prohibit-password",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "hyperi-agent, Agent version: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/agent-version/site.agent-version",
+        "title": "Agent version"
+      },
+      "compliance": {
+        "control": "site.agent-version",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "agent-version",
+        "name": "hyperi-agent",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "0.4.10",
+        "wanted": "at least 0.4.0",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "telnetd, Telnet server: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/no-telnet/site.no-telnet",
+        "title": "Telnet server"
+      },
+      "compliance": {
+        "control": "site.no-telnet",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "no-telnet",
+        "name": "telnetd",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "absent",
+        "wanted": "absent",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "shadow, Password file mode: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/shadow-mode/site.shadow-mode",
+        "title": "Password file mode"
+      },
+      "compliance": {
+        "control": "site.shadow-mode",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "shadow-mode",
+        "name": "shadow",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/shadow",
+        "role": ""
+      },
+      "check": {
+        "found": "0640",
+        "wanted": "0640, 0600, 0000",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "cache, Cache memory: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/cache-memory/site.cache-memory",
+        "title": "Cache memory"
+      },
+      "compliance": {
+        "control": "site.cache-memory",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "cache-memory",
+        "name": "cache",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/cache.conf",
+        "role": ""
+      },
+      "check": {
+        "found": "1024",
+        "wanted": "at least 512",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "Site checks: 5 checked, 5 passed, 0 warned, 0 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 5,
+        "passed": 5,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "ssh-root-login/site.ssh-root-login": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "9390298f3fb0c5b160498935d79cb139aef28e1c47358b4bbba61862b9c26e59",
+        "name": "SSH server",
+        "kind": "site"
+      },
+      "agent-version/site.agent-version": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "e86bee6c458188882c8b725f1827a40b84c7e728d48970bed1374883faf1b205",
+        "name": "hyperi-agent",
+        "kind": "site"
+      },
+      "no-telnet/site.no-telnet": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "telnetd",
+        "kind": "site"
+      },
+      "shadow-mode/site.shadow-mode": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "d39f0369dcf28ae41948a2cfbe199deffa84745e7223ec88f88e76a92b4fee43",
+        "name": "shadow",
+        "kind": "site"
+      },
+      "cache-memory/site.cache-memory": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "e39eef82f61b21e2e7f762fcc4307358f165757f2e77ec855d6992f7e0191932",
+        "name": "cache",
+        "kind": "site"
+      }
+    }
+  }
+}

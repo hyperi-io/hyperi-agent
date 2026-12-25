@@ -1,0 +1,185 @@
+{
+  "about": "Control characters, escapes and long text in a config can't break the record.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-hostile-values",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": "cnsa2",
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx \u202e\u001b[31m",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "MLKEM1024\n{\"class_uid\":1}",
+        "\u0000\u001b[2J",
+        "%%1904 %n",
+        "<b>&\"\\",
+        "caf\u00e9",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "nginx ??[31m, Key exchange groups: could not be checked (not recognised: MLKEM1024?{\"class_uid\":1}, ??[2J, %%1904 %n, <b>&\"\\, caf?, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "not recognised: MLKEM1024?{\"class_uid\":1}, ??[2J, %%1904 %n, <b>&\"\\, caf?, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-hostile-values",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx ??[31m",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "role": "server"
+      },
+      "check": {
+        "found": "MLKEM1024?{\"class_uid\":1}, ??[2J, %%1904 %n, <b>&\"\\, caf?, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "wanted": "MLKEM1024, SecP384r1MLKEM1024 until 2031-12-31, secp384r1 until 2031-12-31",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "TLS compliance, cnsa2: 1 checked, 0 passed, 0 warned, 0 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unknown",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-hostile-values",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "nginx/tls.groups": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "528639302802174f716aef4835a758f8b75892df661c9a3fa5aed80d3c0aafae",
+        "name": "nginx ??[31m",
+        "kind": "service"
+      }
+    }
+  }
+}

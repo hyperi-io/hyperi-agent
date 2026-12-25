@@ -1,0 +1,451 @@
+{
+  "about": "A stock OpenSSL fails, in OpenSSL's own spellings, and an unset value is unknown.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-stock-linux",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": "cnsa2",
+  "facts": [
+    {
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": "tls.versions",
+      "method": "default",
+      "values": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_AES_128_GCM_SHA256",
+        "ECDHE-ECDSA-AES256-GCM-SHA384"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": "tls.groups",
+      "method": "default",
+      "values": [
+        "X25519",
+        "P-256",
+        "P-384"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": "tls.signatures",
+      "method": "config",
+      "unreadable": "not_set"
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "OpenSSL default, TLS versions: does not meet cnsa2 (not allowed: TLSv1.2)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-openssl/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: TLSv1.2"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-stock-linux",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": {
+        "found": "TLSv1.2, TLSv1.3",
+        "wanted": "TLSv1.3",
+        "outside": "TLSv1.2",
+        "until": "",
+        "method": "default",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "OpenSSL default, Cipher suites: does not meet cnsa2 (not allowed: TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-openssl/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-stock-linux",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": {
+        "found": "TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "wanted": "TLS_AES_256_GCM_SHA384",
+        "outside": "TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "until": "",
+        "method": "default",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "OpenSSL default, Key exchange groups: does not meet cnsa2 (not allowed: x25519, secp256r1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-openssl/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: x25519, secp256r1"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-stock-linux",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": {
+        "found": "x25519, secp256r1, secp384r1",
+        "wanted": "MLKEM1024, SecP384r1MLKEM1024 until 2031-12-31, secp384r1 until 2031-12-31",
+        "outside": "x25519, secp256r1",
+        "until": "",
+        "method": "default",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "OpenSSL default, Signature algorithms: could not be checked (it is not set, and this version's default is not known)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-openssl/tls.signatures",
+        "title": "Signature algorithms"
+      },
+      "compliance": {
+        "control": "tls.signatures",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "not_set",
+        "status_detail": "it is not set, and this version's default is not known"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-stock-linux",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL default",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": "client"
+      },
+      "check": {
+        "found": "",
+        "wanted": "mldsa87, ecdsa_secp384r1_sha384 until 2031-12-31",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, cnsa2: 4 checked, 0 passed, 0 warned, 3 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-stock-linux",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 4,
+        "passed": 0,
+        "warned": 0,
+        "failed": 3,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "os-openssl/tls.versions": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "339c4303e18d75a3e14beee5d6d62227ee357b32d6853402409f32477a1797de",
+        "name": "OpenSSL default",
+        "kind": "os"
+      },
+      "os-openssl/tls.ciphers": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "98e65aab2d4e11f59da502091206bd51d73623ee458da70ee9825a2e92ec45ef",
+        "name": "OpenSSL default",
+        "kind": "os"
+      },
+      "os-openssl/tls.groups": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "03ec53961ce85a649186060b48decdd5fb81ec82c97b25ea568b054547c62800",
+        "name": "OpenSSL default",
+        "kind": "os"
+      },
+      "os-openssl/tls.signatures": {
+        "status_id": 0,
+        "status_code": "not_set",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "OpenSSL default",
+        "kind": "os"
+      }
+    }
+  }
+}

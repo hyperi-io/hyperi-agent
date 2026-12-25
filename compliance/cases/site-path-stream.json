@@ -1,0 +1,168 @@
+{
+  "about": "So does one to a stream of a file.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-path-stream",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.ssh-root-login",
+      "title": "SSH root login",
+      "severity": "critical",
+      "target": "SSH server",
+      "read": {
+        "file": {
+          "path": "C:\\Windows\\win.ini:x",
+          "property": "mode"
+        }
+      },
+      "want": {
+        "one_of": [
+          "no",
+          "prohibit-password"
+        ]
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "ssh-root-login",
+        "name": "SSH server",
+        "kind": "site",
+        "path": "/etc/ssh/sshd_config"
+      },
+      "check": "site.ssh-root-login",
+      "method": "config",
+      "values": [
+        "no"
+      ]
+    },
+    {
+      "target": {
+        "id": "agent-version",
+        "name": "hyperi-agent",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.agent-version",
+      "method": "config",
+      "values": [
+        "0.4.10"
+      ]
+    },
+    {
+      "target": {
+        "id": "no-telnet",
+        "name": "telnetd",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.no-telnet",
+      "method": "config",
+      "values": []
+    },
+    {
+      "target": {
+        "id": "shadow-mode",
+        "name": "shadow",
+        "kind": "site",
+        "path": "/etc/shadow"
+      },
+      "check": "site.shadow-mode",
+      "method": "config",
+      "values": [
+        "0640"
+      ]
+    },
+    {
+      "target": {
+        "id": "cache-memory",
+        "name": "cache",
+        "kind": "site",
+        "path": "/etc/cache.conf"
+      },
+      "check": "site.cache-memory",
+      "method": "config",
+      "values": [
+        "1024"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Site checks: nothing was checked, as the check file can't be used (check 1 is not valid)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "checks_error",
+        "status_detail": "check 1 is not valid"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": ""
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-path-stream",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 0,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": null
+}

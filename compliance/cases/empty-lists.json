@@ -1,0 +1,280 @@
+{
+  "about": "An empty list is not TLS off: the reader has to say so.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-empty-lists",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": "cnsa2",
+  "facts": [
+    {
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "values": []
+    },
+    {
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "live",
+      "values": [
+        "TLSv1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": []
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "PostgreSQL, TLS versions: does not meet cnsa2 (not allowed: TLSv1.2, seen by the live test alone, as the config was not read)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/postgresql/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: TLSv1.2, seen by the live test alone, as the config was not read"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-empty-lists",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLSv1.2",
+        "wanted": "TLSv1.3",
+        "outside": "TLSv1.2",
+        "until": "",
+        "method": "config",
+        "live": "only"
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "etcd, Cipher suites: could not be checked (it is not set, and this version's default is not known)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/etcd/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "not_set",
+        "status_detail": "it is not set, and this version's default is not known"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-empty-lists",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": {
+        "found": "",
+        "wanted": "TLS_AES_256_GCM_SHA384",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, cnsa2: 2 checked, 0 passed, 0 warned, 1 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-empty-lists",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 2,
+        "passed": 0,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "postgresql/tls.versions": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "9ba51fafa79696331b1d48485cd6041070682b0ee815ff3065668603df4ec6df",
+        "name": "PostgreSQL",
+        "kind": "service"
+      },
+      "etcd/tls.ciphers": {
+        "status_id": 0,
+        "status_code": "not_set",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "etcd",
+        "kind": "service"
+      }
+    }
+  }
+}

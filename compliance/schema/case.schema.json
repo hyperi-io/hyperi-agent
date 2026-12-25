@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Test case",
+  "description": "What a reader found and a profile, with the records every judge has to give for them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["about", "set", "now", "boot", "interval_secs", "scan_uid", "checker_hash", "product", "device", "facts"],
+  "properties": {
+    "about": { "type": "string" },
+    "set": { "type": "string" },
+    "now": { "type": "string", "format": "date-time" },
+    "boot": { "description": "Changes when the host restarts, or the agent does.", "type": "string" },
+    "interval_secs": { "type": "integer" },
+    "scan_uid": { "type": "string" },
+    "checker_hash": { "type": "string" },
+    "product": { "type": "object" },
+    "device": { "type": "object" },
+    "profile": { "description": "A built-in's name, or a whole profile.", "type": ["string", "object"] },
+    "checks": { "description": "A site's own checks, which have no profile.", "type": "array" },
+    "checks_hash": { "description": "SHA-256 of the file they are in.", "type": "string" },
+    "state": { "description": "What the last scan left, which can be damaged." },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "check", "method"],
+        "oneOf": [{ "required": ["values"] }, { "required": ["unreadable"] }, { "required": ["off"] }],
+        "properties": {
+          "target": { "type": "object", "required": ["id", "name", "kind"] },
+          "check": { "type": "string" },
+          "method": { "description": "live is a live test beside the fact of the same target and check.", "enum": ["config", "registry", "api", "default", "live"] },
+          "values": { "description": "As the stack spells them, in its order.", "type": "array", "maxItems": 1024, "items": { "type": "string" } },
+          "off": { "description": "The service is set to use no TLS.", "const": true },
+          "unreadable": { "enum": ["permission_denied", "not_found", "timeout", "too_large", "not_set", "untrusted", "error"] },
+          "fixed": { "description": "The installed version has no setting for it.", "type": "boolean" },
+          "available": { "description": "Every name the installed version could be set to.", "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "records": { "type": "array", "items": { "type": "object" } },
+    "state_after": { "description": "As in state.schema.json, or null when nothing was kept.", "type": ["object", "null"] }
+  }
+}

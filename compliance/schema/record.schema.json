@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Compliance record",
+  "description": "One check on one target, or the summary that closes a scan. Field names follow OCSF 1.10.0's Compliance Finding. Every value is printable ASCII and a record is at most 7,000 bytes as compact JSON.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "activity_id", "category_uid", "class_name", "class_uid", "type_uid", "time", "severity_id",
+    "message", "metadata", "device", "finding_info", "compliance", "profile", "report"
+  ],
+  "dependentRequired": { "target": ["check"], "check": ["target"] },
+  "properties": {
+    "activity_id": { "description": "1 first sent, 2 sent again, 3 no longer checked.", "enum": [1, 2, 3] },
+    "category_uid": { "const": 2 },
+    "class_name": { "const": "Compliance Finding" },
+    "class_uid": { "const": 2003 },
+    "type_uid": { "enum": [200301, 200302, 200303] },
+    "time": { "description": "When the check ran, in UTC.", "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "severity_id": { "description": "1 informational, 2 low, 3 medium, 4 high, 5 critical.", "enum": [1, 2, 3, 4, 5] },
+    "message": { "$ref": "#/$defs/text" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "product"],
+      "properties": {
+        "version": { "const": "1.10.0" },
+        "product": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "vendor_name", "version"],
+          "properties": {
+            "name": { "description": "The product that reports.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+            "vendor_name": { "const": "HyperI" },
+            "version": { "$ref": "#/$defs/short" }
+          }
+        }
+      }
+    },
+    "device": { "$ref": "#/$defs/device" },
+    "finding_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uid", "title"],
+      "properties": {
+        "uid": { "description": "The host name in lower case, device.uid, the target and the check. The same in every scan.", "type": "string", "pattern": "^[!-~]{1,600}$" },
+        "title": { "$ref": "#/$defs/short" }
+      }
+    },
+    "compliance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["control", "standards", "status_id", "status", "status_code", "status_detail"],
+      "properties": {
+        "control": { "description": "The check id, or <set>.summary.", "$ref": "#/$defs/short" },
+        "standards": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "#/$defs/short" } },
+        "status_id": { "enum": [0, 1, 2, 3, 99] },
+        "status": { "enum": ["Unknown", "Pass", "Warning", "Fail", "Other"] },
+        "status_code": {
+          "enum": [
+            "met", "allowed_until",
+            "not_allowed", "expired", "missing", "version_limit", "live_differs",
+            "unrecognized", "permission_denied", "not_found", "timeout", "too_large", "not_set", "untrusted", "error", "profile_error", "checks_error",
+            "tls_off", "not_in_profile", "removed",
+            "warn", "unknown", "fail", "none_apply"
+          ]
+        },
+        "status_detail": { "type": "string", "pattern": "^[ -~]{0,500}$" }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "hash"],
+      "properties": {
+        "name": { "$ref": "#/$defs/short" },
+        "version": { "$ref": "#/$defs/short" },
+        "hash": { "description": "SHA-256 of the profile's lists and names, or of the site's check file. Empty when the profile can't be used.", "type": "string", "pattern": "^([0-9a-f]{64})?$" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "version", "path", "role"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$" },
+        "name": { "description": "For people, such as nginx or OS default.", "$ref": "#/$defs/short" },
+        "kind": { "enum": ["os", "service", "site"] },
+        "version": { "$ref": "#/$defs/short" },
+        "path": { "$ref": "#/$defs/short" },
+        "role": { "enum": ["", "client", "server"] }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["found", "wanted", "outside", "until", "method", "live"],
+      "properties": {
+        "found": { "$ref": "#/$defs/text" },
+        "wanted": { "$ref": "#/$defs/text" },
+        "outside": { "description": "What was found that the profile does not take.", "$ref": "#/$defs/text" },
+        "until": { "description": "On a warning, the last day it passes.", "type": "string", "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "method": { "description": "Where the value came from. Empty when it is no longer checked.", "enum": ["", "config", "registry", "api", "default"] },
+        "live": { "description": "What the live test said of the config. Empty when none ran.", "enum": ["", "agrees", "differs", "only", "failed"] }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "reason", "scan_uid", "checker_hash"],
+      "dependentRequired": { "interval_secs": ["checks", "passed", "warned", "failed", "unreadable", "not_in_use"] },
+      "properties": {
+        "schema": { "const": 1 },
+        "reason": { "enum": ["start", "change", "daily", "interval"] },
+        "scan_uid": { "description": "The same on every record of one scan.", "$ref": "#/$defs/short" },
+        "checker_hash": { "description": "SHA-256 of the program that checked, as it read itself. It shows drift between hosts, not tampering.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "interval_secs": { "type": "integer", "minimum": 300 },
+        "checks": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "integer", "minimum": 0 },
+        "warned": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "unreadable": { "type": "integer", "minimum": 0 },
+        "not_in_use": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "short": { "type": "string", "pattern": "^[ -~]{0,256}$" },
+    "text": { "type": "string", "pattern": "^[ -~]{0,800}$" },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hostname", "uid", "os"],
+      "properties": {
+        "hostname": { "type": "string", "pattern": "^[!-~]{1,253}$" },
+        "uid": { "description": "The host's own id, as the reporter already sends it.", "type": "string", "pattern": "^[!-~]{1,64}$" },
+        "os": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type"],
+          "properties": {
+            "name": { "description": "With its version, such as Ubuntu 24.04.", "$ref": "#/$defs/short" },
+            "type": { "enum": ["linux", "windows", "macos"] }
+          }
+        }
+      }
+    }
+  }
+}

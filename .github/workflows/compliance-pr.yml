@@ -1,0 +1,38 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/compliance-pr.yml
+# Purpose:   Checks the periodic checks' shared files and test cases in a pull request
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Periodic checks (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "compliance/**"
+      - "scripts/compliance.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compliance-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compliance:
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Run the cases through the reference judge
+        run: uv run scripts/compliance.py

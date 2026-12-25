@@ -1,0 +1,187 @@
+{
+  "about": "The same Windows version can be set to P-384, so under cnsa2 it is a wrong setting.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-version-can",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-windows",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "files1.example",
+    "uid": "22222222222222222222222222222222",
+    "os": {
+      "name": "Windows Server 2022",
+      "type": "windows"
+    }
+  },
+  "profile": "cnsa2",
+  "facts": [
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "registry",
+      "values": [
+        "curve25519",
+        "nistP256",
+        "nistP384"
+      ],
+      "available": [
+        "curve25519",
+        "nistP256",
+        "nistP384"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Windows default, Key exchange groups: does not meet cnsa2 (not allowed: x25519, secp256r1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/os-schannel/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: x25519, secp256r1"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-can",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519, secp256r1, secp384r1",
+        "wanted": "MLKEM1024, SecP384r1MLKEM1024 until 2031-12-31, secp384r1 until 2031-12-31",
+        "outside": "x25519, secp256r1",
+        "until": "",
+        "method": "registry",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, cnsa2: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-can",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "os-schannel/tls.groups": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "03ec53961ce85a649186060b48decdd5fb81ec82c97b25ea568b054547c62800",
+        "name": "Windows default",
+        "kind": "os"
+      }
+    }
+  }
+}

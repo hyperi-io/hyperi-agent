@@ -1,0 +1,604 @@
+{
+  "about": "Nothing set, or nothing that can be compared, is never a pass.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-checks-unknown",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.ssh-root-login",
+      "title": "SSH root login",
+      "severity": "critical",
+      "target": "SSH server",
+      "read": {
+        "setting": {
+          "file": "/etc/ssh/sshd_config",
+          "format": "words",
+          "key": "PermitRootLogin",
+          "default": "prohibit-password"
+        }
+      },
+      "want": {
+        "one_of": [
+          "no",
+          "prohibit-password"
+        ]
+      }
+    },
+    {
+      "id": "site.agent-version",
+      "title": "Agent version",
+      "severity": "low",
+      "target": "hyperi-agent",
+      "read": {
+        "package": {
+          "name": "hyperi-agent"
+        }
+      },
+      "want": {
+        "at_least": "0.4.0"
+      }
+    },
+    {
+      "id": "site.no-telnet",
+      "title": "Telnet server",
+      "severity": "medium",
+      "target": "telnetd",
+      "read": {
+        "package": {
+          "name": "telnetd"
+        }
+      },
+      "want": {
+        "present": false
+      }
+    },
+    {
+      "id": "site.shadow-mode",
+      "title": "Password file mode",
+      "target": "shadow",
+      "read": {
+        "file": {
+          "path": "/etc/shadow",
+          "property": "mode"
+        }
+      },
+      "want": {
+        "one_of": [
+          "0640",
+          "0600",
+          "0000"
+        ]
+      }
+    },
+    {
+      "id": "site.cache-memory",
+      "title": "Cache memory",
+      "severity": "low",
+      "target": "cache",
+      "read": {
+        "setting": {
+          "file": "/etc/cache.conf",
+          "format": "key-value",
+          "key": "memory"
+        }
+      },
+      "want": {
+        "at_least": "512"
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "ssh-root-login",
+        "name": "SSH server",
+        "kind": "site",
+        "path": "/etc/ssh/sshd_config"
+      },
+      "check": "site.ssh-root-login",
+      "method": "config",
+      "values": []
+    },
+    {
+      "target": {
+        "id": "agent-version",
+        "name": "hyperi-agent",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.agent-version",
+      "method": "config",
+      "values": [
+        "2:1.0"
+      ]
+    },
+    {
+      "target": {
+        "id": "no-telnet",
+        "name": "telnetd",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.no-telnet",
+      "method": "config",
+      "unreadable": "not_found"
+    },
+    {
+      "target": {
+        "id": "shadow-mode",
+        "name": "shadow",
+        "kind": "site",
+        "path": "/etc/shadow"
+      },
+      "check": "site.shadow-mode",
+      "method": "config",
+      "unreadable": "permission_denied"
+    },
+    {
+      "target": {
+        "id": "cache-memory",
+        "name": "cache",
+        "kind": "site",
+        "path": "/etc/cache.conf"
+      },
+      "check": "site.cache-memory",
+      "method": "config",
+      "values": [
+        "-1"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "SSH server, SSH root login: could not be checked (it is not set, and this version's default is not known)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/ssh-root-login/site.ssh-root-login",
+        "title": "SSH root login"
+      },
+      "compliance": {
+        "control": "site.ssh-root-login",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "not_set",
+        "status_detail": "it is not set, and this version's default is not known"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks-unknown",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "ssh-root-login",
+        "name": "SSH server",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/ssh/sshd_config",
+        "role": ""
+      },
+      "check": {
+        "found": "",
+        "wanted": "no, prohibit-password",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "hyperi-agent, Agent version: could not be checked (its value is not a plain version number)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/agent-version/site.agent-version",
+        "title": "Agent version"
+      },
+      "compliance": {
+        "control": "site.agent-version",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "its value is not a plain version number"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks-unknown",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "agent-version",
+        "name": "hyperi-agent",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "2:1.0",
+        "wanted": "at least 0.4.0",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "telnetd, Telnet server: could not be checked (its settings were not found)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/no-telnet/site.no-telnet",
+        "title": "Telnet server"
+      },
+      "compliance": {
+        "control": "site.no-telnet",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "not_found",
+        "status_detail": "its settings were not found"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks-unknown",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "no-telnet",
+        "name": "telnetd",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "",
+        "wanted": "absent",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "shadow, Password file mode: could not be checked (the reader has no permission)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/shadow-mode/site.shadow-mode",
+        "title": "Password file mode"
+      },
+      "compliance": {
+        "control": "site.shadow-mode",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "permission_denied",
+        "status_detail": "the reader has no permission"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks-unknown",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "shadow-mode",
+        "name": "shadow",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/shadow",
+        "role": ""
+      },
+      "check": {
+        "found": "",
+        "wanted": "0640, 0600, 0000",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "cache, Cache memory: could not be checked (its value is not a plain version number)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/cache-memory/site.cache-memory",
+        "title": "Cache memory"
+      },
+      "compliance": {
+        "control": "site.cache-memory",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "its value is not a plain version number"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks-unknown",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "cache-memory",
+        "name": "cache",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/cache.conf",
+        "role": ""
+      },
+      "check": {
+        "found": "a value not shown",
+        "wanted": "at least 512",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "Site checks: 5 checked, 0 passed, 0 warned, 0 failed, 5 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unknown",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-checks-unknown",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 5,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 5,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "ssh-root-login/site.ssh-root-login": {
+        "status_id": 0,
+        "status_code": "not_set",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "SSH server",
+        "kind": "site"
+      },
+      "agent-version/site.agent-version": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "4048e26a2a0dc334c3a9d8151a80c17e74b2d58a8f324d1bad57a26b1bb51cf8",
+        "name": "hyperi-agent",
+        "kind": "site"
+      },
+      "no-telnet/site.no-telnet": {
+        "status_id": 0,
+        "status_code": "not_found",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "telnetd",
+        "kind": "site"
+      },
+      "shadow-mode/site.shadow-mode": {
+        "status_id": 0,
+        "status_code": "permission_denied",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "shadow",
+        "kind": "site"
+      },
+      "cache-memory/site.cache-memory": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "1bad6b8cf97131fceab8543e81f7757195fbb1d36b376ee994ad1cf17699c464",
+        "name": "cache",
+        "kind": "site"
+      }
+    }
+  }
+}

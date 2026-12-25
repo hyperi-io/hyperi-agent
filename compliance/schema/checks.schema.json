@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Checks",
+  "description": "A list of checks, as data. Nothing in it is ever run.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "checks"],
+  "properties": {
+    "schema": { "const": 1 },
+    "sets": {
+      "description": "The first part of a check id, and what the summary calls it.",
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+      "additionalProperties": { "$ref": "#/$defs/title" }
+    },
+    "checks": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/check" } }
+  },
+  "$defs": {
+    "title": { "type": "string", "pattern": "^[A-Za-z0-9][ -~]{0,79}$" },
+    "path": {
+      "description": "A full path on this host. No share, stream, device name or step up.",
+      "oneOf": [
+        { "type": "string", "pattern": "^/[ -~]{1,254}$", "not": { "pattern": "//|/\\.\\.?(/|$)" } },
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z]:\\\\[ -.0-9;-~]{1,250}$",
+          "not": { "pattern": "\\\\\\\\|\\\\\\.\\.?(\\\\|$)|\\\\([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][0-9]|[Ll][Pp][Tt][0-9])([ .\\\\]|$)" }
+        }
+      ]
+    },
+    "value": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[ -~]{0,256}$" },
+        { "type": "integer" },
+        { "type": "boolean" }
+      ]
+    },
+    "values": {
+      "oneOf": [
+        { "$ref": "#/$defs/value" },
+        { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/value" } }
+      ]
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "want"],
+      "properties": {
+        "id": {
+          "description": "The set, then a name in it. A site's own checks are in the set site.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}\\.[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "title": { "$ref": "#/$defs/title" },
+        "severity": { "enum": ["low", "medium", "high", "critical"], "default": "high" },
+        "target": { "description": "What the check is about, for people.", "$ref": "#/$defs/title" },
+        "read": { "$ref": "#/$defs/read" },
+        "want": { "$ref": "#/$defs/want" }
+      }
+    },
+    "read": {
+      "description": "Where the value is. One reader, each written into the reporter. The TLS checks have none, as their reader finds its own files.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "setting": {
+          "description": "Every value one key of a config file is given. The file has to pass the reporter's trust check, and be one that every local user can read or one the reporter names.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "format", "key"],
+          "properties": {
+            "file": { "$ref": "#/$defs/path" },
+            "format": { "enum": ["ini", "key-value", "words", "json", "yaml"] },
+            "section": { "type": "string", "pattern": "^[ -~]{1,128}$" },
+            "key": { "type": "string", "pattern": "^[ -~]{1,128}$" },
+            "default": { "description": "The value when the key is not set in the file or in any it includes.", "$ref": "#/$defs/value" }
+          }
+        },
+        "registry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key", "value"],
+          "properties": {
+            "key": { "type": "string", "pattern": "^HKLM\\\\(SOFTWARE|SYSTEM)\\\\[ -~]{1,240}$" },
+            "value": { "type": "string", "pattern": "^[ -~]{1,128}$" },
+            "default": { "$ref": "#/$defs/value" }
+          }
+        },
+        "package": {
+          "description": "The installed version as the vendor numbers it, with no epoch or distro revision. No value when it is not installed.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": { "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$" } }
+        },
+        "file": {
+          "description": "Who owns a file, or its mode. Its content is never read.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "property"],
+          "properties": {
+            "path": { "$ref": "#/$defs/path" },
+            "property": { "enum": ["owner", "group", "mode"] }
+          }
+        },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "property"],
+          "properties": {
+            "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$" },
+            "property": { "enum": ["running", "enabled"] }
+          }
+        }
+      }
+    },
+    "want": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "description": "The axis of the reporting profile to compare with.",
+          "enum": ["versions", "ciphers", "groups", "signatures", "certificates"]
+        },
+        "one_of": { "description": "Every value found is one of these, case ignored.", "$ref": "#/$defs/values" },
+        "none_of": { "description": "No value found is one of these, case ignored.", "$ref": "#/$defs/values" },
+        "at_least": { "description": "A dotted version or a number, compared number by number. A value that is neither is unknown.", "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+        "present": { "type": "boolean" }
+      }
+    }
+  }
+}

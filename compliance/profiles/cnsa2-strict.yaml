@@ -1,0 +1,20 @@
+# Project:   hyperi-agent
+# File:      compliance/profiles/cnsa2-strict.yaml
+# Purpose:   The cnsa2-strict reporting profile: scalo's cnsa2-strict lists
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+schema: 1
+name: cnsa2-strict
+version: "2026-12-25"
+title: CNSA 2.0 alone, with no classical fallback
+source: https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/
+
+versions: TLSv1.3
+ciphers: TLS_AES_256_GCM_SHA384
+groups:
+  allow: MLKEM1024
+  require: MLKEM1024
+signatures: mldsa87
+certificates: ML-DSA-87

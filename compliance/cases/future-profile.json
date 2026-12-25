@@ -1,0 +1,476 @@
+{
+  "about": "New guidance with an algorithm this release has never heard of is a new profile and nothing else.",
+  "set": "tls",
+  "now": "2035-02-01T00:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-future-profile",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "made-up-3",
+    "version": "2035-01-01",
+    "title": "A made-up future suite",
+    "names": {
+      "groups": {
+        "NEWKEM2048": {
+          "code": "0x0FFF"
+        }
+      },
+      "ciphers": {
+        "TLS_NEWAEAD_512_SHA512": {
+          "code": "0x13FF"
+        }
+      }
+    },
+    "versions": "TLSv1.3",
+    "ciphers": "TLS_NEWAEAD_512_SHA512",
+    "groups": {
+      "allow": "NEWKEM2048",
+      "until": [
+        {
+          "name": "MLKEM1024",
+          "date": "2036-12-31"
+        }
+      ],
+      "require": "NEWKEM2048"
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "NEWKEM2048"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "TLS_NEWAEAD_512_SHA512"
+      ]
+    },
+    {
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "MLKEM1024"
+      ]
+    },
+    {
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "0x0FFF"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2035-02-01T00:00:00Z",
+      "severity_id": 1,
+      "message": "nginx, Key exchange groups: meets made-up-3",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "made-up-3"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "made-up-3",
+        "version": "2035-01-01",
+        "hash": "a6f14d5a5f2dd37ad2d8d2cc2f7d8e451e489b100203b31cc0e0c6c9b5aa08e6"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-future-profile",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "NEWKEM2048",
+        "wanted": "NEWKEM2048, MLKEM1024 until 2036-12-31",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2035-02-01T00:00:00Z",
+      "severity_id": 1,
+      "message": "nginx, Cipher suites: meets made-up-3",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "made-up-3"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "made-up-3",
+        "version": "2035-01-01",
+        "hash": "a6f14d5a5f2dd37ad2d8d2cc2f7d8e451e489b100203b31cc0e0c6c9b5aa08e6"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-future-profile",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLS_NEWAEAD_512_SHA512",
+        "wanted": "TLS_NEWAEAD_512_SHA512",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2035-02-01T00:00:00Z",
+      "severity_id": 4,
+      "message": "PostgreSQL, Key exchange groups: does not meet made-up-3 (missing: NEWKEM2048)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/postgresql/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "made-up-3"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "missing",
+        "status_detail": "missing: NEWKEM2048"
+      },
+      "profile": {
+        "name": "made-up-3",
+        "version": "2035-01-01",
+        "hash": "a6f14d5a5f2dd37ad2d8d2cc2f7d8e451e489b100203b31cc0e0c6c9b5aa08e6"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-future-profile",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "16.4",
+        "path": "/etc/postgresql/16/main/postgresql.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "MLKEM1024",
+        "wanted": "NEWKEM2048, MLKEM1024 until 2036-12-31",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2035-02-01T00:00:00Z",
+      "severity_id": 1,
+      "message": "etcd, Key exchange groups: meets made-up-3",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/etcd/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "made-up-3"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "made-up-3",
+        "version": "2035-01-01",
+        "hash": "a6f14d5a5f2dd37ad2d8d2cc2f7d8e451e489b100203b31cc0e0c6c9b5aa08e6"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-future-profile",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "3.5.16",
+        "path": "/etc/etcd/etcd.conf.yml",
+        "role": "server"
+      },
+      "check": {
+        "found": "NEWKEM2048",
+        "wanted": "NEWKEM2048, MLKEM1024 until 2036-12-31",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2035-02-01T00:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, made-up-3: 4 checked, 3 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "made-up-3"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "made-up-3",
+        "version": "2035-01-01",
+        "hash": "a6f14d5a5f2dd37ad2d8d2cc2f7d8e451e489b100203b31cc0e0c6c9b5aa08e6"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-future-profile",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 4,
+        "passed": 3,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2035-02-01T00:00:00Z",
+    "results": {
+      "nginx/tls.groups": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "ec4805f210a780d0a730b5d1c3bf898fca5564cb1d9607581bca6c2b6a568cf5",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.ciphers": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "1f8bcab64b7678a9827c06ee36611b5ba6827410bebe9498d50f11cdbb0df5b5",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "postgresql/tls.groups": {
+        "status_id": 3,
+        "status_code": "missing",
+        "seen": "926c9ab7a9329aeff0af2c88a903af5f788f268d04b3ea7b269e89ea4ad91432",
+        "name": "PostgreSQL",
+        "kind": "service"
+      },
+      "etcd/tls.groups": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "ec4805f210a780d0a730b5d1c3bf898fca5564cb1d9607581bca6c2b6a568cf5",
+        "name": "etcd",
+        "kind": "service"
+      }
+    }
+  }
+}
