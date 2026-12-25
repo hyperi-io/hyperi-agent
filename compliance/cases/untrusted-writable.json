@@ -37,7 +37,38 @@
       }
     }
   },
-  "facts": [],
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "X25519"
+      ]
+    }
+  ],
   "records": [
     {
       "activity_id": 2,

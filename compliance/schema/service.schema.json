@@ -16,6 +16,7 @@
       "maxItems": 16,
       "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$" }
     },
+    "owners": { "description": "Accounts besides root's that a config and what it includes can belong to, as the service's own.", "$ref": "#/$defs/words" },
     "config": {
       "description": "Where the config is. Each one there is read, and each copy is a service of its own.",
       "type": "array",
@@ -30,7 +31,8 @@
           "version": {
             "description": "Where the version is, when the package can't say: the number of the * that is it, or a file beside the config that holds it.",
             "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 4 }, { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" }]
-          }
+          },
+          "folder": { "description": "The service's data folder when the config names none. Where the * fits several, the highest version.", "type": "string", "pattern": "^/[A-Za-z0-9._*/-]{1,254}$" }
         }
       }
     },
@@ -45,12 +47,25 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["key"],
-        "oneOf": [{ "required": ["word"] }, { "required": ["is"] }],
+        "oneOf": [{ "required": ["word"] }, { "required": ["is"] }, { "required": ["without"] }],
         "properties": {
           "key": { "$ref": "#/$defs/key" },
           "word": { "description": "One of these is a word of the value.", "$ref": "#/$defs/words" },
-          "is": { "description": "The value is one of these.", "$ref": "#/$defs/words" }
+          "is": { "description": "The value is one of these, case ignored.", "$ref": "#/$defs/words" },
+          "without": { "description": "It has any value, and this other setting has none.", "$ref": "#/$defs/key" }
         }
+      }
+    },
+    "listener": {
+      "description": "Blocks that share an address are one listener, and all are checked when any of them is by `when`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "default", "before", "checks"],
+      "properties": {
+        "key": { "description": "The setting whose first word is the address.", "$ref": "#/$defs/key" },
+        "default": { "description": "The word that marks a listener's default block. With none it is the first.", "$ref": "#/$defs/key" },
+        "before": { "description": "Below this version, a listener has its default block's settings in `checks`.", "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+        "checks": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string" } }
       }
     },
     "checks": {
@@ -96,6 +111,8 @@
       "additionalProperties": false,
       "properties": {
         "key": { "description": "Left out, the service has no such setting and the default is all there is.", "$ref": "#/$defs/keys" },
+        "over": { "description": "Settings that win over key wherever they are given.", "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/key" } },
+        "unread": { "description": "Settings that change the result in a way this file can't say. With one of them set, the check is an error.", "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/key" } },
         "kind": {
           "description": "list: names. toggles: names with + or -, a bare one starting again. range: every version from min to max. certificate: files, each read for the key of its first certificate.",
           "enum": ["list", "toggles", "range", "certificate"],
@@ -110,7 +127,7 @@
         "all": { "description": "What `all` means to a toggle.", "$ref": "#/$defs/default" },
         "min": { "$ref": "#/$defs/bound" },
         "max": { "$ref": "#/$defs/bound" },
-        "library": { "description": "A value that is one of these means the library's own.", "$ref": "#/$defs/words" },
+        "library": { "description": "A name that is one of these means the library's own.", "$ref": "#/$defs/words" },
         "relative_to": { "description": "The setting that names the folder of a relative path. With none, or none set, it is the config's own.", "$ref": "#/$defs/key" },
         "default": { "$ref": "#/$defs/default" }
       }

@@ -6,20 +6,23 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # https://www.postgresql.org/docs/18/runtime-config-connection.html, and the pages of 14 and 17 for
-# what changed. postgresql.auto.conf in the data folder is read last. An empty value is the same as
-# none.
+# what changed. A switch takes the start of a word, so `t` is on. Alpine names the data folder on the
+# command line.
 
 schema: 1
 id: postgresql
 name: PostgreSQL
-packages: [postgresql-server, postgresql]
+packages: [postgresql-server, postgresql, postgresql19, postgresql18, postgresql17, postgresql16]
+owners: [postgres]
 config:
   - { path: /etc/postgresql/*/*/postgresql.conf, version: 1 }
   - { path: /var/lib/pgsql/*/data/postgresql.conf, version: 1 }
   - { path: /var/lib/pgsql/data/postgresql.conf, version: PG_VERSION }
+  - { path: /var/lib/postgresql/*/data/postgresql.conf, version: 1 }
+  - { path: /etc/postgresql/postgresql.conf, folder: /var/lib/postgresql/*/data }
 format: key-value
 when:
-  - { key: ssl, is: ["on", "true", "yes", "1"] }
+  - { key: ssl, is: ["on", t, tr, tru, "true", "y", ye, "yes", "1"] }
 checks:
   tls.versions:
     - kind: range
@@ -37,6 +40,7 @@ checks:
       split: ":, "
       skip: ["!", "+", "-", "@"]
       suites: tls12
+      library: [DEFAULT, PROFILE=SYSTEM]
       default:
         - { values: [HIGH, MEDIUM] }
     - key: ssl_tls13_ciphers

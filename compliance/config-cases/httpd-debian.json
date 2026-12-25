@@ -1,5 +1,5 @@
 {
-  "about": "Debian's layout. A host that sets nothing takes the server's setting, a block that only tests for a module counts, and one for a folder doesn't.",
+  "about": "Debian's layout. A host that sets nothing takes the server's setting. A folder's suites are used beside its host's.",
   "service": "httpd",
   "version": "2.4.58",
   "package": "apache2",
@@ -60,6 +60,16 @@
       "method": "config",
       "values": [
         "HIGH",
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "RC4-SHA",
         "TLS_AES_256_GCM_SHA384",
         "TLS_CHACHA20_POLY1305_SHA256",
         "TLS_AES_128_GCM_SHA256"

@@ -1,0 +1,411 @@
+{
+  "about": "A value on a none_of list fails, a switch as well. One that isn't on it passes and isn't shown.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-none-of",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.mode-listed",
+      "title": "No old mode",
+      "target": "App",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "ini",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "none_of": [
+          true,
+          "old",
+          1
+        ]
+      }
+    },
+    {
+      "id": "site.mode-switch",
+      "title": "No switch left on",
+      "target": "App",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "ini",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "none_of": [
+          true,
+          "old",
+          1
+        ]
+      }
+    },
+    {
+      "id": "site.mode-other",
+      "title": "No old mode here",
+      "target": "App",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "ini",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "none_of": [
+          true,
+          "old",
+          1
+        ]
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "mode-listed",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.mode-listed",
+      "method": "config",
+      "values": [
+        "OLD"
+      ]
+    },
+    {
+      "target": {
+        "id": "mode-switch",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.mode-switch",
+      "method": "config",
+      "values": [
+        "true"
+      ]
+    },
+    {
+      "target": {
+        "id": "mode-other",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.mode-other",
+      "method": "config",
+      "values": [
+        "hunter2"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "App, No old mode: does not meet Site checks (found OLD, wanted none of true, old, 1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/mode-listed/site.mode-listed",
+        "title": "No old mode"
+      },
+      "compliance": {
+        "control": "site.mode-listed",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found OLD, wanted none of true, old, 1"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-none-of",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "mode-listed",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "OLD",
+        "wanted": "none of true, old, 1",
+        "outside": "OLD",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "App, No switch left on: does not meet Site checks (found true, wanted none of true, old, 1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/mode-switch/site.mode-switch",
+        "title": "No switch left on"
+      },
+      "compliance": {
+        "control": "site.mode-switch",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found true, wanted none of true, old, 1"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-none-of",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "mode-switch",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "true",
+        "wanted": "none of true, old, 1",
+        "outside": "true",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "App, No old mode here: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/mode-other/site.mode-other",
+        "title": "No old mode here"
+      },
+      "compliance": {
+        "control": "site.mode-other",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-none-of",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "mode-other",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "a value not shown",
+        "wanted": "none of true, old, 1",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Site checks: 3 checked, 1 passed, 0 warned, 2 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-none-of",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 3,
+        "passed": 1,
+        "warned": 0,
+        "failed": 2,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "mode-listed/site.mode-listed": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "099d90cbee62f89e6478e153eb3240efcbe4ac2231bedc3e84549bbeaaba87e8",
+        "name": "App",
+        "kind": "site"
+      },
+      "mode-switch/site.mode-switch": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "name": "App",
+        "kind": "site"
+      },
+      "mode-other/site.mode-other": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "f52fbd32b2b3b86ff88ef6c490628285f482af15ddcb29541f94bcf526a3f6c7",
+        "name": "App",
+        "kind": "site"
+      }
+    }
+  }
+}

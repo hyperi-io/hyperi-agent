@@ -38,44 +38,6 @@
   },
   "facts": [
     {
-      "check": "tls.versions",
-      "method": "default",
-      "values": [
-        "TLSv1",
-        "TLSv1.1",
-        "TLSv1.2",
-        "TLSv1.3"
-      ]
-    },
-    {
-      "check": "tls.ciphers",
-      "method": "default",
-      "values": [
-        "HIGH",
-        "TLS_AES_256_GCM_SHA384",
-        "TLS_CHACHA20_POLY1305_SHA256",
-        "TLS_AES_128_GCM_SHA256"
-      ]
-    },
-    {
-      "check": "tls.groups",
-      "method": "default",
-      "values": [
-        "X25519MLKEM768",
-        "X25519",
-        "P-256"
-      ]
-    },
-    {
-      "check": "tls.signatures",
-      "method": "default",
-      "values": [
-        "mldsa87",
-        "ecdsa_secp384r1_sha384",
-        "rsa_pss_rsae_sha256"
-      ]
-    },
-    {
       "check": "tls.certificate",
       "method": "config",
       "values": [

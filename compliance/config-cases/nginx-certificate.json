@@ -1,11 +1,11 @@
 {
-  "about": "A certificate named by a variable, one that isn't there and one with none in it.",
+  "about": "A certificate that isn't there, and a file with none in it.",
   "service": "nginx",
   "version": "1.24.0",
   "package": "nginx",
   "config": "/etc/nginx/nginx.conf",
   "files": {
-    "/etc/nginx/nginx.conf": "http {\n    ssl_protocols TLSv1.3;\n    server { listen 443 ssl; ssl_certificate /etc/ssl/$ssl_server_name.pem; }\n    server { listen 444 ssl; ssl_certificate /etc/ssl/gone.pem; }\n    server { listen 445 ssl; ssl_certificate /etc/ssl/empty.pem; }\n}\n",
+    "/etc/nginx/nginx.conf": "http {\n    ssl_protocols TLSv1.3;\n    server { listen 444 ssl; ssl_certificate /etc/ssl/gone.pem; }\n    server { listen 445 ssl; ssl_certificate /etc/ssl/empty.pem; }\n}\n",
     "/etc/ssl/empty.pem": "hunter2\n"
   },
   "library": {

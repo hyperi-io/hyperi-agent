@@ -1,11 +1,14 @@
 {
-  "about": "PostgreSQL 16 with TLS on and nothing else. Its certificate is in the data folder.",
+  "about": "PostgreSQL 16 with TLS on and nothing else, its config its own account's. Its certificate is in the data folder.",
   "service": "postgresql",
   "version": "16",
   "package": "postgresql",
   "config": "/etc/postgresql/16/main/postgresql.conf",
   "files": {
-    "/etc/postgresql/16/main/postgresql.conf": "data_directory = '/var/lib/postgresql/16/main'\t# use data in another directory\nssl = on\n#ssl_min_protocol_version = 'TLSv1.3'\n",
+    "/etc/postgresql/16/main/postgresql.conf": {
+      "owner": "postgres",
+      "text": "data_directory = '/var/lib/postgresql/16/main'\t# use data in another directory\nssl = on\n#ssl_min_protocol_version = 'TLSv1.3'\n"
+    },
     "/var/lib/postgresql/16/main/server.crt": "-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n"
   },
   "library": {

@@ -1,6 +1,6 @@
 {
   "about": "So does one that is a link, before anything was ever sent.",
-  "set": "tls",
+  "set": "site",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
   "interval_secs": 3600,
@@ -18,12 +18,162 @@
       "type": "windows"
     }
   },
-  "profile": "cnsa2",
   "untrusted": {
     "path": "C:\\Program Files\\HyperI\\compliance.json",
     "why": "link"
   },
-  "facts": [],
+  "checks": [
+    {
+      "id": "site.ssh-root-login",
+      "title": "SSH root login",
+      "severity": "critical",
+      "target": "SSH server",
+      "read": {
+        "setting": {
+          "file": "/etc/ssh/sshd_config",
+          "format": "words",
+          "key": "PermitRootLogin",
+          "default": "prohibit-password"
+        }
+      },
+      "want": {
+        "one_of": [
+          "no",
+          "prohibit-password"
+        ]
+      }
+    },
+    {
+      "id": "site.agent-version",
+      "title": "Agent version",
+      "severity": "low",
+      "target": "hyperi-agent",
+      "read": {
+        "package": {
+          "name": "hyperi-agent"
+        }
+      },
+      "want": {
+        "at_least": "0.4.0"
+      }
+    },
+    {
+      "id": "site.no-telnet",
+      "title": "Telnet server",
+      "severity": "medium",
+      "target": "telnetd",
+      "read": {
+        "package": {
+          "name": "telnetd"
+        }
+      },
+      "want": {
+        "present": false
+      }
+    },
+    {
+      "id": "site.shadow-mode",
+      "title": "Password file mode",
+      "target": "shadow",
+      "read": {
+        "file": {
+          "path": "/etc/shadow",
+          "property": "mode"
+        }
+      },
+      "want": {
+        "one_of": [
+          "0640",
+          "0600",
+          "0000"
+        ]
+      }
+    },
+    {
+      "id": "site.cache-memory",
+      "title": "Cache memory",
+      "severity": "low",
+      "target": "cache",
+      "read": {
+        "setting": {
+          "file": "/etc/cache.conf",
+          "format": "key-value",
+          "key": "memory"
+        }
+      },
+      "want": {
+        "at_least": "512"
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "ssh-root-login",
+        "name": "SSH server",
+        "kind": "site",
+        "path": "/etc/ssh/sshd_config"
+      },
+      "check": "site.ssh-root-login",
+      "method": "config",
+      "values": [
+        "Yes"
+      ]
+    },
+    {
+      "target": {
+        "id": "agent-version",
+        "name": "hyperi-agent",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.agent-version",
+      "method": "config",
+      "values": [
+        "0.3.12"
+      ]
+    },
+    {
+      "target": {
+        "id": "no-telnet",
+        "name": "telnetd",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.no-telnet",
+      "method": "config",
+      "values": [
+        "0.17"
+      ]
+    },
+    {
+      "target": {
+        "id": "shadow-mode",
+        "name": "shadow",
+        "kind": "site",
+        "path": "/etc/shadow"
+      },
+      "check": "site.shadow-mode",
+      "method": "config",
+      "values": [
+        "0646"
+      ]
+    },
+    {
+      "target": {
+        "id": "cache-memory",
+        "name": "cache",
+        "kind": "site",
+        "path": "/etc/cache.conf"
+      },
+      "check": "site.cache-memory",
+      "method": "config",
+      "values": [
+        "256"
+      ]
+    }
+  ],
   "records": [
     {
       "activity_id": 2,
@@ -33,7 +183,7 @@
       "type_uid": 200302,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 4,
-      "message": "TLS compliance: nothing was checked, as C:\\Program Files\\HyperI\\compliance.json is a link",
+      "message": "Site checks: nothing was checked, as C:\\Program Files\\HyperI\\compliance.json is a link",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -51,11 +201,11 @@
         }
       },
       "finding_info": {
-        "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
-        "title": "TLS compliance summary"
+        "uid": "files1.example/22222222222222222222222222222222/summary/site.summary",
+        "title": "Site checks summary"
       },
       "compliance": {
-        "control": "tls.summary",
+        "control": "site.summary",
         "standards": [
           ""
         ],

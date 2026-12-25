@@ -84,6 +84,8 @@ PLAIN_WORDS = frozenset(
     ("yes", "no", "on", "off", "true", "false", "enabled", "disabled", "none")
 )
 NOT_SHOWN = "a value not shown"
+# What a service's own default can say that is a list of suites and not one.
+KEYWORDS = frozenset(("HIGH", "MEDIUM"))
 # Why a reporter would not run with something it uses.
 UNTRUSTED = {
     "writable": "can be changed by an account that is not an administrator",
@@ -317,11 +319,19 @@ def pattern(
         yield jsonschema.ValidationError(f"{value!r} does not match {regex!r}")
 
 
+def whole(_: Any, value: Any) -> bool:
+    """Return whether value was written as a whole number, which 1.0 was not."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def rule(name: str, registry: Registry | None = None) -> Validator:
     """Return the validator of one schema."""
-    exact = validators.extend(jsonschema.Draft202012Validator, {"pattern": pattern})
+    base = jsonschema.Draft202012Validator
+    types = base.TYPE_CHECKER.redefine("integer", whole)
+    exact = validators.extend(base, {"pattern": pattern}, type_checker=types)
+    base.check_schema(doc := schema(name))
     formats = jsonschema.FormatChecker()
-    return exact(schema(name), format_checker=formats, registry=registry or Registry())
+    return exact(doc, format_checker=formats, registry=registry or Registry())
 
 
 def mistakes(name: str, doc: Any) -> list[list[Any]]:
@@ -705,6 +715,15 @@ def matters(check: Doc, verdict: Verdict, lost: bool) -> int:
     return {FAIL: failed, WARN: 2, UNKNOWN: unsure}.get(verdict.result, 1)
 
 
+def rank(verdict: Verdict) -> tuple[int, bool, int]:
+    """Return how bad a verdict is beside another on the same target and check.
+
+    A `not_set` is the least of the unknowns, and the first date the worst of the warnings.
+    """
+    last = -date.fromisoformat(verdict.until).toordinal() if verdict.until else 0
+    return WORSE.index(verdict.result), verdict.code != "not_set", last
+
+
 def judge_all(
     case: Doc, checks: Mapping[str, Doc], profile: Profile, names: Names, today: date
 ) -> list[tuple[Doc, Doc, Verdict]]:
@@ -721,8 +740,7 @@ def judge_all(
             verdict = judge_axis(fact, tested.get(key), axis, profile, names, today)
         else:
             verdict = judge_value(fact, check)
-        ranks = WORSE.index(verdict.result)
-        if key not in worst or ranks > WORSE.index(worst[key][2].result):
+        if key not in worst or rank(verdict) > rank(worst[key][2]):
             worst[key] = (fact, check, verdict)
     return list(worst.values())
 
@@ -730,7 +748,7 @@ def judge_all(
 def refused(case: Doc, title: str, counts: Doc) -> Doc:
     """Return the one record of a reporter that would not run, which repeats no list."""
     path, why = case["untrusted"]["path"], UNTRUSTED[case["untrusted"]["why"]]
-    detail = clean(f"{path} {why}", MAX_DETAIL)
+    detail = f"{clean(path, MAX_DETAIL - len(why) - 1)} {why}"
     scan = Scan(case | {"checker_hash": ""}, {"name": "", "version": "", "hash": ""})
     said = f"{title}: nothing was checked, as {detail}"
     return scan.summary(
@@ -907,17 +925,39 @@ def check_defaults(shared: Doc) -> list[str]:
     return problems
 
 
+def unnamed(doc: Doc, axes: Mapping[str, str], names: Names) -> list[str]:
+    """Return each value a service's defaults give that no name or keyword covers."""
+    odd = []
+    for check, parts in doc["checks"].items():
+        for part in (part for part in parts if part.get("kind") != "certificate"):
+            holders = [part, part.get("min", {}), part.get("max", {})]
+            rows = [row for held in holders for row in held.get("default", [])]
+            values = [
+                v for row in rows + part.get("all", []) for v in row.get("values", [])
+            ]
+            odd += [
+                f"{check} {value}"
+                for value in values
+                if value not in KEYWORDS and names.find(axes[check], value) is None
+            ]
+    return odd
+
+
 def check_services(shared: Doc) -> list[str]:
-    """Return what is wrong with the services, and with the cases of their configs."""
-    known = {check["id"] for check in shared["checks"]["checks"]}
-    problems = []
+    """Return what is wrong with the services, and with the form of their config cases."""
+    axes = {c["id"]: c["want"]["profile"] for c in shared["checks"]["checks"]}
+    names, problems = Names.load(shared["names"]), []
     for name, doc in shared["services"].items():
         rule("service").validate(doc)
         if doc["id"] != name:
             problems.append(f"services/{name}.yaml is named {doc['id']}")
         problems += [
             f"services/{name}.yaml: {check} is not a check"
-            for check in sorted(doc["checks"].keys() - known)
+            for check in sorted(doc["checks"].keys() - axes.keys())
+        ]
+        problems += [
+            f"services/{name}.yaml: {value} is not a name in names.yaml"
+            for value in unnamed(doc, axes, names)
         ]
     for path in sorted((ROOT / "config-cases").glob("*.json")):
         case = json.loads(path.read_text(encoding="utf-8"))

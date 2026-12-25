@@ -77,6 +77,21 @@
       "values": [
         "RSA-4096"
       ]
+    },
+    {
+      "target": {
+        "id": "httpd",
+        "name": "Apache httpd",
+        "kind": "service",
+        "version": "2.4.62",
+        "path": "/etc/httpd/conf/httpd.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-2048"
+      ]
     }
   ],
   "records": [
@@ -288,8 +303,75 @@
       "class_uid": 2003,
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
-      "severity_id": 2,
-      "message": "TLS compliance, site-keys: 3 checked, 2 passed, 0 warned, 0 failed, 1 could not be checked, 0 not applicable",
+      "severity_id": 4,
+      "message": "Apache httpd, Certificate key: does not meet site-keys (not allowed: RSA-2048)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/httpd/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-keys"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: RSA-2048"
+      },
+      "profile": {
+        "name": "site-keys",
+        "version": "1",
+        "hash": "464fab3df54d556c21e0a46139909af7cde31d140f7cb3b3c1881fc5e4e6b3de"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-certificate-names",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "httpd",
+        "name": "Apache httpd",
+        "kind": "service",
+        "version": "2.4.62",
+        "path": "/etc/httpd/conf/httpd.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-2048",
+        "wanted": "RSA-PSS, RSA-3072",
+        "outside": "RSA-2048",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-keys: 4 checked, 2 passed, 0 warned, 1 failed, 1 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -315,9 +397,9 @@
         "standards": [
           "site-keys"
         ],
-        "status_id": 0,
-        "status": "Unknown",
-        "status_code": "unknown",
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
         "status_detail": ""
       },
       "profile": {
@@ -331,10 +413,10 @@
         "scan_uid": "scan-certificate-names",
         "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "interval_secs": 3600,
-        "checks": 3,
+        "checks": 4,
         "passed": 2,
         "warned": 0,
-        "failed": 0,
+        "failed": 1,
         "unreadable": 1,
         "not_in_use": 0
       }
@@ -364,6 +446,13 @@
         "status_code": "met",
         "seen": "0b148fa2dc7776427473cdc114f72f78ce17e11dcd4963ca638b7ee009af9c5d",
         "name": "etcd",
+        "kind": "service"
+      },
+      "httpd/tls.certificate": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "0d2b463503693be16e7bb71625722c77a4d91b02ae72f54cbcdd9dd462cefd32",
+        "name": "Apache httpd",
         "kind": "service"
       }
     }

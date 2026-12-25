@@ -6,8 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # https://nginx.org/en/docs/http/ngx_http_ssl_module.html, and https://nginx.org/en/CHANGES for the
-# versions. nginx sets the version range itself, so OpenSSL's own MinProtocol doesn't count. Before
-# 1.29.2 a server that shares a listener used the versions of that listener's default server.
+# versions. nginx sets the version range itself, so OpenSSL's own MinProtocol doesn't count, and an
+# ssl_conf_command is applied after the rest. A server in a mail block turns TLS on with starttls.
 
 schema: 1
 id: nginx
@@ -22,18 +22,23 @@ each: server
 when:
   - { key: listen, word: [ssl, quic] }
   - { key: ssl, is: ["on"] }
+  - { key: starttls, is: ["on", only] }
+listener: { key: listen, default: default_server, before: "1.29.2", checks: [tls.versions] }
 checks:
   tls.versions:
     - key: ssl_protocols
+      unread: [ssl_conf_command Protocol, ssl_conf_command MinProtocol, ssl_conf_command MaxProtocol]
       default:
         - { from: "1.27.3", values: [TLSv1.2, TLSv1.3] }
         - { from: "1.23.4", values: [TLSv1, TLSv1.1, TLSv1.2, TLSv1.3] }
         - { from: "1.9.1", values: [TLSv1, TLSv1.1, TLSv1.2] }
   tls.ciphers:
     - key: ssl_ciphers
+      over: [ssl_conf_command CipherString]
       split: ":, "
       skip: ["!", "+", "-", "@"]
       suites: tls12
+      library: [DEFAULT, PROFILE=SYSTEM]
       default:
         - { from: "1.0.5", values: [HIGH] }
     - key: ssl_conf_command Ciphersuites
@@ -43,6 +48,7 @@ checks:
         - { library: true }
   tls.groups:
     - key: ssl_ecdh_curve
+      over: [ssl_conf_command Groups, ssl_conf_command Curves]
       split: ":"
       library: [auto]
       default:

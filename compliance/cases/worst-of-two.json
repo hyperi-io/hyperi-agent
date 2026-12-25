@@ -1,0 +1,695 @@
+{
+  "about": "Of two facts the worst counts: fail, unknown, warning, pass, then nothing to check. A not_set is the least of the unknowns, and the first date the worst of the warnings.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-worst-of-two",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "versions": "TLSv1.3",
+    "ciphers": {
+      "allow": "TLS_AES_256_GCM_SHA384",
+      "until": [
+        {
+          "name": "TLS_AES_128_GCM_SHA256",
+          "date": "2030-12-31"
+        }
+      ]
+    },
+    "groups": {
+      "until": [
+        {
+          "name": "x25519",
+          "date": "2030-01-01"
+        },
+        {
+          "name": "secp256r1",
+          "date": "2027-06-30"
+        }
+      ]
+    },
+    "signatures": "mldsa87",
+    "certificates": {
+      "until": [
+        {
+          "name": "EC-P384",
+          "date": "2031-12-31"
+        }
+      ]
+    }
+  },
+  "state": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T01:00:00Z",
+    "results": {
+      "nginx/tls.versions": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.ciphers": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.groups": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.signatures": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.certificate": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+        "name": "nginx",
+        "kind": "service"
+      }
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "default",
+      "unreadable": "not_set"
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "unreadable": "permission_denied"
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "TLS_AES_256_GCM_SHA384"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "secp256r1"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.signatures",
+      "method": "config",
+      "off": true
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.signatures",
+      "method": "config",
+      "values": [
+        "mldsa87"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "EC-P384"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "unreadable": "error"
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "nginx, TLS versions: could not be checked (the reader has no permission)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "permission_denied",
+        "status_detail": "the reader has no permission"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1616b01412dc15349b315d65e8193b441bcdf52f9900d60f54514ad74cb2d4ee"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-worst-of-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "",
+        "wanted": "TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "nginx, Cipher suites: meets site-web for now (TLS_AES_128_GCM_SHA256 until 2030-12-31)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "allowed_until",
+        "status_detail": "TLS_AES_128_GCM_SHA256 until 2030-12-31"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1616b01412dc15349b315d65e8193b441bcdf52f9900d60f54514ad74cb2d4ee"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-worst-of-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLS_AES_128_GCM_SHA256",
+        "wanted": "TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256 until 2030-12-31",
+        "outside": "",
+        "until": "2030-12-31",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "nginx, Key exchange groups: meets site-web for now (secp256r1 until 2027-06-30)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "allowed_until",
+        "status_detail": "secp256r1 until 2027-06-30"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1616b01412dc15349b315d65e8193b441bcdf52f9900d60f54514ad74cb2d4ee"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-worst-of-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "secp256r1",
+        "wanted": "x25519 until 2030-01-01, secp256r1 until 2027-06-30",
+        "outside": "",
+        "until": "2027-06-30",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "nginx, Signature algorithms: meets site-web",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.signatures",
+        "title": "Signature algorithms"
+      },
+      "compliance": {
+        "control": "tls.signatures",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1616b01412dc15349b315d65e8193b441bcdf52f9900d60f54514ad74cb2d4ee"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-worst-of-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "mldsa87",
+        "wanted": "mldsa87",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "nginx, Certificate key: could not be checked (its settings could not be read)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "error",
+        "status_detail": "its settings could not be read"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1616b01412dc15349b315d65e8193b441bcdf52f9900d60f54514ad74cb2d4ee"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-worst-of-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "",
+        "wanted": "EC-P384 until 2031-12-31",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-web: 5 checked, 1 passed, 2 warned, 0 failed, 2 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unknown",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1616b01412dc15349b315d65e8193b441bcdf52f9900d60f54514ad74cb2d4ee"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "interval",
+        "scan_uid": "scan-worst-of-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 5,
+        "passed": 1,
+        "warned": 2,
+        "failed": 0,
+        "unreadable": 2,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T01:00:00Z",
+    "results": {
+      "nginx/tls.versions": {
+        "status_id": 0,
+        "status_code": "permission_denied",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.ciphers": {
+        "status_id": 2,
+        "status_code": "allowed_until",
+        "seen": "61de330c41f8051c384074bf247bfab47f54b76da547ab65113bec57c0892695",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.groups": {
+        "status_id": 2,
+        "status_code": "allowed_until",
+        "seen": "eabd2839f9e57cf2c372e686e5856cf651d7f07d0d396b3699d1d228b5931945",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.signatures": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "7d2c69db079773fbe5b90b2431e36299c4e1bb5ac5664913f49eb24932d35ccd",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.certificate": {
+        "status_id": 0,
+        "status_code": "error",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "nginx",
+        "kind": "service"
+      }
+    }
+  }
+}
