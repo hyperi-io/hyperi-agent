@@ -39,7 +39,7 @@ A profile only decides what a record says. The agent's own connections follow [`
 - It connects to loopback, or to an address of the host's own that the config names. It never connects to another host.
 - `check.live` says whether the service `agrees` with its config or `differs`. A test that can't run says `failed` and changes no result.
 - A service that does what its config says gets up to 7 connections an address at each scan: one for each TLS version, and up to 3 more for its lists. Any other gets up to 16. The first 4 addresses are tested.
-- PostgreSQL logs a line for each connection (`could not accept SSL connection`) and one for each TLS version it rejects, so 9 lines for 7 connections where it rejects two. nginx and Apache put none in the error log at their default level.
+- PostgreSQL logs a line for each connection (`could not accept SSL connection`) and one for each TLS version it rejects, so 7 lines for 5 connections with its stock settings, and 9 for 7 where its config names each cipher and rejects two versions. nginx and Apache put none in the error log at their default level.
 
 ## Writing a profile
 
