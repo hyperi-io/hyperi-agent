@@ -24,6 +24,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
+use std::io::Write;
+use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -54,10 +56,10 @@ use crate::tap::{Stage, Tap};
 /// How long a stop gives the batch in hand, and then the sources, each.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
-/// How long a stop keeps taking what the sources send as they stop. Each batch then sent gets
-/// `stop_grace`, and is never cut once the sink has it, so its cursors are stored. One the sink
-/// does not take in time is read again at the next start, but a record with no position, such
-/// as the agent's own log events, is lost with it.
+/// How long a stop keeps taking what the sources send as they stop. Every send from the stop on
+/// shares this and one `stop_grace`. A batch the sink does not take in time is read again at the
+/// next start, but a record with no position, such as the agent's own log events, is lost with
+/// it.
 const STOP_FLUSH: Duration = Duration::from_secs(2);
 
 /// How long the channel stays quiet before a stop stops taking from it.
@@ -120,6 +122,8 @@ pub struct PipelineConfig {
     pub sink_filter: Option<Arc<RecordFilter>>,
     /// Holds batches on disk while the sink fails. None stops the sources instead.
     pub spool: Option<SpoolConfig>,
+    /// The folder of a spool that is turned off. Records an earlier run left there are sent.
+    pub left_over_spool: Option<PathBuf>,
 }
 
 impl Default for PipelineConfig {
@@ -141,6 +145,7 @@ impl Default for PipelineConfig {
             tap: None,
             sink_filter: None,
             spool: None,
+            left_over_spool: None,
         }
     }
 }
@@ -150,6 +155,9 @@ const MEMORY_RECHECK: Duration = Duration::from_secs(1);
 
 /// How often a full spool is offered the batch again, on top of scalo's own wait for room.
 const SPOOL_FULL_RECHECK: Duration = Duration::from_secs(1);
+
+/// How often a spool that is turned off is checked for records still to send.
+const LEFT_OVER_RECHECK: Duration = Duration::from_millis(250);
 
 /// Errors that stop the pipeline.
 #[derive(Debug, thiserror::Error)]
@@ -199,6 +207,8 @@ struct SpoolGauge {
     bytes: AtomicU64,
     /// Age of the oldest spilled record in seconds, 0 when the spool is empty.
     oldest_secs: AtomicU64,
+    /// When that record was spilled, in Unix nanoseconds, 0 when the spool is empty.
+    oldest_nanos: AtomicI64,
 }
 
 /// What the spool holds at one moment.
@@ -261,6 +271,10 @@ impl PipelineStats {
         gauge.bytes.store(state.bytes, Ordering::Relaxed);
         let oldest = state.oldest_age.map_or_default(|age| age.as_secs());
         gauge.oldest_secs.store(oldest, Ordering::Relaxed);
+        let spilled = state
+            .oldest_age
+            .map_or(0, |age| unix_nanos(OffsetDateTime::now_utc() - age));
+        gauge.oldest_nanos.store(spilled, Ordering::Relaxed);
     }
 
     /// Notes a configured spool that could not be opened.
@@ -298,10 +312,14 @@ impl PipelineStats {
 
     /// When the oldest record that is read but neither delivered nor rejected was collected,
     /// or `None` when nothing waits. A record held in a source's channel is not counted until
-    /// the pipeline takes it, which it does as the batch has room.
+    /// the pipeline takes it, which it does as the batch has room. One in the spool counts from
+    /// when it was spilled.
     #[must_use]
     pub fn oldest_unread(&self) -> Option<OffsetDateTime> {
-        from_unix_nanos(self.oldest_unread_nanos.load(Ordering::Relaxed))
+        [&self.oldest_unread_nanos, &self.spool.oldest_nanos]
+            .into_iter()
+            .filter_map(|nanos| from_unix_nanos(nanos.load(Ordering::Relaxed)))
+            .min()
     }
 
     /// The counts now.
@@ -423,8 +441,11 @@ impl Pipeline {
                     floor: 0,
                 }),
             );
-            batcher.run(&mut rx).await;
-            batcher.finish().await;
+            let sending = async {
+                batcher.run(&mut rx).await;
+                batcher.finish().await;
+            };
+            tokio::join!(sending, self.send_left_over(&shutdown));
         }
 
         rx.close();
@@ -453,7 +474,7 @@ impl Pipeline {
     /// Opens the spool. One that will not open is logged, and the pipeline runs without it:
     /// cursors hold while the sink fails, so nothing is lost.
     async fn open_spool(&self, config: &SpoolConfig) -> Option<Spool> {
-        match Spool::open(config, || self.sink_sender()).await {
+        match Spool::open(config, || self.sink_sender(self.config.sink_failing_after)).await {
             Ok(spool) => Some(spool),
             Err(e) => {
                 tracing::error!(
@@ -467,8 +488,43 @@ impl Pipeline {
         }
     }
 
+    /// Sends what an earlier run left in a spool since turned off, beside what the sources read
+    /// now. Their cursors passed those records when they were spilled, so nothing else has them.
+    async fn send_left_over(&self, shutdown: &CancellationToken) {
+        let Some(dir) = (self.config.left_over_spool.as_ref()).filter(|dir| dir.is_dir()) else {
+            return;
+        };
+        let config = SpoolConfig::left_over(dir.clone());
+        // The batcher says when the sink is failing, so this sender does not.
+        let opened = tokio::select! {
+            () = shutdown.cancelled() => return,
+            opened = Spool::open(&config, || self.sink_sender(Duration::ZERO)) => opened,
+        };
+        let spool = match opened {
+            Ok(spool) => spool,
+            Err(e) => {
+                tracing::error!(error = %e, path = %dir.display(), "the spool is off and could not be opened; any records it holds are not sent");
+                return;
+            }
+        };
+        let held = spool.records();
+        if held > 0 {
+            tracing::warn!(records = held, path = %dir.display(), "the spool is off and still holds records; sending them");
+        }
+        while spool.records() > 0 && !shutdown.is_cancelled() {
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                () = tokio::time::sleep(LEFT_OVER_RECHECK) => {}
+            }
+        }
+        if held > 0 && spool.records() == 0 {
+            tracing::info!(path = %dir.display(), "the spool that is off is empty now");
+        }
+        spool.close(self.config.stop_grace).await;
+    }
+
     /// The sink as the spool sends to it.
-    fn sink_sender(&self) -> SinkSender {
+    fn sink_sender(&self, sink_failing_after: Duration) -> SinkSender {
         SinkSender::new(SenderParts {
             sink: Arc::clone(&self.sink),
             start_record: self.start_record.clone(),
@@ -477,8 +533,10 @@ impl Pipeline {
             transport: self.config.transport,
             attempt_timeout: self.config.attempt_timeout,
             backoff_max: self.config.backoff_max,
+            max_events: self.config.max_events,
+            max_bytes: self.config.max_bytes,
             probe_after_rejects: self.config.probe_after_rejects,
-            sink_failing_after: self.config.sink_failing_after,
+            sink_failing_after,
         })
     }
 }
@@ -619,6 +677,8 @@ struct Batcher<'p> {
     /// no source counts under, such as the agent's heartbeat.
     owners: HashMap<String, Option<Arc<SourceStats>>>,
     spooling: Option<Spooling<'p>>,
+    /// When every send must have ended, set as the shutdown is seen.
+    stop_by: Option<Instant>,
 }
 
 /// The batcher's side of the spool.
@@ -723,7 +783,14 @@ impl<'p> Batcher<'p> {
             sink_down: SinkDown::default(),
             owners: HashMap::new(),
             spooling,
+            stop_by: None,
         }
+    }
+
+    /// When every send must have ended, counted from the first call after the shutdown.
+    fn stop_by(&mut self) -> Instant {
+        let grace = STOP_FLUSH + self.config.stop_grace;
+        *self.stop_by.get_or_insert_with(|| Instant::now() + grace)
     }
 
     /// Counts a record out of the channel against its source, which stamps its name on it.
@@ -922,6 +989,15 @@ impl<'p> Batcher<'p> {
             }
         }
         self.first_at.get_or_insert_with(Instant::now);
+        // Only a stream's last cursor in a batch is stored, so filtered records in a row share an
+        // envelope and a sink that is down holds no more of them than there are streams.
+        if envelope.record.is_none()
+            && let Some(last) =
+                (self.pending.iter_mut().rev()).find(|e| e.stream == envelope.stream)
+        {
+            last.cursor = envelope.cursor;
+            return;
+        }
         self.pending.push(envelope);
         self.publish_oldest();
     }
@@ -948,7 +1024,7 @@ impl<'p> Batcher<'p> {
     /// Sends the records in hand when the agent stops. Only the intake is timed: a timeout
     /// around `flush` could drop it after the sink took the batch, before its cursors are stored.
     async fn flush_at_stop(&mut self, rx: &mut mpsc::Receiver<Envelope>) {
-        let until = tokio::time::Instant::now() + STOP_FLUSH;
+        let until = (Instant::now() + STOP_FLUSH).min(self.stop_by());
         let drained = self.drain(rx, until).await.is_ok();
         let flushed = self.pending.is_empty() || self.flush().await.is_ok();
         if !(drained && flushed) {
@@ -994,9 +1070,10 @@ impl<'p> Batcher<'p> {
         self.first_at = None;
         self.number(&mut pending);
 
-        let records: Vec<Record> = pending.iter().filter_map(|e| e.record.clone()).collect();
+        let mut records: Vec<Record> = Vec::with_capacity(pending.len());
         let mut last: HashMap<StreamId, Cursor> = HashMap::new();
         for envelope in pending {
+            records.extend(envelope.record);
             last.insert(envelope.stream, envelope.cursor);
         }
         for stream in last.iter().filter(|(_, c)| c.is_forget()).map(|(s, _)| s) {
@@ -1073,7 +1150,7 @@ impl<'p> Batcher<'p> {
                 }
                 e => {
                     tracing::error!(local_only = true, error = %e, records = records.len(), "the spool did not take the batch; retrying");
-                    self.pause(None, None).await?;
+                    self.rest().await?;
                 }
             }
         }
@@ -1257,8 +1334,9 @@ impl<'p> Batcher<'p> {
     }
 
     /// Awaits `work`, taking envelopes from `rx` while the batch has room. At shutdown it
-    /// takes no more and gives `work` up to `stop_grace` to finish, so a delivery already
-    /// made still has its cursors stored, and a hung sink still stops in time.
+    /// takes no more and gives `work` up to `stop_grace` to finish, within what the stop has
+    /// left, so a delivery already made still has its cursors stored, and a hung sink still
+    /// stops in time.
     async fn receiving<T>(
         &mut self,
         work: impl Future<Output = T>,
@@ -1271,7 +1349,8 @@ impl<'p> Batcher<'p> {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
-                    return tokio::time::timeout(self.config.stop_grace, work)
+                    let by = (Instant::now() + self.config.stop_grace).min(self.stop_by());
+                    return tokio::time::timeout_at(by, work)
                         .await
                         .map_err(|_| Stopped);
                 }
@@ -1301,12 +1380,23 @@ impl<'p> Batcher<'p> {
                         tracing::error!(path = %self.rejects.path().display(), error = %e, "cannot write the reject file; holding until it can");
                         failing = true;
                     }
-                    self.pause(None, None).await?;
+                    self.rest().await?;
                 }
             }
         }
     }
 
+    /// Waits out the backoff before a failed local write is tried again.
+    async fn rest(&mut self) -> Result<(), Stopped> {
+        let pause = self.backoff.next(None);
+        tokio::select! {
+            biased;
+            () = self.shutdown.cancelled() => Err(Stopped),
+            () = tokio::time::sleep(pause) => Ok(()),
+        }
+    }
+
+    /// Waits before the sink is tried again, or until it says it is ready.
     async fn pause(
         &mut self,
         after: Option<Duration>,
@@ -1331,7 +1421,7 @@ impl<'p> Batcher<'p> {
     /// its cursor past the lost batch.
     async fn hold_for_room(&mut self) -> Result<bool, Stopped> {
         let until = Instant::now() + self.backoff.next(Some(SPOOL_FULL_RECHECK));
-        let (sink, shutdown) = (self.sink, self.shutdown.clone());
+        let shutdown = self.shutdown.clone();
         loop {
             tokio::select! {
                 biased;
@@ -1345,7 +1435,6 @@ impl<'p> Batcher<'p> {
                     }
                 }
                 () = tokio::time::sleep_until(until) => return Ok(false),
-                () = sink.ready() => return Ok(false),
             }
         }
     }
@@ -1448,8 +1537,23 @@ async fn sleep_until_opt(at: Option<Instant>) {
     }
 }
 
-fn estimate_bytes(record: &Record) -> usize {
-    256 + record.event.to_string().len()
+/// The bytes `record` takes in a request, estimated.
+pub(crate) fn estimate_bytes(record: &Record) -> usize {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(256);
+    // A JSON value always serialises, and the counter takes every byte.
+    let _ = serde_json::to_writer(&mut count, &record.event);
+    count.0
 }
 
 /// The longest wait a receiver's Retry-After can impose, so a receiver can't hold delivery for days.
@@ -1472,12 +1576,12 @@ impl Backoff {
         }
     }
 
-    /// The next wait: `asked` when the receiver named a time, else the grown backoff with
+    /// The next wait: [`asked_wait`] when the receiver named a time, else the grown backoff with
     /// jitter. A zero ask is no ask, so a receiver answering `Retry-After: 0` is not hammered.
     fn next(&mut self, asked: Option<Duration>) -> Duration {
         let pause = asked
             .filter(|d| !d.is_zero())
-            .map_or_else(|| jittered(self.current), |d| d.min(RETRY_AFTER_CEILING));
+            .map_or_else(|| jittered(self.current), asked_wait);
         self.current = (self.current * 2).min(self.max);
         pause
     }
@@ -1494,6 +1598,13 @@ impl Backoff {
     const fn reset(&mut self) {
         self.current = self.min;
     }
+}
+
+/// The wait for a receiver that asked for `asked`, taken as an hour at most: never less, and up
+/// to a quarter more, so a fleet it turned away together does not come back together.
+pub(crate) fn asked_wait(asked: Duration) -> Duration {
+    let asked = asked.min(RETRY_AFTER_CEILING);
+    asked + (jittered(asked / 2).saturating_sub(asked / 4))
 }
 
 /// A wait between half of `step` and all of it, so agents that failed together retry apart.
@@ -1925,7 +2036,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cursors = dir.path().join("cursors");
         // (whether the store's writes fail, streams stored, envelopes left in the batch).
-        for (blocked, stored, batched) in [(true, 0, 502), (false, 500, 2)] {
+        for (blocked, stored, batched) in [(true, 0, 501), (false, 500, 2)] {
             let blocker = cursors.join("cursors.tmp");
             if blocked {
                 std::fs::create_dir_all(&blocker).unwrap();
@@ -1979,6 +2090,195 @@ mod tests {
             assert!(held.values().all(|c| &*c.0 == b"start"), "{blocked}");
             assert_eq!(batcher.pending.len(), batched, "blocked: {blocked}");
         }
+    }
+
+    /// A sink that always says it is ready, as a routed one does after its route changes.
+    struct AlwaysReady;
+
+    impl Sink for AlwaysReady {
+        fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> crate::sink::DeliveryFuture<'a> {
+            Box::pin(async { Delivery::Delivered })
+        }
+
+        fn ready(&self) -> crate::sink::ReadyFuture<'_> {
+            Box::pin(async {})
+        }
+    }
+
+    /// A pipeline with no sources, its reject file at `rejects`.
+    fn sourceless(dir: &std::path::Path, rejects: PathBuf, config: PipelineConfig) -> Pipeline {
+        over(Arc::new(AlwaysReady), dir, rejects, config)
+    }
+
+    /// [`sourceless`] over `sink`.
+    fn over(
+        sink: Arc<dyn Sink>,
+        dir: &std::path::Path,
+        rejects: PathBuf,
+        config: PipelineConfig,
+    ) -> Pipeline {
+        Pipeline::new(
+            Vec::new(),
+            sink,
+            CursorStore::open(dir.join("cursors")).unwrap(),
+            NdjsonFile::new(
+                rejects,
+                crate::file_sink::Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            record("agent", OffsetDateTime::now_utc()),
+            config,
+            Arc::new(PipelineStats::default()),
+        )
+    }
+
+    fn batcher(pipeline: &Pipeline) -> Batcher<'_> {
+        Batcher::new(
+            pipeline,
+            Arc::default(),
+            HashMap::new(),
+            CancellationToken::new(),
+            None,
+        )
+    }
+
+    #[tokio::test]
+    async fn filtered_records_wait_as_one_envelope_a_stream_and_still_move_its_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let drops = [crate::config::FilterSection::drop(
+            r#"event.message == "m""#.to_owned(),
+        )];
+        let config = PipelineConfig {
+            sink_filter: RecordFilter::new(&drops, false, Arc::new(|| {})).unwrap(),
+            ..PipelineConfig::default()
+        };
+        let pipeline = sourceless(dir.path(), dir.path().join("rejects"), config);
+        let mut batcher = batcher(&pipeline);
+        let stream = |n: u32| StreamId(format!("file:{n}"));
+        let mut kept = record("file", OffsetDateTime::now_utc());
+        kept.event = serde_json::json!({ "message": "kept" });
+        for i in 0..30_000_u32 {
+            batcher.push(Envelope {
+                stream: stream(i % 3),
+                record: Some(if i == 4 {
+                    kept.clone()
+                } else {
+                    record("file", OffsetDateTime::now_utc())
+                }),
+                cursor: Cursor(bytes::Bytes::copy_from_slice(&i.to_le_bytes())),
+                start_no: 1,
+            });
+        }
+        assert_eq!(batcher.pending.len(), 4, "3 streams, and one record kept");
+        batcher.confirmed = true;
+        assert!(batcher.flush().await.is_ok());
+        let stored = CursorStore::open(dir.path().join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap();
+        for n in 0..3 {
+            let last = (29_997_u32 + n).to_le_bytes();
+            assert_eq!(&stored[&stream(n)].0[..], last, "stream {n}");
+        }
+    }
+
+    /// Its cursor would be stored past the batch the spool lost, and a stop before that one is
+    /// read again would lose it.
+    #[tokio::test]
+    async fn a_batch_held_for_a_full_spool_is_dropped_when_an_earlier_one_was_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = PipelineConfig {
+            attempt_timeout: Duration::from_secs(1),
+            ..PipelineConfig::default()
+        };
+        let shut = Arc::new(Gated {
+            open: Arc::default(),
+        });
+        let pipeline = over(shut, dir.path(), dir.path().join("rejects"), config);
+        let small = SpoolConfig {
+            dir: dir.path().join("spool"),
+            max_bytes: 64 << 10,
+            sync_interval: Duration::from_millis(20),
+            segment_bytes: 16 << 10,
+        };
+        let spool = Spool::open(&small, || pipeline.sink_sender(Duration::ZERO))
+            .await
+            .unwrap();
+        // Hashes, which hardly compress.
+        let noise = |n: u64| -> Vec<u64> {
+            let hashed = |i: u64| RandomState::new().hash_one((n, i));
+            (0..16).map(hashed).collect()
+        };
+        let batch: Vec<Record> = (0..20)
+            .map(|n| Record {
+                event: serde_json::json!({ "message": noise(n) }),
+                ..record("file", OffsetDateTime::now_utc())
+            })
+            .collect();
+        let encoded = crate::spool::encode(&batch);
+        let mut filling = Unsettled::default();
+        let mut sent = 0;
+        while spool
+            .send(&encoded, filling.piece(HashMap::new(), HashMap::new()).1)
+            .await
+            .is_ok()
+        {
+            sent += 1;
+            assert!(sent < 1000, "the spool never filled");
+        }
+
+        let (restart, restarts) = watch::channel(0_u64);
+        let mut batcher = Batcher::new(
+            &pipeline,
+            Arc::default(),
+            HashMap::new(),
+            CancellationToken::new(),
+            Some(Spooling {
+                spool: &spool,
+                unsettled: Unsettled::default(),
+                restart,
+                start_counter: Arc::new(AtomicU32::new(1)),
+                floor: 0,
+            }),
+        );
+        let at = |n: u8| {
+            let cursor = Cursor(bytes::Bytes::copy_from_slice(&[n]));
+            HashMap::from([(StreamId("file:1".into()), cursor)])
+        };
+        let spooling = batcher.spooling.as_mut().unwrap();
+        // A piece dropped unreported is one the spool did not keep.
+        drop(spooling.unsettled.piece(at(1), HashMap::new()));
+        let held = batcher.spill(&batch, at(2), HashMap::new());
+        let held = tokio::time::timeout(Duration::from_secs(60), held).await;
+        assert!(matches!(held, Ok(Ok(()))), "the held batch is still tried");
+        assert_eq!(*restarts.borrow(), 1, "the sources were not sent back");
+        batcher.settle().await;
+        let stored = CursorStore::open(dir.path().join("cursors")).unwrap();
+        assert!(stored.load().unwrap().is_empty(), "a cursor passed it");
+        drop(batcher);
+        spool.close(Duration::from_secs(5)).await;
+    }
+
+    /// Room in the spool and a reject file that can be written have nothing to do with the sink,
+    /// so a sink that says it is ready does not turn the wait for them into a spin.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_for_the_disk_is_waited_out_though_the_sink_is_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, b"where a folder is needed").unwrap();
+        let config = PipelineConfig::default();
+        let pipeline = sourceless(dir.path(), file.join("rejects"), config);
+        let mut batcher = batcher(&pipeline);
+        let started = Instant::now();
+        assert!(matches!(batcher.hold_for_room().await, Ok(false)));
+        assert!(started.elapsed() >= SPOOL_FULL_RECHECK);
+
+        let refused = record("file", OffsetDateTime::now_utc());
+        let written = batcher.reject(&refused, "refused");
+        let waited = tokio::time::timeout(Duration::from_secs(60), written).await;
+        assert!(waited.is_err(), "the reject file was written");
     }
 
     #[tokio::test]
@@ -2061,6 +2361,10 @@ mod tests {
         (step / 2..=step).contains(&wait)
     }
 
+    fn millis(wait: Duration) -> u64 {
+        u64::try_from(wait.as_millis()).unwrap()
+    }
+
     #[test]
     fn backoff_doubles_to_its_ceiling_honours_the_receiver_and_resets() {
         let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(5));
@@ -2068,23 +2372,25 @@ mod tests {
             let wait = b.next(None);
             assert!(in_band(wait, step), "{wait:?} for a {step} s step");
         }
-        assert_eq!(
-            b.next(Some(Duration::from_secs(30))).as_secs(),
-            30,
-            "Retry-After beyond the ceiling is honoured"
+        // Never sooner than asked, and up to a quarter later.
+        let asked = |wait: Duration, secs: u64| (secs * 1000..=secs * 1250).contains(&millis(wait));
+        let wait = b.next(Some(Duration::from_secs(30)));
+        assert!(
+            asked(wait, 30),
+            "Retry-After beyond the ceiling is honoured: {wait:?}"
         );
-        assert_eq!(
-            b.next(Some(Duration::from_secs(u64::MAX))),
-            RETRY_AFTER_CEILING,
-            "Retry-After past an hour waits an hour"
+        let wait = b.next(Some(Duration::from_secs(u64::MAX)));
+        assert!(
+            asked(wait, 3600),
+            "Retry-After past an hour waits an hour: {wait:?}"
         );
         b.reset();
         assert!(in_band(b.next(None), 1));
         assert!(in_band(b.next(None), 2));
-        assert_eq!(
-            b.next(Some(Duration::from_secs(1))).as_secs(),
-            1,
-            "a Retry-After shorter than the grown backoff is waited as asked"
+        let wait = b.next(Some(Duration::from_secs(1)));
+        assert!(
+            asked(wait, 1),
+            "a Retry-After shorter than the grown backoff is waited as asked: {wait:?}"
         );
         assert!(
             in_band(b.next(Some(Duration::ZERO)), 5),
@@ -2116,6 +2422,10 @@ mod tests {
         let waits: HashSet<Duration> = (0..50).map(|_| jittered(Duration::from_secs(4))).collect();
         assert!(waits.len() > 40, "only {} distinct waits", waits.len());
         assert!(waits.iter().all(|w| in_band(*w, 4)));
+        let asked: HashSet<Duration> = (0..50)
+            .map(|_| asked_wait(Duration::from_secs(4)))
+            .collect();
+        assert!(asked.len() > 40, "only {} distinct waits", asked.len());
         assert_eq!(jittered(Duration::ZERO), Duration::ZERO);
     }
 

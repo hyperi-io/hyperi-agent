@@ -10,8 +10,8 @@
 //!
 //! An expired certificate or a clock far off stops every agent that shares it at the same
 //! moment, behind a TLS error that doesn't say why. This module reads the client certificate's
-//! validity window, logs as it runs out, and adds the clock and the window to a TLS failure
-//! that is about validity.
+//! validity window, logs as it runs out or once its file holds another, and adds the clock and
+//! the window to a TLS failure that is about validity.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -44,22 +44,8 @@ pub struct CertWindow {
 }
 
 impl CertWindow {
-    /// The window of the first certificate in a PEM file, the leaf of a chain.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the file could not be read, held no certificate or held one that did not parse.
-    pub fn from_pem_file(path: &Path) -> Result<Self, String> {
-        let pem = read_trusted_file(path, Readers::OwnerOnly).map_err(|e| e.to_string())?;
-        Self::from_pem(&pem).map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    fn from_pem(pem: &[u8]) -> Result<Self, String> {
-        let der = CertificateDer::pem_slice_iter(pem)
-            .next()
-            .ok_or_else(|| "no PEM certificate".to_owned())?
-            .map_err(|e| e.to_string())?;
-        let (_, cert) = parse_x509_certificate(&der).map_err(|e| e.to_string())?;
+    fn from_der(der: &[u8]) -> Result<Self, String> {
+        let (_, cert) = parse_x509_certificate(der).map_err(|e| e.to_string())?;
         let validity = cert.validity();
         let at = |t: i64| OffsetDateTime::from_unix_timestamp(t).map_err(|e| e.to_string());
         Ok(Self {
@@ -73,6 +59,19 @@ impl CertWindow {
     pub fn days_left(&self, now: OffsetDateTime) -> i64 {
         (self.not_after - now).whole_seconds().div_euclid(86_400)
     }
+}
+
+/// The first certificate in the PEM file at `path`, the leaf of a chain.
+fn leaf(path: &Path) -> Result<CertificateDer<'static>, String> {
+    let pem = read_trusted_file(path, Readers::OwnerOnly).map_err(|e| e.to_string())?;
+    first_certificate(&pem).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn first_certificate(pem: &[u8]) -> Result<CertificateDer<'static>, String> {
+    CertificateDer::pem_slice_iter(pem)
+        .next()
+        .ok_or_else(|| "no PEM certificate".to_owned())?
+        .map_err(|e| e.to_string())
 }
 
 fn stamp(t: OffsetDateTime) -> String {
@@ -102,47 +101,60 @@ fn expiry_message(window: CertWindow, now: OffsetDateTime) -> Option<(bool, Stri
 
 #[derive(Debug, Default)]
 struct WatchState {
-    window: Option<CertWindow>,
     last_report: Option<Date>,
+    /// Whether the log has said that the file holds another certificate.
+    replaced: bool,
 }
 
-/// The sink's client certificate, re-read once a day.
+/// The client certificate the sink loaded, and the file it came from.
 #[derive(Debug)]
 pub struct CertWatch {
     path: PathBuf,
+    /// The certificate in use, which is the file's as the sink was built.
+    loaded: Option<(CertificateDer<'static>, CertWindow)>,
     state: Mutex<WatchState>,
 }
 
 impl CertWatch {
-    /// Watches the certificate in `path`, reading it now.
+    /// Watches the certificate in `path`, reading it now, as the sink that uses it is built.
     #[must_use]
     pub fn new(path: PathBuf) -> Self {
-        let watch = Self {
+        let loaded = leaf(&path)
+            .and_then(|der| CertWindow::from_der(&der).map(|window| (der, window)))
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "cannot read the client certificate's dates"),
+            )
+            .ok();
+        Self {
             path,
-            state: Mutex::new(WatchState::default()),
-        };
-        watch.refresh();
-        watch
-    }
-
-    fn refresh(&self) {
-        let read = CertWindow::from_pem_file(&self.path);
-        if let Err(e) = &read {
-            tracing::warn!(error = %e, "cannot read the client certificate's dates");
-        }
-        if let Ok(mut state) = self.state.lock() {
-            state.window = read.ok();
+            loaded,
+            state: Mutex::default(),
         }
     }
 
-    /// The certificate's window as last read.
+    /// The window of the certificate in use.
     #[must_use]
     pub fn window(&self) -> Option<CertWindow> {
-        self.state.lock().ok().and_then(|s| s.window)
+        self.loaded.as_ref().map(|(_, window)| *window)
     }
 
-    /// Once per UTC day: re-reads the certificate and logs a warning within 30 days of its
-    /// end and an error within 7 days or after it.
+    /// Whether the file holds another certificate than the one in use. True once.
+    fn newly_replaced(&self) -> bool {
+        let Some((loaded, _)) = &self.loaded else {
+            return false;
+        };
+        let differs = leaf(&self.path)
+            .inspect_err(|e| tracing::warn!(error = %e, "cannot read the client certificate"))
+            .is_ok_and(|der| der != *loaded);
+        differs
+            && self
+                .state
+                .lock()
+                .is_ok_and(|mut s| !std::mem::replace(&mut s.replaced, true))
+    }
+
+    /// Once per UTC day: logs a warning within 30 days of the certificate's end and an error
+    /// within 7 days or after it, and says once that the file holds another.
     pub fn report_daily(&self, now: OffsetDateTime) {
         let due = self.state.lock().is_ok_and(|mut s| {
             let due = s.last_report != Some(now.date());
@@ -152,7 +164,9 @@ impl CertWatch {
         if !due {
             return;
         }
-        self.refresh();
+        if self.newly_replaced() {
+            tracing::warn!(path = %self.path.display(), "the client certificate file has changed, and the agent still uses the one it loaded: reload the agent to use the new one");
+        }
         let Some(window) = self.window() else { return };
         match expiry_message(window, now) {
             Some((true, message)) => tracing::error!(path = %self.path.display(), "{message}"),
@@ -350,7 +364,8 @@ mod tests {
     #[test]
     fn the_window_is_read_from_the_first_certificate() {
         let (from, to) = (at(1_700_000_000), at(1_800_000_000));
-        let window = CertWindow::from_pem(pem_valid(from, to).as_bytes()).unwrap();
+        let read = |pem: &[u8]| first_certificate(pem).and_then(|der| CertWindow::from_der(&der));
+        let window = read(pem_valid(from, to).as_bytes()).unwrap();
         assert_eq!(
             window,
             CertWindow {
@@ -358,7 +373,7 @@ mod tests {
                 not_after: to
             }
         );
-        assert!(CertWindow::from_pem(b"nothing here").is_err());
+        assert!(read(b"nothing here").is_err());
     }
 
     #[test]
@@ -548,17 +563,46 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_file_leaves_the_loaded_certificates_dates_and_is_said_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("id.pem");
+        let write = |not_after: i64| {
+            std::fs::write(&path, pem_valid(at(0), at(not_after))).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::Permissions::from_mode(0o600);
+                std::fs::set_permissions(&path, mode).unwrap();
+            }
+        };
+        write(1_800_000_000);
+        let watch = CertWatch::new(path.clone());
+        assert!(!watch.newly_replaced(), "the file as it was loaded");
+
+        write(1_900_000_000);
+        assert!(watch.newly_replaced());
+        assert!(!watch.newly_replaced(), "said again");
+        watch.report_daily(at(1_700_000_000));
+        assert_eq!(watch.window().unwrap().not_after, at(1_800_000_000));
+
+        std::fs::remove_file(&path).unwrap();
+        watch.report_daily(at(1_700_086_400));
+        assert!(watch.window().is_some(), "the one in use is still in use");
+    }
+
+    #[test]
     fn the_watch_reports_the_days_left_in_the_heartbeat_fields() {
         let now = at(1_800_000_000);
         let watch = CertWatch {
             path: PathBuf::from("/nonexistent/id.pem"),
-            state: Mutex::new(WatchState {
-                window: Some(CertWindow {
+            loaded: Some((
+                CertificateDer::from(Vec::new()),
+                CertWindow {
                     not_before: at(0),
                     not_after: at(1_800_000_000 + 20 * 86_400 + 3_600),
-                }),
-                last_report: None,
-            }),
+                },
+            )),
+            state: Mutex::default(),
         };
         let fields = watch.fields(now).unwrap();
         assert_eq!(fields["days_left"], 20);

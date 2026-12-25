@@ -22,7 +22,9 @@ use axum::response::Redirect;
 use axum::routing::{any, post};
 use tokio::time::Instant;
 
-use crate::common::{Fixture, append, eventually, lines, messages, pipeline_config, whole_lines};
+use crate::common::{
+    Fixture, WAIT, append, eventually, lines, messages, pipeline_config, self_signed, whole_lines,
+};
 use crate::receiver::{Answer, Receiver};
 
 fn sink(endpoints: Vec<Endpoint>) -> HttpSink {
@@ -176,6 +178,117 @@ async fn retry_after_comes_back_from_a_429_and_a_reject_stops_the_failover() {
 }
 
 #[tokio::test]
+async fn each_status_is_stored_retried_held_or_rejected_as_documented() {
+    let receiver = Receiver::start().await;
+    let statuses = [
+        ("delivered", vec![200, 201, 204]),
+        // 202 says accepted, which is not stored.
+        ("retry", vec![202, 206, 408, 429, 500, 502, 503, 504]),
+        ("hold", vec![401, 403, 404, 405, 407]),
+        ("reject", vec![400, 413, 422]),
+    ];
+    for (want, codes) in statuses {
+        for code in codes {
+            receiver.answer(move |_| Answer::Status(code));
+            let answer = sink(vec![endpoint(&receiver.url)])
+                .deliver(&records(1), Instant::now() + WAIT)
+                .await;
+            assert_eq!(name(&answer), want, "{code}: {answer:?}");
+        }
+    }
+}
+
+const fn name(answer: &Delivery) -> &'static str {
+    match answer {
+        Delivery::Delivered => "delivered",
+        Delivery::Retry { .. } => "retry",
+        Delivery::Hold { .. } => "hold",
+        Delivery::Reject { .. } => "reject",
+    }
+}
+
+/// An intake over TLS for `localhost` on `versions`, answering every request 200. Returns its
+/// URL and its certificate as PEM.
+async fn tls_intake(
+    versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion],
+) -> (String, String) {
+    use tokio::io::AsyncWriteExt as _;
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    let issued = self_signed(vec!["localhost".to_owned()]);
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(issued.signing_key.serialize_der()));
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = tokio_rustls::rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![issued.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut stream) = acceptor.accept(stream).await else {
+                    return;
+                };
+                while crate::route::request_body(&mut stream).await.is_some() {
+                    let ok = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+                    if stream.write_all(ok).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (
+        format!("https://localhost:{port}/ingest"),
+        issued.cert.pem(),
+    )
+}
+
+#[tokio::test]
+async fn a_tls_intake_is_trusted_by_its_ca_and_tls12_needs_the_exception() {
+    use tokio_rustls::rustls::version::{TLS12, TLS13};
+
+    let dir = tempfile::tempdir().unwrap();
+    let pem = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let (current, current_ca) = tls_intake(&[&TLS13]).await;
+    let (old, old_ca) = tls_intake(&[&TLS12]).await;
+    let current_ca = pem("current.pem", &current_ca);
+    let old_ca = pem("old.pem", &old_ca);
+    let tls12 = || {
+        let exception =
+            serde_json::json!({ "name": "hub", "reason": "TLS 1.2 only", "versions": "tls12" });
+        Some(serde_json::from_value(exception).unwrap())
+    };
+    let cases = [
+        (&current, &current_ca, None, "delivered"),
+        (&current, &old_ca, None, "hold"),
+        (&old, &old_ca, None, "hold"),
+        (&old, &old_ca, tls12(), "delivered"),
+        (&old, &current_ca, tls12(), "hold"),
+    ];
+    for (case, (url, ca, exception, want)) in cases.into_iter().enumerate() {
+        let mut config = HttpSinkConfig::new(vec![endpoint(url)]);
+        config.tls.extra_ca = vec![ca.clone()];
+        config.tls.exclusive = true;
+        config.tls.exception = exception;
+        let answer = HttpSink::new(config)
+            .unwrap()
+            .deliver(&records(1), Instant::now() + WAIT)
+            .await;
+        assert_eq!(name(&answer), want, "case {case}: {answer:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_hung_receiver_is_a_retry_at_the_deadline() {
     let receiver = Receiver::start().await;
     receiver.answer(|_| Answer::Hang);
@@ -274,6 +387,15 @@ fn http_pipeline_config() -> PipelineConfig {
     }
 }
 
+/// [`http_pipeline_config`], alone and with a spool, which sends through a loop of its own.
+fn both_ways(fixture: &Fixture) -> [PipelineConfig; 2] {
+    let spooled = PipelineConfig {
+        spool: fixture.spooled(4096).spool,
+        ..http_pipeline_config()
+    };
+    [http_pipeline_config(), spooled]
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bad_record_is_narrowed_out_and_everything_else_is_stored() {
     let fixture = Fixture::new();
@@ -341,41 +463,43 @@ fn rejected(fixture: &Fixture) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_endpoint_that_refuses_everything_drains_nothing_into_the_reject_file() {
-    let fixture = Fixture::new();
-    let receiver = Receiver::start().await;
-    let accepting = Arc::new(AtomicBool::new(false));
-    let gate = Arc::clone(&accepting);
-    receiver.answer(move |_| {
-        Answer::Status(if gate.load(Ordering::SeqCst) {
-            200
-        } else {
-            400
-        })
-    });
-    append(&fixture.log("app.log"), &lines("x", 0..25));
+    for spool in [0, 1] {
+        let fixture = Fixture::new();
+        let receiver = Receiver::start().await;
+        let accepting = Arc::new(AtomicBool::new(false));
+        let gate = Arc::clone(&accepting);
+        receiver.answer(move |_| {
+            Answer::Status(if gate.load(Ordering::SeqCst) {
+                200
+            } else {
+                400
+            })
+        });
+        append(&fixture.log("app.log"), &lines("x", 0..25));
 
-    let running = fixture.start_with(
-        fixture.tail_config("*.log"),
-        Arc::new(sink(vec![endpoint(&receiver.url)])),
-        http_pipeline_config(),
-    );
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(
-        rejected(&fixture).is_empty(),
-        "records were rejected before the endpoint accepted the start record"
-    );
-    assert_eq!(receiver.stored(), Vec::new());
+        let [alone, spooled] = both_ways(&fixture);
+        let running = fixture.start_with(
+            fixture.tail_config("*.log"),
+            Arc::new(sink(vec![endpoint(&receiver.url)])),
+            if spool == 1 { spooled } else { alone },
+        );
+        assert!(
+            eventually(WAIT, || receiver.requests().len() >= 3).await,
+            "spool {spool}: the start record was not tried again"
+        );
+        assert!(
+            rejected(&fixture).is_empty(),
+            "spool {spool}: records were rejected before the endpoint accepted the start record"
+        );
+        assert_eq!(receiver.stored(), Vec::new(), "spool {spool}");
 
-    accepting.store(true, Ordering::SeqCst);
-    assert!(
-        eventually(Duration::from_secs(10), || messages(&receiver.stored())
-            .len()
-            >= 25)
-        .await
-    );
-    running.stop().await;
-    assert_eq!(messages(&receiver.stored()), lines("x", 0..25));
-    assert_eq!(rejected(&fixture), Vec::<String>::new());
+        accepting.store(true, Ordering::SeqCst);
+        let all_in = || messages(&receiver.stored()).len() >= 25;
+        assert!(eventually(WAIT, all_in).await, "spool {spool}");
+        running.stop().await;
+        assert_eq!(messages(&receiver.stored()), lines("x", 0..25));
+        assert_eq!(rejected(&fixture), Vec::<String>::new(), "spool {spool}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -417,13 +541,18 @@ async fn a_busy_receiver_loses_nothing_once_it_recovers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hung_or_failing_receiver_does_not_hold_up_shutdown() {
-    // (answer, the backoff, stop_grace, the most the stop may take): a backoff pause has
-    // nothing to deliver, so it does not wait out the grace.
+    // (answer, the backoff, stop_grace), each wait the stop must not sit out far past `WAIT`. A
+    // backoff pause has nothing to deliver, so it does not wait out the grace.
+    let long = WAIT * 10;
     let cases = [
-        (Answer::Hang, Duration::from_millis(10), 1, 3),
-        (Answer::Status(503), Duration::from_secs(10), 5, 2),
+        (
+            Answer::Hang,
+            Duration::from_millis(10),
+            Duration::from_secs(1),
+        ),
+        (Answer::Status(503), long, long),
     ];
-    for (answer, backoff, grace, most) in cases {
+    for (answer, backoff, grace) in cases {
         let fixture = Fixture::new();
         let receiver = Receiver::start().await;
         let answered = answer.clone();
@@ -434,18 +563,21 @@ async fn a_hung_or_failing_receiver_does_not_hold_up_shutdown() {
             fixture.tail_config("*.log"),
             Arc::new(sink(vec![endpoint(&receiver.url)])),
             PipelineConfig {
-                attempt_timeout: Duration::from_secs(30),
+                attempt_timeout: long,
                 backoff_min: backoff,
                 backoff_max: backoff,
-                stop_grace: Duration::from_secs(grace),
+                stop_grace: grace,
                 ..http_pipeline_config()
             },
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            eventually(WAIT, || !receiver.requests().is_empty()).await,
+            "{answer:?}: nothing was sent"
+        );
         let started = Instant::now();
         running.stop().await;
         assert!(
-            started.elapsed() < Duration::from_secs(most),
+            started.elapsed() < WAIT,
             "{answer:?}: shutdown took {:?}",
             started.elapsed()
         );
@@ -543,12 +675,14 @@ async fn a_refused_credential_waits_the_longest_backoff_and_loses_nothing() {
 
     refused.store(true, Ordering::SeqCst);
     append(&fixture.log("app.log"), &lines("c", 0..20));
-    let before = receiver.requests().len();
+    let (before, started) = (receiver.requests().len(), Instant::now());
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let attempts = receiver.requests().len() - before;
+    let attempts = (receiver.requests().len() - before) as u128;
+    let waited = started.elapsed().as_millis();
+    // One may have been on its way as the clock started, and one follows each whole backoff.
     assert!(
-        attempts <= 4,
-        "{attempts} attempts in 500 ms against a 200 ms longest backoff"
+        attempts <= waited / 200 + 2,
+        "{attempts} attempts in {waited} ms against a 200 ms longest backoff"
     );
     assert_eq!(rejected(&fixture), Vec::<String>::new());
 
@@ -565,47 +699,55 @@ async fn a_refused_credential_waits_the_longest_backoff_and_loses_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_endpoint_is_probed_after_the_configured_number_of_rejected_records() {
-    let fixture = Fixture::new();
-    let receiver = Receiver::start().await;
-    let refusing = Arc::new(AtomicBool::new(false));
-    let gate = Arc::clone(&refusing);
-    receiver.answer(move |_| {
-        Answer::Status(if gate.load(Ordering::SeqCst) {
-            400
-        } else {
-            200
-        })
-    });
-    let running = fixture.start_with(
-        fixture.tail_config("*.log"),
-        Arc::new(sink(vec![endpoint(&receiver.url)])),
-        // A 200 seen after the attempt timeout is resent, so a loaded host would store a batch
-        // twice: the assertion below is exact.
-        PipelineConfig {
-            probe_after_rejects: 3,
-            attempt_timeout: Duration::from_secs(5),
-            ..http_pipeline_config()
-        },
-    );
-    assert!(eventually(Duration::from_secs(5), || !receiver.requests().is_empty()).await);
+    for spool in [0, 1] {
+        let fixture = Fixture::new();
+        let receiver = Receiver::start().await;
+        let refusing = Arc::new(AtomicBool::new(false));
+        let gate = Arc::clone(&refusing);
+        receiver.answer(move |_| {
+            Answer::Status(if gate.load(Ordering::SeqCst) {
+                400
+            } else {
+                200
+            })
+        });
+        let [alone, spooled] = both_ways(&fixture);
+        let log = fixture.log("app.log");
+        append(&log, &lines("first", 0..1));
+        let running = fixture.start_with(
+            fixture.tail_config("*.log"),
+            Arc::new(sink(vec![endpoint(&receiver.url)])),
+            // A 200 seen after the attempt timeout is resent, so a loaded host would store a
+            // batch twice: the assertion below is exact.
+            PipelineConfig {
+                probe_after_rejects: 3,
+                attempt_timeout: Duration::from_secs(5),
+                ..if spool == 1 { spooled } else { alone }
+            },
+        );
+        let first_in = || messages(&receiver.stored()).len() == 1;
+        assert!(eventually(WAIT, first_in).await, "spool {spool}");
 
-    refusing.store(true, Ordering::SeqCst);
-    append(&fixture.log("app.log"), &lines("r", 0..20));
-    assert!(eventually(Duration::from_secs(5), || rejected(&fixture).len() >= 3).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        rejected(&fixture),
-        lines("r", 0..3),
-        "the probe is refused after three rejected records, so no more are written"
-    );
+        refusing.store(true, Ordering::SeqCst);
+        append(&log, &lines("r", 0..20));
+        assert!(eventually(WAIT, || rejected(&fixture).len() >= 3).await);
+        let probed = receiver.requests().len();
+        assert!(
+            eventually(WAIT, || receiver.requests().len() >= probed + 2).await,
+            "spool {spool}: the endpoint was not probed"
+        );
+        assert_eq!(
+            rejected(&fixture),
+            lines("r", 0..3),
+            "spool {spool}: the probe is refused after three rejected records, so no more are written"
+        );
 
-    refusing.store(false, Ordering::SeqCst);
-    assert!(
-        eventually(Duration::from_secs(10), || messages(&receiver.stored())
-            .len()
-            >= 17)
-        .await
-    );
-    running.stop().await;
-    assert_eq!(messages(&receiver.stored()), lines("r", 3..20));
+        refusing.store(false, Ordering::SeqCst);
+        let all_in = || messages(&receiver.stored()).len() >= 18;
+        assert!(eventually(WAIT, all_in).await, "spool {spool}");
+        running.stop().await;
+        let want = [lines("first", 0..1), lines("r", 3..20)].concat();
+        assert_eq!(messages(&receiver.stored()), want, "spool {spool}");
+        assert_eq!(rejected(&fixture), lines("r", 0..3), "spool {spool}");
+    }
 }

@@ -628,10 +628,10 @@ impl Sink for RoutedSink {
             let failed = lock(&self.shared.state).delivered(i, &answer, Instant::now());
             if failed {
                 // A proven address that refuses is a failed proof: no other address is tried.
-                let by = deadline.min(Instant::now() + self.shared.timing.probe);
+                let limit = self.shared.timing.probe;
                 if let Some(proven) = &route.proven
                     && let Some(address) = proven.address()
-                    && !accepts(address, by).await
+                    && refuses(address, limit, deadline).await
                 {
                     proven.set(None);
                     let why = format!("{address} stopped accepting connections");
@@ -765,7 +765,7 @@ fn log_choice(shared: &Shared, choice: Choice, why: &str, link: Link) {
     }
 }
 
-/// Every route's proof, run at once, each cut off at the probe limit. With no route
+/// Every route's proofs, routes at once, each proof cut off at the probe limit. With no route
 /// `verified`, each TLS proof that failed after its connect is cross-checked over DNS over
 /// HTTPS, unless the OS reports a captive portal.
 async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>, link: Link) -> Vec<Proof> {
@@ -774,10 +774,9 @@ async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>, link: Link) -> Ve
     for i in 0..shared.routes.len() {
         let shared = Arc::clone(shared);
         running.spawn(async move {
-            let proof = prove(&shared.routes[i], shared.net.as_ref(), facts);
-            let limited = tokio::time::timeout(shared.timing.probe, proof).await;
-            let timed_out = || Err(Failed::new("the proof timed out"));
-            (i, limited.unwrap_or_else(|_| timed_out()))
+            let limit = shared.timing.probe;
+            let proof = prove(&shared.routes[i], shared.net.as_ref(), facts, limit).await;
+            (i, proof)
         });
     }
     while let Some(joined) = running.join_next().await {
@@ -810,7 +809,8 @@ async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>, link: Link) -> Ve
         }
         let (shared, tls) = (Arc::clone(shared), tls.clone());
         checks.spawn(async move {
-            let check = cross_check(&shared.routes[i], &shared.doh, &tls, at);
+            let by = Instant::now() + shared.timing.probe;
+            let check = cross_check(&shared.routes[i], &shared.doh, &tls, at, by);
             let limited = tokio::time::timeout(shared.timing.probe, check).await;
             let timed_out = || {
                 let why = "the DNS over HTTPS cross-check timed out";
@@ -849,12 +849,14 @@ fn log_findings(shared: &Shared, findings: Vec<Option<String>>) {
 }
 
 /// The DNS over HTTPS cross-check after `route`'s TLS proof failed at `at`, the address its
-/// own lookup gave: the proof it leads to, and what it found.
+/// own lookup gave: the proof it leads to, and what it found. The addresses share the time to
+/// `by`.
 async fn cross_check(
     route: &Route,
     doh: &Doh,
     tls: &TlsConnector,
     at: SocketAddr,
+    by: Instant,
 ) -> (Proof, Option<String>) {
     let held = |why: String| (Err(Failed::new(why.clone())), Some(why));
     let host = &route.host;
@@ -873,11 +875,10 @@ async fn cross_check(
         .iter()
         .map(|&ip| SocketAddr::new(ip, route.proof_port))
         .collect();
-    for &candidate in public.iter().filter(|&&a| a != at) {
-        let Ok(tcp) = TcpStream::connect(candidate).await else {
-            continue;
-        };
-        if handshake(tcp, host, tls).await.is_ok() {
+    for (i, &candidate) in public.iter().enumerate().filter(|&(_, &a)| a != at) {
+        let proof = async { handshake(TcpStream::connect(candidate).await?, host, tls).await };
+        let proven = tokio::time::timeout_at(share(by, public.len() - i), proof).await;
+        if matches!(proven, Ok(Ok(()))) {
             let finding = (!public.contains(&at)).then(|| {
                 format!(
                     "DNS hijack: {host} resolved locally to {} and failed the TLS proof, and \
@@ -914,8 +915,9 @@ async fn cross_check(
     })
 }
 
-/// The strongest proof `route` accepts and passes now, or why none passed.
-async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Proof {
+/// The strongest proof `route` accepts and passes now, each given `limit`, or why none passed.
+async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>, limit: Duration) -> Proof {
+    let timed_out = |_| io::Error::new(io::ErrorKind::TimedOut, "the proof timed out");
     if route.floor == ProofLevel::Static {
         return Ok((ProofLevel::Static, None));
     }
@@ -923,7 +925,9 @@ async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Proof {
     let mut tls_at = None;
     if let Some(tls) = &route.pin {
         let port = route.proof_port;
-        match tls_proof(route, net, tls).await {
+        let by = Instant::now() + limit;
+        let proof = tokio::time::timeout_at(by, tls_proof(route, net, tls, by)).await;
+        match proof.unwrap_or_else(|e| Err((timed_out(e), None))) {
             Ok(at) => return Ok((ProofLevel::Verified, Some(route.sink_address(at)))),
             Err((e, at)) => {
                 tls_at = at;
@@ -935,10 +939,14 @@ async fn prove(route: &Route, net: &dyn Net, facts: Option<Facts>) -> Proof {
         && let Some(checked) = &route.checked
     {
         let proven = match checked.matches(facts) {
-            Ok(()) => connect(route, net, route.port)
-                .await
-                .and_then(|stream| stream.peer_addr())
-                .map_err(|e| format!("TCP connect to {}:{}: {e}", route.host, route.port)),
+            Ok(()) => {
+                let by = Instant::now() + limit;
+                tokio::time::timeout_at(by, connect(route, net, route.port, by))
+                    .await
+                    .unwrap_or_else(|e| Err(timed_out(e)))
+                    .and_then(|stream| stream.peer_addr())
+                    .map_err(|e| format!("TCP connect to {}:{}: {e}", route.host, route.port))
+            }
             Err(e) => Err(e),
         };
         match proven {
@@ -959,8 +967,9 @@ async fn tls_proof(
     route: &Route,
     net: &dyn Net,
     tls: &TlsConnector,
+    by: Instant,
 ) -> Result<SocketAddr, (io::Error, Option<SocketAddr>)> {
-    let tcp = connect(route, net, route.proof_port)
+    let tcp = connect(route, net, route.proof_port, by)
         .await
         .map_err(|e| (e, None))?;
     let at = tcp.peer_addr().map_err(|e| (e, None))?;
@@ -977,25 +986,37 @@ async fn handshake(tcp: TcpStream, host: &str, tls: &TlsConnector) -> io::Result
     Ok(())
 }
 
-/// Whether `address` accepts a TCP connect by `by`.
-async fn accepts(address: SocketAddr, by: Instant) -> bool {
-    matches!(
-        tokio::time::timeout_at(by, TcpStream::connect(address)).await,
-        Ok(Ok(_))
-    )
+/// Whether `address` refuses a TCP connect, or gives it no answer for `limit`. A `deadline` that
+/// comes first says nothing of the address, so the round of proofs that follows judges it.
+async fn refuses(address: SocketAddr, limit: Duration, deadline: Instant) -> bool {
+    let by = Instant::now() + limit;
+    tokio::time::timeout_at(by.min(deadline), TcpStream::connect(address))
+        .await
+        .map_or_else(|_| by <= deadline, |connected| connected.is_err())
 }
 
 /// A connection to the first of the host's addresses that accepts one, as the sink's own
-/// connect picks it. The proof judges that address, so a later one is never tried.
-async fn connect(route: &Route, net: &dyn Net, port: u16) -> io::Result<TcpStream> {
+/// connect picks it. The proof judges that address, so a later one is never tried. The addresses
+/// share the time to `by`, so one that drops packets leaves the next its turn.
+async fn connect(route: &Route, net: &dyn Net, port: u16, by: Instant) -> io::Result<TcpStream> {
     let mut last = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
-    for address in lookup(route, net, port).await? {
-        match TcpStream::connect(address).await {
-            Ok(stream) => return Ok(stream),
-            Err(e) => last = io::Error::new(e.kind(), format!("{address}: {e}")),
-        }
+    let addresses = lookup(route, net, port).await?;
+    for (i, &address) in addresses.iter().enumerate() {
+        let until = share(by, addresses.len() - i);
+        last = match tokio::time::timeout_at(until, TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => io::Error::new(e.kind(), format!("{address}: {e}")),
+            Err(_) => io::Error::new(io::ErrorKind::TimedOut, format!("{address}: no answer")),
+        };
     }
     Err(last)
+}
+
+/// When the first of `waiting` addresses has had its share of the time to `by`.
+fn share(by: Instant, waiting: usize) -> Instant {
+    let now = Instant::now();
+    let waiting = u32::try_from(waiting).unwrap_or(u32::MAX).max(1);
+    now + by.saturating_duration_since(now) / waiting
 }
 
 /// The host's addresses at `port`, from the route's DNS servers when it lists any, else the OS.

@@ -22,7 +22,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
-use crate::common::eventually;
+use crate::common::{WAIT, eventually};
 
 type Received = Arc<Mutex<Vec<String>>>;
 
@@ -250,13 +250,27 @@ async fn a_connection_the_peer_closed_is_replaced_before_the_next_batch_is_writt
 async fn a_record_over_the_size_limit_is_rejected_not_cut() {
     let (address, received) = tcp_receiver().await;
     let syslog = sink(&address, None, 480);
-    let answer = syslog.deliver(&[record(&"x".repeat(600))], soon()).await;
-    let Delivery::Reject { reason } = answer else {
-        panic!("not a reject: {answer:?}")
-    };
-    assert!(reason.contains("over max_message_bytes 480"), "{reason}");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(received.lock().unwrap().is_empty());
+    let big = "x".repeat(600);
+    // Beside others it is refused before they are sent, or narrowing would send them again.
+    for batch in [
+        vec![record(&big)],
+        vec![record("a"), record(&big), record("b")],
+    ] {
+        let answer = syslog.deliver(&batch, soon()).await;
+        let Delivery::Reject { reason } = answer else {
+            panic!("not a reject: {answer:?}")
+        };
+        assert!(reason.contains("over max_message_bytes 480"), "{reason}");
+    }
+    let answer = syslog.deliver(&[record("last")], soon()).await;
+    assert_eq!(answer, Delivery::Delivered);
+    assert!(
+        eventually(WAIT, || !received.lock().unwrap().is_empty()).await,
+        "the record within the limit never arrived"
+    );
+    let received = received.lock().unwrap().clone();
+    assert_eq!(received.len(), 1, "{received:?}");
+    assert!(received[0].contains("last"), "{received:?}");
 }
 
 #[tokio::test]

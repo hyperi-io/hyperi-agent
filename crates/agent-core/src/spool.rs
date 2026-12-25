@@ -15,14 +15,19 @@
 //! Rejected records are narrowed out and written to the reject file on the way to the sink,
 //! whether the batch came from the pipeline or the spool's drain.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::path::PathBuf;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::task::Poll;
 use std::time::Duration;
 
-use scalo::tiered_sink::{OrderingMode, TieredSink, TieredSinkConfig, TieredSinkError, WhenFull};
+use scalo::tiered_sink::{
+    DiskAwareConfig, OrderingMode, TieredSink, TieredSinkConfig, TieredSinkError, WhenFull,
+};
 use scalo::transport::{
     BatchFinalizer, DeliveryGuarantee, DeliveryStatus, PayloadFormat, PieceFinalizer,
     Record as SpoolRecord, RecordMeta, SendResult, TransportBase, TransportResult, TransportSender,
@@ -33,7 +38,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, StreamId};
 use crate::file_sink::NdjsonFile;
-use crate::pipeline::{PipelineStats, RejectEntry, SinkDown, deliver_by};
+use crate::pipeline::{
+    PipelineStats, RejectEntry, SinkDown, asked_wait, deliver_by, estimate_bytes,
+};
 use crate::record::Record;
 use crate::sink::{Delivery, Sink};
 
@@ -43,6 +50,19 @@ pub const SEGMENT_BYTES: u64 = 16 << 20;
 
 /// How often the heartbeat's spool counts are refreshed.
 const GAUGE_EVERY: Duration = Duration::from_secs(1);
+
+/// How full the spool's volume may get, as a fraction, before the spool takes no more and the
+/// sources hold. What is left is for the host.
+const MAX_VOLUME_USED: f64 = 0.98;
+
+/// How often the volume is looked at, in seconds.
+const VOLUME_CHECK_SECS: u64 = 30;
+
+/// How often spools set aside as damaged are cleared, down to the newest.
+const SET_ASIDE_CHECK: Duration = Duration::from_secs(60);
+
+/// How the folder scalo moves a damaged spool to starts its name, with the time after it.
+const SET_ASIDE_PREFIX: &str = "corrupt-";
 
 /// How long past one send's limit an open waits for an earlier drain to let go of the spool.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
@@ -63,6 +83,18 @@ pub struct SpoolConfig {
     pub segment_bytes: u64,
 }
 
+impl SpoolConfig {
+    /// A spool that is only drained, so nothing its limits govern is written.
+    pub(crate) const fn left_over(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            max_bytes: u64::MAX,
+            sync_interval: Duration::from_millis(500),
+            segment_bytes: SEGMENT_BYTES,
+        }
+    }
+}
+
 /// What the spool's sender takes from the pipeline.
 pub(crate) struct SenderParts {
     pub sink: Arc<dyn Sink>,
@@ -72,6 +104,8 @@ pub(crate) struct SenderParts {
     pub transport: &'static str,
     pub attempt_timeout: Duration,
     pub backoff_max: Duration,
+    pub max_events: usize,
+    pub max_bytes: usize,
     pub probe_after_rejects: u32,
     pub sink_failing_after: Duration,
 }
@@ -91,6 +125,14 @@ struct SenderState {
     confirmed: bool,
     rejects_in_a_row: u32,
     sink_down: SinkDown,
+    /// Records delivered or rejected in a batch that did not finish, by id. The drain offers
+    /// that batch whole again, and the next pass leaves these out.
+    settled: HashSet<String>,
+    /// How many records each of the next sends takes, the last one first, while a refused batch
+    /// is narrowed.
+    narrowed: Vec<usize>,
+    /// The sink is left alone until then.
+    not_before: Option<Instant>,
 }
 
 impl SinkSender {
@@ -134,59 +176,121 @@ impl SinkSender {
             }
             Delivery::Hold { reason } | Delivery::Reject { reason } => {
                 tracing::error!(local_only = true, %reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
-                Some(self.failed(None, &reason))
+                Some(self.failed(Some(self.parts.backoff_max), &reason))
             }
         }
     }
 
+    /// Notes a failure, and leaves the sink alone for the wait it asked for.
     fn failed(&self, after: Option<Duration>, reason: &str) -> SendResult {
         self.state()
             .sink_down
             .note_failed(self.parts.sink_failing_after, reason);
-        after
-            .filter(|d| !d.is_zero())
-            .map_or(SendResult::Backpressured, SendResult::RetryAfter)
+        let Some(wait) = after.filter(|d| !d.is_zero()).map(asked_wait) else {
+            return SendResult::Backpressured;
+        };
+        self.state().not_before = Some(Instant::now() + wait);
+        SendResult::RetryAfter(wait)
     }
 
-    /// Delivers `batch`, narrowing a rejected one down to the records at fault and writing
-    /// those to the reject file. Any other failure answers for the whole batch, so records
-    /// already delivered may be sent again.
-    async fn resolve(&self, batch: &[Record], deadline: Instant) -> SendResult {
+    /// How much longer the sink is to be left alone, unless it says it is ready. scalo's drain
+    /// tries again on its own clock whatever wait it is answered, so the wait is kept here.
+    async fn held_off(&self) -> Option<Duration> {
+        let until = self.state().not_before?;
+        let left = until.saturating_duration_since(Instant::now());
+        let ready = tokio::select! {
+            biased;
+            () = self.parts.sink.ready() => true,
+            () = std::future::ready(()) => false,
+        };
+        if left.is_zero() || ready {
+            self.state().not_before = None;
+            return None;
+        }
+        Some(left)
+    }
+
+    /// How many of `batch` one request takes: up to `most`, within `max_events` and
+    /// `max_bytes` as the pipeline fills a batch, and never none.
+    fn fits(&self, batch: &[Record], most: usize) -> usize {
+        let mut bytes = 0;
+        batch
+            .iter()
+            .take(most.min(self.parts.max_events))
+            .take_while(|record| {
+                let room = bytes < self.parts.max_bytes;
+                bytes += estimate_bytes(record);
+                room
+            })
+            .count()
+            .max(1)
+    }
+
+    /// Delivers `batch` a request at a time, narrowing a rejected one down to the records at
+    /// fault and writing those to the reject file. `settled` counts the records at the front
+    /// that are done with. A failure or the deadline leaves the rest to the next pass.
+    async fn resolve(
+        &self,
+        batch: &[Record],
+        settled: &mut usize,
+        deadline: Instant,
+    ) -> SendResult {
         if let Some(failed) = self.probe(deadline).await {
             return failed;
         }
-        let mut ranges = vec![(0, batch.len())];
-        while let Some((start, end)) = ranges.pop() {
-            match self.attempt(&batch[start..end], deadline).await {
+        let mut slowest = Duration::ZERO;
+        while *settled < batch.len() {
+            let started = Instant::now();
+            // An attempt cut off by the deadline may have been stored, and would be sent twice.
+            if deadline.saturating_duration_since(started) < slowest {
+                return SendResult::Backpressured;
+            }
+            let rest = &batch[*settled..];
+            let narrowed = self.state().narrowed.pop();
+            let take = self.fits(rest, narrowed.unwrap_or(usize::MAX));
+            let delivery = self.attempt(&rest[..take], deadline).await;
+            slowest = slowest.max(started.elapsed());
+            if let Some(more) = narrowed
+                .and_then(|n| n.checked_sub(take))
+                .filter(|n| *n > 0)
+            {
+                self.state().narrowed.push(more);
+            }
+            let again = || self.state().narrowed.extend(narrowed.map(|_| take));
+            match delivery {
                 Delivery::Delivered => {
-                    self.parts.stats.record_delivery((end - start) as u64);
+                    *settled += take;
+                    self.parts.stats.record_delivery(take as u64);
                     let mut state = self.state();
                     state.rejects_in_a_row = 0;
                     state.sink_down.note_delivered();
                 }
                 Delivery::Retry { after, reason } => {
+                    again();
                     self.parts.stats.note_retry();
-                    tracing::warn!(local_only = true, %reason, records = end - start, "delivery failed; the spool holds the records");
+                    tracing::warn!(local_only = true, %reason, records = take, "delivery failed; the spool holds the records");
                     return self.failed(after, &reason);
                 }
                 Delivery::Hold { reason } => {
+                    again();
                     self.parts.stats.note_retry();
-                    tracing::error!(local_only = true, %reason, records = end - start, "sink refuses the batch: check its URL, credentials and TLS settings; the spool holds the records");
-                    return self.failed(None, &reason);
+                    tracing::error!(local_only = true, %reason, records = take, "sink refuses the batch: check its URL, credentials and TLS settings; the spool holds the records");
+                    return self.failed(Some(self.parts.backoff_max), &reason);
                 }
                 Delivery::Reject { reason } => {
                     self.state().sink_down.note_delivered();
-                    if end - start > 1 {
-                        let middle = start + (end - start) / 2;
-                        ranges.push((middle, end));
-                        ranges.push((start, middle));
+                    if take > 1 {
+                        let half = take / 2;
+                        self.state().narrowed.extend([take - half, half]);
                         continue;
                     }
-                    if !self.reject(&batch[start], &reason).await {
+                    if !self.reject(&rest[0], &reason).await {
+                        again();
                         return SendResult::Backpressured;
                     }
+                    *settled += 1;
                     if self.too_many_rejects()
-                        && !ranges.is_empty()
+                        && *settled < batch.len()
                         && let Some(failed) = self.probe(deadline).await
                     {
                         return failed;
@@ -272,12 +376,49 @@ impl TransportSender for SinkSender {
     }
 
     async fn send_batch_by(&self, records: &[SpoolRecord], deadline: Instant) -> SendResult {
-        let batch = decode(records);
-        if batch.is_empty() {
-            return SendResult::Ok;
+        if let Some(wait) = self.held_off().await {
+            return SendResult::RetryAfter(wait);
         }
-        self.resolve(&batch, deadline).await
+        let (done, todo): (Vec<Record>, Vec<Record>) = {
+            let state = self.state();
+            decode(records)
+                .into_iter()
+                .partition(|record| state.settled.contains(&record.id))
+        };
+        let mut settled = 0;
+        let answer = if todo.is_empty() {
+            SendResult::Ok
+        } else {
+            // The drain runs in a task nothing restarts, so a panic must not end it.
+            caught(self.resolve(&todo, &mut settled, deadline))
+                .await
+                .unwrap_or_else(|| {
+                    tracing::error!("the sink panicked; the spool holds the records");
+                    self.failed(None, "the sink panicked")
+                })
+        };
+        let mut state = self.state();
+        if matches!(answer, SendResult::Ok) {
+            for record in done.iter().chain(&todo) {
+                state.settled.remove(&record.id);
+            }
+        } else {
+            let ids = todo[..settled].iter().map(|record| record.id.clone());
+            state.settled.extend(ids);
+        }
+        drop(state);
+        answer
     }
+}
+
+/// What `work` gives, or `None` when it panics. The panic hook has logged it by then.
+async fn caught<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut work = pin!(work);
+    std::future::poll_fn(|cx| {
+        catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)))
+            .map_or(Poll::Ready(None), |polled| polled.map(Some))
+    })
+    .await
 }
 
 const fn json_meta() -> RecordMeta {
@@ -341,22 +482,7 @@ impl Spool {
         let first = sender();
         let stats = Arc::clone(&first.parts.stats);
         let timeout = first.parts.attempt_timeout;
-        let mut settings = TieredSinkConfig::new(config.dir.clone());
-        settings.ordering = OrderingMode::StrictFifo;
-        settings.when_full = WhenFull::Block;
-        settings.max_spool_bytes = Some(config.max_bytes);
-        settings.segment_bytes = config.segment_bytes;
-        settings.sync_interval_ms =
-            u64::try_from(config.sync_interval.as_millis()).unwrap_or(u64::MAX);
-        settings.send_timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-        // A failing sink is tried again after the pipeline's longest backoff, at most scalo's
-        // default, and never sooner than a send can take.
-        let reset = first
-            .parts
-            .backoff_max
-            .min(Duration::from_millis(settings.circuit_reset_timeout_ms))
-            .max(timeout);
-        settings.circuit_reset_timeout_ms = u64::try_from(reset.as_millis()).unwrap_or(u64::MAX);
+        let settings = settings(config, &first.parts);
         let until = Instant::now() + timeout + LOCK_WAIT;
         let mut next = Some(first);
         let tiered = loop {
@@ -373,6 +499,7 @@ impl Spool {
         let gauge = tokio::spawn(copy_counts(
             Arc::downgrade(&tiered),
             Arc::clone(&stats),
+            config.dir.clone(),
             stop_gauge.clone(),
         ));
         Ok(Self {
@@ -391,6 +518,11 @@ impl Spool {
         piece: PieceFinalizer,
     ) -> Result<(), TieredSinkError> {
         self.tiered.send_batch_acked(records, piece).await
+    }
+
+    /// How many records it holds.
+    pub(crate) fn records(&self) -> u64 {
+        self.tiered.spool_state().entries
     }
 
     /// Syncs what is spilled, which reports the pieces it covers.
@@ -420,19 +552,83 @@ impl Spool {
     }
 }
 
+/// scalo's settings for a spool in `config` that `parts` drains.
+fn settings(config: &SpoolConfig, parts: &SenderParts) -> TieredSinkConfig {
+    let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    let mut settings = TieredSinkConfig::new(config.dir.clone());
+    settings.ordering = OrderingMode::StrictFifo;
+    settings.when_full = WhenFull::Block;
+    settings.max_spool_bytes = Some(config.max_bytes);
+    settings.segment_bytes = config.segment_bytes;
+    settings.sync_interval_ms = millis(config.sync_interval);
+    settings.send_timeout_ms = millis(parts.attempt_timeout);
+    settings.drain_batch_max_records = parts.max_events.max(1);
+    settings.spill_batch_max_records = settings
+        .spill_batch_max_records
+        .min(settings.drain_batch_max_records);
+    settings.disk_aware = Some(DiskAwareConfig {
+        max_usage_percent: MAX_VOLUME_USED,
+        poll_interval_secs: VOLUME_CHECK_SECS,
+    });
+    // A failing sink is tried again after the pipeline's longest backoff, at most scalo's
+    // default, and never sooner than a send can take.
+    let reset = parts
+        .backoff_max
+        .min(Duration::from_millis(settings.circuit_reset_timeout_ms))
+        .max(parts.attempt_timeout);
+    settings.circuit_reset_timeout_ms = millis(reset);
+    settings
+}
+
+/// Deletes every spool scalo set aside in `dir` but the newest, so damage that keeps coming back
+/// does not fill the disk.
+fn clear_set_aside(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut aside: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(SET_ASIDE_PREFIX)
+        })
+        .map(|e| e.path())
+        .collect();
+    aside.sort();
+    aside.pop();
+    for old in aside {
+        match std::fs::remove_dir_all(&old) {
+            Ok(()) => tracing::info!(path = %old.display(), "deleted an older damaged spool"),
+            Err(e) => {
+                tracing::warn!(path = %old.display(), error = %e, "cannot delete an older damaged spool");
+            }
+        }
+    }
+}
+
 /// Whether `error` says another open holds the spool.
 const fn is_locked(error: &TieredSinkError) -> bool {
     matches!(error, TieredSinkError::SpoolLocked { .. })
 }
 
-/// Copies the spool's counts into `stats` until stopped. It holds the spool weakly, so a
-/// pipeline that ends without closing it still drops it.
+/// Copies the spool's counts into `stats` until stopped, and keeps the spools set aside in `dir`
+/// to the newest. It holds the spool weakly, so a pipeline that ends without closing it still
+/// drops it.
 async fn copy_counts(
     tiered: Weak<TieredSink<SinkSender>>,
     stats: Arc<PipelineStats>,
+    dir: PathBuf,
     stop: CancellationToken,
 ) {
+    let mut clear_at = Instant::now();
     loop {
+        if Instant::now() >= clear_at {
+            clear_at = Instant::now() + SET_ASIDE_CHECK;
+            let dir = dir.clone();
+            let _ = tokio::task::spawn_blocking(move || clear_set_aside(&dir)).await;
+        }
         let Some(held) = tiered.upgrade().map(|t| t.spool_state()) else {
             return;
         };
@@ -575,6 +771,294 @@ impl Unsettled {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_sink::Rotation;
+    use crate::record::tests_support::record;
+    use crate::sink::{DeliveryFuture, ReadyFuture};
+
+    type Answers = Box<dyn Fn(&[Record]) -> Delivery + Send + Sync>;
+
+    /// Answers each request by `answer` after `takes`, and keeps the messages of each.
+    struct Scripted {
+        takes: Duration,
+        answer: Answers,
+        ready: std::sync::atomic::AtomicBool,
+        requests: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl Scripted {
+        fn new(
+            takes: Duration,
+            answer: impl Fn(&[Record]) -> Delivery + Send + Sync + 'static,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                takes,
+                answer: Box::new(answer),
+                ready: false.into(),
+                requests: Mutex::default(),
+            })
+        }
+
+        /// The requests that carried more than the start record.
+        fn batches(&self) -> Vec<Vec<String>> {
+            let requests = self.requests.lock().unwrap();
+            let start = vec!["start".to_owned()];
+            requests.iter().filter(|r| **r != start).cloned().collect()
+        }
+    }
+
+    fn message(record: &Record) -> String {
+        record.event["message"].as_str().unwrap().to_owned()
+    }
+
+    impl Sink for Scripted {
+        fn deliver<'a>(&'a self, batch: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
+            Box::pin(async move {
+                let messages = batch.iter().map(message).collect();
+                self.requests.lock().unwrap().push(messages);
+                tokio::time::sleep(self.takes).await;
+                (self.answer)(batch)
+            })
+        }
+
+        fn ready(&self) -> ReadyFuture<'_> {
+            let ready = self.ready.load(Ordering::Relaxed);
+            Box::pin(async move {
+                if !ready {
+                    std::future::pending::<()>().await;
+                }
+            })
+        }
+    }
+
+    /// A sender over `sink` with a 30 s pass, its reject file in `dir`.
+    fn sender(sink: &Arc<Scripted>, dir: &Path) -> SinkSender {
+        SinkSender::new(SenderParts {
+            sink: Arc::clone(sink) as Arc<dyn Sink>,
+            start_record: record("start"),
+            rejects: NdjsonFile::new(
+                dir.join("rejects.ndjson"),
+                Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            stats: Arc::default(),
+            transport: "test",
+            attempt_timeout: Duration::from_secs(30),
+            backoff_max: Duration::from_secs(300),
+            max_events: 500,
+            max_bytes: 1 << 20,
+            probe_after_rejects: 10,
+            sink_failing_after: Duration::ZERO,
+        })
+    }
+
+    /// Records with messages `r0`, `r1` and on, each with an id of its own, as spooled.
+    fn spooled(n: usize) -> Vec<SpoolRecord> {
+        let records: Vec<Record> = (0..n)
+            .map(|i| Record {
+                id: format!("id{i}"),
+                ..record(&format!("r{i}"))
+            })
+            .collect();
+        encode(&records)
+    }
+
+    fn rejected(dir: &Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("rejects.ndjson"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+                entry["record"]["event"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    fn refused() -> Delivery {
+        Delivery::Reject {
+            reason: "bad".into(),
+        }
+    }
+
+    /// (records, how long each request takes, which records are bad). The first takes longer than
+    /// a pass to try every record, and the second longer than a pass to narrow to the first bad one.
+    #[tokio::test(start_paused = true)]
+    async fn a_batch_that_outlasts_a_pass_carries_on_in_the_next_and_repeats_nothing() {
+        type Bad = fn(usize) -> bool;
+        let cases: [(usize, u64, Bad); 3] = [
+            (200, 500, |_| true),
+            (64, 6_000, |i| i == 0),
+            (200, 1_000, |i| i % 7 == 3),
+        ];
+        for (n, takes_ms, bad) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let is_bad = move |r: &Record| {
+                message(r)
+                    .strip_prefix('r')
+                    .and_then(|i| i.parse().ok())
+                    .is_some_and(bad)
+            };
+            let sink = Scripted::new(Duration::from_millis(takes_ms), move |batch| {
+                if batch.iter().any(is_bad) {
+                    refused()
+                } else {
+                    Delivery::Delivered
+                }
+            });
+            let sender = sender(&sink, dir.path());
+            let records = spooled(n);
+            let mut passes = 0;
+            while !matches!(sender.send_batch(&records).await, SendResult::Ok) {
+                passes += 1;
+                assert!(passes < 100, "{n} records never finished");
+            }
+            assert!(passes > 0, "{n} records: the case fits one pass");
+            let want_bad: Vec<String> = (0..n)
+                .filter(|i| bad(*i))
+                .map(|i| format!("r{i}"))
+                .collect();
+            let good = (n - want_bad.len()) as u64;
+            assert_eq!(rejected(dir.path()), want_bad, "each reject written once");
+            let stats = sender.parts.stats.snapshot();
+            assert_eq!(stats.delivered, good, "each sent once");
+            assert_eq!(stats.rejected, want_bad.len() as u64);
+            assert!(
+                sender.state().settled.is_empty(),
+                "ids kept after the batch"
+            );
+            assert_eq!(sender.state().narrowed, Vec::<usize>::new());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_the_receiver_asks_for_is_kept_unless_the_sink_says_it_is_ready() {
+        let retry = |after| Delivery::Retry {
+            after,
+            reason: "busy".into(),
+        };
+        let hold = || Delivery::Hold {
+            reason: "401".into(),
+        };
+        // (what the sink answers, the least and most seconds before it is tried again)
+        let cases = [
+            (retry(Some(Duration::from_secs(600))), 600, 750),
+            (hold(), 300, 375),
+            (retry(None), 0, 0),
+        ];
+        for (answer, least, most) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let given = answer.clone();
+            let sink = Scripted::new(Duration::ZERO, move |_| given.clone());
+            let sender = sender(&sink, dir.path());
+            let records = spooled(3);
+            let tries = || sink.requests.lock().unwrap().len();
+            sender.send_batch(&records).await;
+            assert_eq!(tries(), 1, "{answer:?}");
+            let started = Instant::now();
+            while tries() == 1 {
+                sender.send_batch(&records).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let waited = started.elapsed().as_secs();
+            assert!((least..=most).contains(&waited), "{answer:?}: {waited} s");
+
+            sink.ready.store(true, Ordering::Relaxed);
+            sender.send_batch(&records).await;
+            assert_eq!(tries(), 3, "{answer:?}: a sink that is ready is tried");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_drained_batch_goes_in_requests_the_pipeline_would_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = estimate_bytes(&record("r0"));
+        // (max_events, max_bytes, records in each request)
+        let cases = [
+            (500, 1 << 20, vec![10]),
+            (4, 1 << 20, vec![4, 4, 2]),
+            (500, 3 * size, vec![3, 3, 3, 1]),
+            (500, 1, vec![1; 10]),
+        ];
+        for (max_events, max_bytes, want) in cases {
+            let sink = Scripted::new(Duration::ZERO, |_| Delivery::Delivered);
+            let mut sender = sender(&sink, dir.path());
+            sender.parts.max_events = max_events;
+            sender.parts.max_bytes = max_bytes;
+            let answer = sender.send_batch(&spooled(10)).await;
+            assert!(matches!(answer, SendResult::Ok), "{answer:?}");
+            let sizes: Vec<usize> = sink.batches().iter().map(Vec::len).collect();
+            assert_eq!(sizes, want, "{max_events} events, {max_bytes} bytes");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sink_that_panics_keeps_the_batch_for_the_next_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let panicked = std::sync::atomic::AtomicBool::new(false);
+        let sink = Scripted::new(Duration::ZERO, move |batch| {
+            assert!(
+                batch.len() == 1 || panicked.swap(true, Ordering::Relaxed),
+                "a sink bug"
+            );
+            Delivery::Delivered
+        });
+        let sender = sender(&sink, dir.path());
+        let first = sender.send_batch(&spooled(3)).await;
+        assert!(matches!(first, SendResult::Backpressured), "{first:?}");
+        let second = sender.send_batch(&spooled(3)).await;
+        assert!(matches!(second, SendResult::Ok), "{second:?}");
+        assert_eq!(sender.parts.stats.snapshot().delivered, 3);
+    }
+
+    #[test]
+    fn the_spool_leaves_the_host_disk_and_takes_the_pipelines_batch_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = Scripted::new(Duration::ZERO, |_| Delivery::Delivered);
+        let config = SpoolConfig::left_over(dir.path().to_path_buf());
+        // (max_events, records a pass takes, records a spilled entry holds)
+        for (max_events, drain, spill) in [(500, 500, 500), (50, 50, 50), (2000, 2000, 500)] {
+            let mut sender = sender(&sink, dir.path());
+            sender.parts.max_events = max_events;
+            let settings = settings(&config, &sender.parts);
+            assert_eq!(settings.drain_batch_max_records, drain);
+            assert_eq!(settings.spill_batch_max_records, spill);
+            assert!(
+                settings
+                    .disk_aware
+                    .is_some_and(|d| d.max_usage_percent < 1.0)
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_newest_spool_set_aside_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "corrupt-20261201-101500-000000001-0",
+            "corrupt-20261224-235959-999999999-0",
+            "corrupt-20261225-000000-000000000-0",
+            "other",
+        ];
+        for name in names {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+            std::fs::write(dir.path().join(name).join("0.q"), b"segment").unwrap();
+        }
+        std::fs::write(dir.path().join("0.q"), b"live").unwrap();
+        std::fs::write(dir.path().join("corrupt-0-a-file"), b"live").unwrap();
+        for _ in 0..2 {
+            clear_set_aside(dir.path());
+            let mut left: Vec<String> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            left.sort();
+            assert_eq!(left, ["0.q", "corrupt-0-a-file", names[2], "other"]);
+        }
+    }
 
     fn cursor(stream: &str, at: u8) -> HashMap<StreamId, Cursor> {
         HashMap::from([(
