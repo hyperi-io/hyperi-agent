@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_core::checks::facts::{Fact, Unreadable};
+#[cfg(target_os = "linux")]
+use agent_core::checks::service::Package;
 use agent_core::checks::site::{self, SiteHost, config_file, file_property};
 use agent_core::checks::{Check, FileProperty, ServiceAspect, ServiceProperty};
 
@@ -49,10 +51,7 @@ impl SiteHost for LinuxHost {
         names: &[&str],
     ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
         let packages = crate::packages::installed(names)?.into_iter();
-        let versions = packages.map(|(name, copies)| {
-            let versions = copies.into_iter().map(|copy| copy.version);
-            (name, versions.collect())
-        });
+        let versions = packages.map(|(name, copies)| (name, distinct(copies)));
         Ok(versions.collect())
     }
 
@@ -63,6 +62,18 @@ impl SiteHost for LinuxHost {
     ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
         Err(Unreadable::Error)
     }
+}
+
+/// Each version once, as two copies can differ by release alone.
+#[cfg(target_os = "linux")]
+fn distinct(copies: Vec<Package>) -> Vec<String> {
+    let mut versions = Vec::new();
+    for Package { version, .. } in copies {
+        if !versions.contains(&version) {
+            versions.push(version);
+        }
+    }
+    versions
 }
 
 /// Where systemd keeps what it knows of a unit.
@@ -191,6 +202,21 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_version_two_copies_have_is_told_once() {
+        let copy = |version: &str, release: &str| Package {
+            version: version.to_owned(),
+            release: release.to_owned(),
+        };
+        let copies = vec![
+            copy("6.12.0", "211.el10"),
+            copy("6.11.0", "1"),
+            copy("6.12.0", "55.el10"),
+        ];
+        assert_eq!(distinct(copies), ["6.12.0", "6.11.0"]);
+    }
 
     #[test]
     fn systemd_folders_say_what_runs_and_what_starts_with_the_host() {
