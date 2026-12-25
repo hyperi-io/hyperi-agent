@@ -46,7 +46,7 @@ A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
-A log renamed in its folder is read to its end, even across a stop. One rewritten in place repeatedly is read less often.
+A log renamed in its folder is read to its end, and with `start: now` even across a stop. One rewritten in place repeatedly is read less often, so lines can be missed.
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
@@ -59,7 +59,7 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 - At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped. It also stops taking batches once its volume is 98% full.
 - Turned off with records in it, the queue is still sent, beside what the sources read now, so those records can arrive after newer ones.
 - A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
-- A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes first after every start, before anything from the queue.
+- A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes before anything from the queue.
 - A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 

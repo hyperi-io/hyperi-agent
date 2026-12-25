@@ -87,8 +87,17 @@ const TAIL_WINDOW: u64 = 4096;
 /// names tag has this value, so a cursor written without a tail check never carries it.
 const TAIL_MARK: u8 = 0xF0;
 
-/// Marks a cursor of a file rewritten in place, in the byte where field names would begin.
-const REWRITES_MARK: u8 = 0xF1;
+/// Set in a stored head's length when state follows the checks. No head is this long, so v0.3.11
+/// and older take the file for a rewritten one and read it again from the start.
+const STATE_BIT: u16 = 1 << 15;
+
+/// What the state of a cursor begins with: a names tag and the length of the one name it reads as
+/// to v0.3.11 and older, which drop a cursor they can't decode and may then skip the file.
+const STATE_LEAD: [u8; 3] = [1, 10, 0];
+
+/// The state: the count of rewrites in 8 hex digits, whether the offset is inside a long line whose
+/// start was sent, and the tag of the field names after it.
+const STATE_TEXT: usize = 10;
 
 /// The most bytes read from one file in one go.
 const READ_CHUNK: u64 = 1 << 20;
@@ -502,87 +511,101 @@ impl Head {
 }
 
 /// A stored position: where reading resumes, the head of the file it was taken in, a hash of
-/// the bytes just before the offset, how often the file was rewritten, and the field names in
-/// force there. A cursor of 8 bytes, written before heads were stored, is an offset alone. One
-/// with a head and no `tail` was written before tail checks were stored.
+/// the bytes just before the offset, how often the file was rewritten, whether the offset is
+/// inside a long line whose start was sent, and the field names in force there. A cursor of 8
+/// bytes, written before heads were stored, is an offset alone. One with a head and no `tail` was
+/// written before tail checks were stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Position {
     offset: u64,
     head: Option<Head>,
     tail: Option<Head>,
     rewrites: u32,
+    skipping: bool,
     names: Option<Names>,
 }
 
 /// The cursor layout is the offset (8 bytes) and the head (2 length, 16 hash), then each of
-/// these when there is one: `TAIL_MARK` and the tail check (2 length, 16 hash), `REWRITES_MARK`
-/// and the count of rewrites (4 bytes), and field names. Names begin with a tag of 1 or 2, so
-/// the marks tell them apart. A file never rewritten carries no count, so an agent from before
-/// it was stored reads that cursor too.
-fn encode_position(
-    offset: u64,
-    head: Head,
-    tail: Option<Head>,
-    rewrites: u32,
-    names: Option<&Names>,
-) -> Cursor {
-    let stored = names.and_then(Names::stored).unwrap_or_default();
-    let mut bytes = Vec::with_capacity(50 + stored.len());
+/// these when there is one: `TAIL_MARK` and the tail check (2 length, 16 hash), the state where
+/// the head has `STATE_BIT`, and field names. A file never rewritten and not inside a long line
+/// has no state, so an older agent goes on from its cursor.
+fn encode_position(position: &Position) -> Cursor {
+    let Position {
+        offset,
+        head,
+        tail,
+        rewrites,
+        skipping,
+        ref names,
+    } = *position;
+    let names = names.as_ref().and_then(Names::stored).unwrap_or_default();
+    let mut bytes = Vec::with_capacity(58 + names.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
-    bytes.extend_from_slice(&head.len.to_le_bytes());
+    let Some(head) = head else {
+        return Cursor(Bytes::from(bytes));
+    };
+    let has_state = rewrites > 0 || skipping;
+    let state_bit = if has_state { STATE_BIT } else { 0 };
+    bytes.extend_from_slice(&(head.len | state_bit).to_le_bytes());
     bytes.extend_from_slice(&head.hash);
     if let Some(tail) = tail {
         bytes.push(TAIL_MARK);
         bytes.extend_from_slice(&tail.len.to_le_bytes());
         bytes.extend_from_slice(&tail.hash);
     }
-    if rewrites > 0 {
-        bytes.push(REWRITES_MARK);
-        bytes.extend_from_slice(&rewrites.to_le_bytes());
+    if has_state {
+        let (tag, list) = names
+            .split_first()
+            .map_or((0, names), |(&t, list)| (t, list));
+        let text = format!("{rewrites:08x}{}{tag}", u8::from(skipping));
+        bytes.extend_from_slice(&STATE_LEAD);
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.extend_from_slice(list);
+    } else {
+        bytes.extend_from_slice(names);
     }
-    bytes.extend_from_slice(stored);
     Cursor(Bytes::from(bytes))
 }
 
 fn decode_position(cursor: &Cursor) -> Option<Position> {
     let (offset, rest) = cursor.0.as_ref().split_first_chunk::<8>()?;
-    let offset = u64::from_le_bytes(*offset);
+    let mut position = Position {
+        offset: u64::from_le_bytes(*offset),
+        head: None,
+        tail: None,
+        rewrites: 0,
+        skipping: false,
+        names: None,
+    };
     if rest.is_empty() {
-        return Some(Position {
-            offset,
-            head: None,
-            tail: None,
-            rewrites: 0,
-            names: None,
-        });
+        return Some(position);
     }
-    let (head, rest) = split_head(rest)?;
-    let (tail, rest) = match rest.split_first() {
-        Some((&TAIL_MARK, after)) => {
-            let (tail, rest) = split_head(after)?;
-            (Some(tail), rest)
+    let (mut head, mut rest) = split_head(rest)?;
+    let has_state = head.len & STATE_BIT != 0;
+    head.len &= !STATE_BIT;
+    position.head = Some(head);
+    if let Some((&TAIL_MARK, after)) = rest.split_first() {
+        let (tail, after) = split_head(after)?;
+        position.tail = Some(tail);
+        rest = after;
+    }
+    if has_state {
+        let after = rest.strip_prefix(&STATE_LEAD)?;
+        let (text, list) = after.split_first_chunk::<STATE_TEXT>()?;
+        let (rewrites, flags) = std::str::from_utf8(text).ok()?.split_at_checked(8)?;
+        position.rewrites = u32::from_str_radix(rewrites, 16).ok()?;
+        let (skipping, tag) = flags.split_at_checked(1)?;
+        position.skipping = skipping == "1";
+        let tag: u8 = tag.parse().ok()?;
+        if tag != 0 {
+            position.names = Some(Names::decode(&[&[tag], list].concat())?);
         }
-        _ => (None, rest),
-    };
-    let (rewrites, names) = match rest.split_first() {
-        Some((&REWRITES_MARK, after)) => {
-            let (count, names) = after.split_first_chunk::<4>()?;
-            let count = NonZeroU32::new(u32::from_le_bytes(*count))?;
-            (count.get(), names)
-        }
-        _ => (0, rest),
-    };
-    Some(Position {
-        offset,
-        head: Some(head),
-        tail,
-        rewrites,
-        names: if names.is_empty() {
-            None
-        } else {
-            Some(Names::decode(names)?)
-        },
-    })
+        // Text can say one state in several ways, and only the one written is taken.
+        return (encode_position(&position) == *cursor).then_some(position);
+    } else if !rest.is_empty() {
+        position.names = Some(Names::decode(rest)?);
+    }
+    Some(position)
 }
 
 /// A head as stored in a cursor, and what follows it.
@@ -694,13 +717,15 @@ impl Tracked {
 
     /// The cursor for `offset`, with the head, the tail check and the field names in force.
     fn cursor(&self, offset: u64) -> Cursor {
-        encode_position(
+        encode_position(&Position {
             offset,
-            self.head,
-            Some(self.tail(offset)),
-            self.rewrites,
-            self.names.as_ref(),
-        )
+            head: Some(self.head),
+            tail: Some(self.tail(offset)),
+            rewrites: self.rewrites,
+            // An offset before this one is at or before the long line, which is read again.
+            skipping: self.skipping && offset == self.consumed,
+            names: self.names.clone(),
+        })
     }
 
     /// The check of the bytes just before `offset`. A read that fails gives the empty check,
@@ -1127,7 +1152,7 @@ impl Tail {
 
         let network = network_mounts();
         let mut seen = HashSet::new();
-        let (listed, complete) = self.discover();
+        let (listed, folders, complete) = self.discover(first);
         self.unopened.retain(|path, _| listed.contains_key(path));
         let mut moved = Moved::new(&listed);
         for (path, real) in &listed {
@@ -1161,7 +1186,7 @@ impl Tail {
             .closed
             .extract_if(|stream, _| !seen.contains(stream))
             .collect();
-        self.follow_renamed(left, first, &seen, &mut moved)?;
+        self.follow_renamed(left, &folders, &seen, &mut moved)?;
         self.dormant.retain(|stream, _| seen.contains(stream));
         self.binary.retain(|stream| seen.contains(stream));
         self.failing
@@ -1187,29 +1212,27 @@ impl Tail {
     /// logrotate renames a log that was quiet, or one of a stopped agent. `left` holds the closed
     /// files the listing no longer finds. At the first listing every stored stream it does not
     /// find may be such a file, unless the patterns have changed since, which leaves files out on
-    /// purpose. Each is looked for by its index in the folder it was in.
+    /// purpose. Each is looked for by its index in the folder it was in. `watched` has each folder
+    /// the patterns name files in, at the first listing alone.
     fn follow_renamed(
         &mut self,
         left: Vec<(StreamId, Shut)>,
-        first: bool,
+        watched: &Paths,
         seen: &HashSet<StreamId>,
         moved: &mut Moved<'_>,
     ) -> Result<(), Closed> {
         let mut wanted: HashMap<String, StreamId> = HashMap::new();
-        let mut folders: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-        let mut look_beside = |path: &Path, real: &Path| {
-            if let (Some(folder), Some(real)) = (path.parent(), real.parent()) {
-                folders.insert(folder.to_path_buf(), real.to_path_buf());
-            }
-        };
+        let mut folders = Paths::new();
         for (stream, shut) in left {
             if let Some(index) = shut.index {
-                look_beside(&shut.path, &shut.real);
+                if let (Some(folder), Some(real)) = (shut.path.parent(), shut.real.parent()) {
+                    folders.insert(folder.to_path_buf(), real.to_path_buf());
+                }
                 wanted.insert(index, stream);
             }
         }
         // `listed` is dropped at the start when it was stored for other patterns.
-        if first && self.listed.is_some() {
+        if !watched.is_empty() && self.listed.is_some() {
             for stream in self.ctx.cursors.keys() {
                 if native_parts(&self.prefix, stream).is_some()
                     && !seen.contains(stream)
@@ -1219,9 +1242,7 @@ impl Tail {
                 }
             }
             if !wanted.is_empty() {
-                for (path, real) in moved.listed {
-                    look_beside(path, real);
-                }
+                folders.extend(watched.clone());
             }
         }
         for (folder, real) in folders {
@@ -1461,9 +1482,10 @@ impl Tail {
 
     /// Every file the patterns match, with the path each is expected to open as, links
     /// skipped unless followed, and whether every folder on the way could be listed.
-    fn discover(&mut self) -> (BTreeMap<PathBuf, PathBuf>, bool) {
+    fn discover(&mut self, first: bool) -> (Paths, Paths, bool) {
         let config = Arc::clone(&self.config);
         let mut walk = Walk::new(config.links);
+        walk.keep_folders = first;
         let mut capped = None;
         for pattern in &config.paths {
             let (fixed, parts) = match split_pattern(pattern) {
@@ -1498,7 +1520,7 @@ impl Tail {
         self.capped = capped.is_some();
         let complete = capped.is_none() && walk.failed.is_empty() && self.refused.is_empty();
         self.note_unlisted(walk.failed);
-        (walk.found, complete)
+        (walk.found, walk.folders, complete)
     }
 
     /// Reports each folder or path the listing could not read, once a cause.
@@ -1608,7 +1630,8 @@ impl Tail {
             return Some((stream, Some(Opened { file, index })));
         }
         let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
-        if head.len() < FINGERPRINT_BYTES {
+        // Padding is filled in later, which would give the file another identity.
+        if before_padding(&head, 0, 2) < FINGERPRINT_BYTES {
             tracing::trace!(path = %path.display(), "file shorter than its fingerprint; waiting for it to grow");
             return None;
         }
@@ -1689,7 +1712,16 @@ impl Tail {
             },
             None => false,
         };
-        let no_tail = Some(Head::of(b""));
+        let from_start = |rewrites| {
+            encode_position(&Position {
+                offset: bom,
+                head: Some(head),
+                tail: Some(Head::of(b"")),
+                rewrites,
+                skipping: false,
+                names: None,
+            })
+        };
         let offset = match stored {
             Some(Position { offset, .. }) if replaced => {
                 tracing::warn!(path = %path.display(), "file was replaced since its cursor was stored; reading from the start");
@@ -1700,21 +1732,17 @@ impl Tail {
                     (offset, rewrites),
                 );
                 rewrites = rewrites.saturating_add(1);
-                self.send_cursor(
-                    stream.clone(),
-                    Some(gap),
-                    encode_position(bom, head, no_tail, rewrites, None),
-                )?;
+                self.send_cursor(stream.clone(), Some(gap), from_start(rewrites))?;
                 bom
             }
             Some(Position {
                 offset,
+                skipping: inside_long_line,
                 names: stored_names,
                 ..
             }) if offset <= size => {
                 names = stored_names.filter(|n| format.accepts(n)).or(names);
-                let limit = line_limit(self.config.max_line_bytes, text.unit());
-                skipping = inside_long_line(&mut file, offset, bom, text, limit);
+                skipping = inside_long_line;
                 offset
             }
             Some(Position { offset, .. }) => {
@@ -1726,11 +1754,7 @@ impl Tail {
                     (offset, rewrites),
                 );
                 rewrites = rewrites.saturating_add(1);
-                self.send_cursor(
-                    stream.clone(),
-                    Some(gap),
-                    encode_position(bom, head, no_tail, rewrites, None),
-                )?;
+                self.send_cursor(stream.clone(), Some(gap), from_start(rewrites))?;
                 bom
             }
             None => match dormant {
@@ -1751,7 +1775,14 @@ impl Tail {
         }
         let tail = tail_at(&mut file, offset, bom);
         if !had_cursor {
-            let cursor = encode_position(offset, head, Some(tail), rewrites, names.as_ref());
+            let cursor = encode_position(&Position {
+                offset,
+                head: Some(head),
+                tail: Some(tail),
+                rewrites,
+                skipping: false,
+                names: names.clone(),
+            });
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
@@ -2002,14 +2033,23 @@ impl Tail {
         if !self.failing.is_empty() {
             self.failing.remove(stream);
         }
-        // A read that filled its chunk has not seen the end of the file.
-        let kept = if chunk.len() as u64 >= READ_CHUNK {
+        let full = chunk.len() as u64 >= READ_CHUNK;
+        let ahead = tracked.read_at + chunk.len() as u64;
+        // A chunk of NULs alone is a hole where text follows it, and padding where none does.
+        let hole = full
+            && unpadded(&chunk).is_empty()
+            && text_after(&mut tracked.file, ahead, size).unwrap_or(false);
+        let kept = if hole {
             chunk.len()
         } else {
             let past = tracked.read_at.abs_diff(tracked.first);
             before_padding(&chunk, past, tracked.text.unit())
         };
-        tracked.padding = (chunk.len() - kept) as u64;
+        tracked.padding = if full && kept == 0 {
+            size.saturating_sub(tracked.read_at)
+        } else {
+            (chunk.len() - kept) as u64
+        };
         if kept < chunk.len() {
             chunk.truncate(kept);
             let unread = SeekFrom::Start(tracked.read_at + kept as u64);
@@ -2041,7 +2081,6 @@ impl Tail {
                 tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; reading on");
             }
         }
-        let full = chunk.len() as u64 >= READ_CHUNK;
         let before = tracked.safe();
         tracked.read_at += chunk.len() as u64;
         tracked.partial.extend_from_slice(&chunk);
@@ -2714,6 +2753,19 @@ fn before_padding(chunk: &[u8], past: u64, unit: usize) -> usize {
     ((into + text).next_multiple_of(unit) - into).min(chunk.len())
 }
 
+/// Whether a file of `size` bytes ends in text, and not only NULs, somewhere past `from`. Text
+/// followed by more than a chunk of padding is not looked for.
+fn text_after<F: Read + Seek>(file: &mut F, from: u64, size: u64) -> io::Result<bool> {
+    for len in [16, READ_CHUNK] {
+        let start = size.saturating_sub(len).max(from);
+        let span = usize::try_from(size.saturating_sub(start)).map_err(io::Error::other)?;
+        if !unpadded(&read_span(file, start, span)?).is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Where the text of a file of `size` bytes ends, before any NULs it is padded with.
 fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> u64 {
     // Most files end in text, so a few bytes say whether the rest is worth reading.
@@ -2732,25 +2784,6 @@ fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> 
         }
     }
     size
-}
-
-/// Whether `offset` stands inside a line whose first `limit` bytes were sent as a cut record:
-/// the `limit` bytes before it hold no newline. A hole of NULs is no line.
-fn inside_long_line<F: Read + Seek>(
-    file: &mut F,
-    offset: u64,
-    first: u64,
-    text: Text,
-    limit: usize,
-) -> bool {
-    let unit = text.unit();
-    if offset.saturating_sub(first) < limit as u64
-        || read_span(file, offset - unit as u64, unit).is_ok_and(|last| last == text.newline())
-    {
-        return false;
-    }
-    read_span(file, offset - limit as u64, limit)
-        .is_ok_and(|line| text.find_newline(&line).is_none() && line.iter().any(|&b| b != 0))
 }
 
 /// How many bytes [`is_binary`] needs.
@@ -3555,6 +3588,9 @@ struct Here<'a> {
     real: &'a Path,
 }
 
+/// Paths as listed, each with the path it resolves to.
+type Paths = BTreeMap<PathBuf, PathBuf>;
+
 /// Expands patterns by listing folders itself, so it decides which links to cross. The glob
 /// crate follows every link it meets, and a loop of links stalls it.
 struct Walk {
@@ -3570,7 +3606,11 @@ struct Walk {
     /// Folders already entered, as device and inode, when links are followed.
     visited: HashSet<(u64, u64)>,
     /// Each file found, mapped to the path it is expected to open as.
-    found: BTreeMap<PathBuf, PathBuf>,
+    found: Paths,
+    /// Whether to fill `folders`.
+    keep_folders: bool,
+    /// Each folder a pattern names files in, whether or not it holds one.
+    folders: Paths,
 }
 
 impl Walk {
@@ -3583,7 +3623,9 @@ impl Walk {
             capped: false,
             failed: Vec::new(),
             visited: HashSet::new(),
-            found: BTreeMap::new(),
+            found: Paths::new(),
+            keep_folders: false,
+            folders: Paths::new(),
         }
     }
 
@@ -3593,6 +3635,9 @@ impl Walk {
         self.entries = 0;
         self.capped = false;
         if parts.is_empty() {
+            if let (Some(folder), Some(real)) = (fixed.parent(), real.parent()) {
+                self.note_folder(folder, real);
+            }
             if self.stat(fixed) == Some(Kind::File) {
                 self.found
                     .entry(fixed.to_path_buf())
@@ -3659,6 +3704,9 @@ impl Walk {
         rest: &[Part],
         depth: usize,
     ) {
+        if rest.is_empty() {
+            self.note_folder(here.listed, here.real);
+        }
         for entry in entries.iter().filter(|e| part.matches(&e.name)) {
             if rest.is_empty() {
                 if entry.kind == Kind::File {
@@ -3669,6 +3717,14 @@ impl Walk {
             } else if entry.kind == Kind::Dir {
                 self.descend(here, entry, rest, depth);
             }
+        }
+    }
+
+    fn note_folder(&mut self, listed: &Path, real: &Path) {
+        if self.keep_folders {
+            self.folders
+                .entry(listed.to_path_buf())
+                .or_insert_with(|| real.to_path_buf());
         }
     }
 
@@ -4348,29 +4404,6 @@ mod tests {
     }
 
     #[test]
-    fn a_position_inside_a_line_past_the_limit_is_told_from_one_at_a_line() {
-        // (the file, the position, whether it is inside a line whose head was sent)
-        let long = [b"ab\n", &[b'x'; 20][..]].concat();
-        let hole = [b"ab\n", &[0; 20][..]].concat();
-        let cases = [
-            (&long, 23, true),
-            (&long, 11, true),
-            (&long, 10, false),
-            (&long, 3, false),
-            (&long, 0, false),
-            (&hole, 23, false),
-        ];
-        for (bytes, offset, inside) in cases {
-            let mut file = io::Cursor::new(bytes.clone());
-            assert_eq!(
-                inside_long_line(&mut file, offset, 0, Text::Utf8, 8),
-                inside,
-                "{offset} {bytes:?}"
-            );
-        }
-    }
-
-    #[test]
     fn a_file_rewritten_over_and_over_is_read_again_less_and_less_often() {
         let scan = Duration::from_secs(10);
         let waits: Vec<u64> = (1..=6).map(|n| rewrite_pause(n, scan).as_secs()).collect();
@@ -4384,42 +4417,55 @@ mod tests {
         let tail = Head::of(b"last line\n");
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
-        // Every shape a release has written: offset alone, then a head, then a head with names,
-        // then each of those two with a tail check, then with a count of rewrites.
+        // Every shape a release has written: a head, then a head with names, then each of those
+        // two with a tail check, then with state. An offset alone is the first there was.
         let stored_len = names.as_ref().unwrap().stored().unwrap().len();
+        let none = None::<Names>;
         let shapes = [
-            (None, 0, None, 26),
-            (None, 0, names.clone(), 26 + stored_len),
-            (Some(tail), 0, None, 45),
-            (Some(tail), 0, names.clone(), 45 + stored_len),
-            (Some(tail), 7, None, 50),
-            (Some(tail), 7, names.clone(), 50 + stored_len),
+            (None, (0, false), &none, 26),
+            (None, (0, false), &names, 26 + stored_len),
+            (Some(tail), (0, false), &none, 45),
+            (Some(tail), (0, false), &names, 45 + stored_len),
+            (Some(tail), (7, false), &none, 58),
+            (Some(tail), (0, true), &none, 58),
+            (Some(tail), (u32::MAX, true), &names, 57 + stored_len),
         ];
-        for (tail, rewrites, names, len) in shapes {
-            let cursor = encode_position(42, head, tail, rewrites, names.as_ref());
-            assert_eq!(cursor.0.len(), len);
-            let want = Position {
+        for (tail, (rewrites, skipping), names, len) in shapes {
+            let position = Position {
                 offset: 42,
                 head: Some(head),
                 tail,
                 rewrites,
-                names,
+                skipping,
+                names: names.clone(),
             };
-            assert_eq!(decode_position(&cursor), Some(want));
+            let cursor = encode_position(&position);
+            assert_eq!(cursor.0.len(), len);
+            assert_eq!(decode_position(&cursor), Some(position));
         }
+        let alone = Position {
+            offset: 7,
+            head: None,
+            tail: None,
+            rewrites: 0,
+            skipping: false,
+            names: None,
+        };
         let legacy = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
-        assert_eq!(
-            decode_position(&legacy),
-            Some(Position {
-                offset: 7,
-                head: None,
-                tail: None,
-                rewrites: 0,
-                names: None,
-            })
-        );
-        let mut marked = encode_position(42, head, Some(tail), 0, None).0.to_vec();
-        let uncounted = [&marked[..], &[REWRITES_MARK, 0, 0, 0, 0]].concat();
+        assert_eq!(decode_position(&legacy), Some(alone.clone()));
+        assert_eq!(encode_position(&alone).0, legacy.0);
+        let mut marked = encode_position(&Position {
+            head: Some(head),
+            tail: Some(tail),
+            rewrites: 1,
+            ..alone
+        })
+        .0
+        .to_vec();
+        let odd_state = [&marked[..], b"x"].concat();
+        let mut signed = marked.clone();
+        signed[48] = b'+';
+        let no_state = marked[..45].to_vec();
         marked.truncate(40);
         for bad in [
             &b""[..],
@@ -4428,20 +4474,57 @@ mod tests {
             &[0; 10],
             &[0; 27],
             &marked,
-            &uncounted,
+            &no_state,
+            &odd_state,
+            &signed,
         ] {
             assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
+        }
+    }
+
+    /// What v0.3.11 makes of a cursor: `None` for one it can't decode, which it treats as a file
+    /// it has never seen, else whether it goes on from the offset or reads the file again.
+    fn v0_3_11_goes_on(cursor: &Cursor, file: &[u8]) -> Option<bool> {
+        let (head, rest) = split_head(&cursor.0[8..])?;
+        let names = match rest.split_first() {
+            Some((&TAIL_MARK, after)) => split_head(after)?.1,
+            _ => rest,
+        };
+        if !names.is_empty() {
+            Names::decode(names)?;
+        }
+        Some(head.matches(file))
+    }
+
+    #[test]
+    fn a_downgrade_goes_on_from_a_plain_cursor_and_reads_a_file_with_state_again() {
+        let file = b"one\ntwo\n";
+        let mut names = None;
+        assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
+        for names in [None, names] {
+            for (rewrites, skipping) in [(0, false), (1, false), (0, true), (9, true)] {
+                let cursor = encode_position(&Position {
+                    offset: 4,
+                    head: Some(Head::of(file)),
+                    tail: Some(Head::of(b"one\n")),
+                    rewrites,
+                    skipping,
+                    names: names.clone(),
+                });
+                let plain = rewrites == 0 && !skipping;
+                assert_eq!(v0_3_11_goes_on(&cursor, file), Some(plain), "{rewrites}");
+            }
         }
     }
 
     #[test]
     fn the_tail_mark_is_no_names_tag_so_no_older_cursor_reads_as_one_with_a_tail() {
         assert!(Names::decode(&[TAIL_MARK]).is_none());
-        assert!(Names::decode(&[REWRITES_MARK]).is_none());
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: a", &mut names, false));
         let stored = names.unwrap().stored().unwrap().to_vec();
-        assert!(![TAIL_MARK, REWRITES_MARK].contains(&stored[0]));
+        assert_ne!(stored[0], TAIL_MARK);
+        assert!(FINGERPRINT_BYTES < usize::from(STATE_BIT));
     }
 
     fn pattern(len: usize) -> Vec<u8> {

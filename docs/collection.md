@@ -10,7 +10,7 @@ A journal read takes every boot the journal holds, so entries from before a rest
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
-- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. Where nothing has written the auth log for 24 hours, `auth-journal` reads the journal beside it, and a record can arrive twice if the log comes back to life. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. Where nothing has written the auth log for 24 hours when the sources start, `auth-journal` reads the journal beside it from then on, and a record can arrive twice if the log comes back to life. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
 - `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
 - `high`: the `system` source reads the journal down to info.
 
@@ -61,7 +61,7 @@ The heartbeat's `collection` field has the level, whether it's pinned, the budge
 
 ## Windows log files
 
-File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that. On Linux the same goes for a file on a network mount such as NFS or CIFS.
+File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes, not counting padding, isn't read until it grows past that. On Linux the same goes for a file on a network mount such as NFS or CIFS.
 
 On a local disk the agent lets go of a file when another program opens it, as Windows PowerShell 5.1's `Add-Content` does, and reads on from the same place. While another program keeps the file open for writing, an `Add-Content` straight after one of its writes can still fail. On a network share Windows can't ask the agent to let go, so `Add-Content` fails there until 5 minutes pass with no new line. In both cases append with `Out-File -Append -Encoding utf8`.
 

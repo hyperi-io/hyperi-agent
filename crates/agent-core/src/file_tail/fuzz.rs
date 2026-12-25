@@ -94,19 +94,13 @@ pub fn container(data: &[u8]) {
 pub fn position(data: &[u8]) {
     let cursor = Cursor(Bytes::copy_from_slice(data));
     if let Some(position) = decode_position(&cursor) {
+        assert_eq!(
+            encode_position(&position),
+            cursor,
+            "a position encodes to the bytes it came from"
+        );
         match position.head {
             Some(head) => {
-                let again = encode_position(
-                    position.offset,
-                    head,
-                    position.tail,
-                    position.rewrites,
-                    position.names.as_ref(),
-                );
-                assert_eq!(
-                    again, cursor,
-                    "a position encodes to the bytes it came from"
-                );
                 let _ = head.matches(data);
             }
             None => assert_eq!(data.len(), 8),
