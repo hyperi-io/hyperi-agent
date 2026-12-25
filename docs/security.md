@@ -16,6 +16,7 @@ The config, CA bundles, Windows query lists, site service definitions, client ke
 - On Unix each file and every folder above it must be owned by root or the agent's user, and writable by nobody else. A group that shares the agent's user name counts as that user, when the agent is a member.
 - On Windows only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it.
 - On both, a client key, `password_file`, `token_file` or `scrub.hash_key_file` must also be readable by those accounts alone.
+- The MSI's first install renames anything in the state folder that another account owns to `<name>.<number>.untrusted`, and the agent never reads it.
 
 On Unix a symbolic link in place of any of these files is rejected, so a config that Nix, stow or a mounted secret links into place needs a real file.
 
