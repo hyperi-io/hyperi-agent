@@ -168,6 +168,8 @@ mod tests {
         let session = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager";
         assert_ne!(read(session, "BootExecute"), Ok(Vec::new()));
         assert_eq!(read(version, "none"), Ok(Vec::new()));
+        // A key that isn't there has no value, so the check's default stands in.
+        assert_eq!(read(r"HKLM\SOFTWARE\HyperI-none", "x"), Ok(Vec::new()));
     }
 
     #[test]

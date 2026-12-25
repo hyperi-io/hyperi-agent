@@ -193,7 +193,8 @@ mod tests {
         DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
     };
     use windows_sys::Win32::System::Registry::{
-        KEY_ALL_ACCESS, KEY_CREATE_LINK, KEY_SET_VALUE, RegDeleteKeyW, RegSetKeySecurity,
+        KEY_ALL_ACCESS, KEY_CREATE_LINK, KEY_CREATE_SUB_KEY, KEY_SET_VALUE, RegDeleteKeyW,
+        RegSetKeySecurity,
     };
 
     use super::*;
@@ -268,6 +269,26 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_for_whoever_makes_a_key_gives_an_account_no_right() {
+        let test = TestKey::new("creator");
+        let own = process_user().unwrap();
+        test.allow(&format!("(A;;KR;;;{own})(A;;KA;;;CO)"));
+        let open = |access| CURRENT_USER.options().access(access).open(&test.path);
+        open(KEY_READ).unwrap();
+        for access in [KEY_SET_VALUE, KEY_CREATE_SUB_KEY] {
+            assert_eq!(open(access).unwrap_err().code().0, DENIED, "{access:#x}");
+        }
+        for (entries, trusted) in [
+            ("(A;;KA;;;BA)(A;;KA;;;CO)", true),
+            ("(A;;KA;;;BA)(A;;KA;;;CO)(A;;DCLC;;;WD)", false),
+        ] {
+            test.allow(entries);
+            let told = check_key(test.key.as_raw(), "test", None, false);
+            assert_eq!(told.is_ok(), trusted, "{entries} {told:?}");
+        }
+    }
+
+    #[test]
     fn everyone_may_make_a_link_in_a_programs_own_key_alone() {
         for (path, expected) in [
             (format!(r"{}\{{1}}", UNINSTALL[0]), true),
@@ -336,8 +357,13 @@ mod tests {
         // Windows Server lets a group beside administrators write it.
         assert!(terminal_users_enabled().is_some());
         assert_eq!(open(TERMINAL_SERVER).err(), Some(Unreadable::Untrusted));
-        let missing = r"SYSTEM\CurrentControlSet\Services\HyperI-none\x";
-        assert!(open(missing).unwrap().is_none());
+        for missing in [
+            r"SYSTEM\CurrentControlSet\Services\HyperI-none\x",
+            r"SOFTWARE\HyperI-none",
+            r"SYSTEM\HyperI-none",
+        ] {
+            assert!(open(missing).unwrap().is_none(), "{missing}");
+        }
     }
 
     #[test]

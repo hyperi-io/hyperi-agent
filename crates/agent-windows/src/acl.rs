@@ -63,6 +63,8 @@ const CHANGES_FILE: u32 = FILE_WRITE_DATA
 const CHANGES_KEY: u32 = CHANGES_FILE | KEY_CREATE_LINK;
 /// Makes a link in a key, and changes none of its values.
 const KEY_CREATE_LINK: u32 = 0x20;
+/// Stands for whoever makes a key in this one, whose own SID that key then has. No account has it.
+const CREATOR_OWNER: &str = "S-1-3-0";
 /// Rights on a folder that let what is in it be deleted or renamed away.
 const EMPTIES_FOLDER: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
 const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
@@ -155,7 +157,11 @@ pub(crate) fn check_key(
         CHANGES_KEY
     };
     Descriptor::of_handle(key, SE_REGISTRY_KEY, Path::new(path))?
-        .refuse(rights, &|sid| is_trusted(sid, SYSTEM, also), "change")
+        .refuse(
+            rights,
+            &|sid| sid == CREATOR_OWNER || is_trusted(sid, SYSTEM, also),
+            "change",
+        )
         .map_err(|e| format!("{path}: {e}"))
 }
 
