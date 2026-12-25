@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Reporting profile",
-  "description": "What a TLS setting is compared with. An axis left out sets nothing, and with extends an axis adds to the base's unless it says replace.",
+  "description": "What a TLS setting is compared with. An axis left out sets nothing, and with extends an axis adds to the base's unless it says replace. A reader names the first of several mistakes: a key that isn't one (in alphabetical order), then a key that is missing, then a wrong value (in this schema's order), then a name nothing knows. For a check file it is the first check that is wrong.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "name", "version"],

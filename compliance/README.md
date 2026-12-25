@@ -8,7 +8,7 @@ What hyperi-agent and the edge integrations share, so one report reads them all.
 | `names.yaml` | Each algorithm's IANA name, code point and other spellings |
 | `checks.yaml` | The checks, by stable id |
 | `defaults/` | What a stock OS uses, by the version measured |
-| [`services/`](services/README.md) | Where a service keeps its settings |
+| `services/` | Where a service keeps its settings |
 | `compliance.json` | The five above as one JSON file |
 | `schema/` | JSON Schemas for the files, records and state |
 | `cases/` | What a reader found, and the records it has to give |
@@ -19,20 +19,20 @@ What hyperi-agent and the edge integrations share, so one report reads them all.
 
 ## Two halves
 
-A reporter has a reader and a judge, and nothing passes between them but the facts in a test case.
+A reporter has a reader and a judge, and only facts pass between them.
 
 - The reader finds the settings and gives each value as the TLS stack spells it. It says why when it can't read one, and never guesses a default it has no source for.
 - The judge takes facts, a profile, the time and the last state, and gives records.
 
-A judge passes when each case gives the same records, whatever the key order and white space. They follow the first fact of each target and check, then come the checks that went away, then the summary.
+A judge passes when each case gives the same records, whatever the key order and white space. They follow the first fact of each target and check, then the checks that went away, then the summary.
 
 ### Facts
 
-- An empty list passes only a check that wants `present: false`. A service with TLS off is `off`, a key set nowhere is `not_set`, and a package that isn't installed has no values. A path or a package database that is missing is `not_found`.
-- A setting is every value its key is given, in the file and in each file it includes. `default` stands in only when all of them were read.
+- An empty list passes only a check that wants `present: false`. A service with TLS off is `off`, a key set nowhere is `not_set`, and an uninstalled package has no values. A missing path or package database is `not_found`.
+- A setting is every value its key is given, in the file and each it includes. `default` stands in only when all were read.
 - A running service with a config that can't be read gives an unreadable fact, never none.
 - Two facts on one target and check make one record, the worst: a failure, an unknown, a warning, a pass, then nothing to check. Of two unknowns a `not_set` is the lesser, of two warnings the one with the later date, and otherwise the first counts. A change in any is a change. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings.
-- A default comes from `defaults/` by the exact version of the OS, or of the library where `by` says so. On Linux it's by both and the [config it was measured with](services/README.md#openssls-own-config). No row is `not_set`.
+- A default comes from `defaults/` by the exact version of the OS, or of the library where `by` says so. On Linux it's by both and the config it was measured with, as `services/README.md` says. Windows has no file, and its reporter holds them by build number. No row is `not_set`.
 - A package version has no epoch or distro revision, and is unknown unless it's plain numbers and dots.
 - More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
 - An OS target has its id and name from `targets` in `checks.yaml`, so a host keeps its findings when it moves from an integration to hyperi-agent. The target id of a site's own check is its check id without `site.`.
@@ -56,7 +56,7 @@ groups:
 - With `extends`, an axis adds to the base's, and `replace: true` takes its place. An axis left out keeps the base's, or with no base sets nothing.
 - A name is any spelling in `names.yaml` or a code point, with case ignored and `-`, `_`, `.` and a space the same. A profile's own `names` adds an algorithm this release doesn't know. `RSA-3072` takes an RSA key of 3,072 bits or more.
 - A site's profile can't take a built-in's name. The hash in each record covers its lists and its own names.
-- A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names the first: a key that isn't one (in alphabetical order), then a key that is missing, then a wrong value (in the schema's order), then a name nothing knows. For a check file it's the first check that is wrong.
+- A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names one, in the order `schema/profile.schema.json` gives.
 
 A reporting profile never changes what the agent's own connections accept. The two built-ins carry scalo's lists, with an end date on what CNSA 2.0 doesn't take.
 
@@ -72,6 +72,8 @@ Each record has one status in `compliance.status_id` and one code in `status_cod
 | 0 Unknown | Couldn't be told, with the reason | `not_set`, `unrecognized`, `error` and more |
 | 99 Other | Nothing to check | `tls_off`, `not_in_profile`, `removed` |
 
+The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `met`, and `none_apply` with nothing to check.
+
 `expired` is a failure that passed until its date, and `live_differs` one that only the live test saw. `version_limit` is a failure no setting of the installed version can fix. An unknown is never counted as a pass, and one that the last scan could still tell has the severity of a failure. A `not_set` hasn't, as an OS update can give it on every host at once. The summary has the highest severity of its checks. `schema/record.schema.json` lists every code.
 
 Each finding's id starts with `device.hostname`, so that is the name set on the host, never one the network gave. On a Mac it's LocalHostName, with no `.local`.
@@ -80,7 +82,7 @@ The live test is the belt to the config's braces: it asks the running service on
 
 ## When records go
 
-- The check runs at start and every hour. Two scans are at least a full second apart, a restart included, so no two records of one check have the same `time`.
+- The check runs at start and every hour, or at a site's interval of 5 minutes or more. A scan waits out the second the last one ran in, over a restart too, so no two records of one check share a `time`.
 - Every check's record goes at the first scan after a boot or with no state, once a day, and when its result changes. Between them the summary goes alone.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
@@ -106,7 +108,7 @@ A periodic job on every host is what malware looks for, so hijacking one must ga
 
 ## What a reader may open
 
-- A regular file on a local disk, checked after it is open, up to 4 MiB and 5 seconds. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write.
+- A regular file on a local disk, checked after it is open, up to 4 MiB. A read or the whole run has a time limit. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write.
 - Two keys that stock Windows lets another account write are accepted: Cryptographic Operators (`S-1-5-32-569`) on `Cryptography\Configuration\Local\SSL`, and `NT SERVICE\sppsvc` on `Windows NT\CurrentVersion`. What is read there is compared or reported, and never opened as a path.
 - For a site's own check, a file every local user can read, or one on the reporter's own list, such as `sshd_config`.
 - Never a private key, a password store or the agent's secrets. From a file that holds a key and certificates, it takes the `CERTIFICATE` blocks.
