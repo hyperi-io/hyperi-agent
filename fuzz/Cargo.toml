@@ -92,3 +92,10 @@ path = "fuzz_targets/conf.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tls_answer"
+path = "fuzz_targets/tls_answer.rs"
+test = false
+doc = false
+bench = false

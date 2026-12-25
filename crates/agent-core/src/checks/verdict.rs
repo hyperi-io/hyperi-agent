@@ -142,6 +142,9 @@ struct Sorted {
     dated: Vec<(String, Date)>,
 }
 
+/// The versions a live test asks for, each by itself.
+const ASKED_VERSIONS: [&str; 4] = ["TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
+
 /// Judges one TLS fact, with the live test of it where there was one.
 pub(super) fn judge_axis(
     fact: &Fact,
@@ -170,11 +173,18 @@ pub(super) fn judge_axis(
     };
     let extra = seen.iter().filter(|name| !values.contains(name));
     let extra: Vec<String> = extra.cloned().collect();
+    // Each of these is asked for, so one the config has and the server didn't take was refused.
+    let is_refused =
+        |name: &&String| ASKED_VERSIONS.contains(&name.as_str()) && !seen.contains(name);
+    let is_whole = tested && axis == Axis::Versions;
+    let refused: Vec<&String> = (values.iter())
+        .filter(|name| is_whole && is_refused(name))
+        .collect();
     let state = match (live, tested, readable) {
         (None, ..) => "",
         (Some(_), false, _) => "failed",
         (_, _, false) => "only",
-        _ if extra.is_empty() => "agrees",
+        _ if extra.is_empty() && refused.is_empty() => "agrees",
         _ => "differs",
     };
     let wanted = limits.wanted();
@@ -193,7 +203,14 @@ pub(super) fn judge_axis(
             };
         }
         Ok(_) => {
-            let mut shown = values.clone();
+            let show = |name: &String| {
+                if refused.contains(&name) {
+                    format!("{name} (refused)")
+                } else {
+                    name.clone()
+                }
+            };
+            let mut shown: Vec<String> = values.iter().map(show).collect();
             shown.extend(extra.iter().map(|name| format!("{name} (live)")));
             Verdict {
                 grade: Grade::Pass,

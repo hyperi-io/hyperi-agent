@@ -688,7 +688,7 @@
 | Property                          | Pattern | Type    | Deprecated | Definition                        | Title/Description                                                                                                                                                                                                                                                                 |
 | --------------------------------- | ------- | ------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [enabled](#checks_tls_enabled ) | No      | boolean | No         | -                                 | Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.                                                                                                                                                                               |
-| - [live](#checks_tls_live )       | No      | boolean | No         | -                                 | Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.                                                                                                                                            |
+| - [live](#checks_tls_live )       | No      | boolean | No         | -                                 | Also asks each running nginx, Apache and PostgreSQL what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection and one for each TLS version it rejects. A service that matches its config gets up to 7 connections, and logs 9 lines.   |
 | - [profile](#checks_tls_profile ) | No      | object  | No         | In #/$defs/ReportingProfileSchema | What the settings are compared with: \`cnsa2\`, \`cnsa2-strict\` or a whole profile, as in \`compliance/schema/profile.schema.json\`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads. |
 
 #### <a name="checks_tls_enabled"></a>2.3.1. Property `AgentConfig > checks > tls > enabled`
@@ -709,7 +709,7 @@
 | **Required** | No        |
 | **Default**  | `false`   |
 
-**Description:** Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.
+**Description:** Also asks each running nginx, Apache and PostgreSQL what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection and one for each TLS version it rejects. A service that matches its config gets up to 7 connections, and logs 9 lines.
 
 #### <a name="checks_tls_profile"></a>2.3.3. Property `AgentConfig > checks > tls > profile`
 

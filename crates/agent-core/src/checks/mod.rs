@@ -22,6 +22,7 @@ mod conf_tree;
 pub mod defaults;
 pub mod facts;
 pub mod judge;
+pub(crate) mod live;
 mod names;
 mod profile;
 pub mod service;
@@ -29,6 +30,8 @@ pub mod site;
 pub mod source;
 mod spec;
 pub mod state;
+#[cfg(test)]
+mod test_host;
 mod verdict;
 mod version;
 

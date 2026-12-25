@@ -47,6 +47,12 @@ A row in `defaults/linux.yaml` gives a check its values when the host's config h
 
 The fact's method is `default` when none of them is set. With no row that fits, the names the config gives go to the judge, and what it leaves to the library is `not_set`. For GnuTLS every line counts for every check, less comments and `[section]` lines. A GnuTLS config no row has is `error`, as its settings add to and take from lists only the library holds.
 
+## Where a service listens
+
+`live` is for the live test alone. The words of `address` are the addresses, and `word` keeps to the uses that have that word. An address with no port has each one in `ports`, else `port`. With no address given, each of `ports` is one.
+
+`*`, `0.0.0.0` and `localhost` are 127.0.0.1, and `::` is `::1`. Any other address counts when it is the host's own. A name is never looked up. The client asks for the first word of `name` where that is a plain host name.
+
 ## In a site's own check
 
 A site's check can name a service in place of a file and a format:

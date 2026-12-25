@@ -26,6 +26,7 @@ when:
   - { key: ssl, is: ["on"] }
   - { key: starttls, is: ["on", only] }
 listener: { key: listen, default: default_server, before: "1.29.2", checks: [tls.versions] }
+live: { address: listen, word: ssl, port: 80, name: server_name }
 checks:
   tls.versions:
     - key: ssl_protocols

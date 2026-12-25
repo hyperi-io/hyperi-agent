@@ -5821,6 +5821,11 @@
           "without": "SSLEngine"
         }
       ],
+      "live": {
+        "address": "VirtualHost",
+        "ports": "Listen",
+        "name": "ServerName"
+      },
       "checks": {
         "tls.versions": [
           {
@@ -5992,6 +5997,12 @@
         "checks": [
           "tls.versions"
         ]
+      },
+      "live": {
+        "address": "listen",
+        "word": "ssl",
+        "port": 80,
+        "name": "server_name"
       },
       "checks": {
         "tls.versions": [
@@ -6217,6 +6228,12 @@
           ]
         }
       ],
+      "live": {
+        "address": "listen_addresses",
+        "ports": "port",
+        "port": 5432,
+        "postgresql": true
+      },
       "checks": {
         "tls.versions": [
           {

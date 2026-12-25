@@ -28,9 +28,18 @@ The services are nginx, Apache and PostgreSQL, each with the config [discovery](
 
 A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
 
-`live: true` also connects to each running service on loopback, to show that it does what its config says. It's off by default. A test that can't run changes no result.
-
 A profile only decides what a record says. The agent's own connections follow [`sink.tls`](delivery.md).
+
+## Asking the running services
+
+`live: true` also asks each running nginx, Apache and PostgreSQL what it accepts, to show that it does what its config says. It's off by default.
+
+- It sends the first message of a TLS connection, reads the answer and closes. No handshake is finished and no key is used.
+- It asks for TLS 1.0 to 1.3, the cipher suites of 1.2 and 1.3 and the key exchange groups of 1.3. Signature algorithms and certificates aren't tested. Nor is a list with a word such as `HIGH` in it, a service whose server blocks have different lists or a mail server's STARTTLS.
+- It connects to loopback, or to an address of the host's own that the config names. It never connects to another host.
+- `check.live` says whether the service `agrees` with its config or `differs`. A test that can't run says `failed` and changes no result.
+- A service that does what its config says gets up to 7 connections an address at each scan: one for each TLS version, and up to 3 more for its lists. Any other gets up to 16. The first 4 addresses are tested.
+- PostgreSQL logs a line for each connection (`could not accept SSL connection`) and one for each TLS version it rejects, so 9 lines for 7 connections where it rejects two. nginx and Apache put none in the error log at their default level.
 
 ## Writing a profile
 

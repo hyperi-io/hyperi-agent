@@ -11,7 +11,8 @@ use std::fs;
 use serde_json::json;
 
 use super::*;
-use crate::checks::{Files, Shared};
+use crate::checks::Shared;
+use crate::checks::test_host::{Nginx, OneText};
 use crate::discover;
 
 /// A host whose files are real and whose other answers are fixed.
@@ -36,6 +37,13 @@ impl SiteHost for TestHost {
         (service.name == "sshd")
             .then_some(true)
             .ok_or(Unreadable::NotFound)
+    }
+
+    fn registry(&self, registry: &Registry) -> Result<Vec<String>, Unreadable> {
+        if registry.key.ends_with("none") {
+            return Ok(Vec::new());
+        }
+        Err(Unreadable::Error)
     }
 
     fn package_versions(
@@ -215,47 +223,6 @@ fn printed(n: usize) -> Value {
     printed.unwrap().value
 }
 
-/// An nginx whose config is at `/etc/nginx/nginx.conf`.
-struct Nginx;
-
-impl discover::Service for Nginx {
-    fn id(&self) -> &'static str {
-        "nginx"
-    }
-
-    fn installed(&self) -> Result<Vec<discover::Installed>, String> {
-        Ok(vec![discover::Installed {
-            instance: None,
-            detail: String::new(),
-        }])
-    }
-
-    fn config_of(&self, _: &discover::Installed) -> Result<PathBuf, String> {
-        Ok(PathBuf::from("/etc/nginx/nginx.conf"))
-    }
-
-    fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {
-        unimplemented!("a check reads no log")
-    }
-}
-
-/// The text of every file there is.
-struct OneText(&'static str);
-
-impl Files for OneText {
-    fn text(&self, _: &Path, _: &[String]) -> Result<String, Unreadable> {
-        Ok(self.0.to_owned())
-    }
-
-    fn certificate(&self, _: &Path) -> Result<Vec<u8>, Unreadable> {
-        unimplemented!("a setting is no certificate")
-    }
-
-    fn list(&self, _: &Path) -> Result<Vec<String>, Unreadable> {
-        Ok(Vec::new())
-    }
-}
-
 #[test]
 fn the_service_check_in_the_docs_works_as_printed() {
     let shared = Shared::built_in().unwrap();
@@ -265,6 +232,7 @@ fn the_service_check_in_the_docs_works_as_printed() {
         "http { server { ssl_protocols TLSv1.2 TLSv1.3; } server { ssl_protocols TLSv1.3; } }";
     let given = |read: Value, services: &[_], text| {
         let host = OnHost {
+            live: false,
             found: services,
             overrides: &BTreeMap::new(),
             files: &OneText(text),
@@ -308,6 +276,7 @@ fn each_reader_has_its_fact_and_one_a_host_lacks_is_an_error() {
         json!({"service": {"name": "sshd", "property": "running"}}),
         json!({"service": {"name": "none", "property": "enabled"}}),
         json!({"registry": {"key": r"HKLM\SOFTWARE\X", "value": "y", "default": 1}}),
+        json!({"registry": {"key": r"HKLM\SOFTWARE\none", "value": "y", "default": 1}}),
         json!({"setting": {"file": "/none/app.conf", "format": "ini", "key": "x", "default": "x"}}),
     ];
     let facts = site_facts(&checks(&reads), &TestHost);
@@ -318,6 +287,7 @@ fn each_reader_has_its_fact_and_one_a_host_lacks_is_an_error() {
         "true",
         "!not_found",
         "!error",
+        "1",
         "!not_found",
     ];
     assert_eq!(found(&facts), expected);
@@ -326,7 +296,16 @@ fn each_reader_has_its_fact_and_one_a_host_lacks_is_an_error() {
     let (config, api) = (Method::Config, Method::Api);
     assert_eq!(
         methods,
-        [config, config, config, api, api, Method::Registry, config]
+        [
+            config,
+            config,
+            config,
+            api,
+            api,
+            Method::Registry,
+            Method::Default,
+            config
+        ]
     );
     // The built-in checks are not a site's.
     assert_eq!(

@@ -2538,7 +2538,7 @@
           "default": false
         },
         "live": {
-          "description": "Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.",
+          "description": "Also asks each running nginx, Apache and PostgreSQL what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection and one for each TLS version it rejects. A service that matches its config gets up to 7 connections, and logs 9 lines.",
           "type": "boolean",
           "default": false
         },

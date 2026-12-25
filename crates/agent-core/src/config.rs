@@ -428,7 +428,7 @@ pub struct TlsChecksSection {
     /// What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads.
     #[schemars(with = "ReportingProfileSchema")]
     pub profile: serde_json::Value,
-    /// Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.
+    /// Also asks each running nginx, Apache and PostgreSQL what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection and one for each TLS version it rejects. A service that matches its config gets up to 7 connections, and logs 9 lines.
     pub live: bool,
 }
 

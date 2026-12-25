@@ -94,6 +94,15 @@ impl Index {
         index
     }
 
+    /// Each algorithm that has a two-byte code point, with that and its name.
+    pub(super) fn codes(&self, axis: Axis) -> Vec<(u16, &str)> {
+        let codes = self.0[axis as usize].iter().filter_map(|(key, name)| {
+            let code = u16::from_str_radix(key.strip_prefix("0x")?, 16).ok()?;
+            Some((code, name.as_str()))
+        });
+        codes.collect()
+    }
+
     fn get(&self, axis: Axis, key: &str) -> Option<&String> {
         self.0[axis as usize].get(key)
     }

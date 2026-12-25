@@ -41,6 +41,7 @@ config:
 format: key-value
 when:
   - { key: ssl, is: ["on", t, tr, tru, "true", "y", ye, "yes", "1"] }
+live: { address: listen_addresses, ports: port, port: 5432, postgresql: true }
 checks:
   tls.versions:
     - kind: range

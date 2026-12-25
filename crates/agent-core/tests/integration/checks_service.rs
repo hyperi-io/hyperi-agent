@@ -171,6 +171,7 @@ fn a_sites_check_reads_each_copy_of_a_service() {
     let port = |copies: Vec<Copy>| {
         let found: Arc<dyn discover::Service> = Arc::new(FoundService("postgresql", copies));
         let host = OnHost {
+            live: false,
             found: &[found],
             overrides: &BTreeMap::new(),
             files: &Held::deserialize(&files).unwrap(),
@@ -359,6 +360,7 @@ fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<St
         .map(|one| Arc::new(one) as Arc<dyn discover::Service>)
         .collect();
     let host = OnHost {
+        live: false,
         found: &services,
         overrides: &BTreeMap::from([("nginx".to_owned(), site)]),
         files: &Held::deserialize(&files).unwrap(),

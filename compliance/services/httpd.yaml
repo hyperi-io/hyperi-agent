@@ -24,6 +24,7 @@ each: VirtualHost
 when:
   - { key: SSLEngine, is: ["on", optional] }
   - { key: SSLCertificateFile, without: SSLEngine }
+live: { address: VirtualHost, ports: Listen, name: ServerName }
 checks:
   tls.versions:
     - key: SSLProtocol

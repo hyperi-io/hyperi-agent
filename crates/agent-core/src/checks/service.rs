@@ -12,13 +12,16 @@
 //! for each. [`super::conf_tree`] reads the files.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde::Deserialize;
 
 use super::conf_tree::{Files, Given, Level, Standing, Syntax, Tree, expand};
 use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
+use super::live::{self, Door};
 use super::names::{Axis, Index, Names, norm};
 use super::{Shared, Version};
 use crate::catalogue::conf::resolve;
@@ -56,6 +59,7 @@ pub struct Service {
     each: Option<String>,
     when: Option<Vec<When>>,
     listener: Option<Listener>,
+    live: Option<Live>,
     checks: BTreeMap<String, Vec<Part>>,
 }
 
@@ -99,6 +103,19 @@ struct Listener {
     default: String,
     before: Version,
     checks: BTreeSet<String>,
+}
+
+/// Where a service takes TLS connections, for the live test.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Live {
+    address: Key,
+    word: Option<String>,
+    ports: Option<Key>,
+    port: Option<u16>,
+    name: Option<Key>,
+    #[serde(default)]
+    postgresql: bool,
 }
 
 /// A setting's name, and the words its value has to start with.
@@ -252,6 +269,8 @@ pub struct OnHost<'a> {
     pub files: &'a dyn Files,
     /// The installed copies of the packages it is asked for.
     pub packages: &'a dyn Fn(&[&str]) -> Result<Packages, Unreadable>,
+    /// Whether to ask each running service what it accepts too.
+    pub live: bool,
 }
 
 /// An installed copy of a package.
@@ -284,6 +303,12 @@ impl OnHost<'_> {
             Packages::new()
         });
         let library = library_of(os);
+        let ends = Instant::now() + live::SCAN;
+        let own = if self.live {
+            live::own_addresses()
+        } else {
+            Vec::new()
+        };
         let mut facts = Vec::new();
         for (service, copies) in installed {
             for (instance, config) in copies {
@@ -291,9 +316,17 @@ impl OnHost<'_> {
                     instance: instance.as_deref(),
                     config: config.as_deref().map_err(|why| *why),
                 };
-                facts.extend(self::facts(
-                    service, shared, self.files, copy, &packages, &library,
-                ));
+                let mut told = self::facts(service, shared, self.files, copy, &packages, &library);
+                if let Ok(config) = copy.config
+                    && self.live
+                    && service.live.is_some()
+                {
+                    let version = told.first().map(|fact| fact.target.version.as_str());
+                    let version = version.and_then(Version::new);
+                    let doors = service.doors(shared, self.files, config, version.as_ref(), &own);
+                    told.extend(live::facts(shared, &told, &doors, ends));
+                }
+                facts.append(&mut told);
             }
         }
         facts
@@ -540,6 +573,41 @@ impl Service {
         (values.collect(), tree.faults.first().copied())
     }
 
+    /// Each address this host has where the config at `config` turns TLS on, in its order.
+    pub(super) fn doors(
+        &self,
+        shared: &Shared,
+        files: &dyn Files,
+        config: &Path,
+        version: Option<&Version>,
+        own: &[IpAddr],
+    ) -> Vec<Door> {
+        let tree = self.tree(files, config);
+        let reader = Reader {
+            service: self,
+            names: &shared.names,
+            files,
+            at: &Installed {
+                version,
+                package: "",
+                release: "",
+                config,
+                library: &BTreeMap::new(),
+            },
+            is_whole: tree.faults.is_empty(),
+            folder: tree.folder.clone(),
+        };
+        let mut out: Vec<Door> = Vec::new();
+        for block in reader.blocks(&tree) {
+            for door in reader.doors(&block, own) {
+                if out.iter().all(|held| held.at != door.at) {
+                    out.push(door);
+                }
+            }
+        }
+        out
+    }
+
     fn tree(&self, files: &dyn Files, config: &Path) -> Tree {
         Tree::read(files, self.syntax, &self.owners, config, || {
             self.data_folder(files, config)
@@ -693,6 +761,69 @@ impl Reader<'_> {
                 shared: vec![main.clone()],
                 levels: main,
             });
+        }
+        out
+    }
+
+    /// Where `block` takes TLS connections, of the addresses in `own` and loopback.
+    fn doors(&self, block: &Block, own: &[IpAddr]) -> Vec<Door> {
+        let Some(live) = &self.service.live else {
+            return Vec::new();
+        };
+        let uses = |key: &Key| {
+            let mut uses = every(&block.levels, std::slice::from_ref(key));
+            // Its last value alone counts in PostgreSQL's format.
+            if self.service.syntax == Syntax::KeyValue {
+                uses.drain(..uses.len() - 1);
+            }
+            let words = uses.into_iter().filter_map(|value| match value {
+                Candidate::Words(words) => Some(words),
+                Candidate::Unset => None,
+            });
+            words.collect::<Vec<_>>()
+        };
+        let places = |uses: Vec<Vec<String>>| {
+            let words = uses.concat();
+            let words = words.iter().flat_map(|word| word.split([',', ' ']));
+            words.filter_map(place).collect::<Vec<_>>()
+        };
+        let mut ports = places(live.ports.as_ref().map_or_default(uses));
+        ports.retain(|(_, port)| port.is_some());
+        if ports.is_empty() {
+            ports.push((None, live.port));
+        }
+        let given = uses(&live.address);
+        let at = if given.is_empty() && live.word.is_none() {
+            ports.clone()
+        } else {
+            let is_tls = |words: &Vec<String>| {
+                let wanted = live.word.as_ref();
+                wanted.is_none_or(|wanted| is_one_of(wanted, words))
+            };
+            places(given.into_iter().filter(is_tls).collect())
+        };
+        let name = live.name.as_ref().map_or_default(uses).concat();
+        let name = name.into_iter().next().filter(|name| is_host_name(name));
+        let mut out = Vec::new();
+        for (ip, port) in at {
+            let mut here: Vec<_> = (ports.iter())
+                .filter(|(_, one)| port.is_none() || *one == port)
+                .map(|(there, port)| (ip.or(*there), *port))
+                .collect();
+            if here.is_empty() {
+                here.push((ip, port));
+            }
+            for (ip, port) in here {
+                let ip = ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+                let Some(port) = port.filter(|_| ip.is_loopback() || own.contains(&ip)) else {
+                    continue;
+                };
+                out.push(Door {
+                    at: SocketAddr::new(ip, port),
+                    name: name.clone(),
+                    is_postgresql: live.postgresql,
+                });
+            }
         }
         out
     }
@@ -1147,8 +1278,47 @@ fn is_one_of(word: &str, list: &[String]) -> bool {
 }
 
 /// Whether a cipher suite is one of TLS 1.3's, whose names say nothing of the key exchange.
-fn is_tls13(suite: &str) -> bool {
+pub(super) fn is_tls13(suite: &str) -> bool {
     suite.starts_with("TLS_") && !suite.contains("_WITH_")
+}
+
+/// The address and port in one word of a setting. An address is None where it is any of the
+/// host's, and loopback where it is any of its IPv6 ones. A name is never looked up.
+fn place(word: &str) -> Option<(Option<IpAddr>, Option<u16>)> {
+    let ip = |text: &str| {
+        Some(match text.parse().ok()? {
+            IpAddr::V4(ip) if ip.is_unspecified() => None,
+            IpAddr::V6(ip) if ip.is_unspecified() => Some(Ipv6Addr::LOCALHOST.into()),
+            ip => Some(ip),
+        })
+    };
+    if let Ok(port) = word.parse() {
+        return Some((None, Some(port)));
+    }
+    if let Some(ip) = ip(word) {
+        return Some((ip, None));
+    }
+    let (host, port) = match word.rsplit_once(':') {
+        Some((host, "*")) => (host, None),
+        Some((host, port)) if !port.ends_with(']') => (host, Some(port.parse().ok()?)),
+        _ => (word, None),
+    };
+    let any = ["*", "_default_", "localhost"];
+    if any.iter().any(|any| any.eq_ignore_ascii_case(host)) {
+        return Some((None, port));
+    }
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
+    Some((ip(bare.unwrap_or(host))?, port))
+}
+
+/// Whether `name` is one a client could ask for, with no pattern or variable in it.
+fn is_host_name(name: &str) -> bool {
+    name.len() < 254
+        && name.contains(|c: char| c.is_ascii_alphabetic())
+        && !name.starts_with('.')
+        && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
 }
 
 /// The address and port of a `listen` value, each spelled one way.

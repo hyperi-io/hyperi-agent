@@ -358,6 +358,7 @@ impl Runner {
     /// What `ask` gets from the services of this host.
     fn on_host(&self, ask: impl FnOnce(&OnHost<'_>) -> Vec<Fact>) -> Vec<Fact> {
         ask(&OnHost {
+            live: self.source.settings.section.tls.live,
             found: &self.services,
             overrides: &self.source.settings.overrides,
             files: &HostFiles,

@@ -161,7 +161,7 @@ impl Tree {
     }
 
     /// Each block named `each`, as the levels round it and its own, or the whole config as one
-    /// level with no `each`.
+    /// level with no `each`. The words after a block's name are its own first setting.
     pub(super) fn blocks(&self, each: Option<&str>) -> Vec<Vec<Level>> {
         let Some(each) = each else {
             return vec![vec![self.top(None)]];
@@ -179,11 +179,7 @@ impl Tree {
                     let round = section.filter(|name| !node.name.eq_ignore_ascii_case(name));
                     add(&node.children, round, out);
                 } else if section.is_none() {
-                    out.push(Given {
-                        name: node.name.to_ascii_lowercase(),
-                        words: node.args.clone(),
-                        standing: Standing::Holds,
-                    });
+                    out.push(held(node));
                 }
             }
         }
@@ -198,7 +194,11 @@ impl Tree {
         for node in inner {
             if node.name.eq_ignore_ascii_case(each) {
                 let mut levels = round.clone();
-                levels.push(self.level(&node.children, Some(each)).0);
+                let mut own = self.level(&node.children, Some(each)).0;
+                if !node.args.is_empty() {
+                    own.insert(0, held(node));
+                }
+                levels.push(own);
                 out.push(levels);
             } else {
                 self.walk(&node.children, each, round, out);
@@ -239,6 +239,14 @@ impl Tree {
                 self.flatten(&node.children, each, standing.max(own), out);
             }
         }
+    }
+}
+
+fn held(node: &Node) -> Given {
+    Given {
+        name: node.name.to_ascii_lowercase(),
+        words: node.args.clone(),
+        standing: Standing::Holds,
     }
 }
 
