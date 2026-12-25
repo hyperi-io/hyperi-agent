@@ -13,7 +13,7 @@
 //! file it rotates.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write as _};
+use std::io::{self, Write as _};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
@@ -58,8 +58,8 @@ impl Drop for ServiceLog {
 
 /// Copies what is written to stderr from now on into `path`.
 ///
-/// The file rotates at 10 MB with two files kept. A line it can't take is dropped, and the first
-/// such failure goes to the stderr the process started with, which launchd keeps.
+/// The file rotates at 10 MB with two files kept. Lines it can't take go with the reason to the
+/// stderr the process started with, which launchd keeps, 10 MB of them at most.
 ///
 /// # Errors
 ///
@@ -75,18 +75,20 @@ fn copy_stderr(path: &Path, rotation: Rotation) -> io::Result<ServiceLog> {
     let thread = thread::Builder::new()
         .name("service-log".into())
         .spawn(move || {
-            let mut reader = BufReader::new(reader);
-            let mut line = Vec::new();
             let mut reported = false;
-            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-                if let Err(e) = file.append_raw_blocking(&line)
-                    && !reported
-                {
+            // launchd never rotates its file.
+            let mut room = rotation.max_bytes;
+            file.copy_lines(reader, |e, lines| {
+                if !reported {
                     reported = true;
                     let _ = writeln!(original, "cannot write {}: {e}", file.path().display());
                 }
-                line.clear();
-            }
+                let bytes = u64::try_from(lines.len()).unwrap_or(u64::MAX);
+                if let Some(left) = room.checked_sub(bytes) {
+                    room = left;
+                    let _ = original.write_all(lines);
+                }
+            });
         })?;
     let pointed = point_stderr_at(writer.as_fd());
     drop(writer);
@@ -127,11 +129,12 @@ mod tests {
         };
         let log = copy_stderr(&file, rotation).unwrap();
         for n in 0..8 {
-            writeln!(
-                io::stderr(),
-                "line {n} of the agent's log, long enough to rotate"
-            )
-            .unwrap();
+            let line = format!("line {n} of the agent's log, long enough to rotate\n");
+            io::stderr().write_all(line.as_bytes()).unwrap();
+            // Lines that come together are written together, and so rotate the file once at most.
+            while !std::fs::read_to_string(&file).is_ok_and(|text| text.ends_with(&line)) {
+                thread::sleep(std::time::Duration::from_millis(1));
+            }
         }
         drop(log);
         writeln!(io::stderr(), "after the drop").unwrap();
@@ -141,5 +144,30 @@ mod tests {
         assert!(text.ends_with("line 7 of the agent's log, long enough to rotate\n"));
         assert!(!text.contains("after the drop"));
         assert!(!dir.path().join("agent.log.2").exists());
+    }
+
+    #[test]
+    fn lines_the_file_cannot_take_go_to_the_first_stderr_until_its_room_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("launchd.log");
+        point_stderr_at(File::create(&first).unwrap().as_fd()).unwrap();
+        // A folder in the log's place.
+        let path = dir.path().join("agent.log");
+        std::fs::create_dir(&path).unwrap();
+        let rotation = Rotation {
+            max_bytes: 20,
+            keep: 1,
+        };
+        let log = copy_stderr(&path, rotation).unwrap();
+        for text in ["the reason\n", "more than there is room for\n", "short\n"] {
+            io::stderr().write_all(text.as_bytes()).unwrap();
+            // Apart, as lines that come together are written together.
+            thread::sleep(std::time::Duration::from_millis(200));
+        }
+        drop(log);
+        let text = std::fs::read_to_string(&first).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("cannot write "), "{text}");
+        assert_eq!(lines[1..], ["the reason", "short"], "{text}");
     }
 }

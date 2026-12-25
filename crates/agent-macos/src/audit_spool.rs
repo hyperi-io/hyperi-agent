@@ -43,7 +43,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::is_own;
+use crate::{Skipped, is_own};
 
 /// The macOS endpoint integration's state folder: root's alone, so only a root agent reads it.
 pub const STATE_DIR: &str = "/var/db/hyperi-audit";
@@ -223,6 +223,7 @@ struct Run {
     cursor_file_failing: bool,
     /// The newest segment at the last look, which the cursor file never names.
     newest: Option<String>,
+    skipped: Skipped,
 }
 
 impl Run {
@@ -242,6 +243,7 @@ impl Run {
             missing: false,
             cursor_file_failing: false,
             newest: None,
+            skipped: Skipped::default(),
         }
     }
 
@@ -403,8 +405,8 @@ impl Run {
         let path = dir.join(name);
         let file = match File::open(&path) {
             Ok(file) => file,
-            // Deleted since it was listed: the next look reports it.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+            // Deleted since it was listed: the next look reports it, from this position.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(Halt::Failed(format!("cannot open {}: {e}", path.display()))),
         };
         let failed = |e: io::Error| Halt::Failed(format!("reading {}: {e}", path.display()));
@@ -465,7 +467,7 @@ impl Run {
             Ok(event) => event,
             Err(why) => {
                 let text = format!("skipping line at byte {at} of {segment}: {why}");
-                tracing::warn!(source = %self.config.name, "{text}");
+                self.skipped.warn(&self.config.name, &text);
                 self.emit.stats.note_dropped();
                 self.emit.stats.note_error(&text);
                 return Ok(());
@@ -1021,6 +1023,28 @@ mod tests {
             seg(MINUTE + 1, 0),
             "the one read whole is not a gap"
         );
+    }
+
+    #[test]
+    fn a_segment_deleted_once_listed_is_a_gap_from_where_reading_stopped() {
+        let h = Harness::new();
+        let offset = u64::try_from(line("a").len()).unwrap();
+        let name = seg(MINUTE, 0);
+        h.write(&seg(MINUTE + 1, 0), &line("c"));
+        let stored = Position {
+            segment: name.clone(),
+            offset,
+            done: None,
+        };
+        let (mut run, mut rx) = h.run(Cursors::from([(stream(), stored.encode())]));
+        let spool = h.dir.path().join("spool/audit");
+        let read_on = run.read_segment(&spool, &name, true).unwrap();
+        assert!(!read_on, "the segments after it wait for the next look");
+        run.poll().unwrap();
+        let envelopes = sent(&mut rx);
+        assert_eq!(keys(&envelopes), ["spool_segment_deleted", "c"]);
+        let gap = &envelopes[0].record.as_ref().unwrap().event;
+        assert_eq!(gap["lost_after_offset"], offset);
     }
 
     #[test]

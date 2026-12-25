@@ -9,7 +9,7 @@
 //! NDJSON file sink, also used for the reject file.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -87,6 +87,23 @@ impl NdjsonFile {
     /// Returns the I/O error from rotating, writing or syncing.
     pub fn append_raw_blocking(&self, body: &[u8]) -> io::Result<()> {
         self.inner.write(body)
+    }
+
+    /// Appends each line `from` gives until it ends, blocking the calling thread. Lines that come
+    /// together share one sync. Those the file can't take go to `refused` with why.
+    pub fn copy_lines(&self, from: impl Read, mut refused: impl FnMut(&io::Error, &[u8])) {
+        let mut reader = BufReader::new(from);
+        let mut lines = Vec::new();
+        while matches!(reader.read_until(b'\n', &mut lines), Ok(n) if n > 0) {
+            if let Some(last) = memchr::memrchr(b'\n', reader.buffer()) {
+                lines.extend_from_slice(&reader.buffer()[..=last]);
+                reader.consume(last + 1);
+            }
+            if let Err(e) = self.append_raw_blocking(&lines) {
+                refused(&e, &lines);
+            }
+            lines.clear();
+        }
     }
 }
 
@@ -247,6 +264,32 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+
+    #[test]
+    fn copied_lines_all_land_and_those_the_file_refuses_are_handed_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // Longer than one read of the source, with an end that has no newline.
+        let text = "a line of the log\n".repeat(1000) + "cut";
+        let roomy = Rotation {
+            max_bytes: u64::MAX,
+            keep: 0,
+        };
+        for (name, taken) in [("agent.log", true), ("folder", false)] {
+            let path = dir.path().join(name);
+            fs::create_dir_all(dir.path().join("folder")).unwrap();
+            let mut refused = Vec::new();
+            NdjsonFile::new(&path, roomy)
+                .copy_lines(text.as_bytes(), |_, lines| refused.extend_from_slice(lines));
+            let written = fs::read(&path).unwrap_or_default();
+            let (all, none) = if taken {
+                (written, refused)
+            } else {
+                (refused, written)
+            };
+            assert!(none.is_empty(), "{name}");
+            assert_eq!(all, text.as_bytes(), "{name}");
+        }
     }
 
     #[tokio::test]
