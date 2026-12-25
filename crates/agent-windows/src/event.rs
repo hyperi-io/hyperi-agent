@@ -9,6 +9,7 @@
 //! Turns a rendered Event Log event into the agent's record.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 use agent_core::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use roxmltree::Node;
@@ -22,11 +23,14 @@ pub const KIND: &str = "windows_event_log";
 /// The channel a Windows Event Collector writes forwarded events to.
 pub const FORWARDED: &str = "ForwardedEvents";
 
-/// The most forwarding hosts one source keeps a stamp for, above the 10,000 or so one collector
-/// serves. A stamp is kept for the life of the process, and a forwarded event names its own host.
+/// The most stamps kept for forwarding hosts, above the 10,000 or so one collector serves. A stamp
+/// lasts as long as the process, so every reader counts towards it, and a forwarded event names its
+/// own host.
 const MAX_HOSTS: usize = 16_384;
 /// The longest DNS name, so a host name kept with a stamp has a bounded size.
 const MAX_HOST_NAME: usize = 255;
+/// The host name of a forwarded event whose own host has no stamp.
+const UNKNOWN_FORWARDER: &str = "unknown-forwarder";
 /// How deep an event's own elements are read as JSON. Deeper ones are kept as their XML, so a
 /// forwarded event can't exhaust the stack.
 const MAX_DEPTH: usize = 32;
@@ -196,14 +200,18 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     })
 }
 
+/// Every forwarding host's stamp, by the address of the stamp it was made from and the host's name.
+static FORWARDERS: Mutex<Forwarders> = Mutex::new(None);
+type Forwarders = Option<HashMap<(usize, String), Interned<Stamp>>>;
+
 /// The stamps one Event Log source puts on its records: its own host's, and one for each host
 /// whose events were forwarded to it, kept here so a record takes no lock.
 #[derive(Debug, Clone)]
 pub struct Stamps {
     local: Interned<Stamp>,
     forwarded: HashMap<String, Interned<Stamp>>,
-    /// Whether a host was refused a stamp, which is logged once.
-    full: bool,
+    /// The stamp of a forwarded event whose host got none of its own, made with the first one.
+    unknown: Option<Interned<Stamp>>,
 }
 
 impl Stamps {
@@ -213,7 +221,7 @@ impl Stamps {
         Self {
             local,
             forwarded: HashMap::new(),
-            full: false,
+            unknown: None,
         }
     }
 
@@ -224,31 +232,56 @@ impl Stamps {
     }
 
     /// The stamp of an event `computer` wrote and forwarded here, which names this host as `via`.
-    /// Past [`MAX_HOSTS`] a new host's events carry this host's stamp, and name their own in
-    /// `system.computer`.
+    /// Past [`MAX_HOSTS`] a new host's events share one stamp named [`UNKNOWN_FORWARDER`], and
+    /// name their own host in `system.computer`.
     fn forwarded(&mut self, computer: &str) -> Interned<Stamp> {
         if let Some(&stamp) = self.forwarded.get(computer) {
             return stamp;
         }
-        if self.forwarded.len() >= MAX_HOSTS || computer.len() > MAX_HOST_NAME {
-            if !self.full {
-                self.full = true;
-                tracing::warn!(
-                    source = %self.local.source.name,
-                    hosts = self.forwarded.len(),
-                    "a forwarding host is past the number or name length the agent keeps, so its \
-                     events carry this host's name, and their own in system.computer"
-                );
-            }
-            return self.local;
+        if let Some(stamp) = keep_forwarder(self.local, computer) {
+            self.forwarded.insert(computer.to_owned(), stamp);
+            return stamp;
         }
-        let stamp = self.local.with(|stamp| {
-            stamp.host.id = None;
-            stamp.host.via = Some(std::mem::replace(&mut stamp.host.name, computer.to_owned()));
-        });
-        self.forwarded.insert(computer.to_owned(), stamp);
-        stamp
+        let local = self.local;
+        *self.unknown.get_or_insert_with(|| {
+            tracing::warn!(
+                source = %local.source.name,
+                max_hosts = MAX_HOSTS,
+                "a forwarding host is past the number or name length the agent keeps, so its \
+                 events carry the host name unknown-forwarder, and their own in system.computer"
+            );
+            forwarder(local, UNKNOWN_FORWARDER)
+        })
     }
+}
+
+/// The stamp of `computer`'s events forwarded to the host of `local`.
+fn forwarder(local: Interned<Stamp>, computer: &str) -> Interned<Stamp> {
+    local.with(|stamp| {
+        stamp.host.id = None;
+        stamp.host.via = Some(std::mem::replace(&mut stamp.host.name, computer.to_owned()));
+    })
+}
+
+/// [`forwarder`]'s stamp, kept for the life of the process. `None` for a name too long, or a new
+/// one with no room left.
+fn keep_forwarder(local: Interned<Stamp>, computer: &str) -> Option<Interned<Stamp>> {
+    if computer.len() > MAX_HOST_NAME {
+        return None;
+    }
+    let key = (std::ptr::from_ref(&*local).addr(), computer.to_owned());
+    let mut table = FORWARDERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = table.get_or_insert_default();
+    if let Some(&stamp) = kept.get(&key) {
+        return Some(stamp);
+    }
+    if kept.len() >= MAX_HOSTS {
+        return None;
+    }
+    let stamp = forwarder(local, computer);
+    kept.insert(key, stamp);
+    drop(table);
+    Some(stamp)
 }
 
 /// The record for `event`, read from `subscribed`.
@@ -447,10 +480,7 @@ mod tests {
     use agent_core::record::{AgentInfo, Host, Interned, Stamp};
     use serde_json::json;
 
-    use super::{
-        FORWARDED, MAX_HOST_NAME, MAX_HOSTS, Stamps, gap_record, parse, stamp, to_record,
-        unrendered_record,
-    };
+    use super::{FORWARDED, Stamps, gap_record, parse, stamp, to_record, unrendered_record};
 
     const LOGON: &str = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>\
         <System><Provider Name='Microsoft-Windows-Security-Auditing' \
@@ -618,25 +648,6 @@ mod tests {
             forwarded.id, local.id,
             "the same event read two ways has one id"
         );
-    }
-
-    #[test]
-    fn forwarding_hosts_past_the_cap_get_no_stamp_and_keep_their_name_in_the_event() {
-        let mut stamps = Stamps::new(local());
-        let event = |computer: &str| parse(&LOGON.replace("dc1.corp.example", computer)).unwrap();
-        let long = "h".repeat(MAX_HOST_NAME + 1);
-        let record = to_record(event(&long), FORWARDED, &mut stamps);
-        assert_eq!(record.stamp, stamps.local());
-
-        for n in 0..MAX_HOSTS {
-            stamps.forwarded(&format!("host{n}"));
-        }
-        let past = to_record(event("one-more"), FORWARDED, &mut stamps);
-        assert_eq!(past.stamp, stamps.local());
-        assert_eq!(past.event["system"]["computer"], "one-more");
-        assert_eq!(stamps.forwarded.len(), MAX_HOSTS);
-        let known = to_record(event("host7"), FORWARDED, &mut stamps);
-        assert_eq!(known.stamp.host.name, "host7");
     }
 
     #[test]

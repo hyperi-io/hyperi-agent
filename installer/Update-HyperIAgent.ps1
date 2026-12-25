@@ -27,8 +27,9 @@ percent of the latest `rollout` stage reached. A host below the feed's `minimum_
 ring wait. Before installing, the script fetches the installed release from the feed's
 v<installed> folder and checks it the same way, and copies the cursors and the last good config.
 For healthWindowSeconds after the install it watches for a crash, a refused config, or a sink that
-starts failing, and passes over what was already wrong before it. An unhealthy release is replaced
-by the previous one with ALLOWDOWNGRADE=1, and skipped until the feed names another.
+starts failing. A check the agent already failed before the install is left out, and event 41 names
+it. An unhealthy release is replaced by the previous one with ALLOWDOWNGRADE=1, and skipped until
+the feed names another, whether or not putting the previous one back worked.
 
 A run that accepts the feed writes update-status.json beside this script, which the agent's
 heartbeat reports. A refusal or failure exits non-zero after writing the reason to the Application
@@ -445,23 +446,42 @@ function Get-ServiceStart {
     return $null
 }
 
-# What is wrong with the agent now, over the last `$Seconds` for a failing service, so a release
-# installed next is judged on what got worse. An agent on its last good config writes event 30 at
-# every start.
-function Get-Trouble([int] $Seconds, [string] $StateFolder) {
+# Whether the sink was failing at or after `$Since` and has not recovered: event 10 with no later 11.
+function Test-SinkFailing([string] $StateFolder, [datetime] $Since) {
+    if (-not (Test-AgentEventSince $StateFolder 10 $Since)) { return $false }
+    $recovered = Get-AgentEventTime $StateFolder 11
+    return [bool](-not $recovered -or $recovered -lt (Get-AgentEventTime $StateFolder 10))
+}
+
+# What is wrong with the agent now, so a release installed next is judged on what got worse. A
+# failure counts for a day, and an agent on its last good config writes event 30 at every start.
+function Get-Trouble([string] $StateFolder) {
+    $yesterday = (Get-Date).AddHours(-24)
     $started = Get-ServiceStart
     return @{
         Stopped = -not (Test-ServiceRunning)
-        Failing = [bool](Get-ServiceFailure (Get-Date).AddSeconds(-$Seconds) $StateFolder)
+        Failing = [bool](Get-ServiceFailure $yesterday $StateFolder)
         ConfigRefused = [bool]($started -and (Test-AgentEventSince $StateFolder 30 $started))
-        SinkFailing = Test-AgentEventSince $StateFolder 10 (Get-Date).AddHours(-24)
+        SinkFailing = Test-SinkFailing $StateFolder $yesterday
     }
+}
+
+# What Test-ReleaseHealth leaves out because of `$Before`, as a sentence for event 41, or ''.
+function Get-SkippedChecks([hashtable] $Before) {
+    if ($Before.Stopped) { return ' The agent was stopped before the install, so the release was not watched.' }
+    $skipped = @(
+        if ($Before.Failing) { 'a crash or error stop' }
+        if ($Before.ConfigRefused) { 'a refused config' }
+        if ($Before.SinkFailing) { 'a failing sink' }
+    )
+    if (-not $skipped) { return '' }
+    return " Not checked, as the agent had it before the install: $($skipped -join ', ')."
 }
 
 # Why the release installed at `$Since` is unhealthy, or $null once it has run for `$Seconds`
 # without a crash, an error stop or a refused config, has the service running, and has not
-# started failing its sink. Trouble in `$Before` is not held against it, and an agent that was
-# stopped has nothing to lose.
+# started failing its sink. Trouble in `$Before` is not held against it, except that a service that
+# ran before the install must run at the end. An agent that was stopped has nothing to lose.
 function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Before, [string] $StateFolder) {
     if ($Before.Stopped) { return $null }
     $until = (Get-Date).AddSeconds($Seconds)
@@ -475,20 +495,27 @@ function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Befo
         }
         Start-Sleep -Seconds 10
     } while ((Get-Date) -lt $until)
-    if (-not $Before.Failing -and -not (Test-ServiceRunning)) {
+    if (-not (Test-ServiceRunning)) {
         return "the service is not running $Seconds s after the install"
     }
-    if (-not $Before.SinkFailing -and (Test-AgentEventSince $StateFolder 10 $Since)) {
-        $failing = Get-AgentEventTime $StateFolder 10
-        $recovered = Get-AgentEventTime $StateFolder 11
-        if (-not $recovered -or $recovered -lt $failing) {
-            return 'the sink started failing after the install (event 10)'
-        }
+    if (-not $Before.SinkFailing -and (Test-SinkFailing $StateFolder $Since)) {
+        return 'the sink started failing after the install (event 10)'
     }
     return $null
 }
 
+# The state and below-minimum flag after `$RolledBack` was rolled back, from the program on disk,
+# which is still the newer one until a restart when Windows Installer could not replace it.
+function Get-RollbackResult([version] $RolledBack, $MinimumSafe) {
+    $version = try { Get-ExeVersion } catch { Get-InstalledVersion }
+    return @{
+        State = if ($version -eq $RolledBack) { 'current' } else { 'rolled_back' }
+        Below = [bool]($version -and $MinimumSafe -and $version -lt $MinimumSafe)
+    }
+}
+
 # Runs Windows Installer on `$Msi`, waiting out another install (1618) for up to 10 minutes.
+# Returns whether it finishes at the next restart (3010).
 function Invoke-Msiexec([string] $Msi, [string] $Log, [string[]] $Properties = @()) {
     $until = (Get-Date).AddMinutes(10)
     do {
@@ -501,6 +528,7 @@ function Invoke-Msiexec([string] $Msi, [string] $Log, [string[]] $Properties = @
         $tail = if (Test-Path -LiteralPath $Log) { (Get-Content -LiteralPath $Log -Tail 20) -join "`n" } else { 'It wrote no log.' }
         throw "Windows Installer exited $($process.ExitCode) installing $(Split-Path $Msi -Leaf). The end of its log:`n$tail"
     }
+    return $process.ExitCode -eq 3010
 }
 
 # The cursors and the last good config, which an older agent needs back because it refuses a
@@ -608,7 +636,8 @@ try {
         exit 0
     }
     if ($rolledBack -and $rolledBack -eq $wanted) {
-        Write-UpdateStatus 'rolled_back' $wanted $minimumSafe $below $rolledBack
+        $now = Get-RollbackResult $wanted $minimumSafe
+        Write-UpdateStatus $now.State $wanted $minimumSafe $now.Below $rolledBack
         Write-Output "Skipped: $wanted was rolled back on this host, and the feed names no other release."
         exit 0
     }
@@ -652,14 +681,16 @@ try {
         Assert-NoLink $settings.StateFolder $file
         $saved[$file] = $copy
     }
-    $before = Get-Trouble $settings.HealthWindowSeconds $settings.StateFolder
+    $before = Get-Trouble $settings.StateFolder
 
     $since = Get-Date
-    Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
+    $atRestart = Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
     $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $before $settings.StateFolder
     if (-not $unhealthy) {
         Write-UpdateStatus 'current' $wanted $minimumSafe ([bool]($minimumSafe -and $wanted -lt $minimumSafe)) $null
-        Write-AgentEvent 41 'Information' "Installed $wanted over $installed.$previousNote"
+        $note = Get-SkippedChecks $before
+        if ($atRestart) { $note += ' Windows finishes the install at the next restart, and nothing watches the release after it.' }
+        Write-AgentEvent 41 'Information' "Installed $wanted over $installed.$note$previousNote"
         Write-Output "Installed $wanted over $installed."
         exit 0
     }
@@ -674,19 +705,25 @@ try {
         foreach ($file in $saved.Keys) { Restore-StateFile $saved[$file] $file $settings.StateFolder }
         Assert-MsiHash $previous.Msi $previous.Release
         # REINSTALLMODE replaces the newer exe, for an MSI that does not set it itself.
-        Invoke-Msiexec $previous.Msi (Join-Path $staging 'rollback.log') @('ALLOWDOWNGRADE=1', 'REINSTALLMODE=amus')
+        $atRestart = Invoke-Msiexec $previous.Msi (Join-Path $staging 'rollback.log') @('ALLOWDOWNGRADE=1', 'REINSTALLMODE=amus')
         $exe = Get-ExeVersion
-        if ($exe -ne $installed) { throw "Windows Installer finished and left the program at $exe" }
-        if (-not (Wait-ServiceRunning 60)) { throw "$installed is back and its service does not run" }
+        if ($exe -ne $installed -and -not $atRestart) { throw "Windows Installer finished and left the program at $exe" }
+        if (-not (Wait-ServiceRunning 60)) {
+            if ($exe -eq $installed) { throw "$installed is back and its service does not run" }
+            Start-Service $ServiceName -ErrorAction SilentlyContinue
+        }
     } catch {
         $failure = $_.Exception.Message
         # The stop above leaves the service down for good when nothing after it starts it.
         Start-Service $ServiceName -ErrorAction SilentlyContinue
-        Write-UpdateStatus 'current' $wanted $minimumSafe $false $null
+        $now = Get-RollbackResult $wanted $minimumSafe
+        Write-UpdateStatus $now.State $wanted $minimumSafe $now.Below $wanted
         throw "$wanted is unhealthy ($unhealthy), and putting $installed back failed: $failure"
     }
-    Write-UpdateStatus 'rolled_back' $wanted $minimumSafe $below $wanted
-    Write-AgentEvent 44 'Warning' "Rolled $wanted back to $installed, because $unhealthy. $wanted is skipped until the feed names another release."
+    $now = Get-RollbackResult $wanted $minimumSafe
+    Write-UpdateStatus $now.State $wanted $minimumSafe $now.Below $wanted
+    $note = if ($atRestart) { ' Windows finishes it at the next restart.' } else { '' }
+    Write-AgentEvent 44 'Warning' "Rolled $wanted back to $installed, because $unhealthy.$note $wanted is skipped until the feed names another release."
     Write-Output "Rolled $wanted back to $installed."
 } catch {
     # A scheduled task's output goes nowhere, so a refusal or failure is written where an
