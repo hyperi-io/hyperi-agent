@@ -1027,7 +1027,7 @@ impl<'p> Batcher<'p> {
     }
 
     /// Sends `records` through the spool, holding the batcher while the spool is full or
-    /// cannot be written.
+    /// cannot be written. The batch is dropped when the sources go back to read it again.
     async fn spill(
         &mut self,
         records: &[Record],
@@ -1067,7 +1067,9 @@ impl<'p> Batcher<'p> {
                         tracing::warn!(error = %e, "the spool is full; reading holds until the sink takes some of it");
                         full = true;
                     }
-                    self.hold_for_room().await?;
+                    if self.hold_for_room().await? {
+                        return Ok(());
+                    }
                 }
                 e => {
                     tracing::error!(local_only = true, error = %e, records = records.len(), "the spool did not take the batch; retrying");
@@ -1078,10 +1080,10 @@ impl<'p> Batcher<'p> {
     }
 
     /// Stores the cursors of the batches the spool has settled, in the order they left. A
-    /// batch it did not keep sends every source back to its stored cursors.
-    async fn settle(&mut self) {
+    /// batch it did not keep sends every source back to its stored cursors, which is `true`.
+    async fn settle(&mut self) -> bool {
         let Some(spooling) = &mut self.spooling else {
-            return;
+            return false;
         };
         let settled = spooling.unsettled.settle();
         if !settled.cursors.is_empty() {
@@ -1091,7 +1093,9 @@ impl<'p> Batcher<'p> {
             && !self.shutdown.is_cancelled()
         {
             self.read_again(status).await;
+            return true;
         }
+        false
     }
 
     /// Drops what was read past the stored cursors and restarts every source from them, so
@@ -1323,7 +1327,9 @@ impl<'p> Batcher<'p> {
 
     /// Waits as a full-spool pause does, storing the cursors of the batches the spool syncs
     /// meanwhile, so a restart during a long outage reads again only what the spool lacks.
-    async fn hold_for_room(&mut self) -> Result<(), Stopped> {
+    /// True when an earlier batch was not kept: sending the held one after that would store
+    /// its cursor past the lost batch.
+    async fn hold_for_room(&mut self) -> Result<bool, Stopped> {
         let until = Instant::now() + self.backoff.next(Some(SPOOL_FULL_RECHECK));
         let (sink, shutdown) = (self.sink, self.shutdown.clone());
         loop {
@@ -1334,10 +1340,12 @@ impl<'p> Batcher<'p> {
                     if let Some(spooling) = &mut self.spooling {
                         spooling.unsettled.note(id, status);
                     }
-                    self.settle().await;
+                    if self.settle().await {
+                        return Ok(true);
+                    }
                 }
-                () = tokio::time::sleep_until(until) => return Ok(()),
-                () = sink.ready() => return Ok(()),
+                () = tokio::time::sleep_until(until) => return Ok(false),
+                () = sink.ready() => return Ok(false),
             }
         }
     }

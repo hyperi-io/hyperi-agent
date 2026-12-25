@@ -1835,13 +1835,15 @@ impl Shaper<'_> {
             Ok(piece) => self.feed_piece(tracked, &line, piece),
             Err(reason) => {
                 // A run with an unreadable line inside it is not one line: what it holds is
-                // sent, so no later piece joins across the gap.
+                // sent, so no later piece joins across the gap. The cursor waits for the rest
+                // of the chunk, whose lines `consumed` has already passed.
+                let mut sent = None;
                 for stream in Stream::ALL {
-                    self.send_run(tracked, stream)?;
+                    sent = self.take_run(tracked, stream)?.max(sent);
                 }
                 line.bytes = raw;
                 line.origin = Some(Origin::Unparsed(reason));
-                self.feed_line(tracked, line)
+                Ok(self.feed_line(tracked, line)?.max(sent))
             }
         }
     }
