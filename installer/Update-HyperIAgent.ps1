@@ -482,6 +482,10 @@ function Test-SinkFailing([string] $StateFolder, [datetime] $Since) {
 # failure counts for a day, and an agent on its last good config writes event 30 at every start.
 function Get-Trouble([string] $StateFolder) {
     $yesterday = (Get-Date).AddHours(-24)
+    # Windows starts the service again 60 s after a failure, so one that just failed is not stopped.
+    if (-not (Test-ServiceRunning) -and (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder)) {
+        $null = Wait-ServiceRunning 90
+    }
     $started = Get-ServiceStart
     return @{
         Stopped = -not (Test-ServiceRunning)

@@ -5,12 +5,11 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-# Usage: test-watch.ps1 -Minutes <limit>, started just before the test and apart from it.
+# Usage: test-watch.ps1 -Minutes <limit>, in a step before the test's own.
 # A hung test outlasts every limit GitHub has, and then GitHub keeps no log of the job.
 
 param([Parameter(Mandatory)] [int] $Minutes)
 $began = [DateTime]::Now
-$shell = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
 Start-Sleep -Seconds ($Minutes * 60)
 
 $processes = Get-CimInstance Win32_Process | Sort-Object CreationDate
@@ -24,5 +23,5 @@ $processes = Get-CimInstance Win32_Process | Sort-Object CreationDate
 # A self-hosted runner can have other work on it.
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { exit }
 # Ending the runner's own processes would lose the log too.
-$processes | Where-Object { ($_.ProcessId -eq $shell -or $_.CreationDate -gt $began) -and $_.ProcessId -ne $PID -and $_.Name -notlike 'Runner.*' } |
+$processes | Where-Object { $_.CreationDate -gt $began -and $_.ProcessId -ne $PID -and $_.Name -notlike 'Runner.*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
