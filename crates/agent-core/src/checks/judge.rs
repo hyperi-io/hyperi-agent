@@ -208,12 +208,22 @@ impl Scan<'_> {
     /// hash of the program, as neither can be relied on. The state stays as it was.
     #[must_use]
     pub fn untrusted(&self, shared: &Shared, set: Set, loose: Loose<'_>) -> Value {
+        self.nothing(shared, set, "untrusted", loose.says())
+    }
+
+    /// The one record of a scan that did not end in time, as `detail` says. The state stays as
+    /// it was.
+    #[must_use]
+    pub fn unfinished(&self, shared: &Shared, set: Set, detail: String) -> Value {
+        self.nothing(shared, set, "error", detail)
+    }
+
+    fn nothing(&self, shared: &Shared, set: Set, code: &'static str, detail: String) -> Value {
         let title = shared.title(set);
-        let detail = loose.says();
         let message = format!("{title}: nothing was checked, as {detail}");
         let verdict = Verdict {
             grade: Grade::Unknown,
-            code: "untrusted",
+            code,
             detail,
             severity: 4,
             ..Verdict::default()

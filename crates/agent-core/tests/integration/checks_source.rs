@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use agent_core::checks::facts::{Fact, FactRequest, Found, Kind, Method, Target, TargetId};
@@ -23,7 +23,8 @@ use agent_core::platform::{BuildError, DefaultPaths, Detected, HostFacts, Platfo
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::secret::{Distrust, Untrusted};
 use agent_core::sink::{Delivery, DeliveryFuture, Sink};
-use agent_core::source::{Source, SourceCtx};
+use agent_core::source::{Envelope, Source, SourceCtx};
+use agent_core::source_stats::SourceRegistry;
 use serde_json::{Value, json};
 use time::{Duration as Span, OffsetDateTime};
 use tokio::time::Instant;
@@ -39,6 +40,27 @@ struct FakeHost {
     asked: AtomicUsize,
     /// The file an account that is not an administrator can change.
     open: Mutex<Option<&'static str>>,
+    /// The read that hangs, and how many threads it holds.
+    stuck: (Mutex<(Option<&'static str>, usize)>, Condvar),
+}
+
+impl FakeHost {
+    fn set_stuck(&self, read: Option<&'static str>) {
+        self.stuck.0.lock().unwrap().0 = read;
+        self.stuck.1.notify_all();
+    }
+
+    fn held(&self) -> usize {
+        self.stuck.0.lock().unwrap().1
+    }
+
+    fn hang_at(&self, read: &str) {
+        let (stuck, freed) = &self.stuck;
+        let mut now = stuck.lock().unwrap();
+        now.1 += 1;
+        now = freed.wait_while(now, |now| now.0 == Some(read)).unwrap();
+        now.1 -= 1;
+    }
 }
 
 impl Platform for FakeHost {
@@ -63,8 +85,14 @@ impl Platform for FakeHost {
         unimplemented!("the checks are no config's source")
     }
 
+    fn device_name(&self, name: &str) -> String {
+        self.hang_at("setup");
+        name.to_owned()
+    }
+
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        self.hang_at("settings");
         let facts = self.facts.lock().unwrap();
         let is_asked = |fact: &&Fact| match request {
             FactRequest::Tls { .. } => fact.check.starts_with("tls."),
@@ -461,6 +489,84 @@ async fn a_sites_own_check_is_judged_beside_the_tls_checks() {
     ];
     assert_eq!(rig.scan_to("site.summary").await, told(&want));
     running.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scan_that_hangs_is_told_after_a_minute_and_no_other_starts_until_it_ends() {
+    for read in ["setup", "settings"] {
+        let rig = Rig::new(vec![good("nginx")]);
+        let registry = Arc::<SourceRegistry>::default();
+        let start = || {
+            let (out, sent) = tokio::sync::mpsc::channel(8);
+            let shutdown = CancellationToken::new();
+            let task = rig.source("boot-1", tls_on("cnsa2")).spawn(SourceCtx {
+                cursors: Cursors::default(),
+                stored: agent_core::cursor::StoredCursors::default(),
+                out,
+                shutdown: shutdown.clone(),
+                start_no: 1,
+                registry: Arc::clone(&registry),
+            });
+            (sent, shutdown, task)
+        };
+        let hangs = async || {
+            while rig.host.held() == 0 {
+                tokio::task::yield_now().await;
+                tokio::time::advance(Duration::from_millis(10)).await;
+            }
+        };
+        let told = |envelope: Option<Envelope>| {
+            let event = envelope.unwrap().record.unwrap().event;
+            let part = |path| event.pointer(path).unwrap().as_str().unwrap().to_owned();
+            assert_eq!(part("/compliance/control"), "tls.summary", "{read}");
+            assert_eq!(part("/compliance/status_code"), "error", "{read}");
+            part("/message")
+        };
+
+        rig.host.set_stuck(Some(read));
+        let (mut sent, shutdown, task) = start();
+        hangs().await;
+        let asked = rig.asked();
+        tokio::time::advance(Duration::from_secs(50)).await;
+        tokio::task::yield_now().await;
+        assert!(sent.try_recv().is_err(), "{read}");
+        tokio::time::advance(Duration::from_secs(11)).await;
+        let why = told(sent.recv().await);
+        assert!(why.ends_with("took over 60 seconds"), "{read}: {why}");
+
+        // A reload stops this source and starts another.
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+        let (mut sent, shutdown, task) = start();
+        // The held thread keeps the paused clock from moving on its own.
+        while sent.is_empty() {
+            tokio::task::yield_now().await;
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        let why = told(sent.recv().await);
+        assert!(
+            why.ends_with("an earlier scan has not ended"),
+            "{read}: {why}"
+        );
+        for _ in 0..3 {
+            tokio::time::advance(Duration::from_hours(1)).await;
+            tokio::task::yield_now().await;
+        }
+        assert!(sent.try_recv().is_err(), "{read}");
+        assert_eq!((rig.host.held(), rig.asked()), (1, asked), "{read}");
+
+        // The next one starts over, as the state never saw the one that hung.
+        rig.host.set_stuck(None);
+        let first = sent.recv().await.unwrap().record.unwrap().event;
+        assert_eq!(first["report"]["reason"], "start", "{read}");
+        assert_eq!(first["compliance"]["control"], "tls.versions", "{read}");
+
+        rig.host.set_stuck(Some("settings"));
+        hangs().await;
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+        rig.host.set_stuck(None);
+    }
 }
 
 #[tokio::test(start_paused = true)]

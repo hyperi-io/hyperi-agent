@@ -193,9 +193,17 @@ pub struct SourceReport {
 #[derive(Debug, Default)]
 pub struct SourceRegistry {
     sources: Mutex<BTreeMap<String, Arc<SourceStats>>>,
+    checking: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SourceRegistry {
+    /// What a scan of the checks holds until its thread ends, so none starts beside one that
+    /// hangs, over a reload too.
+    #[must_use]
+    pub fn checking(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.checking)
+    }
+
     /// The counts of `name`, made on first use. A source calls this as it starts, which marks
     /// it as running.
     pub fn source(&self, name: &str) -> Arc<SourceStats> {

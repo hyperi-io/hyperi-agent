@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -40,6 +40,8 @@ const NAME: &str = "checks";
 /// The least time between two scans, a restart included. It is over a second, so a clock being
 /// slowed still gives each record of a check its own `time`.
 const GAP: Duration = Duration::from_millis(1100);
+/// The longest a scan can take, with the wait for an earlier one to end.
+const LIMIT: Duration = Duration::from_mins(1);
 /// The `checker_hash` of a program that could not read itself.
 const NO_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -73,6 +75,7 @@ pub struct ChecksSource {
     platform: Arc<dyn Platform>,
     stamp: Interned<Stamp>,
     every: Duration,
+    limit: Duration,
     clock: Clock,
 }
 
@@ -97,6 +100,7 @@ impl ChecksSource {
                     name: NAME.into(),
                 },
             }),
+            limit: LIMIT,
             clock: Arc::new(OffsetDateTime::now_utc),
         }
     }
@@ -106,6 +110,13 @@ impl ChecksSource {
     pub fn timed(mut self, every: Duration, clock: Clock) -> Self {
         self.every = every;
         self.clock = clock;
+        self
+    }
+
+    /// Gives up on a scan after `limit`.
+    #[must_use]
+    pub const fn limited(mut self, limit: Duration) -> Self {
+        self.limit = limit;
         self
     }
 
@@ -156,6 +167,7 @@ impl Source for ChecksSource {
                 out,
                 shutdown,
                 start_no,
+                registry,
                 ..
             } = ctx;
             let mut runner = None;
@@ -169,23 +181,36 @@ impl Source for ChecksSource {
                     () = tokio::time::sleep_until(next) => {}
                 }
                 next = Instant::now() + me.every.max(GAP);
-                let source = me.clone();
-                let scan = tokio::task::spawn_blocking(move || {
-                    let ready = match runner {
-                        Some(ready) => ready,
-                        None => Runner::new(source)?,
+                let ready = if let Some(ready) = &runner {
+                    Arc::clone(ready)
+                } else {
+                    let source = me.clone();
+                    let made = tokio::task::spawn_blocking(move || Runner::new(source));
+                    let made = tokio::select! {
+                        () = shutdown.cancelled() => return Ok(()),
+                        made = made => made.map_err(|e| failed(abnormal(&e)))?,
                     };
-                    let sent = ready.scan(&mut cursors);
-                    Ok::<_, String>((ready, cursors, sent))
-                });
+                    Arc::new(made.map_err(failed)?)
+                };
+                runner = Some(Arc::clone(&ready));
+                let scan = in_time(me.limit, &ready, registry.checking(), cursors.clone());
                 let scanned = tokio::select! {
                     () = shutdown.cancelled() => return Ok(()),
-                    scanned = scan => scanned,
+                    scanned = scan => scanned.map_err(failed)?,
                 };
-                let (ready, after, sent) = scanned
-                    .map_err(|e| failed(format!("a scan ended abnormally: {e}")))?
-                    .map_err(failed)?;
-                (runner, cursors) = (Some(ready), after);
+                let is_late = scanned.is_err();
+                let sent = match scanned {
+                    Ok((after, sent)) => {
+                        cursors = after;
+                        sent
+                    }
+                    Err(why) => {
+                        tracing::warn!(
+                            "the checks gave up on a scan, and no other starts until the one running ends: {why}"
+                        );
+                        ready.unfinished(&mut cursors, &why)
+                    }
+                };
                 for (stream, record, cursor) in sent {
                     let envelope = Envelope {
                         stream,
@@ -200,11 +225,56 @@ impl Source for ChecksSource {
                         },
                     }
                 }
+                if is_late {
+                    // What it finds is out of date, so nothing of it is kept.
+                    tokio::select! {
+                        () = shutdown.cancelled() => return Ok(()),
+                        ended = registry.checking().lock_owned() => drop(ended),
+                    }
+                    next = next.max(Instant::now() + GAP);
+                }
             }
             shutdown.cancelled().await;
             Ok(())
         })
     }
+}
+
+/// What a scan sent and the cursors after it, or why it did not end within `limit`. It holds
+/// `slot` until its thread ends.
+///
+/// # Errors
+///
+/// Why no scan can run.
+async fn in_time(
+    limit: Duration,
+    runner: &Arc<Runner>,
+    slot: Arc<tokio::sync::Mutex<()>>,
+    mut held: Cursors,
+) -> Result<Result<(Cursors, Vec<Sent>), String>, String> {
+    let late = tokio::time::sleep(limit);
+    tokio::pin!(late);
+    let slot = tokio::select! {
+        slot = slot.lock_owned() => slot,
+        () = &mut late => return Ok(Err("an earlier scan has not ended".into())),
+    };
+    let runner = Arc::clone(runner);
+    let scan = tokio::task::spawn_blocking(move || {
+        let sent = runner.scan(&mut held);
+        drop(slot);
+        sent.map(|sent| (held, sent))
+    });
+    tokio::select! {
+        scanned = scan => scanned.map_err(|e| abnormal(&e))?.map(Ok),
+        () = &mut late => {
+            let seconds = limit.as_secs();
+            Ok(Err(format!("reading the host's settings took over {seconds} seconds")))
+        }
+    }
+}
+
+fn abnormal(error: &tokio::task::JoinError) -> String {
+    format!("a scan ended abnormally: {error}")
 }
 
 /// Whether a scan of `set` left results.
@@ -221,8 +291,10 @@ struct Runner {
     source: ChecksSource,
     shared: Shared,
     plans: [Result<Plan, Box<Refusal>>; 2],
-    device: Device,
-    services: Vec<Arc<dyn Service>>,
+    /// The host by what the agent already knows, until `device` is read.
+    known: Device,
+    device: OnceLock<Device>,
+    services: OnceLock<Vec<Arc<dyn Service>>>,
 }
 
 impl Runner {
@@ -233,26 +305,42 @@ impl Runner {
             Plan::tls(&shared, &section.tls.profile),
             Plan::site(&shared, &section.site, hashes::value_hash(&section.site)),
         ];
-        let services = source.platform.services(&source.settings.catalogue);
-        let host = &source.stamp.host;
-        let id = host.id.as_deref().unwrap_or(&host.name);
+        let Host { name, os, .. } = &source.stamp.host;
         Ok(Self {
-            device: Device::new(
-                &source.platform.device_name(&host.name),
-                id,
-                &os_name(),
-                &host.os,
-            ),
-            services: services.map_err(|e| e.to_string())?,
+            known: Device::new(name, host_id(&source.stamp.host), os, os),
+            device: OnceLock::new(),
+            services: OnceLock::new(),
             source,
             shared,
             plans,
         })
     }
 
+    /// Reads what every scan needs of the host, once.
+    fn set_up(&self) -> Result<(), String> {
+        let ChecksSource {
+            platform,
+            settings,
+            stamp,
+            ..
+        } = &self.source;
+        let host = &stamp.host;
+        self.device.get_or_init(|| {
+            let name = platform.device_name(&host.name);
+            Device::new(&name, host_id(host), &os_name(), &host.os)
+        });
+        if self.services.get().is_none() {
+            let services = platform.services(&settings.catalogue);
+            let services = services.map_err(|e| e.to_string())?;
+            self.services.get_or_init(|| services);
+        }
+        Ok(())
+    }
+
     /// Checks each set that is on, and a last time each that went off with results left. Moves
     /// `cursors` on to what the pipeline holds once it has delivered what is returned.
-    fn scan(&self, cursors: &mut Cursors) -> Vec<Sent> {
+    fn scan(&self, cursors: &mut Cursors) -> Result<Vec<Sent>, String> {
+        self.set_up()?;
         let now = (self.source.clock)();
         let loose = self.source.loose();
         let mut out = Vec::new();
@@ -287,7 +375,23 @@ impl Runner {
                 }
             }
         }
-        out
+        Ok(out)
+    }
+
+    /// One summary for each set that is on, of a scan that did not end in time and `why`. The
+    /// results stay.
+    fn unfinished(&self, cursors: &mut Cursors, why: &str) -> Vec<Sent> {
+        let now = (self.source.clock)();
+        let sets = [Set::Tls, Set::Site].into_iter();
+        let sent = sets.filter(|set| self.source.is_on(*set)).map(|set| {
+            let uid = self.scan_uid(set, now);
+            let scan = self.at(now, &uid);
+            let summary = scan.unfinished(&self.shared, set, why.to_owned());
+            let head = head_stream(set);
+            let cursor = cursors.entry(head.clone()).or_insert_with(no_state);
+            (head, Some(self.record(now, summary)), cursor.clone())
+        });
+        sent.collect()
     }
 
     /// Reads the facts of `set` and adds what the judge makes of them to `out`. A set that is
@@ -359,7 +463,7 @@ impl Runner {
     fn on_host(&self, ask: impl FnOnce(&OnHost<'_>) -> Vec<Fact>) -> Vec<Fact> {
         ask(&OnHost {
             live: self.source.settings.section.tls.live,
-            found: &self.services,
+            found: self.services.get().map_or(&[], Vec::as_slice),
             overrides: &self.source.settings.overrides,
             files: &HostFiles,
             packages: &|names| self.source.platform.packages(names),
@@ -375,7 +479,7 @@ impl Runner {
             scan_uid,
             checker_hash: settings.checker_hash.as_deref().unwrap_or(NO_HASH),
             product: (product::NAME, crate::VERSION),
-            device: &self.device,
+            device: self.device.get().unwrap_or(&self.known),
         }
     }
 
@@ -416,6 +520,10 @@ fn unread(checks: &[Check], facts: &mut Vec<Fact>) {
         let target = check.site_target();
         facts.extend(target.map(|target| Fact::new(target, &*check.id, method, why)));
     }
+}
+
+fn host_id(host: &Host) -> &str {
+    host.id.as_deref().unwrap_or(&host.name)
 }
 
 /// The OS with its version, such as `Ubuntu 24.04`.
