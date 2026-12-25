@@ -449,6 +449,11 @@ mod tests {
             beat.event["spool"],
             serde_json::json!({ "available": true, "records": 7, "bytes": 4096, "oldest_age_secs": 90 })
         );
+        let oldest = beat.event["oldest_unread_age_secs"].as_u64().unwrap();
+        assert!(
+            (90..180).contains(&oldest),
+            "queued records wait too: {oldest}"
+        );
         assert_eq!(beat.event["scrub"], scrub(3, 1), "totals by kind");
     }
 

@@ -23,6 +23,7 @@ use agent_core::pipeline::{Pipeline, PipelineConfig, PipelineStats};
 use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
+use agent_core::spool::SpoolConfig;
 use regex::Regex;
 use tokio_util::sync::CancellationToken;
 
@@ -55,6 +56,25 @@ impl Fixture {
 
     pub fn out(&self) -> PathBuf {
         self.dir.path().join("out").join("events.ndjson")
+    }
+
+    /// The one writer of the output file.
+    pub fn out_file(&self) -> NdjsonFile {
+        self.out_file.clone()
+    }
+
+    /// Short waits, and a spool of `max_kib` in 64 KiB segments, synced every 20 ms.
+    pub fn spooled(&self, max_kib: u64) -> PipelineConfig {
+        PipelineConfig {
+            attempt_timeout: Duration::from_secs(1),
+            spool: Some(SpoolConfig {
+                dir: self.dir.path().join("state").join("spool"),
+                max_bytes: max_kib << 10,
+                sync_interval: Duration::from_millis(20),
+                segment_bytes: 64 << 10,
+            }),
+            ..pipeline_config()
+        }
     }
 
     pub fn rejects(&self) -> PathBuf {

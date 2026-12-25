@@ -9,7 +9,7 @@
 //! NDJSON file sink, also used for the reject file.
 
 use std::fs::{self, File};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -108,7 +108,9 @@ impl Inner {
         Ok(())
     }
 
-    /// Opens the live file at its end, and syncs its folder so a new file survives a crash.
+    /// Opens the live file at its last whole line, and syncs its folder so a new file survives a
+    /// crash. Half a line is what a crash part-way through a write leaves, and its batch is sent
+    /// again.
     /// It is opened for writing, not appending, because Windows refuses `set_len` on an
     /// append-only handle, and this sink is the file's only writer.
     fn open(&self) -> io::Result<File> {
@@ -118,8 +120,15 @@ impl Inner {
         }
         let mut file = private_file_options()
             .create(true)
+            .read(true)
             .write(true)
             .open(&self.path)?;
+        let len = file.metadata()?.len();
+        let whole = whole_lines_end(&mut file, len)?;
+        if whole < len {
+            tracing::warn!(path = %self.path.display(), bytes = len - whole, "cut a partial line from the end of the file");
+            file.set_len(whole)?;
+        }
         file.seek(SeekFrom::End(0))?;
         sync_dir(parent.unwrap_or_else(|| Path::new(".")))?;
         Ok(file)
@@ -146,6 +155,23 @@ impl Inner {
         }
         fs::rename(&self.path, numbered(1))
     }
+}
+
+/// Where the last newline in the first `len` bytes of `file` ends, 0 without one.
+fn whole_lines_end(file: &mut (impl Read + Seek), len: u64) -> io::Result<u64> {
+    let mut buf = [0_u8; 8192];
+    let mut end = len;
+    while end > 0 {
+        let start = end.saturating_sub(buf.len() as u64);
+        let part = &mut buf[..usize::try_from(end - start).map_err(io::Error::other)?];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(part)?;
+        if let Some(at) = memchr::memrchr(b'\n', part) {
+            return Ok(start + at as u64 + 1);
+        }
+        end = start;
+    }
+    Ok(0)
 }
 
 /// A file a batch is appended to and synced, and cut back to its length before the batch.
@@ -342,6 +368,32 @@ mod tests {
         file.cut_to(5).unwrap();
         file.write_all(b"next\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "kept\nnext\n");
+    }
+
+    #[tokio::test]
+    async fn a_line_cut_short_by_a_crash_is_not_joined_to_the_next() {
+        let long = "x".repeat(20_000);
+        // (what the last run left, the whole lines of it)
+        let cases = [
+            ("\"a\"\n\"b\"\n".to_owned(), vec!["\"a\"", "\"b\""]),
+            ("\"a\"\n{\"id\":\"b".to_owned(), vec!["\"a\""]),
+            (format!("\"a\"\n{long}"), vec!["\"a\""]),
+            ("{\"id\"".to_owned(), vec![]),
+            (String::new(), vec![]),
+        ];
+        for (left, whole) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.ndjson");
+            fs::write(&path, &left).unwrap();
+            let rotation = Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            };
+            let file = NdjsonFile::new(&path, rotation);
+            file.append(&["next"]).await.unwrap();
+            let want = [whole, vec!["\"next\""]].concat();
+            assert_eq!(lines(&path), want, "after {} bytes", left.len());
+        }
     }
 
     #[cfg(unix)]

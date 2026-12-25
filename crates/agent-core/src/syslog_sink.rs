@@ -36,6 +36,9 @@ const HOSTNAME_HEADER: &str = "host.name";
 /// The record header each message's MSGID is read from.
 const MSG_ID_HEADER: &str = "source.kind";
 
+/// More than an RFC 5424 header takes, its longest fields adding up to about 520 bytes.
+const MAX_HEADER_BYTES: usize = 1024;
+
 /// Facilities by their RFC 5424 code.
 const FACILITIES: [Facility; 24] = [
     Facility::Kern,
@@ -203,18 +206,31 @@ impl Sink for SyslogSink {
                     };
                 }
             };
+            let too_big = || Delivery::Reject {
+                reason: format!(
+                    "a record is over max_message_bytes {}",
+                    self.config.max_message_bytes
+                ),
+            };
+            // scalo sends the records beside an oversize one, and narrowing would send them again.
+            // It formats a record to size it, so only one near the limit is asked about.
+            let near = self
+                .config
+                .max_message_bytes
+                .saturating_sub(MAX_HEADER_BYTES);
+            let refused = |r: &WireRecord| {
+                r.payload.len() > near && self.transport.dead_letter_reason(r).is_some()
+            };
+            if records.iter().any(refused) {
+                return too_big();
+            }
             match self.transport.send_batch_by(&records, deadline).await {
                 SendResult::Ok => Delivery::Delivered,
                 SendResult::Backpressured | SendResult::RetryAfter(_) => Delivery::Retry {
                     after: None,
                     reason: format!("syslog {}: not written", self.config.address),
                 },
-                SendResult::FilteredDlq => Delivery::Reject {
-                    reason: format!(
-                        "a record is over max_message_bytes {}",
-                        self.config.max_message_bytes
-                    ),
-                },
+                SendResult::FilteredDlq => too_big(),
                 SendResult::Reject(e) => Delivery::Reject {
                     reason: e.to_string(),
                 },
