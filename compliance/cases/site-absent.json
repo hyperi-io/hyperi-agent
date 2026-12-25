@@ -1,0 +1,397 @@
+{
+  "about": "A setting that has to be absent, and one that has to be there.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-absent",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.needed",
+      "title": "One",
+      "target": "App",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "ini",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "present": true
+      }
+    },
+    {
+      "id": "site.gone",
+      "title": "One",
+      "target": "App",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "ini",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "present": false
+      }
+    },
+    {
+      "id": "site.there",
+      "title": "One",
+      "target": "App",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "ini",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "present": false
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "needed",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.needed",
+      "method": "config",
+      "values": [
+        "hunter2"
+      ]
+    },
+    {
+      "target": {
+        "id": "gone",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.gone",
+      "method": "config",
+      "values": []
+    },
+    {
+      "target": {
+        "id": "there",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.there",
+      "method": "config",
+      "values": [
+        "hunter2"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "App, One: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/needed/site.needed",
+        "title": "One"
+      },
+      "compliance": {
+        "control": "site.needed",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-absent",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "needed",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "present",
+        "wanted": "present",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "App, One: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/gone/site.gone",
+        "title": "One"
+      },
+      "compliance": {
+        "control": "site.gone",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-absent",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "gone",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "absent",
+        "wanted": "absent",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "App, One: does not meet Site checks (found present, wanted absent)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/there/site.there",
+        "title": "One"
+      },
+      "compliance": {
+        "control": "site.there",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found present, wanted absent"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-absent",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "there",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "present",
+        "wanted": "absent",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Site checks: 3 checked, 2 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-absent",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 3,
+        "passed": 2,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "needed/site.needed": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "f52fbd32b2b3b86ff88ef6c490628285f482af15ddcb29541f94bcf526a3f6c7",
+        "name": "App",
+        "kind": "site"
+      },
+      "gone/site.gone": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "App",
+        "kind": "site"
+      },
+      "there/site.there": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "f52fbd32b2b3b86ff88ef6c490628285f482af15ddcb29541f94bcf526a3f6c7",
+        "name": "App",
+        "kind": "site"
+      }
+    }
+  }
+}

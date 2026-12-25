@@ -22,7 +22,7 @@ What hyperi-agent and the edge integrations share, so one report reads them all:
 A reporter has a reader and a judge, and nothing passes between them but the facts in a test case.
 
 - The reader finds the settings and gives each value as the TLS stack spells it. It says why when it can't read one, and never guesses a default it has no source for.
-- The judge takes facts, a profile, the time and the last state, and gives records. It reads and runs nothing, so the cases test it whole.
+- The judge takes facts, a profile, the time and the last state, and gives records. It reads and runs nothing, so cases test it whole.
 
 A judge passes when each case gives the same records, whatever the key order and white space. They follow the first fact of each target and check, then come the checks that went away, then the summary.
 
@@ -81,7 +81,7 @@ The live test is the belt to the config's braces: it asks the running service on
 ## When records go
 
 - The check runs at start and every hour. Two scans are at least a full second apart, a restart included, so no two records of one check have the same `time`.
-- Every check's record goes at start, once a day, and when its result changes. In between the summary goes alone, one an hour.
+- Every check's record goes at start, once a day, and when its result changes. Between them the summary goes alone, hourly.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
 
@@ -112,5 +112,5 @@ This can't stop someone who is already an administrator on the host.
 - Stock Windows lets two more accounts write to two keys, and those are accepted: Cryptographic Operators (`S-1-5-32-569`) on `Cryptography\Configuration\Local\SSL`, and `NT SERVICE\sppsvc` on `Windows NT\CurrentVersion`. What is read there is compared or reported, and never opened as a path.
 - For a site's own check, a file every local user can read, or one on the reporter's own list, such as `sshd_config`.
 - Never a private key, a password store or the agent's secrets. From a file that holds a key and certificates, it takes the `CERTIFICATE` blocks.
-- A record holds a value a site's check looked for when the check lists it, or it's a version or a plain word such as `yes`. Any other is `a value not shown`, as it could be a password. The state holds hashes of values and never a value. No record holds a line of a file or a parser's own error text.
+- A record holds a value a site's check looked for when the check lists it or compares it as a version, or it's a plain word such as `yes`. Any other is `a value not shown`, as it could be a password. The state holds hashes of values and never a value. No record holds a line of a file or a parser's own error text.
 - A site's own check picks from the readers in `schema/checks.schema.json`. There is none that runs a command: a site with a script runs it from its own scheduler and logs the result.

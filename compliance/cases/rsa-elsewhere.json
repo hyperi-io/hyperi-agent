@@ -1,0 +1,456 @@
+{
+  "about": "RSA-2048 is a key's name and no cipher suite's. A key that isn't RSA has no size to compare.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-rsa-elsewhere",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "ciphers": "TLS_AES_256_GCM_SHA384",
+    "certificates": [
+      "RSA-3072",
+      "RSA-4096"
+    ]
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "RSA-2048"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "EC-P256"
+      ]
+    },
+    {
+      "target": {
+        "id": "httpd",
+        "name": "httpd",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/httpd.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-10240"
+      ]
+    },
+    {
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/etcd.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-512"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "nginx, Cipher suites: could not be checked (not recognised: RSA-2048)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "not recognised: RSA-2048"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "6f03fc6684cc6e9a90074387a42165f572eb96472307eed8ada6b40cb63261ae"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-elsewhere",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-2048",
+        "wanted": "TLS_AES_256_GCM_SHA384",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "nginx, Certificate key: does not meet site-web (not allowed: EC-P256)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: EC-P256"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "6f03fc6684cc6e9a90074387a42165f572eb96472307eed8ada6b40cb63261ae"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-elsewhere",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "EC-P256",
+        "wanted": "RSA-3072, RSA-4096",
+        "outside": "EC-P256",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "httpd, Certificate key: meets site-web",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/httpd/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "6f03fc6684cc6e9a90074387a42165f572eb96472307eed8ada6b40cb63261ae"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-elsewhere",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "httpd",
+        "name": "httpd",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/httpd.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-10240",
+        "wanted": "RSA-3072, RSA-4096",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "etcd, Certificate key: does not meet site-web (not allowed: RSA-512)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/etcd/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: RSA-512"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "6f03fc6684cc6e9a90074387a42165f572eb96472307eed8ada6b40cb63261ae"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-elsewhere",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "etcd",
+        "name": "etcd",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/etcd.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-512",
+        "wanted": "RSA-3072, RSA-4096",
+        "outside": "RSA-512",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-web: 4 checked, 1 passed, 0 warned, 2 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "6f03fc6684cc6e9a90074387a42165f572eb96472307eed8ada6b40cb63261ae"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-elsewhere",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 4,
+        "passed": 1,
+        "warned": 0,
+        "failed": 2,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "nginx/tls.ciphers": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "0d2b463503693be16e7bb71625722c77a4d91b02ae72f54cbcdd9dd462cefd32",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.certificate": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "c94d81c2a4a131d012860632702399640c082dc16f0e59516b2f8f46721708db",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "httpd/tls.certificate": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "307ea8d0acd59d77d3bf280d2e31e82b641bdde8287627e337797bf52640816f",
+        "name": "httpd",
+        "kind": "service"
+      },
+      "etcd/tls.certificate": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "0b7f214ea9c6834e4f839eabbd15ab17d80864d75983314d0658880fb9f55ebd",
+        "name": "etcd",
+        "kind": "service"
+      }
+    }
+  }
+}
