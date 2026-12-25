@@ -339,7 +339,10 @@ impl Text {
     }
 
     /// The layout and the length of the byte order mark at the head of a file.
+    ///
+    /// NULs after the text are padding, which says nothing of the encoding.
     fn settle(encoding: Encoding, head: &[u8]) -> (Self, u64) {
+        let head = &head[..text_len(head)];
         let fixed = match encoding {
             Encoding::Auto => None,
             Encoding::Utf8 => Some(Self::Utf8),
@@ -1249,11 +1252,11 @@ impl Tail {
         }
         let mut left = MAX_SCAN_ENTRIES;
         for (folder, real) in folders {
-            if wanted.is_empty() {
-                break;
-            }
             let entries = fs::read_dir(readable(&folder)).into_iter().flatten();
             for entry in entries.filter_map(Result::ok) {
+                if wanted.is_empty() {
+                    return Ok(());
+                }
                 if left == 0 {
                     tracing::warn!(
                         limit = MAX_SCAN_ENTRIES,
@@ -1714,13 +1717,17 @@ impl Tail {
         let from_end = first_scan
             && self.config.start == Start::Now
             && !self.listed.is_some_and(|l| l.is_new(&meta));
+        let too_old = stored.is_none() && self.is_too_old(&meta);
+        if too_old && !from_end {
+            return Ok(());
+        }
         let Ok(head_bytes) = read_head(&mut file, FINGERPRINT_BYTES) else {
             return Ok(());
         };
         let (text, bom) = Text::settle(self.config.encoding, &head_bytes);
-        if stored.is_none() && self.is_too_old(&meta) {
-            if from_end {
-                let end = text_end(&mut file, size, bom, text);
+        if too_old {
+            // Left out after a failed read, it is read whole once written.
+            if let Ok(end) = text_end(&mut file, size, bom, text) {
                 self.dormant.insert(stream, end);
             }
             return Ok(());
@@ -1789,7 +1796,11 @@ impl Tail {
                 // A file shorter than a byte order mark may be growing into one, so it is read
                 // from the head and settled again.
                 _ if from_end && size >= MAX_BOM as u64 => {
-                    align(text_end(&mut file, size, bom, text).max(bom), bom, text)
+                    // The next listing reads a file that failed here from its start.
+                    let Ok(end) = text_end(&mut file, size, bom, text) else {
+                        return Ok(());
+                    };
+                    align(end.max(bom), bom, text)
                 }
                 _ => bom,
             },
@@ -1822,7 +1833,7 @@ impl Tail {
             file,
             text,
             head,
-            settled_len: head_bytes.len(),
+            settled_len: text_len(&head_bytes),
             read_at: offset,
             consumed: offset,
             partial: Vec::new(),
@@ -2126,7 +2137,7 @@ impl Tail {
             stream,
         )
         .lines(tracked, lines, before)?;
-        // Text cut short by padding is all there is for now.
+        // What NULs cut short is most often padded, with nothing after it to go straight on to.
         let more = chunk.len() as u64 >= READ_CHUNK;
         Ok(if more { Growth::Full } else { Growth::Grew })
     }
@@ -2774,6 +2785,12 @@ fn unpadded(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
+/// How much of `head` comes before the NULs it is padded with, less the one a UTF-16 character
+/// may end in.
+fn text_len(head: &[u8]) -> usize {
+    before_padding(head, 0, 2)
+}
+
 /// Where the NULs `chunk` ends with begin, on a character of `unit` bytes. `chunk` was read
 /// `past` bytes after the first line of the file. The length of `chunk` when it ends with none.
 fn before_padding(chunk: &[u8], past: u64, unit: usize) -> usize {
@@ -2797,17 +2814,16 @@ fn text_after<F: Read + Seek>(file: &mut F, from: u64, size: u64) -> io::Result<
 
 /// Where the text of a file of `size` bytes ends, before any NULs it is padded with: `first` when
 /// it holds only those. A hole can make this too early, and nothing makes it too late.
-fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> u64 {
-    let mut find = || -> io::Result<u64> {
-        let mut ends = |from: u64, to: u64| -> io::Result<Option<u64>> {
-            let span = usize::try_from(to.saturating_sub(from)).map_err(io::Error::other)?;
-            let written = unpadded(&read_span(file, from, span)?).len() as u64;
-            Ok((written > 0).then_some(from + written))
-        };
-        // Most files end in text, so a few bytes settle it.
-        if let Some(end) = ends(size.saturating_sub(16).max(first), size)? {
-            return Ok(end);
-        }
+fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> io::Result<u64> {
+    let mut ends = |from: u64, to: u64| -> io::Result<Option<u64>> {
+        let span = usize::try_from(to.saturating_sub(from)).map_err(io::Error::other)?;
+        let written = unpadded(&read_span(file, from, span)?).len() as u64;
+        Ok((written > 0).then_some(from + written))
+    };
+    // Most files end in text, so a few bytes settle it.
+    let end = if let Some(end) = ends(size.saturating_sub(16).max(first), size)? {
+        end
+    } else {
         let (mut from, mut to) = (first, size);
         while to.saturating_sub(from) > READ_CHUNK {
             let middle = from.midpoint(to);
@@ -2816,12 +2832,10 @@ fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> 
                 None => to = middle,
             }
         }
-        Ok(ends(from, to)?.unwrap_or(from))
+        ends(from, to)?.unwrap_or(from)
     };
-    find().map_or(size, |end| {
-        let past = end.saturating_sub(first);
-        (first + past.next_multiple_of(text.unit() as u64)).min(size)
-    })
+    let past = end.saturating_sub(first);
+    Ok((first + past.next_multiple_of(text.unit() as u64)).min(size))
 }
 
 /// How many bytes [`is_binary`] needs.
@@ -3413,7 +3427,7 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     tracked.file.seek(SeekFrom::Start(bom))?;
     tracked.text = text;
     tracked.head = Head::of(unpadded(&head));
-    tracked.settled_len = head.len();
+    tracked.settled_len = text_len(&head);
     tracked.read_at = bom;
     tracked.consumed = bom;
     tracked.partial.clear();
@@ -3437,6 +3451,12 @@ fn resettle(tracked: &mut Tracked, config: &FileTailConfig, read_to: u64) -> boo
         || tracked.consumed != 0
         || read_to <= tracked.settled_len as u64
     {
+        return false;
+    }
+    // A head that is still a hole settles as it did, and would drop every read.
+    let grown = read_head(&mut tracked.file, MAX_BOM)
+        .is_ok_and(|head| text_len(&head) > tracked.settled_len);
+    if !grown {
         return false;
     }
     match restart(tracked, config) {
@@ -4409,7 +4429,7 @@ mod tests {
         }
         let ends = |bytes: &[u8], first: u64, text: Text| {
             let mut file = io::Cursor::new(bytes.to_vec());
-            text_end(&mut file, bytes.len() as u64, first, text)
+            text_end(&mut file, bytes.len() as u64, first, text).unwrap()
         };
         assert_eq!(ends(b"ab\n", 0, Text::Utf8), 3);
         assert_eq!(ends(b"\xff\xfea\0\n\0", 2, Text::Utf16Le), 6);
@@ -4426,8 +4446,9 @@ mod tests {
         written.resize(9 << 20, 0);
         assert_eq!(ends(&written, 0, Text::Utf8), 5 << 20);
         written[1 << 20..3 << 20].fill(0);
-        let end = ends(&written, 0, Text::Utf8);
-        assert!(end <= 5 << 20, "a hole never puts it past the text: {end}");
+        assert_eq!(ends(&written, 0, Text::Utf8), 5 << 20, "past the hole");
+        let mut short = io::Cursor::new(vec![0; 40]);
+        assert!(text_end(&mut short, 9 << 20, 0, Text::Utf8).is_err());
     }
 
     #[test]

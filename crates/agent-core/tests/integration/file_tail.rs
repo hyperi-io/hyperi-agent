@@ -652,15 +652,19 @@ async fn a_log_truncated_under_a_writer_that_keeps_its_offset_loses_no_line() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
     // A file of one read exactly, and one of more, end in padding as a smaller one does.
+    // One told apart by its first 1024 bytes needs them to be text.
+    let head = format!("{0}\n{0}\n", "x".repeat(600));
     let cases = [
-        (Start::Oldest, 64 << 10, "one\n"),
-        (Start::Now, 64 << 10, "one\n"),
-        (Start::Now, 64 << 10, ""),
-        (Start::Oldest, 1 << 20, "one\n"),
-        (Start::Oldest, 3 << 20, "one\n"),
-        (Start::Now, 3 << 20, "one\n"),
+        (Start::Oldest, 64 << 10, "one\n", Identity::Native),
+        (Start::Now, 64 << 10, "one\n", Identity::Native),
+        (Start::Now, 64 << 10, "", Identity::Native),
+        (Start::Oldest, 1 << 20, "one\n", Identity::Native),
+        (Start::Oldest, 3 << 20, "one\n", Identity::Native),
+        (Start::Now, 3 << 20, "one\n", Identity::Native),
+        (Start::Now, 64 << 10, &head, Identity::Fingerprint),
+        (Start::Oldest, 3 << 20, &head, Identity::Fingerprint),
     ];
-    for (start, size, first) in cases {
+    for (start, size, first, identity) in cases {
         let fixture = Fixture::new();
         let log = fixture.log("smtp.log");
         let mut text = first.as_bytes().to_vec();
@@ -669,12 +673,13 @@ async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
         fs::write(&log, padded).unwrap();
         let mut tail = fixture.tail_config("*.log");
         tail.start = start;
+        tail.identity = identity;
         tail.close_after_idle_polls = 3;
         let running = fixture.start(tail);
         assert!(eventually(WAIT, || fixture.stored_offsets() == [first.len() as u64]).await);
         let mut want: Vec<String> = Vec::new();
         if start == Start::Oldest {
-            want.push("one".into());
+            want.extend(first.lines().map(str::to_owned));
         }
         // Past the first 1024 bytes too, which a file is told apart by.
         for i in 0..4 {
@@ -698,6 +703,33 @@ async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_utf_16_log_that_starts_as_padding_is_read_as_it_fills() {
+    let utf_16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    for start in [Start::Oldest, Start::Now] {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        fs::write(&log, vec![0; 64 << 10]).unwrap();
+        let mut tail = fixture.tail_config("*.log");
+        tail.start = start;
+        let running = fixture.start(tail);
+        assert!(eventually(WAIT, || fixture.stored_offsets() == [0]).await);
+
+        write_at(&log, 0, &utf_16("\u{feff}caf\u{e9}\n"));
+        assert!(
+            eventually(WAIT, || fixture.delivered() == ["caf\u{e9}"]).await,
+            "{start:?}: {:?}",
+            fixture.delivered()
+        );
+        write_at(&log, 12, &utf_16("two\n"));
+        let all_in = eventually(WAIT, || fixture.delivered().len() >= 2).await;
+        running.stop().await;
+        assert!(all_in, "{start:?}");
+        assert_eq!(fixture.delivered(), ["caf\u{e9}", "two"], "{start:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_padded_log_too_old_to_read_is_read_from_its_text_once_written() {
     let fixture = Fixture::new();
     let old = fixture.log("old.log");
@@ -715,8 +747,7 @@ async fn a_padded_log_too_old_to_read_is_read_from_its_text_once_written() {
     tail.start = Start::Now;
     tail.ignore_older = Some(Duration::from_secs(3600));
     let running = fixture.start(tail);
-    assert!(eventually(WAIT, || !fixture.stored_streams().is_empty()).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(eventually(WAIT, || fixture.has_listed()).await);
 
     write_at(&old, 4, b"two\n");
     let all_in = eventually(WAIT, || fixture.delivered() == ["two"]).await;
@@ -724,7 +755,8 @@ async fn a_padded_log_too_old_to_read_is_read_from_its_text_once_written() {
     assert!(all_in, "{:?}", fixture.delivered());
 }
 
-#[cfg(unix)]
+// Elsewhere only root's own links are trusted.
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_renamed_while_stopped_is_found_through_a_trusted_link() {
     let fixture = Fixture::new();
