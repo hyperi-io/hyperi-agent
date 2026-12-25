@@ -1,0 +1,297 @@
+{
+  "about": "A name that has to be there from a day fails from that day on, and is a warning before it.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-required-from",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "groups": {
+      "allow": [
+        "x25519",
+        "MLKEM1024"
+      ],
+      "require": [
+        {
+          "name": "MLKEM1024",
+          "from": "2026-12-28"
+        }
+      ]
+    },
+    "signatures": {
+      "allow": [
+        "mldsa87",
+        "ed25519"
+      ],
+      "require": [
+        {
+          "name": "mldsa87",
+          "from": "2026-12-29"
+        }
+      ]
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.signatures",
+      "method": "config",
+      "values": [
+        "ed25519"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "nginx, Key exchange groups: does not meet site-web (missing: MLKEM1024)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "missing",
+        "status_detail": "missing: MLKEM1024"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "feb7eea31d4c5394cdec1cb8574791ee6148639a80d4184d0fad058533e6bc0d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-from",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519",
+        "wanted": "x25519, MLKEM1024",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "nginx, Signature algorithms: meets site-web for now (mldsa87 needed from 2026-12-29)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.signatures",
+        "title": "Signature algorithms"
+      },
+      "compliance": {
+        "control": "tls.signatures",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 2,
+        "status": "Warning",
+        "status_code": "allowed_until",
+        "status_detail": "mldsa87 needed from 2026-12-29"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "feb7eea31d4c5394cdec1cb8574791ee6148639a80d4184d0fad058533e6bc0d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-from",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "ed25519",
+        "wanted": "mldsa87, ed25519",
+        "outside": "",
+        "until": "2026-12-28",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-web: 2 checked, 0 passed, 1 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "feb7eea31d4c5394cdec1cb8574791ee6148639a80d4184d0fad058533e6bc0d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-from",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 2,
+        "passed": 0,
+        "warned": 1,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "nginx/tls.groups": {
+        "status_id": 3,
+        "status_code": "missing",
+        "seen": "da2508c14e0597af040af12819967a87223c5d16c77edc782dc77ae3f483aad4",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.signatures": {
+        "status_id": 2,
+        "status_code": "allowed_until",
+        "seen": "3d5f4f95cdb1cdfc71014efa1a669fd42599a0ce2000d914a409e48bccaed584",
+        "name": "nginx",
+        "kind": "service"
+      }
+    }
+  }
+}

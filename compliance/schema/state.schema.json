@@ -21,7 +21,7 @@
         "properties": {
           "status_id": { "enum": [0, 1, 2, 3, 99] },
           "status_code": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
-          "seen": { "description": "SHA-256 of every value found, one a line.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "seen": { "description": "SHA-256 of every value found, one a line, with an empty line between two facts.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "name": { "type": "string", "pattern": "^[ -~]{0,256}$" },
           "kind": { "enum": ["os", "service", "site"] }
         }
