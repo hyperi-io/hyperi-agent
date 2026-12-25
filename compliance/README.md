@@ -58,8 +58,6 @@ groups:
 - A site's profile can't take a built-in's name. The hash in each record covers its lists and its own names.
 - A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names one, in the order `schema/profile.schema.json` gives.
 
-A reporting profile never changes what the agent's own connections accept.
-
 ## Results
 
 A record has one status, `compliance.status_id`, and one `status_code`.
@@ -76,7 +74,7 @@ The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `m
 
 `expired` is a failure that passed until its date, and `live_differs` one that only the live test saw. `version_limit` is a failure no setting of the installed version can fix. An unknown is never counted as a pass, and one that the last scan could still tell has the severity of a failure. A `not_set` hasn't. The summary has the highest severity of its checks. `schema/record.schema.json` lists every code.
 
-Each finding's id starts with `device.hostname`, the name set on the host, never the network's. On a Mac it's LocalHostName without `.local`.
+Each finding's id starts with `device.hostname`, the name set on the host, never the network's. `schema/record.schema.json` says where each OS keeps it.
 
 The live test asks a running service for its TLS versions, cipher suites and groups, on loopback or the host's own address in its config. `check.live` says `differs` when the service takes something the config leaves out or rejects a TLS version it lists, `only` with no config to read, else `agrees`. It doesn't prove who answered: any local account can listen on a stopped service's port above 1023.
 
@@ -95,7 +93,7 @@ Each product says at start and once a day what it is, in `schema/product.schema.
 
 > hyperi-agent `<version>` by HyperI started, <https://hyperi.io/open-source/hyperi-agent/>
 
-It's one record of our own on the path the product's records take. A customer's events are never changed or added to. hyperi-agent puts the same text and `product` in its start record, and `product` in its heartbeat.
+It's one record on the path the product's records take. A customer's events are never changed. hyperi-agent puts the same text and `product` in its start record, and `product` in its heartbeat.
 
 ## Security
 
@@ -105,7 +103,7 @@ Hijacking a check must gain nothing that didn't already take an administrator.
 - The profile, the check file, the program, the job and every folder above them can be written by an administrator alone. The reporter checks that at each run, and otherwise sends one summary, `untrusted`, that names the first such path and leaves out the profile and `checker_hash`. It judges no fact, leaves the state alone, and always gives `interval`. A long path is cut, never the reason. An error it didn't expect goes out the same way, as `error`. The state can be written by an administrator and the job's own account.
 - hyperi-agent checks in its own process, with no job, script or child.
 - An integration's job is a oneshot of the OS's own scheduler, or on a Mac a child of the forwarder's LaunchDaemon with a time limit. It runs under a low-rights account that nothing else uses. It holds no credential, and starts only the programs on a fixed list, each by full path, with a clean environment. On Linux systemd takes its network away.
-- An integration writes records where its own account and an administrator alone can write, and the forwarder knows them by that place. A receiver that can tell which host sent a record should check `device` against it.
+- An integration writes records where its own account and an administrator alone can write, and the forwarder knows them by that place. A file's folder is an administrator's, whose job rotates it. The account can't create, rename, delete or link there. A receiver that can tell which host sent a record should check `device` against it.
 - `checker_hash` shows drift between hosts, not tampering. The host's audit rules watch the program, the profile, the job and the state for that. A host whose summary stops is a finding.
 
 ## What a reader may open

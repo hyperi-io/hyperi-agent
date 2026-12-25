@@ -131,7 +131,11 @@
       "additionalProperties": false,
       "required": ["hostname", "uid", "os"],
       "properties": {
-        "hostname": { "type": "string", "pattern": "^[!-~]{1,253}$" },
+        "hostname": {
+          "description": "The name set on the host. On Linux the first line of /etc/hostname that isn't blank or a comment, or the kernel's name where that is missing, localhost, localhost.localdomain or under .localhost. On a Mac LocalHostName without .local.",
+          "type": "string",
+          "pattern": "^[!-~]{1,253}$"
+        },
         "uid": { "description": "The host's own id, as the reporter already sends it.", "type": "string", "pattern": "^[!-~]{1,64}$" },
         "os": {
           "type": "object",

@@ -154,6 +154,12 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    /// The name set in `/etc/hostname`, as DHCP can change the kernel's.
+    fn device_name(&self, name: &str) -> String {
+        let set = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+        set_name(&set).unwrap_or(name).to_owned()
+    }
+
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
         match *request {
             FactRequest::Tls { shared, .. } => {
@@ -190,6 +196,20 @@ impl Platform for LinuxPlatform {
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
     }
+}
+
+/// The name an `/etc/hostname` of `text` sets, on its first line that is neither blank nor a
+/// comment. `None` for what no host name holds, and for a localhost name, which systemd takes as
+/// none set.
+fn set_name(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim);
+    let name = lines.find(|line| !line.is_empty() && !line.starts_with('#'))?;
+    let is_name = name.len() <= 253 && name.bytes().all(|b| b.is_ascii_graphic());
+    let lower = name.to_ascii_lowercase();
+    let is_local = lower == "localhost.localdomain"
+        || lower.rsplit('.').next() == Some("localhost")
+        || lower.ends_with(".localhost.localdomain");
+    (is_name && !is_local).then_some(name)
 }
 
 /// The default sources at `level`: `auth` and `audit` at every level, then from `medium` the
@@ -368,6 +388,26 @@ mod tests {
 
         assert!(detect_auth(&none, Path::new("/no/such/journal")).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_name_set_on_the_host_is_the_first_line_of_etc_hostname() {
+        for (text, name) in [
+            ("web01\n", Some("web01")),
+            ("web01.example.net", Some("web01.example.net")),
+            ("# set by cloud-init\n\n  web01  \nweb02\n", Some("web01")),
+            ("", None),
+            ("# none\n\n", None),
+            ("localhost\n", None),
+            ("Localhost.localdomain\n", None),
+            ("web.localhost\n", None),
+            ("localhost-1.example.net\n", Some("localhost-1.example.net")),
+            ("two words\n", None),
+            ("caf\u{e9}\n", None),
+        ] {
+            assert_eq!(set_name(text), name, "{text:?}");
+        }
+        assert_eq!(set_name(&"a".repeat(254)), None);
     }
 
     /// The names of the sources picked, and the system journal's matches when there is one.
