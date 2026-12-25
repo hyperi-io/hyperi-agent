@@ -28,7 +28,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scalo::tiered_sink::{SpoolState, TieredSinkError};
@@ -40,7 +40,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::cursor::{Cursor, CursorError, CursorStore, Cursors, StoredCursors, StreamId};
+use crate::cursor::{Cursor, CursorError, CursorStore, StoredCursors, StreamId};
 use crate::file_sink::NdjsonFile;
 use crate::filter::RecordFilter;
 use crate::memory::MemoryGate;
@@ -399,7 +399,7 @@ impl Pipeline {
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
         self.stats.sources.begin_run();
-        let acked = Arc::new(Mutex::new(self.store.load()?));
+        let acked = StoredCursors::shared(Arc::new(Mutex::new(self.store.load()?)));
         let sequences = self.store.sequences()?;
         let spool = match &self.config.spool {
             Some(config) => self.open_spool(config).await,
@@ -415,7 +415,7 @@ impl Pipeline {
             supervisors.spawn(supervise(
                 Arc::clone(source),
                 Supervisor {
-                    acked: Arc::clone(&acked),
+                    acked: acked.clone(),
                     out: tx.clone(),
                     shutdown: shutdown.clone(),
                     restarts: restarts.clone(),
@@ -430,7 +430,7 @@ impl Pipeline {
         {
             let mut batcher = Batcher::new(
                 &self,
-                Arc::clone(&acked),
+                acked.clone(),
                 sequences,
                 shutdown.clone(),
                 spool.as_ref().map(|spool| Spooling {
@@ -543,7 +543,7 @@ impl Pipeline {
 
 /// What a source's supervisor shares with the pipeline.
 struct Supervisor {
-    acked: Arc<Mutex<Cursors>>,
+    acked: StoredCursors,
     out: mpsc::Sender<Envelope>,
     shutdown: CancellationToken,
     /// Changes when the pipeline sends every source back to its stored cursors.
@@ -568,18 +568,15 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
     let mut backoff = Backoff::new(config.backoff_min, config.backoff_max);
     loop {
         restarts.borrow_and_update();
-        let cursors: Cursors = {
-            let all = acked.lock().unwrap_or_else(PoisonError::into_inner);
-            all.iter()
-                .filter(|(stream, _)| source.owns(stream))
-                .map(|(s, c)| (s.clone(), c.clone()))
-                .collect()
-        };
+        let cursors = acked.matching(|stream| source.owns(stream)).await;
+        if shutdown.is_cancelled() {
+            return;
+        }
         let start_no = start_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let run = shutdown.child_token();
         let ctx = SourceCtx {
             cursors,
-            stored: StoredCursors::shared(Arc::clone(&acked)),
+            stored: acked.clone(),
             out: out.clone(),
             shutdown: run.clone(),
             start_no,
@@ -653,7 +650,7 @@ struct Batcher<'p> {
     start_record: &'p Record,
     config: &'p PipelineConfig,
     stats: &'p PipelineStats,
-    acked: Arc<Mutex<Cursors>>,
+    acked: StoredCursors,
     /// The number of the last record each stream sent, stored with its cursor.
     sequences: HashMap<StreamId, u64>,
     shutdown: CancellationToken,
@@ -752,7 +749,7 @@ struct Stopped;
 impl<'p> Batcher<'p> {
     fn new(
         pipeline: &'p Pipeline,
-        acked: Arc<Mutex<Cursors>>,
+        acked: StoredCursors,
         sequences: HashMap<StreamId, u64>,
         shutdown: CancellationToken,
         spooling: Option<Spooling<'p>>,
@@ -940,11 +937,7 @@ impl<'p> Batcher<'p> {
     fn is_start_marker(&self, envelope: &Envelope) -> bool {
         envelope.record.is_none()
             && !envelope.cursor.is_forget()
-            && !self
-                .acked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains_key(&envelope.stream)
+            && !self.acked.lock().contains_key(&envelope.stream)
             && !self.pending.iter().any(|e| e.stream == envelope.stream)
     }
 
@@ -1452,6 +1445,7 @@ impl<'p> Batcher<'p> {
         if cursors.is_empty() {
             return true;
         }
+        let _commit = self.acked.committing().await;
         let store = self.store.clone();
         let to_save = cursors.clone();
         let stored =
@@ -1473,7 +1467,7 @@ impl<'p> Batcher<'p> {
         };
 
         {
-            let mut acked = self.acked.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut acked = self.acked.lock();
             for (stream, cursor) in cursors {
                 if failed.contains(&stream) {
                     continue;
@@ -1624,6 +1618,7 @@ pub(crate) fn jittered(step: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cursor::Cursors;
     use crate::source::SourceError;
     use tokio::task::JoinHandle;
 
@@ -1658,7 +1653,7 @@ mod tests {
         stats: &Arc<PipelineStats>,
     ) -> Supervisor {
         Supervisor {
-            acked: Arc::new(Mutex::new(Cursors::default())),
+            acked: StoredCursors::default(),
             out: mpsc::channel(1).0,
             shutdown: shutdown.clone(),
             restarts: watch::channel(0).1,
@@ -1804,13 +1799,13 @@ mod tests {
             },
             ..supervisor(&shutdown, PipelineConfig::default(), &stats)
         };
-        let acked = Arc::clone(&shared.acked);
+        let acked = shared.acked.clone();
         let supervisor = tokio::spawn(supervise(source.clone(), shared));
         assert!(within_five_seconds(|| source.starts.lock().unwrap().len() == 1).await);
 
         let stream = StreamId("s".into());
         let stored = Cursor(bytes::Bytes::from_static(b"at"));
-        acked.lock().unwrap().insert(stream.clone(), stored.clone());
+        acked.lock().insert(stream.clone(), stored.clone());
         restart.send_modify(|n| *n += 1);
         assert!(
             within_five_seconds(|| source.starts.lock().unwrap().len() == 2).await,
@@ -1821,6 +1816,25 @@ mod tests {
 
         shutdown.cancel();
         supervisor.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_source_waiting_for_a_commit_is_not_started_once_the_agent_stops() {
+        let source = Arc::new(NotesStarts {
+            starts: Mutex::new(Vec::new()),
+        });
+        let stats = Arc::new(PipelineStats::default());
+        let shutdown = CancellationToken::new();
+        let shared = supervisor(&shutdown, PipelineConfig::default(), &stats);
+        let acked = shared.acked.clone();
+        let commit = acked.committing().await;
+        let supervisor = tokio::spawn(supervise(source.clone(), shared));
+        tokio::task::yield_now().await;
+
+        shutdown.cancel();
+        drop(commit);
+        supervisor.await.unwrap();
+        assert!(source.starts.lock().unwrap().is_empty());
     }
 
     /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
@@ -2065,7 +2079,7 @@ mod tests {
             );
             let mut batcher = Batcher::new(
                 &pipeline,
-                Arc::default(),
+                StoredCursors::default(),
                 HashMap::new(),
                 CancellationToken::new(),
                 None,
@@ -2140,7 +2154,7 @@ mod tests {
     fn batcher(pipeline: &Pipeline) -> Batcher<'_> {
         Batcher::new(
             pipeline,
-            Arc::default(),
+            StoredCursors::default(),
             HashMap::new(),
             CancellationToken::new(),
             None,
@@ -2235,7 +2249,7 @@ mod tests {
         let (restart, restarts) = watch::channel(0_u64);
         let mut batcher = Batcher::new(
             &pipeline,
-            Arc::default(),
+            StoredCursors::default(),
             HashMap::new(),
             CancellationToken::new(),
             Some(Spooling {
@@ -2287,7 +2301,7 @@ mod tests {
             let shutdown = CancellationToken::new();
             let mut batcher = Batcher::new(
                 &pipeline,
-                Arc::default(),
+                StoredCursors::default(),
                 HashMap::new(),
                 shutdown.clone(),
                 Some(Spooling {
@@ -2367,6 +2381,101 @@ mod tests {
         let written = batcher.reject(&refused, "refused");
         let waited = tokio::time::timeout(Duration::from_secs(60), written).await;
         assert!(waited.is_err(), "the reject file was written");
+    }
+
+    /// Sends one record at cursor `1` in its first start, then stops once `stop` is notified.
+    /// Keeps the cursors each start is given.
+    struct StopsOnce {
+        starts: Arc<Mutex<Vec<Cursors>>>,
+        stop: Arc<tokio::sync::Notify>,
+    }
+
+    impl Source for StopsOnce {
+        fn name(&self) -> &'static str {
+            "stops"
+        }
+
+        fn owns(&self, stream: &StreamId) -> bool {
+            stream.0 == "stops:1"
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            let is_first = {
+                let mut starts = self.starts.lock().unwrap();
+                starts.push(ctx.cursors);
+                starts.len() == 1
+            };
+            let stop = Arc::clone(&self.stop);
+            tokio::spawn(async move {
+                if is_first {
+                    let envelope = Envelope {
+                        stream: StreamId("stops:1".into()),
+                        record: Some(record("file", OffsetDateTime::now_utc())),
+                        cursor: Cursor(bytes::Bytes::from_static(b"1")),
+                        start_no: ctx.start_no,
+                    };
+                    let _ = ctx.out.send(envelope).await;
+                    stop.notified().await;
+                } else {
+                    ctx.shutdown.cancelled().await;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_restarted_during_a_commit_is_given_the_cursor_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let cursors = dir.path().join("cursors");
+        let mut store = CursorStore::open(&cursors).unwrap();
+        store.slow = Duration::from_millis(300);
+        let (starts, stop) = (Arc::default(), Arc::new(tokio::sync::Notify::new()));
+        let pipeline = Pipeline::new(
+            vec![Arc::new(StopsOnce {
+                starts: Arc::clone(&starts),
+                stop: Arc::clone(&stop),
+            })],
+            Arc::new(Gated {
+                open: Arc::new(AtomicBool::new(true)),
+            }),
+            store,
+            NdjsonFile::new(
+                dir.path().join("rejects.ndjson"),
+                crate::file_sink::Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            record("agent", OffsetDateTime::now_utc()),
+            PipelineConfig {
+                max_wait: Duration::from_millis(10),
+                backoff_min: Duration::from_millis(1),
+                ..PipelineConfig::default()
+            },
+            Arc::default(),
+        );
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(pipeline.run(shutdown.clone()));
+
+        let on_disk = || {
+            let mut all = CursorStore::open(&cursors).unwrap().load().unwrap();
+            all.remove(&StreamId("stops:1".into()))
+        };
+        assert!(
+            within_five_seconds(|| on_disk().is_some()).await,
+            "the cursor was not stored"
+        );
+        stop.notify_one();
+        assert!(
+            within_five_seconds(|| starts.lock().unwrap().len() == 2).await,
+            "not started again"
+        );
+        let given: Vec<Cursor> = starts.lock().unwrap()[1].values().cloned().collect();
+        assert_eq!(given, [Cursor(bytes::Bytes::from_static(b"1"))]);
+
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test]
