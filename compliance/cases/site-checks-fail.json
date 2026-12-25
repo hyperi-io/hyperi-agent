@@ -513,7 +513,7 @@
       "class_uid": 2003,
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
-      "severity_id": 4,
+      "severity_id": 5,
       "message": "Site checks: 5 checked, 0 passed, 0 warned, 5 failed, 0 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",

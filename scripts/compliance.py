@@ -640,7 +640,7 @@ class Scan:
         method: str,
         reason: str,
         verdict: Verdict,
-        lost: bool = False,
+        severity: int = 1,
     ) -> Doc:
         """Return the record of one check on one target.
 
@@ -650,12 +650,8 @@ class Scan:
             method: Where the value came from.
             reason: Why the record is sent.
             verdict: What the check found.
-            lost: Whether the last scan could still tell, which makes an unknown matter
-                as much as a failure.
+            severity: How much it matters.
         """
-        failed = SEVERITY[check.get("severity", "high")]
-        unsure = failed if lost else 2
-        severity = {FAIL: failed, WARN: 2, UNKNOWN: unsure}.get(verdict.result, 1)
         uid = self.uid(target["id"], check["id"])
         says = SAYS[verdict.result]
         if verdict.code == "removed":
@@ -682,17 +678,31 @@ class Scan:
         return out
 
     def summary(
-        self, title: str, start: bool, verdict: Verdict, counts: Doc, said: str
+        self,
+        title: str,
+        start: bool,
+        verdict: Verdict,
+        counts: Doc,
+        said: str,
+        severity: int = 4,
     ) -> Doc:
-        """Return the record that closes the scan."""
+        """Return the record that closes the scan, or that says why there was none."""
         uid = self.uid("summary", f"{self.case['set']}.summary")
-        severity = {PASS: 1, OTHER: 1, FAIL: 4}.get(verdict.result, 2)
-        if verdict.code in (ProfileError.code, ChecksError.code, "untrusted"):
-            severity = 4
         reason = "start" if start else "interval"
         out = self.record(uid, f"{title} summary", reason, verdict, severity, said)
         out["report"] |= {"interval_secs": self.case["interval_secs"]} | counts
         return out
+
+
+def matters(check: Doc, verdict: Verdict, lost: bool) -> int:
+    """Return the severity of a verdict.
+
+    An unknown the last scan could still tell matters as much as a failure. A `not_set`
+    doesn't, as an OS update to a version nobody has measured gives it on every host at once.
+    """
+    failed = SEVERITY[check.get("severity", "high")]
+    unsure = failed if lost and verdict.code != "not_set" else 2
+    return {FAIL: failed, WARN: 2, UNKNOWN: unsure}.get(verdict.result, 1)
 
 
 def judge_all(
@@ -766,7 +776,7 @@ def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
     scan = Scan(case, reference)
     old = before["results"] if before else {}
     daily = not start and now - datetime.fromisoformat(before["full"]) >= FULL_EVERY
-    sent, results, worst = [], {}, OTHER
+    sent, results, worst, top = [], {}, OTHER, 1
     for fact, check, verdict in judge_all(case, checks, profile, names, now.date()):
         target = fact["target"]
         counts["checks"] += 1
@@ -782,15 +792,16 @@ def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
         }
         results[row] = result
         was = old.get(row, {})
+        severity = matters(check, verdict, was.get("status_id", 0) != 0)
+        top = max(top, severity)
         reason = "start" if start else "daily" if daily else ""
         if not start and any(
             was.get(key) != result[key] for key in ("status_id", "status_code", "seen")
         ):
             reason = "change"
         if reason:
-            lost = was.get("status_id", 0) != 0
             method = fact["method"]
-            sent.append(scan.check(check, target, method, reason, verdict, lost))
+            sent.append(scan.check(check, target, method, reason, verdict, severity))
     for row, was in old.items():
         if row not in results:
             target_id, check_id = row.split("/")
@@ -807,7 +818,7 @@ def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
         f"{counts['not_in_use']} not applicable"
     )
     closing = Verdict(worst, {PASS: "met", OTHER: "none_apply"}.get(worst, worst))
-    sent.append(scan.summary(title, start, closing, counts, said))
+    sent.append(scan.summary(title, start, closing, counts, said, top))
     full = sent[-1]["time"] if start or daily else before["full"]
     state = {"schema": 1, "boot": case["boot"], "full": full, "results": results}
     return sent, state
@@ -881,10 +892,10 @@ def check_defaults(shared: Doc) -> list[str]:
     names, problems = Names.load(shared["names"]), []
     for system, doc in shared["defaults"].items():
         rule("defaults").validate(doc)
-        for target, rows in doc["targets"].items():
+        for target, body in doc["targets"].items():
             if target not in shared["checks"]["targets"]:
                 problems.append(f"defaults/{system}.yaml: {target} is not a target")
-            for version, row in rows.items():
+            for version, row in body["rows"].items():
                 at = f"defaults/{system}.yaml: {target} {version}"
                 for axis in (axis for axis in AXES if axis in row):
                     problems += [

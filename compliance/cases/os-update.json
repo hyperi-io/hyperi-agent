@@ -1,0 +1,192 @@
+{
+  "about": "An OS update to a version nobody has measured is not a failure on every host.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-os-update",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-macos",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "studio1.example",
+    "uid": "33333333333333333333333333333333",
+    "os": {
+      "name": "macOS 26.7",
+      "type": "macos"
+    }
+  },
+  "profile": "cnsa2",
+  "state": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T01:00:00Z",
+    "results": {
+      "os-apple/tls.versions": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "339c4303e18d75a3e14beee5d6d62227ee357b32d6853402409f32477a1797de",
+        "name": "Apple default",
+        "kind": "os"
+      }
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "os-apple",
+        "name": "Apple default",
+        "kind": "os",
+        "version": "26.7.4",
+        "path": "",
+        "role": "client"
+      },
+      "check": "tls.versions",
+      "method": "default",
+      "unreadable": "not_set"
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "Apple default, TLS versions: could not be checked (it is not set, and this version's default is not known)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-macos",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "studio1.example",
+        "uid": "33333333333333333333333333333333",
+        "os": {
+          "name": "macOS 26.7",
+          "type": "macos"
+        }
+      },
+      "finding_info": {
+        "uid": "studio1.example/33333333333333333333333333333333/os-apple/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "not_set",
+        "status_detail": "it is not set, and this version's default is not known"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-os-update",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-apple",
+        "name": "Apple default",
+        "kind": "os",
+        "version": "26.7.4",
+        "path": "",
+        "role": "client"
+      },
+      "check": {
+        "found": "",
+        "wanted": "TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "default",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "TLS compliance, cnsa2: 1 checked, 0 passed, 0 warned, 0 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-macos",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "studio1.example",
+        "uid": "33333333333333333333333333333333",
+        "os": {
+          "name": "macOS 26.7",
+          "type": "macos"
+        }
+      },
+      "finding_info": {
+        "uid": "studio1.example/33333333333333333333333333333333/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unknown",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "interval",
+        "scan_uid": "scan-os-update",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T01:00:00Z",
+    "results": {
+      "os-apple/tls.versions": {
+        "status_id": 0,
+        "status_code": "not_set",
+        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "Apple default",
+        "kind": "os"
+      }
+    }
+  }
+}

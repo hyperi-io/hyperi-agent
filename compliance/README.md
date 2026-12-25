@@ -32,7 +32,7 @@ A judge passes when each case gives the same records, whatever the key order and
 - A setting is every value its key is given, in the file and in each file it includes. `default` stands in only when all of them were read.
 - A running service with a config that can't be read gives an unreadable fact, never none.
 - Two facts on one target and check make one record, the worst. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings.
-- A default comes from `defaults/` by the exact OS version, and by the library's own version where the row has one. No row is `not_set`.
+- A default comes from `defaults/` by the exact version of the OS, or of the library where `by` says so. No row is `not_set`.
 - A package version has no epoch and no distro revision. One that isn't plain numbers and dots is unknown.
 - More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
 - An OS target has its id and name from `targets` in `checks.yaml`, so a host keeps its findings when it moves from an integration to hyperi-agent. The target id of a site's own check is its check id without `site.`.
@@ -72,7 +72,7 @@ Each record has one status in `compliance.status_id` and one code in `status_cod
 | 0 Unknown | Couldn't be told, with the reason | `not_set`, `unrecognized` and more |
 | 99 Other | Nothing to check | `tls_off`, `not_in_profile`, `removed` |
 
-`expired` is a failure that passed until its date, and `live_differs` one that only the live test saw. `version_limit` is a failure no setting of the installed version can fix. An unknown is never counted as a pass, and one that the last scan could still tell has the severity of a failure.
+`expired` is a failure that passed until its date, and `live_differs` one that only the live test saw. `version_limit` is a failure no setting of the installed version can fix. An unknown is never counted as a pass, and one that the last scan could still tell has the severity of a failure. A `not_set` hasn't, as an OS update to a version with no row yet gives it on every host at once. The summary has the highest severity of its checks.
 
 The live test is the belt to the config's braces: it asks the running service on loopback, and `check.live` says whether it `agrees` with the config or `differs`. It's off until a site turns it on, and hyperi-agent alone has it. One that can't run says `failed` and changes no result. It has one deadline and a limit on what it reads, and drops nothing from the service's log.
 
