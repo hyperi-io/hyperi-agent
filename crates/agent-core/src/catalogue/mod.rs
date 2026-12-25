@@ -33,7 +33,7 @@ use serde::Deserialize;
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread};
-pub use read::read_config;
+pub use read::{read_config, read_for_check, read_public};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};

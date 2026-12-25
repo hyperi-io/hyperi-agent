@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Measured defaults",
-  "description": "What the TLS stacks of one OS use with nothing configured, by the exact version measured. A version with no row is not_set.",
+  "description": "What the TLS stacks of one OS use as it ships them. What neither a row nor the host's config gives is not_set.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "targets"],
@@ -16,17 +16,44 @@
         "additionalProperties": false,
         "required": ["by", "rows"],
         "properties": {
-          "by": { "description": "Whose version the rows are by: the OS's, or the library's where it has one.", "enum": ["os", "library"] },
-          "rows": {
-            "type": "object",
-            "propertyNames": { "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
-            "additionalProperties": { "$ref": "#/$defs/row" }
+          "by": { "description": "Whose exact version the rows are by: the OS's, or the library's where it has one. With host, each row says which hosts it is for.", "enum": ["os", "library", "host"] },
+          "rows": {}
+        },
+        "if": { "properties": { "by": { "const": "host" } } },
+        "then": { "properties": { "rows": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/host" } } } },
+        "else": {
+          "properties": {
+            "rows": {
+              "type": "object",
+              "propertyNames": { "$ref": "#/$defs/version" },
+              "additionalProperties": { "$ref": "#/$defs/row" }
+            }
           }
         }
       }
     }
   },
   "$defs": {
+    "version": { "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+    "host": {
+      "description": "It gives the values of a check when the OS, the version and the library fit, and the host's config has the same lines for that check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "version", "library", "config", "package", "measured", "where", "versions", "ciphers", "groups", "signatures"],
+      "properties": {
+        "os": { "description": "ID in /etc/os-release.", "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" } },
+        "version": { "description": "VERSION_ID, number by number from the left, so 9 fits 9.9 and not 90.", "$ref": "#/$defs/version" },
+        "library": { "description": "The installed library's version, matched the same way. Letters at its end are cut, so 1.1.1 fits 1.1.1k.", "$ref": "#/$defs/version" },
+        "config": { "description": "The lines of the library's config it was measured with, and none when it has none.", "type": "array", "maxItems": 64, "items": { "type": "string", "pattern": "^[A-Za-z0-9][ -~]{1,1100}$" } },
+        "package": { "description": "The package it was measured in.", "type": "string", "pattern": "^[ -~]{1,128}$" },
+        "measured": { "$ref": "#/$defs/row/properties/measured" },
+        "where": { "$ref": "#/$defs/row/properties/where" },
+        "versions": { "$ref": "#/$defs/values" },
+        "ciphers": { "$ref": "#/$defs/values" },
+        "groups": { "$ref": "#/$defs/values" },
+        "signatures": { "$ref": "#/$defs/values" }
+      }
+    },
     "values": {
       "description": "In the order offered. A name in names.yaml, or a code point that has none.",
       "type": "array",

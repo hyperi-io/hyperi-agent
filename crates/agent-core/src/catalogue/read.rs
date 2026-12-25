@@ -9,11 +9,12 @@
 //! Reads a service's config after the file trust check.
 
 use std::fs::{File, OpenOptions};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use super::Unread;
-use crate::secret::{check_trusted_path, check_trusted_path_owned_by, is_file_at};
+use crate::checks::facts::Unreadable;
+use crate::secret::{SecretFileError, check_trusted_path, check_trusted_path_owned_by, is_file_at};
 
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 4 << 20;
@@ -25,8 +26,55 @@ const MAX_CONFIG_BYTES: u64 = 4 << 20;
 ///
 /// Why the file was not read.
 pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> {
-    let failed = |e: std::io::Error| Unread::Failed(format!("cannot be opened: {e}"));
-    let not_a_file = || Unread::Failed("is not a regular file".to_owned());
+    let trust = |path: &Path| {
+        owner.map_or_else(
+            || check_trusted_path(path),
+            |owner| check_trusted_path_owned_by(path, owner),
+        )
+    };
+    read(path, trust).map_err(|(why, text)| match why {
+        Unreadable::Untrusted => Unread::Untrusted(text),
+        _ => Unread::Failed(text),
+    })
+}
+
+/// A file of at most 4 MiB for a check of the host, which root alone can change, or root and one
+/// of the accounts `owners`.
+///
+/// # Errors
+///
+/// Why the file was not read, as a record has it.
+pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreadable> {
+    told(path, |path| {
+        let as_root = check_trusted_path_owned_by(path, "root");
+        let by_one = |owner: &String| check_trusted_path_owned_by(path, owner).is_ok();
+        as_root.or_else(|e| owners.iter().any(by_one).then_some(()).ok_or(e))
+    })
+}
+
+/// A file of at most 4 MiB that any account may have written, such as a certificate.
+///
+/// # Errors
+///
+/// Why the file was not read, as a record has it.
+pub fn read_public(path: &Path) -> Result<Vec<u8>, Unreadable> {
+    told(path, |_| Ok(()))
+}
+
+/// [`read`], with the reason in the log.
+fn told(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, Unreadable> {
+    read(path, trust).map_err(|(why, text)| {
+        tracing::debug!(path = %path.display(), "a check could not read this file: it {text}");
+        why
+    })
+}
+
+/// Whether the accounts that can change a file are ones to trust.
+type Trust = Result<(), SecretFileError>;
+
+fn read(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, (Unreadable, String)> {
+    let failed = |e: std::io::Error| (reason(&e), format!("cannot be opened: {e}"));
+    let not_a_file = || (Unreadable::Error, "is not a regular file".to_owned());
     if !std::fs::metadata(path).map_err(failed)?.is_file() {
         return Err(not_a_file());
     }
@@ -39,32 +87,37 @@ pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> 
     if !file.metadata().map_err(failed)?.is_file() {
         return Err(not_a_file());
     }
-    read_checked(file, path, owner)
+    read_checked(file, path, trust)
+}
+
+fn reason(e: &std::io::Error) -> Unreadable {
+    match e.kind() {
+        ErrorKind::NotFound => Unreadable::NotFound,
+        ErrorKind::PermissionDenied => Unreadable::PermissionDenied,
+        _ => Unreadable::Error,
+    }
 }
 
 /// What is in `file`, which was opened at `path`, once the path passes the trust check and still
 /// names the file that was opened.
-fn read_checked(file: File, path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> {
-    let failed = |e: std::io::Error| Unread::Failed(format!("cannot be read: {e}"));
-    owner
-        .map_or_else(
-            || check_trusted_path(path),
-            |owner| check_trusted_path_owned_by(path, owner),
-        )
-        .map_err(|e| Unread::Untrusted(e.to_string()))?;
+fn read_checked(
+    file: File,
+    path: &Path,
+    trust: impl Fn(&Path) -> Trust,
+) -> Result<Vec<u8>, (Unreadable, String)> {
+    let failed = |e: std::io::Error| (reason(&e), format!("cannot be read: {e}"));
+    trust(path).map_err(|e| (Unreadable::Untrusted, e.to_string()))?;
     if !is_file_at(&file, path).map_err(failed)? {
-        return Err(Unread::Untrusted(
-            "was replaced while it was checked".to_owned(),
-        ));
+        let why = "was replaced while it was checked".to_owned();
+        return Err((Unreadable::Untrusted, why));
     }
     let mut bytes = Vec::new();
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(failed)?;
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(Unread::Failed(format!(
-            "is larger than {MAX_CONFIG_BYTES} bytes"
-        )));
+        let why = format!("is larger than {MAX_CONFIG_BYTES} bytes");
+        return Err((Unreadable::TooLarge, why));
     }
     Ok(bytes)
 }
@@ -90,11 +143,44 @@ mod tests {
         fs::remove_file(&link).unwrap();
         symlink(dir.path().join("second"), &link).unwrap();
         assert_eq!(
-            read_checked(opened, &link, None),
-            Err(Unread::Untrusted(
+            read_checked(opened, &link, check_trusted_path),
+            Err((
+                Unreadable::Untrusted,
                 "was replaced while it was checked".to_owned()
             ))
         );
         assert_eq!(read_config(&link, None).unwrap(), b"second");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_check_reads_what_its_owners_alone_can_change() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("server.crt");
+        fs::write(&file, "text").unwrap();
+        let uid = file.metadata().unwrap().uid().to_string();
+        let accounts = fs::read_to_string("/etc/passwd").unwrap();
+        let mine = accounts.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            (fields.nth(1)? == uid).then(|| name.to_owned())
+        });
+        let owners = ["no-such-account-hyperi".to_owned(), mine.unwrap()];
+        let set_mode = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        set_mode(0o644);
+        assert_eq!(read_for_check(&file, &owners).unwrap(), b"text");
+        set_mode(0o666);
+        assert_eq!(read_for_check(&file, &owners), Err(Unreadable::Untrusted));
+        assert_eq!(read_public(&file).unwrap(), b"text");
+
+        let missing = dir.path().join("missing");
+        assert_eq!(read_public(&missing), Err(Unreadable::NotFound));
+        assert_eq!(read_public(dir.path()), Err(Unreadable::Error));
+        fs::write(&file, vec![0; (4 << 20) + 1]).unwrap();
+        assert_eq!(read_public(&file), Err(Unreadable::TooLarge));
     }
 }

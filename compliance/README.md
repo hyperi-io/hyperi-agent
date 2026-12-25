@@ -1,13 +1,13 @@
 # Periodic checks
 
-What hyperi-agent and the edge integrations share, so one report reads them all. TLS is the first set.
+What hyperi-agent and the edge integrations share, so one report reads them all.
 
 | File | Holds |
 |---|---|
 | `profiles/` | The built-in reporting profiles, `cnsa2` and `cnsa2-strict` |
 | `names.yaml` | Each algorithm's IANA name, code point and other spellings |
 | `checks.yaml` | The checks, by stable id |
-| `defaults/` | What a stock OS uses, by the exact version measured |
+| `defaults/` | What a stock OS uses, by the version measured |
 | [`services/`](services/README.md) | Where a service keeps its settings |
 | `compliance.json` | The five above as one JSON file |
 | `schema/` | JSON Schemas for the files, records and state |
@@ -32,8 +32,8 @@ A judge passes when each case gives the same records, whatever the key order and
 - A setting is every value its key is given, in the file and in each file it includes. `default` stands in only when all of them were read.
 - A running service with a config that can't be read gives an unreadable fact, never none.
 - Two facts on one target and check make one record, the worst: a failure, an unknown, a warning, a pass, then nothing to check. Of two unknowns a `not_set` is the lesser, of two warnings the one with the later date, and otherwise the first counts. A change in any is a change. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings.
-- A default comes from `defaults/` by the exact version of the OS, or of the library where `by` says so. No row is `not_set`.
-- A package version has no epoch and no distro revision. One that isn't plain numbers and dots is unknown.
+- A default comes from `defaults/` by the exact version of the OS, or of the library where `by` says so. On Linux it's by both and the [config it was measured with](services/README.md#openssls-own-config). No row is `not_set`.
+- A package version has no epoch or distro revision, and is unknown unless it's plain numbers and dots.
 - More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
 - An OS target has its id and name from `targets` in `checks.yaml`, so a host keeps its findings when it moves from an integration to hyperi-agent. The target id of a site's own check is its check id without `site.`.
 
@@ -81,7 +81,7 @@ The live test is the belt to the config's braces: it asks the running service on
 ## When records go
 
 - The check runs at start and every hour. Two scans are at least a full second apart, a restart included, so no two records of one check have the same `time`.
-- Every check's record goes at the first scan after a boot or with no state, once a day, and when its result changes. Between them the summary goes alone, hourly.
+- Every check's record goes at the first scan after a boot or with no state, once a day, and when its result changes. Between them the summary goes alone.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
 
@@ -91,7 +91,7 @@ Each product says at start and once a day what it is, in `schema/product.schema.
 
 > hyperi-agent `<version>` by HyperI started, <https://hyperi.io/open-source/hyperi-agent/>
 
-It's one record of our own on the path the product's records take. A customer's events are never changed or added to. hyperi-agent puts the same text and `product` in its start record, in its own layout, and `product` in its heartbeat.
+It's one record of our own on the path the product's records take. A customer's events are never changed or added to. hyperi-agent puts the same text and `product` in its start record, and `product` in its heartbeat.
 
 ## Security
 

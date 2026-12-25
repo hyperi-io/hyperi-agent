@@ -17,6 +17,15 @@ They read the TLS versions, cipher suites, key exchange groups, signature algori
 - `cnsa2-strict` takes the post-quantum names alone, with no classical fallback.
 - A profile of your own.
 
+The host's own libraries are read from:
+
+- OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
+- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. A config that isn't recognised is `error`.
+- Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build.
+- macOS: the values measured on that exact version. LibreSSL goes by its own version.
+
+A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists, and a word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
+
 `live: true` also connects to each running service on loopback, to show that it does what its config says. It's off by default. A test that can't run changes no result.
 
 A profile only decides what a record says. The agent's own connections follow [`sink.tls`](delivery.md).
@@ -118,6 +127,6 @@ The second rule is stricter than [the one the config loads by](security.md#files
 - Change a setting. They read and compare.
 - Use a value from a profile or a check as a pattern, a link to follow or part of a command line.
 - Read a private key, a password store or the agent's own secrets.
-- Send a line of a file. A value a site's check looked for is shown when the check lists it, or when it's a version or a plain word such as `yes`. Any other is sent as `a value not shown`, as it could be a password.
+- Send a line of a file. A value a site's check looked for is shown when the check lists it or compares it as a version, or when it's a plain word such as `yes`. Any other is sent as `a value not shown`, as it could be a password.
 
 An administrator on the host can still change what it reports. Watch the config and the program with the host's own audit rules.

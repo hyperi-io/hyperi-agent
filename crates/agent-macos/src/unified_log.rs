@@ -46,6 +46,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
 use crate::is_own;
+use crate::tls::local_host_name;
 
 /// The predicate the macOS endpoint integration reads when its config sets none, copied from its
 /// `pipeline/syslog.sh` at tag v0.2.1.
@@ -121,20 +122,6 @@ impl UnifiedLogConfig {
             agent: agent.clone(),
         }
     }
-}
-
-/// `scutil --get LocalHostName`, else `name` up to its first dot, as `hostname -s` gives.
-fn local_host_name(name: &str) -> String {
-    Command::new("/usr/sbin/scutil")
-        .args(["--get", "LocalHostName"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .filter(|local| !local.is_empty())
-        .unwrap_or_else(|| name.split('.').next().unwrap_or(name).to_owned())
 }
 
 /// Reads the unified log.

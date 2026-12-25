@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::defaults::Defaults;
 use super::names::fits;
 use super::spec::Check;
 
@@ -28,6 +29,8 @@ pub enum FactRequest<'a> {
         live: bool,
         /// The name of each target of [`Kind::Os`], by id.
         os_targets: &'a BTreeMap<String, String>,
+        /// What a stock OS uses.
+        defaults: &'a Defaults,
     },
     /// What each of a site's own checks reads. [`Check::site_target`] gives the fact's target. One
     /// left without a fact is told as [`Unreadable::Error`].
