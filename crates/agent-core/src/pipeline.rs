@@ -2378,9 +2378,11 @@ mod tests {
         }
 
         fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
-            let mut starts = self.starts.lock().unwrap();
-            starts.push(ctx.cursors);
-            let is_first = starts.len() == 1;
+            let is_first = {
+                let mut starts = self.starts.lock().unwrap();
+                starts.push(ctx.cursors);
+                starts.len() == 1
+            };
             let stop = Arc::clone(&self.stop);
             tokio::spawn(async move {
                 if is_first {
