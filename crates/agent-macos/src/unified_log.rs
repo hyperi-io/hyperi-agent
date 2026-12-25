@@ -1192,9 +1192,11 @@ mod tests {
     }
 
     /// How long a test waits for what must come.
+    #[cfg(unix)]
     const WAIT: Duration = Duration::from_secs(60);
 
     /// `at` as `log` prints a time.
+    #[cfg(unix)]
     fn stamp(at: OffsetDateTime) -> String {
         format!(
             "{} {:02}:{:02}:{:02}.{:06}+0000",
@@ -1208,6 +1210,7 @@ mod tests {
 
     /// A record logged at `when`. `log` prints its `tick` alike in both readers, and its time can
     /// differ.
+    #[cfg(unix)]
     fn at(when: &str, tick: u64) -> String {
         with_all(&[
             ("timestamp", &format!("\"{when}\"")),

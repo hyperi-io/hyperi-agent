@@ -87,7 +87,7 @@ filters:
     mode: off
 ```
 
-The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is rejected. The agent's own records, such as the heartbeat, see only the sink's rules.
+Filters on a sink inside `routes` run on what that route sends. One that doesn't compile is left out with a warning. The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is rejected. The agent's own records, such as the heartbeat, see only the sink's rules.
 
 `except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it. With no `rules` it covers a secret or personal data, and with `rules` what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run.
 

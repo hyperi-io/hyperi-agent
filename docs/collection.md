@@ -6,11 +6,11 @@ With no `sources` in the config, the agent picks what to read from the host. Ser
 - Windows: the Event Log selection for the `collection` level, plus an overlay per detected role.
 - macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing.
 
-A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
+A journal read takes every boot the journal holds, so entries from before a restart are sent. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
-- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. Where nothing has written the auth log for 24 hours, `auth-journal` reads the journal beside it, and a record can arrive twice if the log comes back to life. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
 - `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
 - `high`: the `system` source reads the journal down to info.
 

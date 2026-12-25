@@ -46,6 +46,8 @@ A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
+A log renamed in its folder is read to its end, even across a stop. One rewritten in place repeatedly is read less often.
+
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
 ## Disk queue

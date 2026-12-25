@@ -303,7 +303,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
         } => {
             let reload = ReloadRequest::default();
             reload_on_sighup(&reload);
-            run(&platform, config, signal_handler(), false, reload).await
+            Box::pin(run(&platform, config, signal_handler(), false, reload)).await
         }
         Command::Run {
             config,
@@ -688,7 +688,7 @@ async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Resu
         .ok();
     let reload = ReloadRequest::default();
     reload_on_sighup(&reload);
-    let result = run(&platform, path, signal_handler(), true, reload).await;
+    let result = Box::pin(run(&platform, path, signal_handler(), true, reload)).await;
     if let Err(e) = &result {
         tracing::error!(error = %format!("{e:#}"), "the agent stopped with an error");
     }

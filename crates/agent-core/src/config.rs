@@ -60,11 +60,16 @@ const MIN_POLL_MS: u64 = 10;
 /// Shortest wait between metric samples, in seconds.
 pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
 
+/// How long a file that left the glob stays open with nothing new before it is let go.
+const RELEASE_IDLE_MS: u64 = 30 * 1000;
 /// How long a file in the glob stays open with nothing new before it is closed.
 const CLOSE_IDLE_MS: u64 = 5 * 60 * 1000;
 
-fn close_after_idle_polls(poll_ms: u64) -> u32 {
-    u32::try_from(CLOSE_IDLE_MS / poll_ms.max(MIN_POLL_MS)).unwrap_or(u32::MAX)
+/// How many reads of a file `idle_ms` covers.
+fn idle_polls(idle_ms: u64, poll_ms: u64) -> u32 {
+    u32::try_from(idle_ms / poll_ms.max(MIN_POLL_MS))
+        .unwrap_or(u32::MAX)
+        .max(1)
 }
 /// Shortest wait between listings of a file source's paths, in milliseconds.
 const MIN_SCAN_MS: u64 = 10;
@@ -3376,8 +3381,8 @@ impl FileSection {
                 StartSection::Oldest => Start::Oldest,
             },
             max_line_bytes: self.max_line_bytes.max(MIN_LINE_BYTES),
-            release_after_idle_polls: 30,
-            close_after_idle_polls: close_after_idle_polls(self.poll_ms),
+            release_after_idle_polls: idle_polls(RELEASE_IDLE_MS, self.poll_ms),
+            close_after_idle_polls: idle_polls(CLOSE_IDLE_MS, self.poll_ms),
             links: if self.follow_symlinks {
                 Links::Follow
             } else {
