@@ -1,6 +1,6 @@
 # Delivery
 
-The agent sends every record to one receiver, at least once, and moves a log's cursor only after the receiver has the record or has rejected it. With the [disk queue](#disk-queue) on, the cursor also moves once the queue has synced the record to disk. The limits of that guarantee are below. Syslog has no acknowledgement, and a rejected record goes to a bounded reject file. Without the disk spool a log that rotates while the sink is down can lose unread lines.
+The agent sends every record to one receiver at least once, within the limits below. It moves a log's cursor only after the receiver has the record or rejected it. With the [disk queue](#disk-queue) on, it also moves once the queue has synced the record to disk. Rejected records go to a bounded file. Without the queue a log that rotates while the sink is down can lose unread lines.
 
 ## Receivers
 
@@ -18,7 +18,7 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 - `syslog` uses octet framing (RFC 6587), with the record as the JSON message body. A record over `max_message_bytes` (64 KiB by default) goes to the reject file.
 - `grpc` uses TLS at an `https://` address, or plain at a loopback `http://` one.
 - `otlp` goes to an OpenTelemetry collector over gRPC or HTTP/protobuf.
-- `file` under systemd writes nowhere but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`.
+- `file` under systemd writes only to `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. A path under `/tmp` is a private folder's, removed when the service stops.
 
 A line from a file source arrives as:
 
@@ -42,7 +42,7 @@ A line from a file source arrives as:
 
 A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. Every wait a receiver asks for gets up to a quarter more, so a fleet doesn't return together. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. Every wait a receiver asks for gets up to a quarter more, so a fleet doesn't return together. A redirect, or any 4xx other than 400, 408, 413, 422 and 429, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
@@ -54,7 +54,7 @@ The start record goes alone first after every start, so a receiver that rejects 
 
 Without the queue, a failing sink holds the cursors and the sources stop reading. That's safe while the lines wait in their log, but a log rotated away meanwhile takes its unread lines with it. `spool.enabled: true` keeps the sources reading: while the sink fails, batches go to a queue in `spool` under `state_dir`, and drain to the sink oldest first once it answers. A healthy sink never writes to it.
 
-- A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed, and a batch read again after one may be sent twice.
+- A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed. A batch read again after one may be sent twice.
 - Batches leave the queue in the order they entered it, and new ones wait behind it, so each stream stays in order.
 - At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped. It also stops taking batches once its volume is 98% full.
 - Turned off with records in it, the queue is still sent, beside what the sources read now, so those records can arrive after newer ones.
@@ -67,7 +67,7 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
-`tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site. A config naming a retired profile (`standard`, `strong`, `commercial`, `prod`, `devtest` or `highsec`) fails to load, and so does the retired top-level `tls.profiles` section.
+`tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site. A config naming a retired profile (`standard`, `strong`, `commercial`, `prod`, `devtest` or `highsec`) fails to load, and so does the retired top-level `tls.profiles` section.
 
 A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. An EdgeStream Hub intake answers TLS 1.2 only:
 
@@ -85,13 +85,13 @@ sink:
 
 A receiver on a P-256 or RSA certificate, a self-signed one included, takes `signatures: public_pki`. `cnsa2-strict` takes no exception. The profiles and the names an exception takes are scalo's: <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>
 
-`cargo build --features fips` runs TLS for every sink on AWS-LC's FIPS 140-3 module, from its 4.x branch. This build is not itself a validated module. The certificates name one 4.x version, tested on Amazon Linux, and the build uses a later 4.x release, which AWS treats as a security update ([FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md)). The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
+`cargo build --features fips` runs TLS for every sink on AWS-LC's FIPS 140-3 module, from its 4.x branch. This build is not itself a validated module. The certificates name one 4.x version, tested on Amazon Linux, and the build uses a later 4.x release, which AWS treats as a security update ([FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md)). The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
-The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds a FIPS 140-3 certificate. Its build needs Go at build time, for the `fips` feature alone. The default build's aws-lc-rs needs neither Go nor CMake.
+The FIPS module is AWS-LC, which is C, because no pure-Rust library holds a FIPS 140-3 certificate. Building it needs CMake and Go, which the default build doesn't, and on Windows Perl, NASM and libclang.
 
 ## OTLP
 
-`sink.type: otlp` sends each batch as one OTLP logs export. `protocol: grpc` (the default) calls `LogsService/Export`, and `protocol: http` posts protobuf to `/v1/logs`. `endpoint` is `https://`, or `http://` to a loopback host. `headers` go on every request, as gRPC metadata or HTTP headers. Group Policy and managed preferences reject header values, so set them in the config file. `gzip` is off until asked for, because a collector that doesn't take gzip refuses every request. With `metrics.enabled: true`, the agent's metrics go on the same connection, with the same headers, to `MetricsService/Export` or `/v1/metrics`, unless `metrics.otlp` names another collector ([metrics](metrics.md)).
+`sink.type: otlp` sends each batch as one OTLP logs export. `protocol: grpc` (the default) calls `LogsService/Export`, and `protocol: http` posts protobuf to `/v1/logs`. `endpoint` is `https://`, or `http://` to a loopback host. `headers` go on every request, as gRPC metadata or HTTP headers. Group Policy and managed preferences reject header values, so set them in the config file. `gzip` is off until asked for, because a collector that doesn't take gzip rejects every request. With `metrics.enabled: true`, the agent's metrics go on the same connection, with the same headers, to `MetricsService/Export` or `/v1/metrics`, unless `metrics.otlp` names another collector ([metrics](metrics.md)).
 
 | Agent record | OTLP |
 |---|---|
@@ -108,7 +108,7 @@ The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds
 
 `event.MESSAGE` is the journal's message field. The resource attributes are `service.name` (hyperi-agent), `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`.
 
-The collector's OK means it took every record. A partial success that refuses some records rejects the batch, which is resent in halves until the refused records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector refuses the same records each time, so one whose refusals depend on load or batch size can send different records to the reject file.
+The collector's OK means it took every record. A partial success that rejects some records fails the batch, which is resent in halves until the rejected records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector rejects the same records each time, so one that decides by load or batch size can send different records to the reject file.
 
 429, 502, 503 and 504 retry. So do gRPC `UNAVAILABLE`, `CANCELLED`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE` and `DATA_LOSS`, and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. HTTP 401, 403, 404, 405, 407, 410, 421, a 1xx or an unfollowed 3xx holds the batch, as do gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` and `UNIMPLEMENTED`. Every other status rejects it, as the OTLP specification has it.
 
@@ -124,8 +124,8 @@ The collector's OK means it took every record. A partial success that refuses so
 | `checked` | Default gateway MAC and subnet match, TCP connect accepted |
 | `static` | Always. It's never probed |
 
-A proven route connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is, then proves the routes again on a network change or a wake from sleep.
+A proven route connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is. It proves the routes again after 30 seconds, doubling to 5 minutes, and sooner on a network change or a wake from sleep.
 
-A route's name is looked up through the OS, or through the servers in its `dns.servers`. When a TLS proof fails and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP. They're Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off). It trusts nothing but its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
+A route's name is looked up through the OS, or through the servers in its `dns.servers`. When TCP connects but the TLS proof fails, and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP. They're Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off). It trusts nothing but its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
 
-On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Heartbeats and the gap records in the held batch still go. Linux reads metered and portal from NetworkManager and Windows from its connectivity hint. macOS reads metered from the network path and reports no portal.
+On a network the OS reports as metered, bulk records wait for one that isn't, unless `metered: send`. Gap records and the agent's own records still go. Linux reads metered and portal from NetworkManager and Windows from its connectivity hint. macOS reads metered from the network path and reports no portal.

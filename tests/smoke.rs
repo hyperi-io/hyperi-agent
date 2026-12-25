@@ -205,15 +205,33 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     );
 
     // An environment variable overrides the file, nested by `__`, and --explain names it.
+    for name in [
+        "HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS",
+        "HYPERI_AGENT_PIPELINE__HEARTBEAT_SECS",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--explain", "--config", &good])
+            .env(name, "7")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("plus a heartbeat every 7s")
+                && stdout.contains("config: pipeline.heartbeat_secs from the environment"),
+            "{name}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let moved = dir.path().join("moved").display().to_string();
     let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
         .args(["validate", "--explain", "--config", &good])
-        .env("HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS", "7")
+        .env("HYPERI_AGENT_STATE_DIR", &moved)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("plus a heartbeat every 7s")
-            && stdout.contains("config: pipeline.heartbeat_secs from the environment"),
+        stdout.contains("config: state_dir from the environment"),
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -347,6 +365,7 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
         )
     });
     let absent = dir.path().join("absent.yaml").display().to_string();
+    let hidden = Path::new(&good).join("agent.yaml").display().to_string();
     let state = dir.path().join("state").display().to_string();
     let out = dir.path().join("out.ndjson").display().to_string();
     let policy_only = [
@@ -361,7 +380,7 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
     let secret = "S3cretValue";
     let bearer = format!("Bearer {secret}");
     // (config, environment, accepted, what stderr says)
-    let cases: [ValidateCase<'_>; 8] = [
+    let cases: [ValidateCase<'_>; 15] = [
         (
             &relative,
             vec![],
@@ -382,6 +401,55 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
             "spoool: the agent has no such section",
         ),
         (&absent, vec![("HYPERI_AGENT__AGENT__ID", "0123")], true, ""),
+        // A file in the folder's place can't be looked into, as a folder closed to the agent.
+        (
+            &hidden,
+            vec![],
+            true,
+            if cfg!(unix) {
+                "policy and the environment are the whole config"
+            } else {
+                ""
+            },
+        ),
+        // Variables of the installer's, not settings.
+        (
+            &good,
+            vec![("HYPERI_AGENT_URL", "https://h.example")],
+            true,
+            "",
+        ),
+        (
+            &good,
+            vec![("HYPERI_AGENT__SINK__GZIPP", "true")],
+            false,
+            "gzipp",
+        ),
+        (
+            &good,
+            vec![("HYPERI_AGENT_SINK__GZIPP", "true")],
+            true,
+            "sink.gzipp: set in the environment and ignored",
+        ),
+        (
+            &good,
+            vec![("HYPERI_AGENT_STATE_DIR", state.as_str())],
+            true,
+            "write it HYPERI_AGENT__STATE_DIR",
+        ),
+        // One `_` sets a value over a config file, and warns.
+        (
+            &good,
+            vec![("HYPERI_AGENT_PIPELINE__HEARTBEAT_SECS", "soon")],
+            false,
+            "HEARTBEAT_SECS",
+        ),
+        (
+            &good,
+            vec![("HYPERI_AGENT_PIPELINE__HEARTBEAT_SECS", "7")],
+            true,
+            "write it HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS",
+        ),
         (
             &absent,
             vec![
@@ -406,13 +474,14 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
         (&auth, vec![], false, "found integer, expected a string"),
     ];
     for (config, env, accepted, says) in cases {
-        let base = if config == absent {
-            &policy_only[..]
+        let (base, explain) = if config == absent || config == hidden {
+            (&policy_only[..], Some("--explain"))
         } else {
-            &[]
+            (&[][..], None)
         };
         let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
             .args(["validate", "--config", config])
+            .args(explain)
             .env_remove("LOG_LEVEL")
             .env_remove("RUST_LOG")
             .envs(base.iter().copied())
@@ -1580,7 +1649,7 @@ fn sigterm_ships_the_lines_in_hand_and_ends_with_no_failure() {
     assert!(shipped_lines(dir, "a", 25), "{}", agent.logged());
 }
 
-/// With no `sources`, the agent starts on what this host has, as the README's first config does.
+/// With no `sources`, the agent starts on what this host has.
 #[cfg(unix)]
 #[test]
 fn a_config_with_only_a_sink_runs_the_default_sources() {

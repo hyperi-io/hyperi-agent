@@ -115,21 +115,40 @@ impl Host for FsHost {
 }
 
 /// A config file of at most [`MAX_CONFIG_BYTES`], after the trust check, with `owner` trusted in
-/// place of the agent's own user when given.
+/// place of the agent's own user when given. A link to `/dev/null` is an empty file: systemd
+/// masks a unit's drop-in that way.
 fn read_config(path: &Path, owner: Option<&str>) -> Result<String, Unread> {
     let kind =
         std::fs::metadata(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-    if !kind.is_file() {
-        return Err(Unread::Failed("is not a regular file".to_owned()));
-    }
-    owner
-        .map_or_else(
+    let check = |path: &Path| {
+        let checked = owner.map_or_else(
             || check_trusted_path(path),
             |owner| check_trusted_path_owned_by(path, owner),
-        )
-        .map_err(|e| Unread::Untrusted(e.to_string()))?;
-    let file =
-        std::fs::File::open(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
+        );
+        checked.map_err(|e| Unread::Untrusted(e.to_string()))
+    };
+    if !kind.is_file() {
+        if path
+            .canonicalize()
+            .is_ok_and(|to| to == Path::new("/dev/null"))
+        {
+            // Anyone may write to the device, so its link's folder is what's checked.
+            return check(conf::dir_of(path)).map(|()| String::new());
+        }
+        return Err(Unread::Failed("is not a regular file".to_owned()));
+    }
+    check(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    // `owner` can swap a pipe in after the check, and opening one waits for a writer.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options
+        .open(path)
+        .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
+    if !file.metadata().is_ok_and(|open| open.is_file()) {
+        return Err(Unread::Failed("is not a regular file".to_owned()));
+    }
     let mut bytes = Vec::new();
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)

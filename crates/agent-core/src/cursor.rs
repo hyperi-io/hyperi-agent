@@ -412,16 +412,21 @@ type Stored = (StreamId, Cursor, u64);
 
 /// The cursor file's cursors with their record numbers, or the newest format in it when that
 /// is newer than [`FORMAT`]. `None` for a file that doesn't parse.
-pub(crate) fn parse_file(bytes: &[u8]) -> Option<Result<Vec<Stored>, u8>> {
-    let stored: Vec<StoredCursor> = serde_json::from_slice(bytes).ok()?;
-    if let Some(newer) = stored
+pub(crate) fn parse_file(bytes: &[u8]) -> Option<Result<Vec<Stored>, u64>> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    // Read before the entries, as a newer format may have others.
+    let entries = value
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(&value), Vec::as_slice);
+    if let Some(newer) = entries
         .iter()
-        .map(|s| s.format)
-        .filter(|f| *f > FORMAT)
+        .filter_map(|entry| entry.get("format")?.as_u64())
+        .filter(|format| *format > u64::from(FORMAT))
         .max()
     {
         return Some(Err(newer));
     }
+    let stored: Vec<StoredCursor> = serde_json::from_value(value).ok()?;
     stored
         .into_iter()
         .map(|s| {
@@ -599,6 +604,12 @@ mod tests {
                 r#"[{"stream":"s","cursor_hex":"07","format":2}]"#,
                 false,
             ),
+            (
+                "other fields",
+                r#"[{"stream":"s","at":7,"format":2}]"#,
+                false,
+            ),
+            ("not a list", r#"{"format":2,"cursors":[]}"#, false),
         ];
         for (name, body, readable) in cases {
             let dir = tempfile::tempdir().unwrap();

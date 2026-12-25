@@ -348,7 +348,12 @@ fn say_skipped(skipped: Vec<String>, said: &Mutex<HashSet<String>>, ctx: &Source
 
 /// A section as data, compared to tell whether a service's logs changed between scans.
 fn shape(section: &SourceSection) -> serde_json::Value {
-    serde_json::to_value(section).unwrap_or_default()
+    let mut shape = serde_json::to_value(section).unwrap_or_default();
+    // Left out of the config, so out of its data too.
+    if let SourceSection::File(file) = section {
+        shape["owners"] = file.owners.clone().into();
+    }
+    shape
 }
 
 impl Source for ServicesSource {
@@ -435,7 +440,7 @@ impl Source for ServicesSource {
                                 stored: ctx.stored.clone(),
                                 out: ctx.out.clone(),
                                 shutdown: own.clone(),
-                                start_no: ctx.start_no,
+                                start_no: ctx.registry.next_start(),
                                 registry: Arc::clone(&ctx.registry),
                             };
                             let child = Child {
@@ -472,8 +477,7 @@ impl Source for ServicesSource {
                     () = ctx.shutdown.cancelled() => break,
                     () = tokio::time::sleep_until(healthy_at) => {}
                 }
-                // A stopped child fails the whole source: the supervisor restarts it from the
-                // positions acknowledged since, which this source's own start cannot know.
+                // A stopped child fails the whole source, so the supervisor's backoff applies to it.
                 stop.cancel();
                 for (_, child) in children {
                     let _ = child.task.await;

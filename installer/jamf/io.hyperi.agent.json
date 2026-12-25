@@ -214,7 +214,7 @@
             },
             "profile": {
               "title": "TLS profile",
-              "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
+              "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
               "property_order": 12,
               "type": "string",
               "enum": [
@@ -237,7 +237,7 @@
               "property_order": 13,
               "anyOf": [
                 {
-                  "description": "The schema of tls.exception, which scalo's TlsException reads: a named widening of the profile for one sink. Each axis adds names after the profile's own.",
+                  "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
                   "type": "object",
                   "properties": {
                     "ciphers": {
@@ -480,7 +480,7 @@
                     ]
                   },
                   {
-                    "description": "Western European, also read for iso-8859-1.",
+                    "description": "Western European. It reads ISO-8859-1 files too, though that name isn't accepted.",
                     "type": "string",
                     "enum": [
                       "windows-1252"
@@ -580,7 +580,7 @@
                 ]
               },
               "exclude": {
-                "description": "Drop lines matching any of these.",
+                "description": "Regular expressions. A line that matches any is dropped.",
                 "type": "array",
                 "default": [],
                 "items": {
@@ -592,7 +592,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -693,7 +693,7 @@
                 "default": false
               },
               "format": {
-                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those two add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line. Its local times need the host's UTC offset, which the agent reads only on Windows, so elsewhere their times don't parse.",
+                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those two add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line. Its times are read in the time zone of the host the agent runs on.",
                 "default": "plain",
                 "anyOf": [
                   {
@@ -743,7 +743,7 @@
                     ]
                   },
                   {
-                    "description": "Docker json-file lines: log is event.message, and time and stream are fields.",
+                    "description": "Docker json-file lines: log is event.message, and time and stream are fields. A file under containers/<id>/ adds container_id, and its config.v2.json the container and image.",
                     "type": "string",
                     "enum": [
                       "docker-json"
@@ -824,7 +824,7 @@
                 "minimum": 0
               },
               "include": {
-                "description": "Keep only lines matching one of these, when any are given.",
+                "description": "Regular expressions. When any are given, only a line that matches one is kept.",
                 "type": "array",
                 "default": [],
                 "items": {
@@ -929,7 +929,7 @@
             "type": "object",
             "properties": {
               "channel": {
-                "description": "One channel, with query as its XPath filter.",
+                "description": "One channel, with query as its XPath filter. Give this or query_list, never both.",
                 "type": "string"
               },
               "filters": {
@@ -937,7 +937,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1045,7 +1045,7 @@
                 }
               },
               "query": {
-                "description": "XPath filter for channel.",
+                "description": "XPath filter for channel. It does nothing with query_list.",
                 "type": "string"
               },
               "query_list": {
@@ -1089,7 +1089,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1241,7 +1241,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1376,7 +1376,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep rules run on a record that is sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1654,7 +1654,7 @@
                 },
                 "profile": {
                   "title": "Metrics TLS profile",
-                  "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
+                  "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
                   "property_order": 28,
                   "type": "string",
                   "enum": [
@@ -1677,7 +1677,7 @@
                   "property_order": 29,
                   "anyOf": [
                     {
-                      "description": "The schema of tls.exception, which scalo's TlsException reads: a named widening of the profile for one sink. Each axis adds names after the profile's own.",
+                      "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
                       "type": "object",
                       "properties": {
                         "ciphers": {

@@ -12,7 +12,7 @@
 //! counters as they stand, so two figures can differ by the few records in flight between them.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
@@ -193,6 +193,8 @@ pub struct SourceReport {
 #[derive(Debug, Default)]
 pub struct SourceRegistry {
     sources: Mutex<BTreeMap<String, Arc<SourceStats>>>,
+    /// Starts of any source so far.
+    starts: AtomicU32,
 }
 
 impl SourceRegistry {
@@ -204,6 +206,17 @@ impl SourceRegistry {
         drop(all);
         stats.active.store(true, Ordering::Relaxed);
         stats
+    }
+
+    /// Numbers a source's start, above every earlier start of any source.
+    pub fn next_start(&self) -> u32 {
+        self.starts.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The number of the latest start, 0 before the first.
+    #[must_use]
+    pub fn last_start(&self) -> u32 {
+        self.starts.load(Ordering::Relaxed)
     }
 
     /// The counts of `name`, if a source of that name has started.

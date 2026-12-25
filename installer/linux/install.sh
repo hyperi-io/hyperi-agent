@@ -28,9 +28,9 @@ die() {
 
 get() {
 	if command -v curl >/dev/null; then
-		curl -fsSL -o "$2" "$1"
+		curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$2" "$1"
 	elif command -v wget >/dev/null; then
-		wget -q -O "$2" "$1"
+		wget -q -T 60 -O "$2" "$1"
 	else
 		die "needs curl or wget"
 	fi
@@ -79,6 +79,15 @@ unpack() {
 	tar -xzof "${work}/hyperi-agent.tar.gz" -C "${work}"
 }
 
+# Copies program $1 to $2 whole or not at all, so a full disk leaves the old one working.
+put_program() {
+	install -m 0755 "$1" "$2.new" || {
+		rm -f "$2.new"
+		die "couldn't write $2"
+	}
+	mv -f "$2.new" "$2"
+}
+
 tarball() {
 	fetch "hyperi-agent-linux-${arch}.tar.gz" "${work}/hyperi-agent.tar.gz"
 	${local_pkgs} || verify_tarball
@@ -86,28 +95,21 @@ tarball() {
 	kind=install
 	[ -e /usr/bin/hyperi-agent ] && kind=upgrade
 	sh "${work}/preinstall.sh" "${kind}"
-	install -m 0755 "${work}/hyperi-agent" /usr/bin/hyperi-agent
+	put_program "${work}/hyperi-agent" /usr/bin/hyperi-agent
 	mkdir -p /etc/hyperi-agent
-	chmod 0755 /etc/hyperi-agent
-	if [ -d /run/systemd/system ]; then
-		install -m 0644 "${work}/hyperi-agent.service" /usr/lib/systemd/system/hyperi-agent.service
-	elif command -v openrc-run >/dev/null; then
+	if [ ! -d /run/systemd/system ] && command -v openrc-run >/dev/null; then
 		install -m 0755 "${work}/hyperi-agent.openrc" /etc/init.d/hyperi-agent
+	elif command -v systemctl >/dev/null; then
+		install -m 0644 "${work}/hyperi-agent.service" /usr/lib/systemd/system/hyperi-agent.service
 	fi
 	sh "${work}/postinstall.sh" "${kind}"
 }
 
-# True when the package manager put the agent here.
+# True when a package manager put the agent here. A Fedora host can have dpkg as a tool too, so each is asked.
 packaged() {
-	if command -v dpkg >/dev/null; then
-		dpkg -S /usr/bin/hyperi-agent >/dev/null 2>&1
-	elif command -v rpm >/dev/null; then
-		rpm -qf /usr/bin/hyperi-agent >/dev/null 2>&1
-	elif command -v apk >/dev/null; then
+	dpkg -S /usr/bin/hyperi-agent >/dev/null 2>&1 ||
+		rpm -qf /usr/bin/hyperi-agent >/dev/null 2>&1 ||
 		apk info -e hyperi-agent >/dev/null 2>&1
-	else
-		return 1
-	fi
 }
 
 # Removes a tarball install, as preremove.sh and the package manager do a package.
@@ -118,6 +120,8 @@ tarball_uninstall() {
 	elif command -v rc-update >/dev/null; then
 		rc-service hyperi-agent stop || true
 		rc-update del hyperi-agent default || true
+	elif command -v systemctl >/dev/null; then
+		systemctl disable hyperi-agent.service || true
 	fi
 	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
@@ -236,10 +240,10 @@ macos() {
 	# v0.3.11 and before put the program itself where the link goes.
 	if [ -e "${program}" ] || [ -e "${command_link}" ]; then kind=upgrade; fi
 	sh "${work}/preinstall.sh" "${kind}"
-	macos_stop
 	mkdir -p /usr/local/bin "${logs}"
 	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}"
-	install -o root -g wheel -m 0755 "${work}/hyperi-agent" "${program}"
+	put_program "${work}/hyperi-agent" "${program}"
+	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
 	sed "s|<string>${command_link}</string>|<string>${program}</string>|" "${work}/${label}.plist" >"${work}/daemon.plist"
 	install -o root -g wheel -m 0644 "${work}/daemon.plist" "${plist}"
@@ -249,7 +253,7 @@ macos() {
 
 # The rpm signatures are Ed25519, which rpm before 4.16 can't verify (EL8, SLES 15).
 rpm_verifies() {
-	v=$(rpm --version | sed -n 's/^RPM version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+	v=$(env LC_ALL=C rpm --version | sed -n 's/^RPM version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
 	[ -n "${v}" ] || return 1
 	# shellcheck disable=SC2086 # split into major and minor
 	set -- ${v}
@@ -337,7 +341,11 @@ case " ${distro} " in
 		apk add --allow-untrusted "${base}/hyperi-agent_${arch}.apk"
 	else
 		repo_key hyperi-agent.rsa.pub /etc/apk/keys/hyperi-agent.rsa.pub "${apk_key}"
-		grep -qxF "${repo}/apk/${channel}" /etc/apk/repositories || echo "${repo}/apk/${channel}" >>/etc/apk/repositories
+		if ! grep -qxF "${repo}/apk/${channel}" /etc/apk/repositories; then
+			# A last line with no newline would run into this one.
+			if [ -n "$(tail -c 1 /etc/apk/repositories)" ]; then echo >>/etc/apk/repositories; fi
+			echo "${repo}/apk/${channel}" >>/etc/apk/repositories
+		fi
 		apk add -q --update-cache hyperi-agent
 	fi
 	;;

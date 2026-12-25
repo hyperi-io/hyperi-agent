@@ -100,7 +100,10 @@ pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
                     "query {query_id}: a select names no channel"
                 )));
             };
-            let xpath = part.text().map_or_default(str::trim);
+            // A comment splits the text, and the first piece alone could suppress far more.
+            let pieces = part.children().filter(roxmltree::Node::is_text);
+            let xpath: String = pieces.filter_map(|piece| piece.text()).collect();
+            let xpath = xpath.trim();
             if xpath.is_empty() {
                 return Err(QueryError(format!(
                     "query {query_id}: the select for {channel} has no XPath"
@@ -232,6 +235,20 @@ mod tests {
     <Suppress Path="Security">*</Suppress>
   </Query>
 </QueryList>"#;
+
+    #[test]
+    fn a_comment_inside_an_xpath_leaves_the_rest_of_it() {
+        let list = "<QueryList><Query Path=\"Security\"><Select><!-- all -->*</Select>\
+                    <Suppress>*[System[EventID=4688]]<!-- x --> and *[EventData[Data=5]]</Suppress>\
+                    </Query></QueryList>";
+        let xml = &from_query_list(list).unwrap()[0].xml;
+        for xpath in [
+            ">*</Select>",
+            ">*[System[EventID=4688]] and *[EventData[Data=5]]</Suppress>",
+        ] {
+            assert!(xml.contains(xpath), "{xml}");
+        }
+    }
 
     #[test]
     fn a_query_list_becomes_one_query_per_channel_keeping_each_suppress_with_its_select() {

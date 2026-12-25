@@ -302,6 +302,13 @@ fn node_services_read_their_journal_files_and_pod_logs() {
                     "manifest",
                     &["kube-system_calico-node-*_*/calico-node/*.log"],
                 ),
+                pod_logs(
+                    "canal",
+                    &[
+                        "kube-system_canal-*_*/calico-node/*.log",
+                        "kube-system_rke2-canal-*_*/calico-node/*.log",
+                    ],
+                ),
             ],
         ),
         (
@@ -328,6 +335,7 @@ fn node_services_read_their_journal_files_and_pod_logs() {
                     "kube-flannel_kube-flannel-ds-*_*/kube-flannel/*.log",
                     "kube-system_kube-flannel-ds-*_*/kube-flannel/*.log",
                     "kube-system_canal-*_*/kube-flannel/*.log",
+                    "kube-system_rke2-canal-*_*/kube-flannel/*.log",
                 ],
             )],
         ),
@@ -555,6 +563,46 @@ fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
             .flat_map(|(_, paths)| paths)
             .collect();
         assert_eq!(got, want.map_or_default(|w| vec![w.to_owned()]), "{case}");
+    }
+}
+
+#[test]
+fn rke2_also_reads_an_audit_log_its_arguments_put_elsewhere() {
+    let default = "/var/lib/rancher/rke2/server/logs/audit.log";
+    let cases = [
+        (
+            "[v=2, audit-log-path=/var/log/rke2/audit.log, audit-log-maxage=30]",
+            vec![default, "/var/log/rke2/audit.log"],
+        ),
+        (
+            "[--audit-log-path=/var/log/rke2/audit.log]",
+            vec![default, "/var/log/rke2/audit.log"],
+        ),
+        (
+            "[audit-log-path=/var/lib/rancher/rke2/server/logs/audit.log]",
+            vec![default],
+        ),
+        (
+            "[audit-log-path=/a/server/logs/audit.log]",
+            vec!["/a/server/logs/audit.log", default],
+        ),
+        ("[v=2, audit-log-maxage=30]", vec![default]),
+    ];
+    for (args, want) in cases {
+        let fs = Fs::default()
+            .unit("rke2-server.service", "")
+            .file(
+                "/etc/rancher/rke2/config.yaml",
+                &format!("kube-apiserver-arg: {args}\n"),
+            )
+            .file("/var/lib/rancher/rke2/server/token", "");
+        let mut got: Vec<String> = shape(&logs_of(svc(&fs.host(), "rke2").as_ref()))
+            .into_iter()
+            .filter(|(part, _)| *part == "audit")
+            .flat_map(|(_, paths)| paths)
+            .collect();
+        got.sort();
+        assert_eq!(got, want, "{args}");
     }
 }
 
@@ -930,11 +978,40 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
         )]
     );
 
+    // The server takes `-D` over a `PGDATA` it finds set.
+    let moved = "[Service]\nEnvironment=PGDATA=/old\nExecStart=/usr/bin/postgres -D /data/pg\n";
+    let host = Fs::default()
+        .unit("postgresql.service", moved)
+        .file("/old/postgresql.conf", PG_RHEL)
+        .file("/data/pg/postgresql.conf", PG_RHEL)
+        .host();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    assert_eq!(found[0].1, Path::new("/data/pg/postgresql.conf"));
+
+    // A folder in the drop-in's place fails the read, as a file only root may open does.
+    let drop_in = |unit: &str| format!("/etc/systemd/system/{unit}.service.d/x.conf");
+    let host = Fs::default()
+        .unit("postgresql-16.service", unit)
+        .file("/var/lib/pgsql/16/data/postgresql.conf", PG_RHEL)
+        .file(&format!("{}/y", drop_in("postgresql-16")), "")
+        .host();
+    let service = svc(&host, "postgresql");
+    let copy = service.installed().unwrap().remove(0);
+    let config = service.config_of(&copy).unwrap();
+    let logs = service.logs_from(&copy, &config).unwrap();
+    assert!(
+        logs.refused[0].contains(&drop_in("postgresql-16")),
+        "{:?}",
+        logs.refused
+    );
+
     let host = Fs::default()
         .unit("postgresql.service", "[Service]\nExecStart=/bin/true\n")
+        .file(&format!("{}/y", drop_in("postgresql")), "")
         .host();
     let why = resolve(svc(&host, "postgresql").as_ref()).unwrap_err();
     assert!(why.contains("sets no PGDATA"), "{why}");
+    assert!(why.contains(&drop_in("postgresql")), "{why}");
 
     // The unit systemd makes for a service that ships only an init script.
     let made = "/run/systemd/generator.late/postgresql-9.6.service";
@@ -1518,6 +1595,24 @@ fn the_real_host_reads_text_lists_sorted_and_finds_no_unit_that_is_not_there() {
             .to_string()
             .contains("not a regular file")
     );
+    #[cfg(unix)]
+    {
+        let masked = dir.join("masked.conf");
+        std::os::unix::fs::symlink("/dev/null", &masked).unwrap();
+        assert_eq!(host.read_text(&masked).unwrap(), "");
+        let other = dir.join("zero.conf");
+        std::os::unix::fs::symlink("/dev/zero", &other).unwrap();
+        host.read_text(&other).unwrap_err();
+        // Anyone could have put a link in this folder.
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o777);
+        std::fs::set_permissions(&open, mode).unwrap();
+        let planted = open.join("masked.conf");
+        std::os::unix::fs::symlink("/dev/null", &planted).unwrap();
+        let refused = host.read_text(&planted).unwrap_err();
+        assert!(matches!(refused, Unread::Untrusted(_)), "{refused}");
+    }
     assert!(
         host.unit_file("no-such-unit-for-hyperi-agent.service")
             .is_none()

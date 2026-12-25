@@ -16,6 +16,8 @@
 
 import argparse
 import json
+import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -33,6 +35,10 @@ def fetch(url: str) -> bytes:
     ):
         raise ValueError(f"{url} is not a GitHub URL")
     headers = {"User-Agent": "hyperi-agent-sync-wef"}
+    # Without a token the API's hourly limit is shared by everyone on the runner's address.
+    token = os.environ.get("GH_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
@@ -57,7 +63,11 @@ def pinned_ref() -> str:
         refs.add(first.split(" at ", 1)[1].split(" ", 1)[0])
     if len(refs) != 1:
         raise ValueError(f"the copies name more than one ref: {sorted(refs)}")
-    return refs.pop()
+    ref = refs.pop()
+    # A pull request writes this text, and `../` in it would check against another repo.
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", ref):
+        raise ValueError(f"the copies name {ref!r}, which is not a release tag")
+    return ref
 
 
 def render(name: str, ref: str) -> str:

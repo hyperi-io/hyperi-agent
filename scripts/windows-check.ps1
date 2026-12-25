@@ -18,6 +18,10 @@ $tar = Join-Path $HOME "$Run.tar"
 New-Item -ItemType Directory -Force $src | Out-Null
 # -m: extraction time as mtime, so the shared target never reuses a newer build of older sources.
 tar -xmf $tar -C $src
+if ($LASTEXITCODE) {
+    "FAILED on ${env:COMPUTERNAME}: the copied tree did not extract"
+    exit 1
+}
 Remove-Item -LiteralPath $tar, $PSCommandPath -Force
 Set-Location $src
 # A build of every target takes about 10 GB, and old ones stay in the target dir until cleaned.
@@ -34,6 +38,10 @@ $sshd = if ($up) { Get-Process -Id $up.ProcessId }
 $failed = @()
 function Step([string] $Name, [string] $Arguments) {
     $step = Start-Process cargo -ArgumentList $Arguments -NoNewWindow -PassThru
+    if (-not $step) {
+        $script:failed += "$Name (cargo did not start)"
+        return
+    }
     # PowerShell 5.1 reports no ExitCode unless the handle was read while the process ran.
     $null = $step.Handle
     while (-not $step.WaitForExit(1000)) {

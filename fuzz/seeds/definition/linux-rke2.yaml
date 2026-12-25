@@ -7,7 +7,6 @@
 #
 # RKE2 sets the kubelet's log-file under the data-dir config.yaml sets, /var/lib/rancher/rke2
 # by default, and its containerd writes a file of its own there.
-# A server writes the API server's audit log to server/logs/audit.log by default.
 
 id: rke2
 name: RKE2
@@ -15,6 +14,7 @@ os: linux
 installed:
   - unit: rke2-server.service
   - unit: rke2-agent.service
+# The drop-ins of config.yaml.d are read over config.yaml, as RKE2 does.
 config:
   - optional_file: /etc/rancher/rke2/config.yaml
 format: yaml
@@ -27,6 +27,14 @@ logs:
     file: '{data_dir}/agent/logs/kubelet.log'
   - part: containerd
     file: '{data_dir}/agent/containerd/containerd.log'
+  # A server writes the API server's audit log here, or where kube-apiserver-arg puts it.
   - part: audit
     when: [{ path: '{data_dir}/server', is: existing }]
     file: '{data_dir}/server/logs/audit.log'
+  - part: audit
+    each:
+      setting: kube-apiserver-arg
+      require_prefix: ['audit-log-path=', '--audit-log-path=']
+    rules:
+      - { match: '/*', file: '{value}' }
+      - { quiet_skip: 'is not the audit log path' }

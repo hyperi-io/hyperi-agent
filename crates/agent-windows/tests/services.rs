@@ -251,11 +251,19 @@ fn iis_reads_each_sites_log_directory_from_application_host_config() {
             (
                 "w3c",
                 vec![
+                    r"C:\inetpub\logs\LogFiles\W3SVC*\ex*.log",
                     r"C:\inetpub\logs\LogFiles\W3SVC*\u_ex*.log",
+                    r"D:\weblogs [[]new]\W3SVC2\ex*.log",
                     r"D:\weblogs [[]new]\W3SVC2\u_ex*.log",
                 ]
             ),
-            ("ncsa", vec![r"C:\inetpub\logs\LogFiles\W3SVC*\u_nc*.log"]),
+            (
+                "ncsa",
+                vec![
+                    r"C:\inetpub\logs\LogFiles\W3SVC*\nc*.log",
+                    r"C:\inetpub\logs\LogFiles\W3SVC*\u_nc*.log",
+                ]
+            ),
         ]
     );
     assert_eq!(files_of(&logs[0]).format, FormatSection::W3c);
@@ -264,18 +272,20 @@ fn iis_reads_each_sites_log_directory_from_application_host_config() {
 
 #[test]
 fn iis_application_host_config_cases() {
+    type Patterns = Result<[&'static str; 2], &'static str>;
+
     let wrap = |body: &str| {
         format!(
             "<configuration><system.applicationHost>{body}</system.applicationHost></configuration>"
         )
     };
-    let cases: [(&str, String, Result<&str, &str>); 9] = [
+    let cases: [(&str, String, Patterns); 9] = [
         (
             "central w3c",
             wrap(
                 r#"<log centralLogFileMode="CentralW3C"><centralW3CLogFile enabled="true" directory="%SystemDrive%\central" /></log>"#,
             ),
-            Ok(r"C:\central\u_ex*.log"),
+            Ok([r"C:\central\W3SVC\ex*.log", r"C:\central\W3SVC\u_ex*.log"]),
         ),
         (
             "central binary",
@@ -301,7 +311,7 @@ fn iis_application_host_config_cases() {
             wrap(
                 r#"<sites><siteDefaults><logFile directory="D:\l" logTargetW3C="File,ETW" /></siteDefaults></sites>"#,
             ),
-            Ok(r"D:\l\W3SVC*\u_ex*.log"),
+            Ok([r"D:\l\W3SVC*\ex*.log", r"D:\l\W3SVC*\u_ex*.log"]),
         ),
         (
             "custom format",
@@ -329,9 +339,9 @@ fn iis_application_host_config_cases() {
     for (label, xml, want) in cases {
         let got = iis::logs_from_application_host(&xml, &env);
         match want {
-            Ok(pattern) => {
+            Ok(patterns) => {
                 let logs = got.unwrap_or_else(|why| panic!("{label}: {why}"));
-                assert_eq!(files_of(&logs[0]).paths, [pattern], "{label}");
+                assert_eq!(files_of(&logs[0]).paths, patterns, "{label}");
             }
             Err(needle) => {
                 let why = got.err().unwrap_or_else(|| panic!("{label}: found logs"));
@@ -367,6 +377,13 @@ fn iis_is_found_from_its_install_key_and_adds_the_http_sys_error_log() {
     let logs = resolve(moved.as_ref()).unwrap().remove(0).2;
     assert_eq!(files_of(&logs[2]).paths, [r"E:\http\HTTPERR\httperr*.log"]);
 
+    let relative = defined(
+        "iis",
+        &iis_host().text(HTTP, "ErrorLoggingDir", "http").machine(),
+    );
+    let logs = resolve(relative.as_ref()).unwrap().remove(0).2;
+    assert_eq!(parts(&logs), ["w3c", "ncsa"]);
+
     let off = defined(
         "iis",
         &iis_host().number(HTTP, "EnableErrorLogging", 0).machine(),
@@ -392,10 +409,14 @@ fn iis_skip_reasons_name_the_step_that_failed() {
             .folder(r"D:\inetsrv")
             .machine(),
     );
-    let why = resolve(no_config.as_ref()).unwrap_err();
+    let copy = no_config.installed().unwrap().remove(0);
+    let config = no_config.config_of(&copy).unwrap();
+    let logs = no_config.logs_from(&copy, &config).unwrap();
+    assert_eq!(parts(&logs.sources), ["httperr"]);
     assert!(
-        why.contains(r"D:\inetsrv\config\applicationHost.config does not exist"),
-        "{why}"
+        logs.refused[0].starts_with(r"D:\inetsrv\config\applicationHost.config: "),
+        "{:?}",
+        logs.refused
     );
 
     let gone = defined(
@@ -1030,6 +1051,19 @@ fn each_dns_profile_keeps_the_legs_it_names() {
             assert_eq!(got, want, "{profile:?} {direction} {kind}");
         }
     }
+
+    // A dynamic update is a query of the zone's SOA record in every field but its opcode.
+    let filter = RecordFilter::new(&default_rules(), false, Arc::new(|| {}))
+        .unwrap()
+        .unwrap();
+    let mut update = dns_record("inbound", "query");
+    update.event["dns"]["op_code"] = json!("UPDATE");
+    update.event["dns"]["id"] = json!("0a1b");
+    assert!(filter.apply(&mut update));
+    assert_eq!(
+        update.event,
+        json!({"dns": {"type": "query", "op_code": "UPDATE"}})
+    );
 }
 
 #[test]

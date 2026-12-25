@@ -66,14 +66,15 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - `crates/agent-core/tests/integration.rs`: the integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/`.
 - `crates/agent-core/tests/own_events.rs`: a separate test binary, because the log layer it installs is the process's global subscriber.
 - `tests/smoke.rs`: runs the built binary for version, `validate`, a tailed line reaching a sink, and a config reload.
-- `fuzz/`: one cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point. CI also runs every target nightly.
+- `fuzz/`: cargo-fuzz targets for the parsers of untrusted input in `agent-core` and `agent-windows`, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point. CI also runs every target nightly.
 
 ### Commands that test a change
 
 - `cargo clippy --workspace --lib --bins --features jemalloc -- -D warnings` lints as CI does. CI lints tests with `unwrap`, `expect` and `panic` allowed, so `--all-targets -D warnings` fails on the unwraps in the test helpers where CI passes.
-- `cargo nextest run --workspace --features jemalloc` runs every test.
-- `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked`. `RUSTC_BOOTSTRAP=1` lets the pinned stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
-- `cargo bench --bench instr --features bench-internals,jemalloc -- --default-tool=perf` counts the instructions the hot paths take, on Linux. A change to one of the files [performance.md](docs/performance.md) lists needs a before and after. CI never runs it.
+- `cargo nextest run --workspace --features jemalloc,bench-internals` runs the workspace tests CI runs on your OS. CI also runs the FIPS and installer tests.
+- `env HYPERI_AGENT_WRITE_SCHEMA=1 cargo nextest run -p agent-core -E 'test(the_committed_schemas)'` rewrites `schema/` after a change to a config key. `hyperi-ai docs gen --surface json-schema` makes `docs/reference/` from it, and `uv run installer/admx/generate.py` makes the Group Policy and Jamf templates.
+- `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked` and `mkdir -p fuzz/corpus/<target>`. `RUSTC_BOOTSTRAP=1` lets the stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
+- `cargo bench --bench instr --features bench-internals,jemalloc -- --default-tool=perf` counts the instructions the hot paths take, on Linux, once its runner is installed ([performance.md](docs/performance.md)). A change to a file that page lists needs a before and after. CI never runs it.
 - `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
 - A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and the agent-windows tests on a Windows host over ssh before you push.
 - `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on any Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.

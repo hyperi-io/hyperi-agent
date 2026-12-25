@@ -403,7 +403,10 @@ impl DefinedService {
         config: &Path,
     ) -> Result<Logs, String> {
         if let Some(handler) = &self.handler {
-            return handler.logs_from(probe, installed, config);
+            let mut logs = handler.logs_from(probe, installed, config)?;
+            logs.refused
+                .extend(self.unit_refusals(probe, self.copy_of(installed).as_deref()));
+            return Ok(logs);
         }
         let mut scope = Scope {
             service: self,
@@ -541,7 +544,16 @@ fn drop_ins(
     let mut folder = config.as_os_str().to_owned();
     folder.push(".d");
     let folder = PathBuf::from(folder);
-    for name in probe.list_dir(&folder).unwrap_or_default() {
+    let names = probe.list_dir(&folder).unwrap_or_else(|why| {
+        if probe.exists(&folder) {
+            reader
+                .passed
+                .notes
+                .push(format!("{}: {why}", folder.display()));
+        }
+        Vec::new()
+    });
+    for name in names {
         if !(has_extension(&name, "yaml") || has_extension(&name, "yml")) {
             continue;
         }

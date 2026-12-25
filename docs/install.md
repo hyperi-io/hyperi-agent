@@ -28,9 +28,15 @@ msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.exa
 
 - The token goes in by file alone, as MSI properties land in the install log.
 - The file must be readable by SYSTEM, Administrators, TrustedInstaller and `NT SERVICE\HyperIAgent` alone, in folders only those accounts can change.
-- The account doesn't exist until the service is installed, so grant it by SID before the install: `icacls <file> /grant *S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915:R`.
+- The account doesn't exist until the service is installed, and `icacls` can't grant one Windows doesn't know. The commands below set the rights by its SID, before the install.
 - An install never replaces an existing config, so a later `ENDPOINT` is ignored.
 - The install fails with a message in the log when the drive holding `C:\ProgramData\HyperI\Agent\state` has less than 200 MB free beyond the program files.
+
+```powershell
+$acl = New-Object Security.AccessControl.FileSecurity
+$acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915)')
+Set-Acl C:\ProgramData\Site\token.txt $acl
+```
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
@@ -45,7 +51,9 @@ A newer MSI upgrades in place and keeps the config and state. Installing an olde
 - `feed.json` has not expired
 - the MSI matches the SHA-384 in `feed.json`, or the SHA-256 where a feed has that alone
 
-The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. To go back it fetches the installed release from a `v<version>` folder beside the feed's own, with that release's `feed.json`, signature and MSI. A site feed without that folder has no rollback, and event 41 says so. Trouble the agent had before the update isn't held against the new release. A rollback restores positions from the default state folder alone, not from a `state_dir` the config sets.
+The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`.
+
+It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. To go back it fetches the installed release from a `v<version>` folder beside the feed's own, with that release's `feed.json`, signature and MSI. A site feed without that folder has no rollback, and event 41 says so. Trouble the agent had before the update isn't held against the new release, but three crashes still roll it back. A stopped agent isn't watched. A rollback restores positions from the default state folder alone, not from a `state_dir` the config sets.
 
 `msiexec /x hyperi-agent-<version>.msi /qn /norestart`, or Add or Remove Programs, uninstalls it. The config stays in `C:\ProgramData\HyperI\Agent`, and so does the state.
 
@@ -65,7 +73,7 @@ The package starts the service when the config is there at install, else start i
 - Removing the package keeps the config, the state and the user, and so does `sudo sh install.sh --uninstall` for a tarball install.
 - A first install, from a deb, an rpm or the tarball, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
-Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
+Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent`, `/var/log/hyperi-agent` and a private `/tmp` that goes when the service stops. OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
 ## macOS
 
@@ -92,7 +100,7 @@ A fleet installs the agent with the tool that already manages its hosts, and set
 - Configuration Manager: an application with a Windows Installer deployment type made from the MSI.
 - Group Policy: assign the MSI to computers under Computer Configuration, Policies, Software Settings, Software installation, from a share the computer accounts can read. The ADMX settings go in the same GPO or another. A newer release's package set to upgrade the older one replaces it in place, as every release shares the UpgradeCode `D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC`.
 - Jamf, Intune for Mac or another MDM: push a configuration profile made from the Jamf schema, then run `install.sh` as a root script. Where the macOS endpoint integration runs too, set its `outputs` to `hyperi-agent` in its `io.hyperi.audit` managed preferences, which its forwarder reads when it starts.
-- Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches, and `install.sh` refuses it unless it matches the copy the script carries. Where the fleet tool can, carry the key in your own config rather than fetch it at install. The packaging key's fingerprint is `C08F3236AF2116E9AE2B9485A4930B5339C05336`.
+- Linux, from Ansible, cloud-init or a base image: add the repo and install the `hyperi-agent` package. The repo key is the same one `install.sh` fetches, and `install.sh` rejects it unless it matches the copy the script carries. Where the fleet tool can, carry the key in your own config rather than fetch it at install. The packaging key's fingerprint is `C08F3236AF2116E9AE2B9485A4930B5339C05336`.
 
 ```bash
 # Debian and Ubuntu

@@ -152,17 +152,20 @@ impl Probe for OwnedBy {
             Err(Unread::Untrusted(why)) => why,
             read => return read,
         };
-        let (owner, text) = self
-            .owners
-            .iter()
-            .find_map(|owner| Some((owner, self.inner.read_text_owned_by(path, owner).ok()?)))
-            .ok_or(Unread::Untrusted(refused))?;
-        let mut trusted = self.trusted.lock().unwrap_or_else(PoisonError::into_inner);
-        if !trusted.contains(owner) {
-            trusted.push(owner.clone());
+        for owner in &self.owners {
+            let read = self.inner.read_text_owned_by(path, owner);
+            if matches!(read, Err(Unread::Untrusted(_))) {
+                continue;
+            }
+            if read.is_ok() {
+                let mut trusted = self.trusted.lock().unwrap_or_else(PoisonError::into_inner);
+                if !trusted.contains(owner) {
+                    trusted.push(owner.clone());
+                }
+            }
+            return read;
         }
-        drop(trusted);
-        Ok(text)
+        Err(Unread::Untrusted(refused))
     }
 
     fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {

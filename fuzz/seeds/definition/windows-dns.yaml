@@ -43,6 +43,7 @@ logs:
           action: keep
           fields:
             - event.dns.type
+            - event.dns.op_code
             - event.dns.question.name
             - event.dns.question.type
             - event.dns.response_code

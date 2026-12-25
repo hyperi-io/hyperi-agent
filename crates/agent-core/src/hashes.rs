@@ -211,12 +211,17 @@ mod tests {
                 "auth": { "type": "bearer", "token": "tok-1" },
                 "headers": { "X-Api-Key": "key-1" },
                 "proxy": "http://pxuser:pxpass@proxy.example:3128",
+            }, {
+                "auth": { "type": "basic", "username": "bob", "password": "basicpw" },
+                "proxy": "pxuser:barepx@bare.example:3128",
             }]},
             "other": { "password": null, "name": "kept" },
         });
         redact(&mut value);
         let text = value.to_string();
-        for fake in ["user:pw", "otlppw", "tok-1", "key-1", "pxpass"] {
+        for fake in [
+            "user:pw", "otlppw", "tok-1", "key-1", "pxpass", "basicpw", "barepx",
+        ] {
             assert!(!text.contains(fake), "{fake} survived: {text}");
         }
         for kept in [

@@ -131,6 +131,10 @@ const MAX_BOM: usize = 3;
 /// How much of a file's head is read to find field names a stream was resumed past.
 const NAMES_SCAN_BYTES: usize = 64 * 1024;
 
+/// Lines one CSV record may span. Each line added reads the record again, so a stray quote
+/// must not hold the lines after it for long.
+const MAX_CSV_LINES: usize = 500;
+
 /// How long pieces of a container line wait for the rest when no multiline wait is set. The
 /// same as the default `max_wait_ms` of `multiline`.
 pub const DEFAULT_MAX_WAIT_MS: u64 = 1000;
@@ -1777,7 +1781,8 @@ impl Tail {
             }) if offset <= size => {
                 names = stored_names.filter(|n| format.accepts(n)).or(names);
                 skipping = inside_long_line;
-                offset
+                // A file first seen empty got its byte order mark since.
+                offset.max(bom)
             }
             Some(Position { offset, .. }) => {
                 tracing::warn!(path = %path.display(), offset, size, "file is shorter than its cursor; reading from the start");
@@ -2417,7 +2422,7 @@ impl Shaper<'_> {
     }
 
     /// Joins a CSV line whose quoted field holds a newline to the lines after it, until the
-    /// quote closes, the record fills, or no line comes in the wait.
+    /// quote closes, the record fills or has [`MAX_CSV_LINES`], or no line comes in the wait.
     fn feed_csv_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
         let text = self.line_text(tracked);
         let open = |bytes: &[u8]| bytes.contains(&b'"') && format::unclosed(&text.decode(bytes));
@@ -2432,7 +2437,7 @@ impl Shaper<'_> {
         let done = tracked
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.full || !open(&pending.joined));
+            .is_some_and(|p| p.full || p.lines >= MAX_CSV_LINES || !open(&p.joined));
         if done {
             return self.take_pending(tracked);
         }

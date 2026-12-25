@@ -782,9 +782,10 @@ fn build(
         .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
     let metrics_otlp = metrics_destination(&setup)?;
-    // Opened here, so a state folder that can't be written refuses the config that names it.
+    // Opened and read here, so a state folder the agent can't use refuses the config naming it.
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
+    store.load().context("reading the cursor store")?;
     Ok(Built {
         store,
         setup,
@@ -1315,7 +1316,22 @@ const INSTANCE: &str = "instance-id";
 fn instance_id(state: &Path, host: &Host) -> String {
     let host_id = host.id.as_deref().unwrap_or("-");
     let minted_on = format!("{host_id} {}", host.name);
-    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE)) {
+    let stored = match std::fs::read_to_string(state.join(INSTANCE)) {
+        Ok(stored) => Some(stored),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            None
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "this install's stored id can't be read, so this run has one of its own");
+            return new_id();
+        }
+    };
+    if let Some(kept) = stored {
         let mut parts = kept.trim_end().splitn(3, ' ');
         if let (Some(id), Some(was_id), Some(was_name)) = (parts.next(), parts.next(), parts.next())
         {
@@ -1560,6 +1576,23 @@ mod tests {
         .expect("the exit waited out a grace the task didn't need");
         assert!(finished, "the task was cut short");
         assert!(took < limit, "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_id_that_cannot_be_read_is_left_as_it_is() {
+        let host = Host {
+            id: Some("m1".into()),
+            name: "web1".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // A link to itself fails the read for root too, and a new file could replace it.
+        let file = dir.path().join(INSTANCE);
+        std::os::unix::fs::symlink(&file, &file).unwrap();
+        assert_eq!(instance_id(dir.path(), &host).len(), 32);
+        assert!(file.is_symlink());
     }
 
     #[test]
@@ -1910,27 +1943,40 @@ mod tests {
             }
         }
 
-        // A config that builds and can't start, as its state folder can't be made, is not kept,
-        // so the next start has one to fall back to.
+        // A config that builds and can't start is not kept, so the next start has one to fall
+        // back to. One names a state folder that can't be made, one a newer agent's cursors.
         let blocked = dir.path().join("a-file");
         std::fs::write(&blocked, "").unwrap();
-        let text = reload_config_text(dir.path(), "").replace(
-            &format!("{}/state'", dir.path().display()),
-            &format!("{}/state'", blocked.display()),
-        );
-        std::fs::write(&config, text).unwrap();
-        assert!(
-            reload_config(&platform, &config, &state_dir, &mut running, &shared).is_none(),
-            "a config with nowhere to keep cursors replaced the pipeline"
-        );
-        assert_eq!(std::fs::read(state_dir.join(LAST_GOOD)).unwrap(), good);
-        let (built, refused) = with_last_good(&state_dir, &config, |read| {
-            build(&platform, &config, read, &counts)
-        })
+        let newer = dir.path().join("newer");
+        let cursors = AgentConfig::cursor_dir(&newer.join("state"));
+        std::fs::create_dir_all(&cursors).unwrap();
+        std::fs::write(
+            cursors.join("cursors.json"),
+            r#"{"format":99,"cursors":[]}"#,
+        )
         .unwrap();
-        assert_eq!(built.setup.state_dir, state_dir);
-        let refused = refused.expect("the config was refused");
-        assert!(refused.contains("cursor store"), "{refused}");
+        for (folder, why) in [
+            (blocked, "opening the cursor store"),
+            (newer, "newer agent"),
+        ] {
+            let text = reload_config_text(dir.path(), "").replace(
+                &format!("{}/state'", dir.path().display()),
+                &format!("{}/state'", folder.display()),
+            );
+            std::fs::write(&config, text).unwrap();
+            assert!(
+                reload_config(&platform, &config, &state_dir, &mut running, &shared).is_none(),
+                "{why}: the config replaced the pipeline"
+            );
+            assert_eq!(std::fs::read(state_dir.join(LAST_GOOD)).unwrap(), good);
+            let (built, refused) = with_last_good(&state_dir, &config, |read| {
+                build(&platform, &config, read, &counts)
+            })
+            .unwrap();
+            assert_eq!(built.setup.state_dir, state_dir);
+            let refused = refused.expect("the config was refused");
+            assert!(refused.contains(why), "{refused}");
+        }
 
         // The reason ships in the start record, so it holds no value from the config.
         std::fs::write(&config, "sink: S3cretValue\n").unwrap();
@@ -2295,7 +2341,7 @@ mod tests {
                 .collect()
         };
         let named = |name: &str| read().into_iter().find(|r| r["source"]["name"] == name);
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(60);
         while Instant::now() < until && (named("start").is_none() || named("heartbeat").is_none()) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

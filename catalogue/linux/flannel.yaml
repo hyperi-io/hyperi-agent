@@ -7,7 +7,7 @@
 #
 # Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
 # The flannel manifest installs into kube-flannel, older manifests into kube-system. Canal runs
-# Flannel as the kube-flannel container of its canal pods. k3s runs Flannel inside its own
+# Flannel as the kube-flannel container of its canal pods, rke2-canal on RKE2. k3s runs Flannel inside its own
 # process, so k3s.yaml's journal holds it there.
 
 id: flannel
@@ -25,4 +25,5 @@ logs:
       - /var/log/pods/kube-flannel_kube-flannel-ds-*_*/kube-flannel/*.log
       - /var/log/pods/kube-system_kube-flannel-ds-*_*/kube-flannel/*.log
       - /var/log/pods/kube-system_canal-*_*/kube-flannel/*.log
+      - /var/log/pods/kube-system_rke2-canal-*_*/kube-flannel/*.log
     fields: cri

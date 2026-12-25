@@ -44,6 +44,10 @@ pub enum Delivery {
     },
 }
 
+/// The most a batch's buffer takes ahead of need. One long line at the head of a batch says
+/// nothing of the rest, and past this the buffer grows as it fills.
+const MAX_RESERVE: usize = 4 << 20;
+
 /// Each record of `batch` as JSON, all slices of one buffer, so a batch costs one allocation.
 pub(crate) fn json_payloads(batch: &[Record]) -> Result<Vec<Bytes>, serde_json::Error> {
     let Some((first, rest)) = batch.split_first() else {
@@ -51,7 +55,8 @@ pub(crate) fn json_payloads(batch: &[Record]) -> Result<Vec<Bytes>, serde_json::
     };
     let mut buf = serde_json::to_vec(first)?;
     // Sized from the first record with a quarter spare, so the loop rarely grows it.
-    buf.reserve(buf.len().saturating_mul(rest.len()).saturating_mul(5) / 4);
+    let expected = buf.len().saturating_mul(rest.len()).saturating_mul(5) / 4;
+    buf.reserve(expected.min(MAX_RESERVE));
     let mut ends = Vec::with_capacity(batch.len());
     ends.push(buf.len());
     for record in rest {

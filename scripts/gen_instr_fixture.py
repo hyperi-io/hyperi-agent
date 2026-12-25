@@ -15,6 +15,7 @@ can't agree with itself.
     scripts/gen_instr_fixture.py --check    # fail when a committed file differs
 """
 
+import argparse
 import json
 import random
 import sys
@@ -212,7 +213,11 @@ def files() -> dict[Path, str]:
 
 def main() -> int:
     """Write the files, or with --check return 1 when a committed one differs."""
-    check = "--check" in sys.argv[1:]
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
+    parser.add_argument(
+        "--check", action="store_true", help="write nothing, fail on a difference"
+    )
+    check = parser.parse_args().check
     stale = 0
     for path, text in files().items():
         if not check:

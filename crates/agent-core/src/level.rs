@@ -184,6 +184,12 @@ impl Meter {
         }
     }
 
+    /// Stops counting a stream whose file is gone.
+    fn forget(&self, stream: &StreamId) {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        counts.remove(stream);
+    }
+
     fn snapshot(&self) -> HashMap<StreamId, u64> {
         self.counts
             .lock()
@@ -616,13 +622,18 @@ impl Run {
         if envelope.record.is_some() {
             self.meter.add(&envelope.stream);
         }
+        if envelope.cursor.is_forget() {
+            self.meter.forget(&envelope.stream);
+        }
         remember(&mut self.cursors, &envelope.stream, &envelope.cursor);
         self.out.send(envelope).await.map_err(|_| Closed)
     }
 }
 
 fn remember(cursors: &mut Cursors, stream: &StreamId, cursor: &Cursor) {
-    if let Some(kept) = cursors.get_mut(stream) {
+    if cursor.is_forget() {
+        cursors.remove(stream);
+    } else if let Some(kept) = cursors.get_mut(stream) {
         kept.clone_from(cursor);
     } else {
         cursors.insert(stream.clone(), cursor.clone());
@@ -641,6 +652,19 @@ mod tests {
     use super::*;
 
     const MIN: Duration = Duration::from_mins(1);
+
+    #[test]
+    fn a_stream_that_is_gone_is_neither_counted_nor_resumed() {
+        let (stream, meter) = (StreamId("file:app:1".into()), Meter::default());
+        let mut cursors = Cursors::new();
+        meter.add(&stream);
+        remember(&mut cursors, &stream, &Cursor(vec![7].into()));
+        assert_eq!((meter.snapshot().len(), cursors.len()), (1, 1));
+
+        meter.forget(&stream);
+        remember(&mut cursors, &stream, &Cursor::forget());
+        assert_eq!((meter.snapshot().len(), cursors.len()), (0, 0));
+    }
 
     /// A name, the setting and the platform's selection, the budget, the rates, and the level and change after each.
     type Case = (

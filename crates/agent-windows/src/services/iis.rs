@@ -39,22 +39,35 @@ impl Handler for IisLogs {
             &config.to_string_lossy(),
             r"config\applicationHost.config",
         ));
-        if !probe.exists(&file) {
-            return Err(format!("{} does not exist", file.display()));
-        }
-        let xml = probe.read_text(&file)?;
-        let mut logs = logs_from_application_host(&xml, &env)?;
-        if let Some(dir) = httperr_dir(
+        // Users may read HTTPERR, so it is read where the agent's account can't open IIS's config.
+        let sites = probe
+            .read_text(&file)
+            .map_err(String::from)
+            .and_then(|xml| logs_from_application_host(&xml, &env))
+            .map_err(|why| format!("{}: {why}", file.display()));
+        let (mut logs, mut refused) = match sites {
+            Ok(logs) => (logs, Vec::new()),
+            Err(why) => (Vec::new(), vec![why]),
+        };
+        match httperr_dir(
             probe.dword(HTTP_KEY, "EnableErrorLogging"),
             probe.string(HTTP_KEY, "ErrorLoggingDir").as_deref(),
             &env,
-        )? {
-            logs.push(file_log(
+        ) {
+            Ok(Some(dir)) => logs.push(file_log(
                 "httperr",
                 vec![join(&escape_glob(&dir), r"HTTPERR\httperr*.log")],
-            ));
+            )),
+            Ok(None) => {}
+            Err(why) => refused.push(why),
         }
-        Ok(logs.into())
+        if logs.is_empty() && !refused.is_empty() {
+            return Err(refused.join("; "));
+        }
+        Ok(Logs {
+            sources: logs,
+            refused,
+        })
     }
 }
 
@@ -103,12 +116,18 @@ impl Kind {
         }
     }
 
-    const fn prefix(self) -> &'static str {
+    /// The file names in UTF-8, then those IIS writes with `logInUTF8` off.
+    const fn names(self) -> [&'static str; 2] {
         match self {
-            Self::W3c => "u_ex",
-            Self::Iis => "u_in",
-            Self::Ncsa => "u_nc",
+            Self::W3c => ["u_ex*.log", "ex*.log"],
+            Self::Iis => ["u_in*.log", "in*.log"],
+            Self::Ncsa => ["u_nc*.log", "nc*.log"],
         }
+    }
+
+    /// The patterns that match this kind's files in `folder`.
+    fn patterns(self, folder: &str) -> [String; 2] {
+        self.names().map(|name| join(folder, name))
     }
 }
 
@@ -169,9 +188,10 @@ pub fn logs_from_application_host(
                 return Err("centralW3CLogFile is disabled".into());
             }
             let dir = absolute_dir(dir, env).map_err(|why| format!("centralW3CLogFile: {why}"))?;
+            let folder = join(&escape_glob(&dir), "W3SVC");
             Ok(vec![w3c_source(
                 Kind::W3c,
-                [join(&escape_glob(&dir), "u_ex*.log")].into(),
+                Kind::W3c.patterns(&folder).into(),
             )])
         }
         _ => site_logs(host, env),
@@ -238,10 +258,10 @@ fn site_logs(
             }
             (false, _) => "W3SVC*".to_owned(),
         };
-        patterns.entry(kind).or_default().insert(join(
-            &join(&escape_glob(&dir), &folder),
-            &format!("{}*.log", kind.prefix()),
-        ));
+        patterns
+            .entry(kind)
+            .or_default()
+            .extend(kind.patterns(&join(&escape_glob(&dir), &folder)));
     };
 
     add("the site defaults", None, None);

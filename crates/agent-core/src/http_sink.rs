@@ -138,15 +138,14 @@ impl ProxySetting {
     }
 }
 
-/// `url` with any `user:password@` left out of its authority.
+/// `url` with any `user:password@` left out of its authority. A proxy may have no scheme.
 pub(crate) fn without_userinfo(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_owned();
-    };
+    let start = url.find("://").map_or(0, |at| at + 3);
+    let (scheme, rest) = url.split_at(start);
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
     let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    format!("{scheme}://{host}{tail}")
+    format!("{scheme}{host}{tail}")
 }
 
 /// TLS trust and identity.
@@ -515,6 +514,9 @@ mod tests {
             ("https://u:p@h.example/a@b", "https://h.example/a@b"),
             ("https://u@h.example:8443", "https://h.example:8443"),
             ("https://h.example/p?q=a@b", "https://h.example/p?q=a@b"),
+            ("https://u:p@ss@h.example", "https://h.example"),
+            ("u:p@proxy.example:3128", "proxy.example:3128"),
+            ("proxy.example:3128", "proxy.example:3128"),
             ("not a url", "not a url"),
         ];
         for (url, want) in cases {
