@@ -1,0 +1,300 @@
+{
+  "about": "A version is the limit when it hasn't a name that has to be there.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-version-limit-required",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "groups": {
+      "allow": [
+        "MLKEM1024",
+        "x25519"
+      ],
+      "until": [
+        {
+          "name": "secp256r1",
+          "date": "2026-12-28"
+        },
+        {
+          "name": "secp384r1",
+          "date": "2026-12-27"
+        }
+      ],
+      "require": [
+        "MLKEM1024"
+      ]
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "no-required",
+        "name": "no-required",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/no-required.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519"
+      ],
+      "available": [
+        "x25519",
+        "secp521r1"
+      ]
+    },
+    {
+      "target": {
+        "id": "has-required",
+        "name": "has-required",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-required.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519"
+      ],
+      "available": [
+        "x25519",
+        "MLKEM1024"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "no-required, Key exchange groups: does not meet site-web (missing: MLKEM1024, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/no-required/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "missing: MLKEM1024, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "3be060b1a67b9f8a0f816fa6a47c05213cb6372eb1c2e23983921f1552d86266"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-required",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "no-required",
+        "name": "no-required",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/no-required.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519",
+        "wanted": "MLKEM1024, x25519, secp256r1 until 2026-12-28, secp384r1 until 2026-12-27",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "has-required, Key exchange groups: does not meet site-web (missing: MLKEM1024)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/has-required/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "missing",
+        "status_detail": "missing: MLKEM1024"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "3be060b1a67b9f8a0f816fa6a47c05213cb6372eb1c2e23983921f1552d86266"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-required",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "has-required",
+        "name": "has-required",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-required.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519",
+        "wanted": "MLKEM1024, x25519, secp256r1 until 2026-12-28, secp384r1 until 2026-12-27",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-web: 2 checked, 0 passed, 0 warned, 2 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "3be060b1a67b9f8a0f816fa6a47c05213cb6372eb1c2e23983921f1552d86266"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-required",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 2,
+        "passed": 0,
+        "warned": 0,
+        "failed": 2,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "no-required/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "da2508c14e0597af040af12819967a87223c5d16c77edc782dc77ae3f483aad4",
+        "name": "no-required",
+        "kind": "service"
+      },
+      "has-required/tls.groups": {
+        "status_id": 3,
+        "status_code": "missing",
+        "seen": "da2508c14e0597af040af12819967a87223c5d16c77edc782dc77ae3f483aad4",
+        "name": "has-required",
+        "kind": "service"
+      }
+    }
+  }
+}

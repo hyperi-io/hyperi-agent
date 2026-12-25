@@ -387,7 +387,7 @@ class Verdict:
     values: tuple[str, ...] = ()
 
     def seen(self) -> str:
-        """Return the SHA-256 of every value found, as a list in a record can be cut."""
+        """Return the SHA-256 of every value found, as a record holds one fact's and cuts it."""
         return hashlib.sha256("\n".join(self.values).encode("ascii")).hexdigest()
 
 
@@ -734,14 +734,21 @@ def judge_all(
         if fact["method"] == "live"
     }
     worst: dict[tuple[str, str], tuple[Doc, Doc, Verdict]] = {}
+    values: dict[tuple[str, str], list[str]] = {}
     for fact in (fact for fact in case["facts"] if fact["method"] != "live"):
         check, key = checks[fact["check"]], (fact["target"]["id"], fact["check"])
         if axis := check["want"].get("profile"):
             verdict = judge_axis(fact, tested.get(key), axis, profile, names, today)
         else:
             verdict = judge_value(fact, check)
+        # An empty line between two facts, so a value that moves from one to the other counts.
+        values[key] = (
+            [*values[key], "", *verdict.values] if key in values else [*verdict.values]
+        )
         if key not in worst or rank(verdict) > rank(worst[key][2]):
             worst[key] = (fact, check, verdict)
+    for key, (_, _, verdict) in worst.items():
+        verdict.values = tuple(values[key])
     return list(worst.values())
 
 

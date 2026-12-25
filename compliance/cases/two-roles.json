@@ -188,7 +188,7 @@
       "os-schannel/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "ea664e5cf969b50573c5f49285d7efbb1c7352ba9f9b7af59e1571e53573a74f",
+        "seen": "5267c25a6889e443d58a3216f196800e97e0603eed951a314d746de11bd70d99",
         "name": "Windows default",
         "kind": "os"
       }

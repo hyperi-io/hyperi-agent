@@ -1,0 +1,383 @@
+{
+  "about": "A name on its last day still counts as one the version could be set to.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-version-limit-last-day",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "groups": {
+      "until": [
+        {
+          "name": "secp256r1",
+          "date": "2026-12-28"
+        },
+        {
+          "name": "secp384r1",
+          "date": "2026-12-27"
+        }
+      ]
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "last-day",
+        "name": "last-day",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/last-day.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "secp521r1"
+      ],
+      "available": [
+        "secp256r1"
+      ]
+    },
+    {
+      "target": {
+        "id": "day-after",
+        "name": "day-after",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/day-after.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "secp521r1"
+      ],
+      "available": [
+        "secp384r1"
+      ]
+    },
+    {
+      "target": {
+        "id": "never",
+        "name": "never",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/never.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "secp521r1"
+      ],
+      "available": [
+        "secp521r1"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "last-day, Key exchange groups: does not meet site-web (not allowed: secp521r1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/last-day/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: secp521r1"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "a3a18ebdf9642f1bcc7d4edb1def7ee21b6525e288598d27815fe709c1c7684d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "last-day",
+        "name": "last-day",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/last-day.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "secp521r1",
+        "wanted": "secp256r1 until 2026-12-28, secp384r1 until 2026-12-27",
+        "outside": "secp521r1",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "day-after, Key exchange groups: does not meet site-web (not allowed: secp521r1, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/day-after/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "not allowed: secp521r1, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "a3a18ebdf9642f1bcc7d4edb1def7ee21b6525e288598d27815fe709c1c7684d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "day-after",
+        "name": "day-after",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/day-after.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "secp521r1",
+        "wanted": "secp256r1 until 2026-12-28, secp384r1 until 2026-12-27",
+        "outside": "secp521r1",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "never, Key exchange groups: does not meet site-web (not allowed: secp521r1, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/never/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "not allowed: secp521r1, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "a3a18ebdf9642f1bcc7d4edb1def7ee21b6525e288598d27815fe709c1c7684d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "never",
+        "name": "never",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/never.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "secp521r1",
+        "wanted": "secp256r1 until 2026-12-28, secp384r1 until 2026-12-27",
+        "outside": "secp521r1",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-web: 3 checked, 0 passed, 0 warned, 3 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "a3a18ebdf9642f1bcc7d4edb1def7ee21b6525e288598d27815fe709c1c7684d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-version-limit-last-day",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 3,
+        "passed": 0,
+        "warned": 0,
+        "failed": 3,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "last-day/tls.groups": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "5ac72d0a5c1a44ca4d7c0efbe056bb823e710542fc65327853fe670732126966",
+        "name": "last-day",
+        "kind": "service"
+      },
+      "day-after/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "5ac72d0a5c1a44ca4d7c0efbe056bb823e710542fc65327853fe670732126966",
+        "name": "day-after",
+        "kind": "service"
+      },
+      "never/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "5ac72d0a5c1a44ca4d7c0efbe056bb823e710542fc65327853fe670732126966",
+        "name": "never",
+        "kind": "service"
+      }
+    }
+  }
+}
