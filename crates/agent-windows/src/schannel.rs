@@ -173,20 +173,9 @@ pub use host::os_facts;
 #[cfg(windows)]
 mod host {
     use agent_core::checks::facts::{Fact, Unreadable};
-    use windows_registry::{Key, LOCAL_MACHINE, Type};
 
-    use super::{BTreeMap, Data, WINDOWS, facts};
-    use crate::acl::check_key;
-
-    /// `ERROR_FILE_NOT_FOUND` and `ERROR_ACCESS_DENIED`, as an `HRESULT`.
-    const MISSING: i32 = 0x8007_0002_u32.cast_signed();
-    const DENIED: i32 = 0x8007_0005_u32.cast_signed();
-    /// Cryptographic Operators, who can write the suites on a stock host.
-    const CRYPTO_OPERATORS: &str = "S-1-5-32-569";
-    const LOCAL_SSL: &str =
-        r"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL";
-    /// `NT SERVICE\sppsvc`, which can write the version key on a stock host.
-    const LICENSING: &str = "S-1-5-80-123231216-2592883651-3715271367-3753151631-4175906628";
+    use super::{BTreeMap, Data, facts};
+    use crate::trusted_key::{self, value};
 
     /// The facts on this host's Schannel.
     pub fn os_facts(os_targets: &BTreeMap<String, String>) -> Vec<Fact> {
@@ -194,67 +183,23 @@ mod host {
     }
 
     fn read(path: &str, name: &str) -> Result<Option<Data>, Unreadable> {
-        let Some(key) = open(path)? else {
-            return Ok(None);
-        };
-        let value = match key.get_value(name) {
-            Err(e) if e.code().0 == MISSING => return Ok(None),
-            value => value.map_err(|e| reason(e.code().0))?,
-        };
-        let failed = |_| Unreadable::Error;
-        let texts = match value.ty() {
-            Type::U32 => return Ok(Some(Data::Number(value.try_into().map_err(failed)?))),
-            Type::String => vec![key.get_string(name).map_err(failed)?],
-            Type::MultiString => key.get_multi_string(name).map_err(failed)?,
-            _ => return Err(Unreadable::Error),
-        };
-        let names = texts.iter().flat_map(|text| text.split(','));
-        let names = names.map(|name| name.trim().to_owned());
-        let names = names.filter(|name| !name.is_empty()).collect();
-        Ok(Some(Data::Names(names)))
-    }
-
-    /// The key at `path`, which administrators alone can change. Where it is missing the check
-    /// is on the nearest key above it, as whoever can write that one could add it.
-    fn open(path: &str) -> Result<Option<Key>, Unreadable> {
-        let mut at = path;
-        loop {
-            match LOCAL_MACHINE.open(at) {
-                Ok(key) => {
-                    let also = match at {
-                        WINDOWS => Some(LICENSING),
-                        _ if at.starts_with(LOCAL_SSL) => Some(CRYPTO_OPERATORS),
-                        _ => None,
-                    };
-                    check_key(key.as_raw(), at, also).map_err(|e| {
-                        tracing::debug!("a check could not trust this registry key: {e}");
-                        Unreadable::Untrusted
-                    })?;
-                    return Ok((at == path).then_some(key));
-                }
-                Err(e) if e.code().0 == MISSING => {
-                    (at, _) = at.rsplit_once('\\').ok_or(Unreadable::NotFound)?;
-                }
-                Err(e) => return Err(reason(e.code().0)),
+        Ok(value(path, name)?.map(|data| match data {
+            trusted_key::Data::Number(number) => {
+                Data::Number(u32::try_from(number).unwrap_or(u32::MAX))
             }
-        }
-    }
-
-    const fn reason(code: i32) -> Unreadable {
-        match code {
-            MISSING => Unreadable::NotFound,
-            DENIED => Unreadable::PermissionDenied,
-            _ => Unreadable::Error,
-        }
+            trusted_key::Data::Texts(texts) => {
+                let names = texts.iter().flat_map(|text| text.split(','));
+                let names = names.map(|name| name.trim().to_owned());
+                Data::Names(names.filter(|name| !name.is_empty()).collect())
+            }
+        }))
     }
 
     #[cfg(test)]
     mod tests {
         use agent_core::checks::Shared;
         use agent_core::checks::facts::Found;
-        use windows_registry::CURRENT_USER;
 
-        use super::super::SCHANNEL;
         use super::*;
 
         #[test]
@@ -274,16 +219,6 @@ mod host {
             }
             let suites = facts.iter().find_map(|fact| fact.available.as_ref());
             assert!(suites.is_some_and(|suites| suites.len() > 10), "{suites:?}");
-        }
-
-        #[test]
-        fn a_key_a_user_can_write_is_not_trusted() {
-            let own = CURRENT_USER.open("Software").unwrap();
-            check_key(own.as_raw(), "Software", None).unwrap_err();
-            let system = LOCAL_MACHINE.open(SCHANNEL).unwrap();
-            check_key(system.as_raw(), SCHANNEL, None).unwrap();
-            let missing = format!(r"{SCHANNEL}\Protocols\none\Server");
-            assert_eq!(read(&missing, "Enabled"), Ok(None));
         }
     }
 }

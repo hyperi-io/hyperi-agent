@@ -59,8 +59,10 @@ const CHANGES_FILE: u32 = FILE_WRITE_DATA
     | GENERIC_ALL
     | GENERIC_WRITE;
 /// Rights that change a registry key: its values, the keys in it, or its ACL. The first two are
-/// the bits of [`FILE_WRITE_DATA`] and [`FILE_APPEND_DATA`], and 0x20 makes a link.
-const CHANGES_KEY: u32 = CHANGES_FILE | 0x20;
+/// the bits of [`FILE_WRITE_DATA`] and [`FILE_APPEND_DATA`].
+const CHANGES_KEY: u32 = CHANGES_FILE | KEY_CREATE_LINK;
+/// Makes a link in a key, and changes none of its values.
+const KEY_CREATE_LINK: u32 = 0x20;
 /// Rights on a folder that let what is in it be deleted or renamed away.
 const EMPTIES_FOLDER: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
 const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
@@ -112,15 +114,48 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
     check_trusting(path, Readers::Anyone, &|sid| is_trusted(sid, SYSTEM, None))
 }
 
+/// Whether every local user can read the file at `path`, by the groups they are all in.
+///
+/// # Errors
+///
+/// The call that could not be made.
+pub(crate) fn every_user_reads(path: &Path) -> Result<bool, String> {
+    /// Everyone, Authenticated Users and Users.
+    const ALL: [&str; 3] = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"];
+    let entries = Descriptor::of(path)?.allowed;
+    Ok(entries.is_none_or(|entries| {
+        (entries.iter()).any(|(sid, mask)| mask & READS != 0 && ALL.contains(&sid.as_str()))
+    }))
+}
+
+/// The SID of the account that owns the file at `path`.
+///
+/// # Errors
+///
+/// The call that could not be made.
+pub(crate) fn owner(path: &Path) -> Result<String, String> {
+    Descriptor::of(path).map(|descriptor| descriptor.owner)
+}
+
 /// Whether an administrator alone can change the open registry key `key`, at `path`, or the
-/// account `also` as well.
+/// account `also` as well. With `values_alone` anyone may make a link in it.
 ///
 /// # Errors
 ///
 /// Names the account and the right that fail the check, or the call that could not be made.
-pub(crate) fn check_key(key: HANDLE, path: &str, also: Option<&str>) -> Result<(), String> {
+pub(crate) fn check_key(
+    key: HANDLE,
+    path: &str,
+    also: Option<&str>,
+    values_alone: bool,
+) -> Result<(), String> {
+    let rights = if values_alone {
+        CHANGES_KEY & !KEY_CREATE_LINK
+    } else {
+        CHANGES_KEY
+    };
     Descriptor::of_handle(key, SE_REGISTRY_KEY, Path::new(path))?
-        .refuse(CHANGES_KEY, &|sid| is_trusted(sid, SYSTEM, also), "change")
+        .refuse(rights, &|sid| is_trusted(sid, SYSTEM, also), "change")
         .map_err(|e| format!("{path}: {e}"))
 }
 

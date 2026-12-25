@@ -14,7 +14,7 @@ use std::path::Path;
 
 use super::Unread;
 use crate::checks::facts::Unreadable;
-use crate::secret::{SecretFileError, check_trusted_path, check_trusted_path_owned_by, is_file_at};
+use crate::secret::{check_trusted_path, check_trusted_path_owned_by, is_file_at};
 
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 4 << 20;
@@ -27,10 +27,12 @@ const MAX_CONFIG_BYTES: u64 = 4 << 20;
 /// Why the file was not read.
 pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> {
     let trust = |path: &Path| {
-        owner.map_or_else(
-            || check_trusted_path(path),
-            |owner| check_trusted_path_owned_by(path, owner),
-        )
+        owner
+            .map_or_else(
+                || check_trusted_path(path),
+                |owner| check_trusted_path_owned_by(path, owner),
+            )
+            .map_err(|e| e.to_string())
     };
     read(path, trust).map_err(|(why, text)| match why {
         Unreadable::Untrusted => Unread::Untrusted(text),
@@ -45,10 +47,13 @@ pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> 
 ///
 /// Why the file was not read, as a record has it.
 pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreadable> {
-    told(path, |path| {
+    read_where(path, |path| {
         let as_root = check_trusted_path_owned_by(path, "root");
         let by_one = |owner: &String| check_trusted_path_owned_by(path, owner).is_ok();
-        as_root.or_else(|e| owners.iter().any(by_one).then_some(()).ok_or(e))
+        as_root.or_else(|e| {
+            let is_trusted = owners.iter().any(by_one);
+            is_trusted.then_some(()).ok_or_else(|| e.to_string())
+        })
     })
 }
 
@@ -58,11 +63,18 @@ pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreada
 ///
 /// Why the file was not read, as a record has it.
 pub fn read_public(path: &Path) -> Result<Vec<u8>, Unreadable> {
-    told(path, |_| Ok(()))
+    read_where(path, |_| Ok(()))
 }
 
-/// [`read`], with the reason in the log.
-fn told(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, Unreadable> {
+/// A file of at most 4 MiB that passes `trust`, which says why where it doesn't.
+///
+/// # Errors
+///
+/// Why the file was not read, as a record has it. The log has the rest.
+pub fn read_where(
+    path: &Path,
+    trust: impl Fn(&Path) -> Result<(), String>,
+) -> Result<Vec<u8>, Unreadable> {
     read(path, trust).map_err(|(why, text)| {
         tracing::debug!(path = %path.display(), "a check could not read this file: it {text}");
         why
@@ -70,7 +82,7 @@ fn told(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, Unreadab
 }
 
 /// Whether the accounts that can change a file are ones to trust.
-type Trust = Result<(), SecretFileError>;
+type Trust = Result<(), String>;
 
 fn read(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, (Unreadable, String)> {
     let failed = |e: std::io::Error| (reason(&e), format!("cannot be opened: {e}"));
@@ -106,7 +118,7 @@ fn read_checked(
     trust: impl Fn(&Path) -> Trust,
 ) -> Result<Vec<u8>, (Unreadable, String)> {
     let failed = |e: std::io::Error| (reason(&e), format!("cannot be read: {e}"));
-    trust(path).map_err(|e| (Unreadable::Untrusted, e.to_string()))?;
+    trust(path).map_err(|e| (Unreadable::Untrusted, e))?;
     if !is_file_at(&file, path).map_err(failed)? {
         let why = "was replaced while it was checked".to_owned();
         return Err((Unreadable::Untrusted, why));
@@ -143,7 +155,9 @@ mod tests {
         fs::remove_file(&link).unwrap();
         symlink(dir.path().join("second"), &link).unwrap();
         assert_eq!(
-            read_checked(opened, &link, check_trusted_path),
+            read_checked(opened, &link, |path| {
+                check_trusted_path(path).map_err(|e| e.to_string())
+            }),
             Err((
                 Unreadable::Untrusted,
                 "was replaced while it was checked".to_owned()

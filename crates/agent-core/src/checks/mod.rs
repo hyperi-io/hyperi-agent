@@ -23,6 +23,7 @@ pub mod facts;
 pub mod judge;
 mod names;
 mod profile;
+pub mod site;
 pub mod source;
 mod spec;
 pub mod state;

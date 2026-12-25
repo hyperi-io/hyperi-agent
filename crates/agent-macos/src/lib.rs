@@ -16,6 +16,8 @@ mod host;
 mod net;
 #[cfg(target_os = "macos")]
 pub mod service_log;
+#[cfg(target_os = "macos")]
+mod site;
 mod tls;
 pub mod unified_log;
 
@@ -98,6 +100,9 @@ impl Platform for MacosPlatform {
                 defaults,
                 ..
             } => tls::os_facts(os_targets, defaults),
+            #[cfg(target_os = "macos")]
+            FactRequest::Site(checks) => site::site_facts(checks),
+            #[cfg(not(target_os = "macos"))]
             FactRequest::Site(_) => Vec::new(),
         }
     }

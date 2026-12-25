@@ -381,9 +381,9 @@ fn unread(checks: &[Check], facts: &mut Vec<Fact>) {
             continue;
         }
         let method = match &check.read {
-            Some(Read::Setting(_)) => Method::Config,
             Some(Read::Registry(_)) => Method::Registry,
-            _ => Method::Api,
+            Some(Read::Service(_)) => Method::Api,
+            _ => Method::Config,
         };
         let why = Found::Unreadable(Unreadable::Error);
         let target = check.site_target();

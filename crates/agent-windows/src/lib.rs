@@ -44,7 +44,11 @@ mod schannel;
 pub mod service;
 pub mod services;
 #[cfg(windows)]
+pub mod site;
+#[cfg(windows)]
 pub mod tap_pipe;
+#[cfg(windows)]
+mod trusted_key;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -177,7 +181,7 @@ impl Platform for WindowsPlatform {
         use agent_core::checks::facts::FactRequest;
         match *request {
             FactRequest::Tls { os_targets, .. } => schannel::os_facts(os_targets),
-            FactRequest::Site(_) => Vec::new(),
+            FactRequest::Site(checks) => site::site_facts(checks),
         }
     }
 

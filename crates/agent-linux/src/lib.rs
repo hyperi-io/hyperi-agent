@@ -18,6 +18,8 @@ pub mod net;
 #[cfg(target_os = "linux")]
 pub mod notify;
 pub mod services;
+#[cfg(unix)]
+mod site;
 mod tls;
 
 use std::collections::BTreeSet;
@@ -153,6 +155,9 @@ impl Platform for LinuxPlatform {
                 defaults,
                 ..
             } => tls::os_facts(os_targets, defaults, tls::Versions::default()),
+            #[cfg(unix)]
+            FactRequest::Site(checks) => site::site_facts(checks),
+            #[cfg(not(unix))]
             FactRequest::Site(_) => Vec::new(),
         }
     }

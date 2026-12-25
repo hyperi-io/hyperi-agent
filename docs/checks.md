@@ -81,7 +81,27 @@ checks:
 | `file` | A file's owner, group or mode, never its content |
 | `service` | Whether a service is running or enabled |
 
-`format` is `ini`, `key-value`, `words` (`key value`), `json` or `yaml`. `want` is `one_of`, `none_of`, `at_least` with a dotted version, or `present`. An id starts with `site.` and is never used twice. Quote `"no"` and `"yes"`, which YAML otherwise reads as booleans. A boolean is compared, and shown, as `true` or `false`.
+`want` is `one_of`, `none_of`, `at_least` with a dotted version, or `present`. An id starts with `site.` and is never used twice. Quote `"no"` and `"yes"`, which YAML otherwise reads as booleans. A boolean is compared, and shown, as `true` or `false`.
+
+What a config file has to be:
+
+- One that root (on Windows an administrator) alone can change, and that every local user can read. `/etc/ssh/sshd_config` and its `.d` folder are read whatever their mode.
+- `format` is `ini`, `key-value`, `words` (`key value`), `json` or `yaml`. Every value the key has is compared, not only the last, and the first three ignore the case of a key.
+- `section` is the `[section]` of an `ini` file, or the path to the key in JSON and YAML, such as `authentication.anonymous`. Without one the key counts wherever it is.
+- A file named by an `include` line is read too. `default` is used only when all of them were read. A folder include (`includedir`) is reported as `error`, as each program picks its own files from the folder.
+
+What the others give:
+
+| `read` | Linux | Windows | macOS |
+|---|---|---|---|
+| `file` `owner`, `group` | Name, or number | SID of the owner | Name, or number |
+| `file` `mode` | `0640` | `error` | `0640` |
+| `service` name | systemd unit | Service name | launchd label |
+| `running` | Its cgroup | Service manager | `error` |
+| `enabled` | Another unit wants it | Not manual or disabled | Not disabled |
+| `package` name | Package | Name in Installed apps | Installer identifier |
+
+A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
 
 There is no reader that runs a command. A site with a script runs it from its own scheduler and logs the result for the agent to collect. The rest is in [the checks schema](../compliance/schema/checks.schema.json).
 

@@ -50,7 +50,7 @@ pub(crate) use agent_core::catalogue::found::{
 
 /// The folders systemd reads unit files from, highest precedence first. It writes units of its
 /// own to the generator folders, such as one for a service that ships only an init script.
-const UNIT_DIRS: &[&str] = &[
+pub(crate) const UNIT_DIRS: &[&str] = &[
     "/etc/systemd/system",
     "/run/systemd/system",
     "/run/systemd/generator",
