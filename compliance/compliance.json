@@ -6011,6 +6011,46 @@
                 ]
               },
               {
+                "from": "1.25",
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2",
+                  "TLSv1.3"
+                ]
+              },
+              {
+                "from": "1.23.4",
+                "release": [
+                  "ngx"
+                ],
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2",
+                  "TLSv1.3"
+                ]
+              },
+              {
+                "from": "1.9.1",
+                "release": [
+                  "ngx"
+                ],
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2"
+                ]
+              },
+              {
+                "from": "1.14",
+                "release": [
+                  "el8",
+                  "el9"
+                ],
+                "library": true
+              },
+              {
                 "from": "1.23.4",
                 "values": [
                   "TLSv1",

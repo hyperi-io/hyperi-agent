@@ -11,7 +11,8 @@ use std::fs;
 use serde_json::json;
 
 use super::*;
-use crate::checks::Shared;
+use crate::checks::{Files, Shared};
+use crate::discover;
 
 /// A host whose files are real and whose other answers are fixed.
 struct TestHost;
@@ -203,18 +204,95 @@ fn a_tree_gives_a_key_by_its_path_or_wherever_it_is() {
     }
 }
 
-#[test]
-fn the_check_in_the_docs_works_as_printed() {
+/// The YAML example at `n` under "Adding a check of your own" in docs/checks.md.
+fn printed(n: usize) -> Value {
     let docs = include_str!("../../../../docs/checks.md");
     let (_, after) = docs.split_once("## Adding a check of your own").unwrap();
-    let yaml = after
-        .split("```")
-        .nth(1)
-        .unwrap()
-        .trim_start_matches("yaml");
+    let yaml = after.split("```yaml").nth(n + 1).unwrap();
+    let yaml = yaml.split("```").next().unwrap();
     let profile = scalo::yaml::Profile::Config;
     let printed = scalo::yaml::from_str_reporting::<Value>(yaml, "docs/checks.md", profile);
-    let printed = printed.unwrap().value;
+    printed.unwrap().value
+}
+
+/// An nginx whose config is at `/etc/nginx/nginx.conf`.
+struct Nginx;
+
+impl discover::Service for Nginx {
+    fn id(&self) -> &'static str {
+        "nginx"
+    }
+
+    fn installed(&self) -> Result<Vec<discover::Installed>, String> {
+        Ok(vec![discover::Installed {
+            instance: None,
+            detail: String::new(),
+        }])
+    }
+
+    fn config_of(&self, _: &discover::Installed) -> Result<PathBuf, String> {
+        Ok(PathBuf::from("/etc/nginx/nginx.conf"))
+    }
+
+    fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {
+        unimplemented!("a check reads no log")
+    }
+}
+
+/// The text of every file there is.
+struct OneText(&'static str);
+
+impl Files for OneText {
+    fn text(&self, _: &Path, _: &[String]) -> Result<String, Unreadable> {
+        Ok(self.0.to_owned())
+    }
+
+    fn certificate(&self, _: &Path) -> Result<Vec<u8>, Unreadable> {
+        unimplemented!("a setting is no certificate")
+    }
+
+    fn list(&self, _: &Path) -> Result<Vec<String>, Unreadable> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn the_service_check_in_the_docs_works_as_printed() {
+    let shared = Shared::built_in().unwrap();
+    let read = &printed(1)["read"];
+    let nginx: [std::sync::Arc<dyn discover::Service>; 1] = [std::sync::Arc::new(Nginx)];
+    let set =
+        "http { server { ssl_protocols TLSv1.2 TLSv1.3; } server { ssl_protocols TLSv1.3; } }";
+    let given = |read: Value, services: &[_], text| {
+        let host = OnHost {
+            found: services,
+            overrides: &BTreeMap::new(),
+            files: &OneText(text),
+            packages: &|_| Err(Unreadable::Error),
+        };
+        let checks = checks(&[read]);
+        assert_eq!(site_facts(&checks, &TestHost), []);
+        let facts = service_facts(&checks, &shared, &host);
+        (found(&facts), facts[0].method)
+    };
+    let both = given(read.clone(), &nginx, set);
+    assert_eq!(
+        both,
+        (vec!["TLSv1.2 TLSv1.3|TLSv1.3".to_owned()], Method::Config)
+    );
+    let one = |text: &str| vec![text.to_owned()];
+    assert_eq!(given(read.clone(), &[], set).0, one("!not_found"));
+    let mut read = read.clone();
+    read["setting"]["default"] = json!("TLSv1.2");
+    let unset = given(read.clone(), &nginx, "http { server { } }");
+    assert_eq!(unset, (one("TLSv1.2"), Method::Default));
+    read["setting"]["service"] = json!("no-such-entry");
+    assert_eq!(given(read, &nginx, set).0, one("!error"));
+}
+
+#[test]
+fn the_check_in_the_docs_works_as_printed() {
+    let printed = printed(0);
     let check = Check::parse(&printed["checks"]["site"][0]).unwrap();
     let facts = site_facts(std::slice::from_ref(&check), &TestHost);
     assert_eq!(found(&facts), ["no"]);
@@ -230,7 +308,6 @@ fn each_reader_has_its_fact_and_one_a_host_lacks_is_an_error() {
         json!({"service": {"name": "sshd", "property": "running"}}),
         json!({"service": {"name": "none", "property": "enabled"}}),
         json!({"registry": {"key": r"HKLM\SOFTWARE\X", "value": "y", "default": 1}}),
-        json!({"setting": {"service": "nginx", "key": "ssl_protocols", "default": "x"}}),
         json!({"setting": {"file": "/none/app.conf", "format": "ini", "key": "x", "default": "x"}}),
     ];
     let facts = site_facts(&checks(&reads), &TestHost);
@@ -241,7 +318,6 @@ fn each_reader_has_its_fact_and_one_a_host_lacks_is_an_error() {
         "true",
         "!not_found",
         "!error",
-        "!error",
         "!not_found",
     ];
     assert_eq!(found(&facts), expected);
@@ -250,16 +326,7 @@ fn each_reader_has_its_fact_and_one_a_host_lacks_is_an_error() {
     let (config, api) = (Method::Config, Method::Api);
     assert_eq!(
         methods,
-        [
-            config,
-            config,
-            config,
-            api,
-            api,
-            Method::Registry,
-            config,
-            config
-        ]
+        [config, config, config, api, api, Method::Registry, config]
     );
     // The built-in checks are not a site's.
     assert_eq!(

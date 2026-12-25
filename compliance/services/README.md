@@ -7,7 +7,7 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 - Each block of the kind `each` names is judged alone where `when` holds. It has its own setting, or the nearest one round it, or the default. Blocks with the same values give one fact, whose method is `config` when a setting gave any of them.
 - The last value of a key wins, unless `repeat` says each one counts. A setting in `over` wins over them all.
 - The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known. One version that `names.yaml` doesn't have makes them so.
-- A default is the first row that fits. Two versions can be installed side by side, so a config's own `version` counts ahead of a package's. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
+- A default is the first row that fits. A row with a `release` is for one builder's package, as Red Hat's nginx differs from nginx.org's. Two versions can be installed side by side, so a config's own `version` counts ahead of a package's. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
 - A value goes to the judge as it was written, so a keyword such as `HIGH` comes out as not recognised, and never as a pass.
 
 ## Files
@@ -58,3 +58,5 @@ A site's check can name a service in place of a file and a format:
   read: { setting: { service: postgresql, key: log_connections, default: "off" } }
   want: { one_of: ["on", "true", "yes", "1"] }
 ```
+
+The check gets every value the key is given, in whatever block, with one space between its words. A `section` keeps to the blocks of that name, such as `server`. A key can hold the first words of the value too, as in `ssl_conf_command Options`. Several copies of a service count together. A service that isn't installed is `not_found`.

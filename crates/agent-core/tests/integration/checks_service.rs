@@ -1,0 +1,457 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/integration/checks_service.rs
+// Purpose:   The service reader against the shared config cases
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The service reader against `compliance/config-cases`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use agent_core::checks::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
+use agent_core::checks::service::{Copied, Installed, OnHost, Package, facts, read};
+use agent_core::checks::{Files, Shared, Version};
+use agent_core::config::ServiceOverride;
+use agent_core::discover;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The files of a case, by path.
+#[derive(Deserialize)]
+struct Held(BTreeMap<String, Value>);
+
+impl Held {
+    fn get(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
+        let file = self.0.get(path.to_str().unwrap());
+        let file = file.ok_or(Unreadable::NotFound)?;
+        if let Some(text) = file.as_str() {
+            return Ok(text.to_owned());
+        }
+        if let Some(owner) = file["owner"].as_str() {
+            let is_trusted = owners.iter().any(|one| one == owner);
+            let text = file["text"].as_str().unwrap().to_owned();
+            return if is_trusted {
+                Ok(text)
+            } else {
+                Err(Unreadable::Untrusted)
+            };
+        }
+        let why = [
+            ("denied", Unreadable::PermissionDenied),
+            ("writable", Unreadable::Untrusted),
+            ("fill", Unreadable::TooLarge),
+        ];
+        Err(why
+            .into_iter()
+            .find(|(key, _)| file.get(key).is_some())
+            .unwrap()
+            .1)
+    }
+}
+
+impl Files for Held {
+    fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
+        self.get(path, owners)
+    }
+
+    fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
+        self.get(path, &[]).map(String::into_bytes)
+    }
+
+    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+        let names: BTreeSet<String> = (self.0.keys())
+            .filter_map(|path| Path::new(path).strip_prefix(dir).ok())
+            .filter_map(|rest| rest.iter().next())
+            .map(|name| name.to_str().unwrap().to_owned())
+            .collect();
+        if names.is_empty() {
+            return Err(Unreadable::NotFound);
+        }
+        Ok(names.into_iter().collect())
+    }
+}
+
+/// A fact as one line, for a readable difference.
+fn line(check: &str, method: Method, found: &Found) -> String {
+    format!("{check} {method:?} {found:?}")
+}
+
+#[test]
+fn the_reader_gives_the_facts_of_every_config_case() {
+    let shared = Shared::built_in().unwrap();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compliance/config-cases");
+    let (mut count, mut wrong) = (0, Vec::new());
+    for entry in fs::read_dir(cases).unwrap() {
+        let path = entry.unwrap().path();
+        let case: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let text = |key: &str| case[key].as_str().unwrap();
+        let library = case.get("library").map(BTreeMap::deserialize);
+        let files = Held::deserialize(&case["files"]).unwrap();
+        let facts = read(
+            &shared.services[text("service")],
+            &shared,
+            &files,
+            &Installed {
+                version: Version::new(text("version")).as_ref(),
+                package: text("package"),
+                release: case.get("release").map_or("", |one| one.as_str().unwrap()),
+                config: Path::new(text("config")),
+                library: &library.transpose().unwrap().unwrap_or_default(),
+            },
+        );
+        let mut given: Vec<String> = (facts.iter())
+            .map(|one| line(&one.check, one.method, &one.found))
+            .collect();
+        let mut wanted: Vec<String> = (case["facts"].as_array().unwrap().iter())
+            .map(|fact| {
+                let found = if fact["off"] == true {
+                    Found::Off
+                } else if let Some(why) = fact.get("unreadable") {
+                    Found::Unreadable(Unreadable::deserialize(why).unwrap())
+                } else {
+                    Found::Values(Vec::deserialize(&fact["values"]).unwrap())
+                };
+                let method = Method::deserialize(&fact["method"]).unwrap();
+                line(fact["check"].as_str().unwrap(), method, &found)
+            })
+            .collect();
+        given.sort();
+        wanted.sort();
+        count += 1;
+        if given != wanted {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
+        }
+    }
+    assert!(count >= 37, "{count} cases");
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} differ:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_sites_check_gets_every_value_a_services_key_is_given() {
+    let shared = Shared::built_in().unwrap();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compliance/config-cases");
+    let mut count = 0;
+    for entry in fs::read_dir(cases).unwrap() {
+        let path = entry.unwrap().path();
+        let case: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let service = &shared.services[case["service"].as_str().unwrap()];
+        let files = Held::deserialize(&case["files"]).unwrap();
+        let config = Path::new(case["config"].as_str().unwrap());
+        for setting in case["settings"].as_array().into_iter().flatten() {
+            let key = setting["key"].as_str().unwrap();
+            let why = setting.get("unreadable").map(Unreadable::deserialize);
+            let wanted = (
+                Vec::deserialize(&setting["values"]).unwrap(),
+                why.transpose().unwrap(),
+            );
+            let given = service.setting(&files, config, setting["section"].as_str(), key);
+            assert_eq!(given, wanted, "{key} in {}", path.display());
+            count += 1;
+        }
+    }
+    assert!(count >= 11, "{count} settings");
+}
+
+#[test]
+fn a_sites_check_reads_each_copy_of_a_service() {
+    let shared = Shared::built_in().unwrap();
+    let service = &shared.services["postgresql"];
+    let files = json!({ "/a/postgresql.conf": "port = 1", "/b/postgresql.conf": "port = 2" });
+    let port = |copies: Vec<Copy>| {
+        let found: Arc<dyn discover::Service> = Arc::new(FoundService("postgresql", copies));
+        let host = OnHost {
+            found: &[found],
+            overrides: &BTreeMap::new(),
+            files: &Held::deserialize(&files).unwrap(),
+            packages: &|_| Err(Unreadable::Error),
+        };
+        host.setting(service, None, "port")
+    };
+    let a = (Some("a"), Ok("/a/postgresql.conf"));
+    let b = (Some("b"), Ok("/b/postgresql.conf"));
+    let both = vec!["1".to_owned(), "2".to_owned()];
+    assert_eq!(port(vec![a, b]), (both.clone(), None));
+    let gone = (Some("c"), Err("gone"));
+    let not_found = Some(Unreadable::NotFound);
+    assert_eq!(port(vec![a, gone, b]), (both, not_found));
+    assert_eq!(port(vec![]), (Vec::new(), not_found));
+}
+
+#[test]
+fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
+    let shared = Shared::built_in().unwrap();
+    let service = &shared.services["postgresql"];
+    let conf = json!({ "owner": "postgres", "text": "ssl = on\n" });
+    let files = Held::deserialize(json!({
+        "/etc/postgresql/11/main/postgresql.conf": conf,
+        "/var/lib/pgsql/data/postgresql.conf": conf,
+        "/var/lib/pgsql/data/PG_VERSION": { "owner": "postgres", "text": "13\n" },
+        "/srv/pg/postgresql.conf": conf,
+        "/srv/pg/PG_VERSION": "12",
+    }))
+    .unwrap();
+    let packages = BTreeMap::from([("postgresql-17".to_owned(), vec![package("17.2")])]);
+    let versions = |config: &str, instance: Option<&str>, files: &Held| {
+        let copy = Copied {
+            instance,
+            config: Ok(Path::new(config)),
+        };
+        let facts = facts(service, &shared, files, copy, &packages, &BTreeMap::new());
+        let fact = facts.iter().find(|fact| fact.check == "tls.versions");
+        let fact = fact.unwrap();
+        assert_eq!(fact.target.role, Some(End::Server));
+        assert_eq!(fact.target.path, config);
+        let Found::Values(values) = &fact.found else {
+            return (
+                fact.target.id.as_str().to_owned(),
+                fact.target.version.clone(),
+                0,
+            );
+        };
+        (
+            fact.target.id.as_str().to_owned(),
+            fact.target.version.clone(),
+            values.len(),
+        )
+    };
+    let given = |id: &str, version: &str, count: usize| (id.to_owned(), version.to_owned(), count);
+    let debian = "/etc/postgresql/11/main/postgresql.conf";
+    // Version 11 has no setting for the lowest version, so nothing is known of it.
+    assert_eq!(
+        versions(debian, Some("11-main"), &files),
+        given("postgresql:11-main", "11", 0)
+    );
+    let red_hat = "/var/lib/pgsql/data/postgresql.conf";
+    assert_eq!(
+        versions(red_hat, None, &files),
+        given("postgresql", "13", 2)
+    );
+    // A place the entry doesn't list has the package's.
+    assert_eq!(
+        versions("/srv/pg/postgresql.conf", None, &files),
+        given("postgresql", "17.2", 2)
+    );
+    let hostile = Held::deserialize(json!({
+        "/var/lib/pgsql/data/postgresql.conf": conf,
+        "/var/lib/pgsql/data/PG_VERSION": { "owner": "postgres", "text": "s3cret" },
+    }))
+    .unwrap();
+    assert_eq!(
+        versions(red_hat, None, &hostile),
+        given("postgresql", "17.2", 2)
+    );
+}
+
+#[test]
+fn a_packages_release_picks_its_builders_default() {
+    let shared = Shared::built_in().unwrap();
+    let conf = json!({ "/etc/nginx/nginx.conf": "http { server { listen 443 ssl; } }" });
+    let files = Held::deserialize(conf).unwrap();
+    let library = BTreeMap::from([("tls.versions".to_owned(), vec!["TLSv1.3".to_owned()])]);
+    // Red Hat's follows the library, and a plus is one of the marks between two parts.
+    for (release, count) in [
+        ("32.el9_9.2", 1),
+        ("9.module+el8.4.0+542+81547229", 1),
+        ("1.el9.ngx", 3),
+        ("6ubuntu14.25", 3),
+        ("1.xel9", 3),
+        ("", 3),
+    ] {
+        let copy = Copied {
+            instance: None,
+            config: Ok(Path::new("/etc/nginx/nginx.conf")),
+        };
+        let nginx = Package {
+            release: release.to_owned(),
+            ..package("1.20.1")
+        };
+        let packages = BTreeMap::from([("nginx".to_owned(), vec![nginx])]);
+        let service = &shared.services["nginx"];
+        let facts = facts(service, &shared, &files, copy, &packages, &library);
+        let fact = facts.iter().find(|fact| fact.check == "tls.versions");
+        let Found::Values(values) = &fact.unwrap().found else {
+            panic!("{release}: no versions")
+        };
+        assert_eq!(values.len(), count, "{release}: {values:?}");
+    }
+}
+
+#[test]
+fn a_copy_whose_config_cant_be_told_is_unknown_on_each_check() {
+    let shared = Shared::built_in().unwrap();
+    let files = Held(BTreeMap::new());
+    let (packages, library) = (BTreeMap::new(), BTreeMap::new());
+    for service in shared.services.values() {
+        let copy = Copied {
+            instance: Some("no such id"),
+            config: Err(Unreadable::NotFound),
+        };
+        let facts = facts(service, &shared, &files, copy, &packages, &library);
+        assert_eq!(facts.len(), 5, "{}", service.id);
+        for fact in facts {
+            assert_eq!(fact.found, Found::Unreadable(Unreadable::NotFound));
+            assert_eq!(fact.target.id.as_str(), service.id);
+        }
+    }
+}
+
+fn package(version: &str) -> Package {
+    Package {
+        version: version.to_owned(),
+        release: String::new(),
+    }
+}
+
+/// A service discovery finds, with a config or why it has none.
+struct FoundService(&'static str, Vec<Copy>);
+
+/// A copy's instance and config.
+type Copy = (Option<&'static str>, Result<&'static str, &'static str>);
+
+impl discover::Service for FoundService {
+    fn id(&self) -> &str {
+        self.0
+    }
+
+    fn installed(&self) -> Result<Vec<discover::Installed>, String> {
+        let copy = |(instance, _): &Copy| discover::Installed {
+            instance: instance.map(str::to_owned),
+            detail: String::new(),
+        };
+        if self.1.is_empty() {
+            return Err("not here".to_owned());
+        }
+        Ok(self.1.iter().map(copy).collect())
+    }
+
+    fn config_of(&self, copy: &discover::Installed) -> Result<PathBuf, String> {
+        let mut copies = self.1.iter();
+        let one = copies.find(|(instance, _)| *instance == copy.instance.as_deref());
+        one.unwrap().1.map(PathBuf::from).map_err(str::to_owned)
+    }
+
+    fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {
+        unimplemented!("a check reads no log")
+    }
+}
+
+/// The facts on `found`, as `target version path check values`, with one site override for nginx.
+fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<String> {
+    let shared = Shared::built_in().unwrap();
+    let conf = "http { server { listen 443 ssl; ssl_protocols TLSv1.3; } }";
+    let files = json!({ "/etc/nginx/nginx.conf": conf, "/opt/nginx.conf": conf });
+    let site = ServiceOverride {
+        config: nginx.map(PathBuf::from),
+        ..ServiceOverride::default()
+    };
+    let services: Vec<Arc<dyn discover::Service>> = (found.into_iter())
+        .map(|one| Arc::new(one) as Arc<dyn discover::Service>)
+        .collect();
+    let host = OnHost {
+        found: &services,
+        overrides: &BTreeMap::from([("nginx".to_owned(), site)]),
+        files: &Held::deserialize(&files).unwrap(),
+        packages: &|names| {
+            assert!(names.contains(&"nginx-core"), "{names:?}");
+            Ok(BTreeMap::from([(
+                "nginx-core".to_owned(),
+                vec![package("1.28.0")],
+            )]))
+        },
+    };
+    let facts = host.facts(&shared, os).into_iter().map(|fact| {
+        let Target {
+            id, version, path, ..
+        } = &fact.target;
+        format!(
+            "{} {version} {path} {} {:?}",
+            id.as_str(),
+            fact.check,
+            fact.found
+        )
+    });
+    facts.collect()
+}
+
+#[test]
+fn a_detected_service_has_its_config_version_and_library() {
+    let nginx = || {
+        vec![FoundService(
+            "nginx",
+            vec![(None, Ok("/etc/nginx/nginx.conf"))],
+        )]
+    };
+    let is_told = |facts: &[String], line: &str| facts.iter().any(|fact| fact == line);
+
+    let facts = on_host(nginx(), &[], None);
+    let versions = r#"nginx 1.28.0 /etc/nginx/nginx.conf tls.versions Values(["TLSv1.3"])"#;
+    assert!(is_told(&facts, versions), "{facts:#?}");
+
+    let facts = on_host(nginx(), &[], Some("/opt/nginx.conf"));
+    let versions = versions.replace("/etc/nginx/", "/opt/");
+    assert!(is_told(&facts, &versions), "{facts:#?}");
+
+    // Groups that nginx leaves alone are the library's, where one fact says what those are.
+    let of = |found: Found| {
+        let id = TargetId::new("os-openssl").unwrap();
+        let target = Target::new(id, "OpenSSL default".to_owned(), Kind::Os);
+        Fact::new(target, "tls.groups", Method::Default, found)
+    };
+    let known = of(Found::Values(vec!["X25519MLKEM768".to_owned()]));
+    let groups = |os: &[Fact]| {
+        let facts = on_host(nginx(), os, None);
+        let mut all = facts
+            .into_iter()
+            .filter(|fact| fact.contains(" tls.groups "));
+        (all.next().unwrap(), all.next())
+    };
+    let (told, more) = groups(std::slice::from_ref(&known));
+    assert!(told.ends_with(r#"Values(["X25519MLKEM768"])"#), "{told}");
+    assert_eq!(more, None);
+    let partly = of(Found::Unreadable(Unreadable::NotSet));
+    for os in [
+        vec![],
+        vec![known.clone(), partly],
+        vec![known.clone(), known],
+    ] {
+        assert!(groups(&os).0.ends_with("Unreadable(NotSet)"));
+    }
+}
+
+#[test]
+fn a_service_that_is_not_here_or_has_no_config_is_told_apart() {
+    let none: Vec<String> = Vec::new();
+    let not_here = vec![FoundService("nginx", vec![])];
+    assert_eq!(on_host(not_here, &[], None), none);
+    let no_entry = vec![FoundService("bind", vec![(None, Ok("/x"))])];
+    assert_eq!(on_host(no_entry, &[], None), none);
+
+    let copies = vec![
+        (Some("16-main"), Err("gone")),
+        (Some("17-Main"), Err("gone")),
+    ];
+    let services = vec![FoundService("nginx", copies)];
+    let facts = on_host(services, &[], None);
+    for id in ["nginx:16-main", "nginx:17-main"] {
+        let mine = facts
+            .iter()
+            .filter(|fact| fact.starts_with(&format!("{id} ")));
+        let mine: Vec<_> = mine.collect();
+        assert_eq!(mine.len(), 5, "{facts:#?}");
+        assert!(
+            mine.iter()
+                .all(|fact| fact.ends_with("Unreadable(NotFound)"))
+        );
+    }
+}

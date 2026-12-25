@@ -159,6 +159,7 @@ impl Rig {
             program: Some("/usr/bin/hyperi-agent".into()),
             boot: boot.into(),
             checker_hash: Some("a".repeat(64)),
+            ..Settings::default()
         };
         let (world, fake) = (Arc::clone(&self.world), Arc::clone(&self.host));
         let clock = move || {
@@ -442,13 +443,20 @@ async fn a_sites_own_check_is_judged_beside_the_tls_checks() {
             "title": "nginx version in replies",
             "read": { "setting": { "service": "nginx", "key": "server_tokens" } },
             "want": { "one_of": "off" },
+        }, {
+            "id": "site.agent",
+            "title": "Agent version",
+            "read": { "package": { "name": "hyperi-agent" } },
+            "want": { "present": true },
         }]),
         ..ChecksSection::default()
     };
     let running = rig.start("boot-1", section);
     let want = [
         ("site.ssh-root-login", "start", "not_allowed"),
-        ("site.nginx-tokens", "start", "error"),
+        // No nginx is installed, and the host has no answer on packages.
+        ("site.nginx-tokens", "start", "not_found"),
+        ("site.agent", "start", "error"),
         ("site.summary", "start", "fail"),
     ];
     assert_eq!(rig.scan_to("site.summary").await, told(&want));

@@ -10,6 +10,7 @@
     "service": { "description": "An id in services/.", "type": "string" },
     "version": { "description": "The installed version. Empty when it isn't known.", "type": "string" },
     "package": { "description": "The package it came from.", "type": "string" },
+    "release": { "description": "The package's release, when a default goes by it.", "type": "string" },
     "config": { "description": "The config that is read first.", "type": "string" },
     "files": {
       "description": "Every file there is, by path: its text, or what is wrong with it.",
@@ -36,6 +37,22 @@
       "description": "What the host's TLS library uses, by check. A check left out isn't known.",
       "type": "object",
       "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "settings": {
+      "description": "What a site's own check of a key has to get.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "values"],
+        "properties": {
+          "section": { "type": "string" },
+          "key": { "type": "string" },
+          "values": { "description": "Every value it is given, in order.", "type": "array", "items": { "type": "string" } },
+          "unreadable": { "description": "Why there may be more.", "enum": ["permission_denied", "not_found", "too_large", "untrusted", "error"] }
+        }
+      }
     },
     "facts": {
       "type": "array",

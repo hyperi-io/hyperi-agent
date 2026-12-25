@@ -95,11 +95,7 @@ impl Platform for MacosPlatform {
 
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
         match *request {
-            FactRequest::Tls {
-                os_targets,
-                defaults,
-                ..
-            } => tls::os_facts(os_targets, defaults),
+            FactRequest::Tls { shared, .. } => tls::os_facts(&shared.os_targets, &shared.defaults),
             #[cfg(target_os = "macos")]
             FactRequest::Site(checks) => site::site_facts(checks),
             #[cfg(not(target_os = "macos"))]

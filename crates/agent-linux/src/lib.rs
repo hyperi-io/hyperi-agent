@@ -17,6 +17,8 @@ pub mod journald;
 pub mod net;
 #[cfg(target_os = "linux")]
 pub mod notify;
+#[cfg(target_os = "linux")]
+pub mod packages;
 pub mod services;
 #[cfg(unix)]
 mod site;
@@ -28,7 +30,11 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use agent_core::catalogue::Catalogue;
+#[cfg(target_os = "linux")]
+use agent_core::checks::facts::Unreadable;
 use agent_core::checks::facts::{Fact, FactRequest};
+#[cfg(target_os = "linux")]
+use agent_core::checks::service::Packages;
 use agent_core::config::{
     CollectionSection, ConfigError, FileSection, FilterSection, JournaldSection, Level,
     SourceSection, StartSection,
@@ -150,16 +156,19 @@ impl Platform for LinuxPlatform {
 
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
         match *request {
-            FactRequest::Tls {
-                os_targets,
-                defaults,
-                ..
-            } => tls::os_facts(os_targets, defaults, tls::Versions::default()),
+            FactRequest::Tls { shared, .. } => {
+                tls::os_facts(&shared.os_targets, &shared.defaults, tls::Versions::read())
+            }
             #[cfg(unix)]
             FactRequest::Site(checks) => site::site_facts(checks),
             #[cfg(not(unix))]
             FactRequest::Site(_) => Vec::new(),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn packages(&self, names: &[&str]) -> Result<Packages, Unreadable> {
+        packages::installed(names)
     }
 
     fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {

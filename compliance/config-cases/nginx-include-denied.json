@@ -36,6 +36,15 @@
       "rsa_pss_rsae_sha256"
     ]
   },
+  "settings": [
+    {
+      "key": "ssl_protocols",
+      "values": [
+        "TLSv1.1"
+      ],
+      "unreadable": "permission_denied"
+    }
+  ],
   "facts": [
     {
       "check": "tls.versions",

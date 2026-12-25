@@ -18,22 +18,28 @@ use std::path::Path;
 
 use serde_json::Value;
 
+mod conf_tree;
 pub mod defaults;
 pub mod facts;
 pub mod judge;
 mod names;
 mod profile;
+pub mod service;
 pub mod site;
 pub mod source;
 mod spec;
 pub mod state;
 mod verdict;
+mod version;
 
+pub use conf_tree::{Files, HostFiles};
 pub use names::Axis;
 pub use spec::{
     Check, FileAspect, FileProperty, Format, Listed, Package, Place, Read, Registry, ServiceAspect,
     ServiceProperty, Setting, Severity, Want,
 };
+
+pub use version::Version;
 
 use defaults::Defaults;
 use names::{Index, NameRows, clean};
@@ -81,7 +87,7 @@ pub struct Shared {
     /// What the TLS libraries of a stock OS use, by OS, as `compliance/defaults` has it.
     pub defaults: Defaults,
     /// Where a service keeps its settings, by service, as `compliance/services` has it.
-    pub services: Value,
+    pub services: BTreeMap<String, service::Service>,
 }
 
 impl Shared {

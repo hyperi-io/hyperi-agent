@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::Shared;
 use super::facts::{Fact, Found, Method, Unreadable};
+use super::service::OnHost;
 use super::spec::{Check, FileProperty, Format, Place, Read, Registry, ServiceProperty, Setting};
 use crate::catalogue::conf::{unquote, words};
 use crate::file_tail::decode_text;
@@ -68,27 +70,20 @@ pub trait SiteHost {
     fn registry(&self, _registry: &Registry) -> Result<Vec<String>, Unreadable> {
         Err(Unreadable::Error)
     }
-
-    /// The values of `setting` in the config of the service `id`, by its entry in
-    /// `compliance/services`.
-    fn service_setting(&self, _id: &str, _setting: &Setting) -> Given {
-        Given::unread(Unreadable::Error)
-    }
 }
 
 /// What a config gives for one key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Given {
+struct Given {
     /// Every value, in the order read.
-    pub values: Vec<String>,
+    values: Vec<String>,
     /// Why a part of the config was not read, so there may be more.
-    pub unread: Option<Unreadable>,
+    unread: Option<Unreadable>,
 }
 
 impl Given {
     /// No value, as the config was not read.
-    #[must_use]
-    pub const fn unread(why: Unreadable) -> Self {
+    const fn unread(why: Unreadable) -> Self {
         Self {
             values: Vec::new(),
             unread: Some(why),
@@ -96,7 +91,7 @@ impl Given {
     }
 }
 
-/// The facts on each of a site's `checks`.
+/// The facts on each of a site's `checks` but those that name a service's config.
 pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
     let names: Vec<&str> = (checks.iter())
         .filter_map(|check| match &check.read {
@@ -111,17 +106,15 @@ pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
     };
     let mut facts = Vec::new();
     for check in checks {
-        let (Some(target), Some(read)) = (check.site_target(), &check.read) else {
+        let Some(read) = &check.read else {
             continue;
         };
         let (method, default, given) = match read {
             Read::Setting(setting) => {
-                let given = match &setting.place {
-                    Place::File(path, format) => {
-                        file_setting(Path::new(path), *format, setting, host)
-                    }
-                    Place::Service(id) => host.service_setting(id, setting),
+                let Place::File(path, format) = &setting.place else {
+                    continue;
                 };
+                let given = file_setting(Path::new(path), *format, setting, host);
                 (Method::Config, setting.default.as_ref(), given)
             }
             Read::Registry(registry) => {
@@ -146,24 +139,52 @@ pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
                 (Method::Api, None, told(is_so))
             }
         };
-        let mut add = |method, found| {
-            facts.push(Fact::new(target.clone(), check.id.as_str(), method, found));
-        };
-        match (given.unread, default) {
-            // A default stands in only once the whole config was read.
-            (None, Some(default)) if given.values.is_empty() => {
-                add(Method::Default, Found::Values(vec![default.clone()]));
-            }
-            (None, _) => add(method, Found::Values(given.values)),
-            (Some(why), _) => {
-                if !given.values.is_empty() {
-                    add(method, Found::Values(given.values));
-                }
-                add(method, Found::Unreadable(why));
-            }
-        }
+        facts.extend(facts_of(check, method, default, given));
     }
     facts
+}
+
+/// The facts on each of a site's `checks` that names the config of a service, read through `host`.
+pub(super) fn service_facts(checks: &[Check], shared: &Shared, host: &OnHost<'_>) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    for check in checks {
+        let Some(Read::Setting(setting)) = &check.read else {
+            continue;
+        };
+        let Place::Service(id) = &setting.place else {
+            continue;
+        };
+        let given = shared
+            .services
+            .get(id)
+            .map_or(Given::unread(Unreadable::Error), |service| {
+                let section = setting.section.as_deref();
+                let (values, unread) = host.setting(service, section, &setting.key);
+                Given { values, unread }
+            });
+        let default = setting.default.as_ref();
+        facts.extend(facts_of(check, Method::Config, default, given));
+    }
+    facts
+}
+
+/// What `given` comes to. The default stands in only once the whole config was read.
+fn facts_of(check: &Check, method: Method, default: Option<&String>, given: Given) -> Vec<Fact> {
+    let Some(target) = check.site_target() else {
+        return Vec::new();
+    };
+    let fact = |method, found| Fact::new(target.clone(), check.id.as_str(), method, found);
+    match (given.unread, default) {
+        (None, Some(default)) if given.values.is_empty() => {
+            vec![fact(Method::Default, Found::Values(vec![default.clone()]))]
+        }
+        (None, _) => vec![fact(method, Found::Values(given.values))],
+        (Some(why), _) => {
+            let values = (!given.values.is_empty()).then_some(Found::Values(given.values));
+            let found = values.into_iter().chain([Found::Unreadable(why)]);
+            found.map(|found| fact(method, found)).collect()
+        }
+    }
 }
 
 fn told(values: Result<Vec<String>, Unreadable>) -> Given {

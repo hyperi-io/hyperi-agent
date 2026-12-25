@@ -95,6 +95,7 @@
         "properties": {
           "from": { "description": "The lowest version it is for.", "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
           "package": { "description": "For these packages alone.", "$ref": "#/$defs/words" },
+          "release": { "description": "For a package whose release has one of these among its parts. A dot, a plus and an underscore each end a part, so 32.el9_9.2 has 32, el9, 9 and 2.", "$ref": "#/$defs/words" },
           "values": { "$ref": "#/$defs/words" },
           "library": { "description": "What the host's TLS library uses.", "const": true }
         }

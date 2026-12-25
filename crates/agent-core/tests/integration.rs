@@ -12,6 +12,8 @@
 mod agent_metrics;
 #[path = "integration/checks.rs"]
 mod checks;
+#[path = "integration/checks_service.rs"]
+mod checks_service;
 #[path = "integration/checks_source.rs"]
 mod checks_source;
 #[path = "common/mod.rs"]

@@ -180,7 +180,7 @@ impl Platform for WindowsPlatform {
     ) -> Vec<agent_core::checks::facts::Fact> {
         use agent_core::checks::facts::FactRequest;
         match *request {
-            FactRequest::Tls { os_targets, .. } => schannel::os_facts(os_targets),
+            FactRequest::Tls { shared, .. } => schannel::os_facts(&shared.os_targets),
             FactRequest::Site(checks) => site::site_facts(checks),
         }
     }

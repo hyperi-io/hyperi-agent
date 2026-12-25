@@ -18,13 +18,13 @@ use std::path::{Component, Path, PathBuf};
 use super::probe::{Probe, Unread};
 
 /// Most files one config may pull in through includes.
-const MAX_FILES: usize = 2000;
+pub(crate) const MAX_FILES: usize = 2000;
 /// Most text one config and its includes may total.
-const MAX_TOTAL_BYTES: usize = 16 << 20;
+pub(crate) const MAX_TOTAL_BYTES: usize = 16 << 20;
 /// Deepest include nesting followed.
-const MAX_DEPTH: usize = 16;
+pub(crate) const MAX_DEPTH: usize = 16;
 /// Most files one include pattern may name.
-const MAX_MATCHES: usize = 2000;
+pub(crate) const MAX_MATCHES: usize = 2000;
 /// Deepest block nesting parsed.
 pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
 /// Lines of a `TAG:` block searched for its `Default:`.
@@ -302,14 +302,14 @@ pub fn unquote(text: &str) -> String {
 }
 
 /// How a name is matched against a glob: a leading `.` needs a leading `.` in the glob.
-const SEGMENT: glob::MatchOptions = glob::MatchOptions {
+pub(crate) const SEGMENT: glob::MatchOptions = glob::MatchOptions {
     case_sensitive: true,
     require_literal_separator: true,
     require_literal_leading_dot: true,
 };
 
 /// Whether a path segment holds a wildcard.
-fn has_wildcard(segment: &str) -> bool {
+pub(crate) fn has_wildcard(segment: &str) -> bool {
     segment.contains(['*', '?', '['])
 }
 

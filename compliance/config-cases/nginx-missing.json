@@ -29,6 +29,13 @@
       "rsa_pss_rsae_sha256"
     ]
   },
+  "settings": [
+    {
+      "key": "ssl_protocols",
+      "values": [],
+      "unreadable": "not_found"
+    }
+  ],
   "facts": [
     {
       "check": "tls.versions",

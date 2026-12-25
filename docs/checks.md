@@ -20,11 +20,13 @@ They read the TLS versions, cipher suites, key exchange groups, signature algori
 The host's own libraries are read from:
 
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
-- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. A config that isn't recognised is `error`.
+- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library.
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
-A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists, and a word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
+The services are nginx, Apache and PostgreSQL, each with the config [discovery](services.md) finds or the one in `discover.overrides`. What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads.
+
+A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
 
 `live: true` also connects to each running service on loopback, to show that it does what its config says. It's off by default. A test that can't run changes no result.
 
@@ -90,6 +92,13 @@ What a config file has to be:
 - `section` is the `[section]` of an `ini` file, or the path to the key in JSON and YAML, such as `authentication.anonymous`. Without one the key counts wherever it is.
 - A file named by an `include` line is read too. `default` is used only when all of them were read. A folder include (`includedir`) is reported as `error`, as each program picks its own files from the folder.
 
+A `setting` can name a service the agent finds in place of a file. The check gets every value that key has in the service's config and what it includes:
+
+```yaml
+read:
+  setting: { service: nginx, section: server, key: ssl_protocols }
+```
+
 What the others give:
 
 | `read` | Linux | Windows | macOS |
@@ -97,11 +106,11 @@ What the others give:
 | `file` `owner`, `group` | Name, or number | SID of the owner | Name, or number |
 | `file` `mode` | `0640` | `error` | `0640` |
 | `service` name | systemd unit | Service name | launchd label |
-| `running` | Its cgroup | Service manager | `error` |
-| `enabled` | Another unit wants it | Not manual or disabled | Not disabled |
+| `service` `running` | A `.service` unit's cgroup, `error` for any other unit | Service manager | `error` |
+| `service` `enabled` | Another unit wants it | Not manual or disabled | Not disabled |
 | `package` name | Package | Name in Installed apps | Installer identifier |
 
-A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
+Where a path is a link, `file` tells of the file it leads to. A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
 
 There is no reader that runs a command. A site with a script runs it from its own scheduler and logs the result for the agent to collect. The rest is in [the checks schema](../compliance/schema/checks.schema.json).
 

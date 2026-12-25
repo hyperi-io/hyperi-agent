@@ -43,6 +43,20 @@ impl SiteHost for LinuxHost {
         systemd.tell(&service.name, service.property)
     }
 
+    #[cfg(target_os = "linux")]
+    fn package_versions(
+        &self,
+        names: &[&str],
+    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+        let packages = crate::packages::installed(names)?.into_iter();
+        let versions = packages.map(|(name, copies)| {
+            let versions = copies.into_iter().map(|copy| copy.version);
+            (name, versions.collect())
+        });
+        Ok(versions.collect())
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn package_versions(
         &self,
         _names: &[&str],

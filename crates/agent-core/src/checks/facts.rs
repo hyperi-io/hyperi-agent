@@ -11,26 +11,22 @@
 //! These types are all that passes between an OS's readers and the judge. The rules a reader
 //! keeps are in `compliance/README.md`, under "Facts" and "What a reader may open".
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
-use super::defaults::Defaults;
+use super::Shared;
 use super::names::fits;
 use super::spec::Check;
 
 /// What one scan asks the host for.
 #[derive(Debug, Clone, Copy)]
 pub enum FactRequest<'a> {
-    /// The TLS settings of the OS and of each service, as checks `tls.versions`, `tls.ciphers`,
+    /// The TLS settings of the OS, as checks `tls.versions`, `tls.ciphers`,
     /// `tls.groups`, `tls.signatures` and `tls.certificate`.
     Tls {
         /// Whether to test the running services on loopback too, as facts of [`Method::Live`].
         live: bool,
-        /// The name of each target of [`Kind::Os`], by id.
-        os_targets: &'a BTreeMap<String, String>,
-        /// What a stock OS uses.
-        defaults: &'a Defaults,
+        /// The shared data, which names the OS targets and has what a stock OS uses.
+        shared: &'a Shared,
     },
     /// What each of a site's own checks reads. [`Check::site_target`] gives the fact's target. One
     /// left without a fact is told as [`Unreadable::Error`].

@@ -9,6 +9,7 @@
 use std::fs;
 
 use agent_core::checks::Shared;
+use agent_core::checks::service::Package;
 use serde_json::{Value, json};
 
 use super::*;
@@ -298,4 +299,39 @@ fn this_host_answers_every_check_it_has_a_library_for() {
             of_target.map(|fact| fact.check.as_str()).collect();
         assert!(matches!(checks.len(), 0 | 4), "{id}: {checks:?}");
     }
+}
+
+#[test]
+fn a_library_has_its_packages_version_or_its_files() {
+    let read = |packages: &[(&str, &[&str])], linked: Option<(&str, &str)>| {
+        let packages = (packages.iter())
+            .map(|(name, versions)| {
+                let copies = versions.iter().map(|version| Package {
+                    version: (*version).to_owned(),
+                    release: String::new(),
+                });
+                ((*name).to_owned(), copies.collect())
+            })
+            .collect();
+        let found = Versions::from_host(&packages, |library| {
+            let (name, number) = linked?;
+            (name == library).then(|| number.to_owned())
+        });
+        [found.openssl, found.openssl_1_1, found.gnutls]
+    };
+    let debian: &[(&str, &[&str])] = &[("libssl3t64", &["3.5.5"]), ("libgnutls30t64", &["3.8.9"])];
+    assert_eq!(read(debian, None), ["3.5.5", "", "3.8.9"]);
+    let suse: &[(&str, &[&str])] = &[("libopenssl1_1", &["1.1.1w"]), ("libopenssl3", &["3.1.4"])];
+    assert_eq!(read(suse, None), ["3.1.4", "1.1.1w", ""]);
+    // Red Hat has one name for both.
+    let red_hat: &[(&str, &[&str])] = &[("openssl-libs", &["1.1.1k"]), ("gnutls", &["3.6.16"])];
+    assert_eq!(read(red_hat, None), ["", "1.1.1k", "3.6.16"]);
+    assert_eq!(
+        read(&[], Some(("libssl.so.1.1", "1.1.1k"))),
+        ["", "1.1.1k", ""]
+    );
+    assert_eq!(read(&[], Some(("libssl.so.3", "3.5.5"))), ["3.5.5", "", ""]);
+    let gnutls = |number| read(&[], Some(("libgnutls.so.30", number)));
+    assert_eq!(gnutls("30.28.2"), ["", "", "3.6.16"]);
+    assert_eq!(gnutls("30.40.3"), ["", "", ""]);
 }
