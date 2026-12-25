@@ -265,15 +265,14 @@ def load_profile(
         ProfileError: The profile breaks its schema, has a name nothing knows or takes a
             built-in's name.
     """
-    rule = schema("profile")
-    for key in doc:
-        if key not in rule["properties"]:
-            raise ProfileError(f"{clean(key, MAX_NAME)} is not a key of a profile")
-    try:
-        jsonschema.validate(doc, rule, format_checker=jsonschema.FormatChecker())
-    except jsonschema.ValidationError as e:
-        where = e.absolute_path[0] if e.absolute_path else "the profile"
-        raise ProfileError(f"{where} is not valid") from e
+    known = schema("profile")["properties"]
+    if odd := sorted(str(key) for key in doc if key not in known):
+        raise ProfileError(f"{clean(odd[0], MAX_NAME)} is not a key of a profile")
+    if wrong := mistakes("profile", doc):
+        tops = {path[0] for path in wrong if path}
+        first = next((key for key in known if key in tops), "")
+        where = "the profile" if [] in wrong else first
+        raise ProfileError(f"{where} is not valid")
     if doc["name"] in builtin and doc != builtin[doc["name"]]:
         raise ProfileError(f"name: {doc['name']} is a built-in profile's")
     names = Names.load(names_doc, doc.get("names", {}))
@@ -289,18 +288,23 @@ def load_profile(
     return Profile(doc["name"], doc["version"], axes, doc.get("names", {})), names
 
 
+def mistakes(name: str, doc: Any) -> list[list[Any]]:
+    """Return the path to each part of doc that breaks a schema."""
+    formats = jsonschema.FormatChecker()
+    rule = jsonschema.Draft202012Validator(schema(name), format_checker=formats)
+    return [list(e.absolute_path) for e in rule.iter_errors(doc)]
+
+
 def load_checks(rows: list[Doc]) -> dict[str, Doc]:
     """Return a site's checks by id.
 
     Raises:
         ChecksError: One breaks the schema, is not in the set site or is there twice.
     """
-    try:
-        jsonschema.validate({"schema": 1, "checks": rows}, schema("checks"))
-    except jsonschema.ValidationError as e:
-        path = list(e.absolute_path)
-        where = f"check {path[1] + 1}" if len(path) > 1 else "the file"
-        raise ChecksError(f"{where} is not valid") from e
+    if wrong := mistakes("checks", {"schema": 1, "checks": rows}):
+        numbers = [path[1] + 1 for path in wrong if len(path) > 1]
+        where = f"check {min(numbers)}" if len(numbers) == len(wrong) else "the file"
+        raise ChecksError(f"{where} is not valid")
     checks: dict[str, Doc] = {}
     for check in rows:
         if not check["id"].startswith("site.") or "read" not in check:

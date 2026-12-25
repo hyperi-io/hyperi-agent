@@ -14,6 +14,13 @@
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
       "additionalProperties": { "$ref": "#/$defs/title" }
     },
+    "targets": {
+      "description": "The id and name of each target of kind os. A service has the id its catalogue file has.",
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": { "pattern": "^os-[a-z0-9][a-z0-9-]{0,60}$" },
+      "additionalProperties": { "$ref": "#/$defs/title" }
+    },
     "checks": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/check" } }
   },
   "$defs": {

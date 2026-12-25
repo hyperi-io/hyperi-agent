@@ -11,6 +11,12 @@ schema: 1
 sets:
   tls: TLS compliance
   site: Site checks
+targets:
+  os-openssl: OpenSSL default
+  os-gnutls: GnuTLS default
+  os-schannel: Windows default
+  os-apple: Apple default
+  os-libressl: LibreSSL default
 checks:
   - id: tls.versions
     title: TLS versions

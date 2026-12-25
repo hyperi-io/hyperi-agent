@@ -31,7 +31,7 @@ A judge passes when each case gives the same records, whatever the key order and
 - Two facts on one target and check make one record, the worst.
 - A package version has no epoch and no distro revision. One that isn't plain numbers and dots is unknown.
 - More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
-- The target id of a site's own check is its check id without `site.`.
+- An OS target has its id and name from `targets` in `checks.yaml`, so a host keeps its findings when it moves from an integration to hyperi-agent. The target id of a site's own check is its check id without `site.`.
 
 ## Profiles
 
@@ -52,7 +52,7 @@ groups:
 - With `extends`, an axis adds to the base's, and `replace: true` takes its place. An axis left out keeps the base's, or with no base sets nothing.
 - A name is any spelling in `names.yaml` or a code point, with case ignored and `-`, `_`, `.` and a space the same. A profile's own `names` adds an algorithm this release doesn't know. `RSA-3072` takes an RSA key of 3,072 bits or more.
 - A site's profile can't take a built-in's name. The hash in each record covers its lists and its own names.
-- A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was.
+- A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names the first: a key that isn't one (in alphabetical order), then a key that is missing, then a wrong value (in the schema's order), then a name nothing knows. For a check file it's the first check that is wrong.
 
 A reporting profile never changes what the agent's own connections accept. The two built-ins carry scalo's lists, with an end date on what CNSA 2.0 doesn't take.
 
