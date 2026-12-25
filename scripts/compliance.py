@@ -300,8 +300,6 @@ def load_profile(
         raise ProfileError(f"name: {doc['name']} is a built-in profile's")
     names = Names.load(names_doc, doc.get("names", {}))
     base = doc.get("extends")
-    if base is not None and base not in builtin:
-        raise ProfileError(f"extends: {base} is not a built-in profile")
     under = builtin[base] if base else {}
     axes = {key: read_axis(key, under[key], names) for key in AXES if key in under}
     for key in (key for key in AXES if key in doc):
