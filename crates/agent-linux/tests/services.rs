@@ -910,6 +910,74 @@ fn postgresql_filename_with_a_variable_for_a_whole_folder_is_passed_over() {
 }
 
 #[test]
+fn postgresql_with_no_unit_is_found_by_its_data_folder() {
+    let (main, named) = (
+        "/etc/postgresql/postgresql.conf",
+        "/etc/postgresql18/postgresql.conf",
+    );
+    let (own, older) = ("/var/lib/postgresql/18/data", "/var/lib/postgresql/17/data");
+    let (own_conf, older_conf) = (
+        format!("{own}/postgresql.conf"),
+        format!("{older}/postgresql.conf"),
+    );
+    let conf = "logging_collector = on\n";
+    // (the configs there are, with a second data folder or not, the config of each copy).
+    for (configs, has_older, expected) in [
+        (vec![main, &own_conf], false, vec![Some(main)]),
+        (vec![main], false, vec![Some(main)]),
+        (vec![main, named], false, vec![Some(named)]),
+        (
+            vec![main, named, &older_conf],
+            true,
+            vec![Some(older_conf.as_str()), Some(named)],
+        ),
+        (vec![&own_conf], false, vec![Some(own_conf.as_str())]),
+        (vec![], false, vec![None]),
+        (
+            vec![main, &own_conf, &older_conf],
+            true,
+            vec![Some(older_conf.as_str()), Some(&own_conf)],
+        ),
+        (
+            vec![main, &own_conf],
+            true,
+            vec![None, Some(own_conf.as_str())],
+        ),
+    ] {
+        let mut files = Fs::default()
+            .file(&format!("{own}/PG_VERSION"), "18\n")
+            .file("/var/lib/postgresql/16/backups/notes", "");
+        if has_older {
+            files = files.file(&format!("{older}/PG_VERSION"), "17\n");
+        }
+        for config in &configs {
+            files = files.file(config, conf);
+        }
+        let host = files.host();
+        let service = svc(&host, "postgresql");
+        let copies = service.installed().unwrap();
+        let given: Vec<_> = (copies.iter())
+            .map(|copy| service.config_of(copy).ok())
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|path| path.map(PathBuf::from))
+            .collect();
+        assert_eq!(given, expected, "{configs:?}");
+    }
+    let host = Fs::default()
+        .file(&format!("{own}/PG_VERSION"), "18\n")
+        .file(main, conf)
+        .host();
+    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    let logs = shape(&found[0].2);
+    assert!(
+        logs[0].1[0].starts_with("/var/lib/postgresql/18/data/log/"),
+        "{logs:?}"
+    );
+}
+
+#[test]
 fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
     let unit = "[Service]\nEnvironment=PGDATA=/var/lib/pgsql/16/data/\nExecStart=/usr/pgsql-16/bin/postgres -D ${PGDATA}\n";
     let host = Fs::default()

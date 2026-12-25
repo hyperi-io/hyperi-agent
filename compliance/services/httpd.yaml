@@ -43,9 +43,11 @@ checks:
       skip: ["!", "+", "-", "@"]
       drop: [SSL]
       suites: tls12
-      library: [DEFAULT, PROFILE=SYSTEM]
+      library: [PROFILE=SYSTEM]
       default:
-        - { library: true }
+        # Red Hat's builds use OpenSSL's DEFAULT here, which isn't the crypto policy.
+        - { package: [apache2, apache2-bin], library: true }
+        - { values: [DEFAULT] }
     - key: SSLCipherSuite TLSv1.3
       over: [SSLOpenSSLConfCmd Ciphersuites]
       split: ":"

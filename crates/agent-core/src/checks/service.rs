@@ -38,6 +38,7 @@ const MAX_ADDRESSES: usize = 64;
 
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
+const GROUPS_CHECK: &str = "tls.groups";
 /// The target of the library that services use.
 const OPENSSL: &str = "os-openssl";
 /// The address of a server that names none.
@@ -252,8 +253,17 @@ pub struct Installed<'a> {
     pub release: &'a str,
     /// The config that is read first.
     pub config: &'a Path,
-    /// What the host's TLS library uses, by check. One left out isn't known.
-    pub library: &'a BTreeMap<String, Vec<String>>,
+    /// The host's TLS library.
+    pub library: &'a Library,
+}
+
+/// The TLS library a service uses.
+#[derive(Debug, Clone, Default)]
+pub struct Library {
+    /// Its version, or None when it isn't known.
+    pub version: Option<Version>,
+    /// What it uses, by check. One left out isn't known.
+    pub uses: BTreeMap<String, Vec<String>>,
 }
 
 /// One copy of a service on a host.
@@ -396,17 +406,24 @@ type FoundCopy = (Option<String>, Result<PathBuf, Unreadable>);
 
 /// What the host's OpenSSL uses, by check, where one fact alone says so. With two of them
 /// installed, nobody can say which one a service loads.
-fn library_of(os: &[Fact]) -> BTreeMap<String, Vec<String>> {
+fn library_of(os: &[Fact]) -> Library {
     let mut all: BTreeMap<&str, Vec<&Found>> = BTreeMap::new();
+    let mut versions = BTreeSet::new();
     for fact in os.iter().filter(|fact| fact.target.id.as_str() == OPENSSL) {
         all.entry(&fact.check).or_default().push(&fact.found);
+        versions.insert(Version::new(&fact.target.version));
     }
-    all.into_iter()
+    let version = versions.pop_first().flatten();
+    let uses = (all.into_iter())
         .filter_map(|(check, found)| match found.as_slice() {
             [Found::Values(values)] => Some((check.to_owned(), values.clone())),
             _ => None,
         })
-        .collect()
+        .collect();
+    Library {
+        version: version.filter(|_| versions.is_empty()),
+        uses,
+    }
 }
 
 /// What a service's files say of one check.
@@ -513,7 +530,7 @@ pub fn read(
 }
 
 /// The facts of one copy of `service`. `packages` has those that are installed,
-/// and `library` what the host's TLS library uses, by check.
+/// and `library` is the host's TLS library.
 #[must_use]
 pub fn facts(
     service: &Service,
@@ -521,7 +538,7 @@ pub fn facts(
     files: &dyn Files,
     copy: Copied<'_>,
     packages: &Packages,
-    library: &BTreeMap<String, Vec<String>>,
+    library: &Library,
 ) -> Vec<Fact> {
     let target =
         |id: &str, name: String| Some(Target::new(TargetId::new(id)?, name, Kind::Service));
@@ -604,7 +621,7 @@ impl Service {
                 package: "",
                 release: "",
                 config,
-                library: &BTreeMap::new(),
+                library: &Library::default(),
             },
             is_whole: tree.faults.is_empty(),
             folder: tree.folder.clone(),
@@ -629,7 +646,8 @@ impl Service {
         })
     }
 
-    /// The version the config at `config` says it is for, by its path or a file beside it.
+    /// The version the config at `config` says it is for, by its path, or a file in its data
+    /// folder or beside it.
     fn version_at(&self, files: &dyn Files, config: &Path) -> Option<String> {
         let path = config.to_str()?;
         let (stars, at) = (self.config.iter())
@@ -637,22 +655,24 @@ impl Service {
         match at {
             VersionAt::Star(number) => Some((*stars.get(number.checked_sub(1)?)?).to_owned()),
             VersionAt::File(name) => {
-                let text = files
-                    .text(&config.with_file_name(name), &self.owners)
-                    .ok()?;
+                let folder = self.data_folder(files, config);
+                let file = folder.map_or_else(|| config.with_file_name(name), |at| at.join(name));
+                let text = files.text(&file, &self.owners).ok()?;
                 Some(text.trim().to_owned())
             }
         }
     }
 
-    /// The data folder the entry gives a config that names none, the highest version's where
-    /// several are there.
+    /// The data folder the entry gives a config that names none: the one of its own version, or
+    /// the highest where its path has none.
     fn data_folder(&self, files: &dyn Files, config: &Path) -> Option<PathBuf> {
-        let config = config.to_string_lossy();
-        let is_here = |place: &&Place| place.path == config;
-        let pattern = self.config.iter().find(is_here)?.folder.as_deref()?;
+        let config = config.to_str()?;
+        let (pattern, stars) = (self.config.iter())
+            .find_map(|place| Some((place.folder.as_deref()?, stars(&place.path, config)?)))?;
+        let own = stars.first().filter(|star| !star.is_empty());
+        let pattern = own.map_or_else(|| pattern.into(), |own| pattern.replacen('*', own, 1));
         let star = pattern.split('/').position(|part| part.contains('*'));
-        expand(files, Path::new(pattern))
+        expand(files, Path::new(&pattern))
             .ok()?
             .into_iter()
             .max_by_key(|path| {
@@ -943,7 +963,7 @@ impl Reader<'_> {
         let uses = self.uses(block);
         for (check, parts) in &self.service.checks {
             for levels in self.levels_for(check, block) {
-                let pieces: Vec<Vec<Piece>> = (parts.iter())
+                let mut pieces: Vec<Vec<Piece>> = (parts.iter())
                     .filter(|part| match part.suites {
                         None => true,
                         Some(Suites::Tls12) => uses.tls12,
@@ -951,6 +971,12 @@ impl Reader<'_> {
                     })
                     .map(|part| self.pieces(check, part, levels))
                     .collect();
+                if check == GROUPS_CHECK && !uses.tls13 {
+                    pieces
+                        .iter_mut()
+                        .flatten()
+                        .for_each(|piece| self.keep_tls12(piece));
+                }
                 // Each value of each part is in one of these at least.
                 let most = pieces.iter().map(Vec::len).max().unwrap_or_default();
                 for i in 0..most {
@@ -960,6 +986,17 @@ impl Reader<'_> {
                     out.add_row(check, row);
                 }
             }
+        }
+    }
+
+    /// Drops the groups TLS 1.3 alone uses, as one left in could meet a rule that asks for it.
+    /// With none left nobody knows what the service does.
+    fn keep_tls12(&self, piece: &mut Piece) {
+        let had_any = !piece.values.is_empty();
+        let version = self.at.library.version.as_ref();
+        (piece.values).retain(|name| self.names.is_in_tls12(name, version));
+        if had_any && piece.values.is_empty() {
+            piece.faults.push(Unreadable::Error);
         }
     }
 
@@ -1070,7 +1107,12 @@ impl Reader<'_> {
                 let mut on: Vec<String> = Vec::new();
                 for word in &words {
                     let name = word.trim_start_matches(['+', '-']);
-                    let names = if name.eq_ignore_ascii_case("all") {
+                    let is_all = name.eq_ignore_ascii_case("all");
+                    if is_all && word.starts_with('-') {
+                        on.clear();
+                        continue;
+                    }
+                    let names = if is_all {
                         self.row(check, &part.all, part.suites)
                     } else {
                         Some(vec![name.to_owned()])
@@ -1216,7 +1258,7 @@ impl Reader<'_> {
             Some(Suites::Tls12) => !is_tls13(name),
             Some(Suites::Tls13) => is_tls13(name),
         };
-        let values = self.at.library.get(check)?;
+        let values = self.at.library.uses.get(check)?;
         Some(values.iter().filter(is_wanted).cloned().collect())
     }
 }

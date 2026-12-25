@@ -14,6 +14,8 @@ use serde::de::{DeserializeOwned, Error as _, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
+use super::version::Version;
+
 /// Longest algorithm or profile name in a record.
 pub(super) const MAX_NAME: usize = 64;
 /// Longest single value in a record.
@@ -70,22 +72,35 @@ pub(super) struct Spellings {
     /// Its other names.
     #[serde(default)]
     pub also: Vec<String>,
+    /// The first OpenSSL that uses a group before TLS 1.3, or [`NEVER`].
+    #[serde(default, deserialize_with = "given")]
+    pub tls12: Option<String>,
 }
+
+/// The `tls12` of a group for TLS 1.3 alone.
+const NEVER: &str = "never";
 
 /// Algorithms by axis and name.
 pub(super) type NameRows = BTreeMap<Axis, BTreeMap<String, Object<Spellings>>>;
 
 /// Every spelling of every name, by axis.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Index([BTreeMap<String, String>; Axis::ALL.len()]);
+pub(super) struct Index {
+    names: [BTreeMap<String, String>; Axis::ALL.len()],
+    /// What `tls12` says of each group that has it.
+    tls12: BTreeMap<String, String>,
+}
 
 impl Index {
     pub(super) fn of(rows: &NameRows) -> Self {
         let mut index = Self::default();
         for (axis, names) in rows {
             for (name, Object(row)) in names {
+                if let Some(since) = &row.tls12 {
+                    index.tls12.insert(name.clone(), since.clone());
+                }
                 for spelling in std::iter::once(name).chain(&row.also).chain(&row.code) {
-                    index.0[*axis as usize]
+                    index.names[*axis as usize]
                         .entry(norm(spelling))
                         .or_insert_with(|| name.clone());
                 }
@@ -96,15 +111,25 @@ impl Index {
 
     /// Each algorithm that has a two-byte code point, with that and its name.
     pub(super) fn codes(&self, axis: Axis) -> Vec<(u16, &str)> {
-        let codes = self.0[axis as usize].iter().filter_map(|(key, name)| {
+        let codes = self.names[axis as usize].iter().filter_map(|(key, name)| {
             let code = u16::from_str_radix(key.strip_prefix("0x")?, 16).ok()?;
             Some((code, name.as_str()))
         });
         codes.collect()
     }
 
+    /// Whether an OpenSSL of `version` can use the group `name` before TLS 1.3. One whose version
+    /// isn't known may be the latest.
+    pub(super) fn is_in_tls12(&self, name: &str, version: Option<&Version>) -> bool {
+        let group = self.get(Axis::Groups, &norm(name));
+        let Some(since) = group.and_then(|group| self.tls12.get(group)) else {
+            return true;
+        };
+        since != NEVER && version.is_none_or(|v| Version::new(since).is_none_or(|from| *v >= from))
+    }
+
     fn get(&self, axis: Axis, key: &str) -> Option<&String> {
-        self.0[axis as usize].get(key)
+        self.names[axis as usize].get(key)
     }
 }
 

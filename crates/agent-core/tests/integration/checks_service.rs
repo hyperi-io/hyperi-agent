@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::checks::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
-use agent_core::checks::service::{Copied, Installed, OnHost, Package, facts, read};
+use agent_core::checks::service::{Copied, Installed, Library, OnHost, Package, facts, read};
 use agent_core::checks::{Files, Shared, Version};
 use agent_core::config::ServiceOverride;
 use agent_core::discover;
@@ -90,7 +90,11 @@ fn the_reader_gives_the_facts_of_every_config_case() {
         let path = entry.unwrap().path();
         let case: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let text = |key: &str| case[key].as_str().unwrap();
-        let library = case.get("library").map(BTreeMap::deserialize);
+        let uses = case.get("library").map(BTreeMap::deserialize);
+        let library = Library {
+            version: case["library_version"].as_str().and_then(Version::new),
+            uses: uses.transpose().unwrap().unwrap_or_default(),
+        };
         let files = Held::deserialize(&case["files"]).unwrap();
         let facts = read(
             &shared.services[text("service")],
@@ -101,7 +105,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
                 package: text("package"),
                 release: case.get("release").map_or("", |one| one.as_str().unwrap()),
                 config: Path::new(text("config")),
-                library: &library.transpose().unwrap().unwrap_or_default(),
+                library: &library,
             },
         );
         let mut given: Vec<String> = (facts.iter())
@@ -208,7 +212,14 @@ fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
             instance,
             config: Ok(Path::new(config)),
         };
-        let facts = facts(service, &shared, files, copy, &packages, &BTreeMap::new());
+        let facts = facts(
+            service,
+            &shared,
+            files,
+            copy,
+            &packages,
+            &Library::default(),
+        );
         let fact = facts.iter().find(|fact| fact.check == "tls.versions");
         let fact = fact.unwrap();
         assert_eq!(fact.target.role, Some(End::Server));
@@ -259,7 +270,10 @@ fn a_packages_release_picks_its_builders_default() {
     let shared = Shared::built_in().unwrap();
     let conf = json!({ "/etc/nginx/nginx.conf": "http { server { listen 443 ssl; } }" });
     let files = Held::deserialize(conf).unwrap();
-    let library = BTreeMap::from([("tls.versions".to_owned(), vec!["TLSv1.3".to_owned()])]);
+    let library = Library {
+        uses: BTreeMap::from([("tls.versions".to_owned(), vec!["TLSv1.3".to_owned()])]),
+        ..Library::default()
+    };
     // Red Hat's follows the library, and a plus is one of the marks between two parts.
     for (release, count) in [
         ("32.el9_9.2", 1),
@@ -292,7 +306,7 @@ fn a_packages_release_picks_its_builders_default() {
 fn a_copy_whose_config_cant_be_told_is_unknown_on_each_check() {
     let shared = Shared::built_in().unwrap();
     let files = Held(BTreeMap::new());
-    let (packages, library) = (BTreeMap::new(), BTreeMap::new());
+    let (packages, library) = (BTreeMap::new(), Library::default());
     for service in shared.services.values() {
         let copy = Copied {
             instance: Some("no such id"),
