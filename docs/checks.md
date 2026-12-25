@@ -20,11 +20,13 @@ They read the TLS versions, cipher suites, key exchange groups, signature algori
 The host's own libraries are read from:
 
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
-- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. A config that isn't recognised is `error`.
+- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library.
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
-A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists, and a word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
+The services are nginx, Apache and PostgreSQL, each with the config [discovery](services.md) finds or the one in `discover.overrides`. What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads.
+
+A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists, and a word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
 
 `live: true` also connects to each running service on loopback, to show that it does what its config says. It's off by default. A test that can't run changes no result.
 
@@ -80,6 +82,13 @@ checks:
 | `package` | The installed version of a package |
 | `file` | A file's owner, group or mode, never its content |
 | `service` | Whether a service is running or enabled |
+
+A `setting` can name a service the agent finds in place of a file. The check gets every value that key has in the service's config and what it includes:
+
+```yaml
+read:
+  setting: { service: nginx, section: server, key: ssl_protocols }
+```
 
 `format` is `ini`, `key-value`, `words` (`key value`), `json` or `yaml`. `want` is `one_of`, `none_of`, `at_least` with a dotted version, or `present`. An id starts with `site.` and is never used twice. Quote `"no"` and `"yes"`, which YAML otherwise reads as booleans. A boolean is compared, and shown, as `true` or `false`.
 
