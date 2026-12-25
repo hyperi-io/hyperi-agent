@@ -34,7 +34,7 @@ msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.exa
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`. An MSI up to 0.3.11 needs `REINSTALLMODE=amus` too, or Windows lists the old version and keeps the newer program. <!-- prose-disable-line DOC-AGE-1 -->
+A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`, which replaces the program whatever version is on disk. An MSI up to 0.3.11 needs `REINSTALLMODE=amus` too, or Windows lists the old version and keeps the newer program. <!-- prose-disable-line DOC-AGE-1 -->
 
 ## Windows updates
 
@@ -45,7 +45,7 @@ A newer MSI upgrades in place and keeps the config and state. Installing an olde
 - `feed.json` has not expired
 - the MSI matches the SHA-384 in `feed.json`, or the SHA-256 where a feed has that alone
 
-The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. To go back it fetches the installed release from a `v<version>` folder beside the feed's own, with that release's `feed.json`, signature and MSI. A site feed without that folder has no rollback, and event 41 says so.
+The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. To go back it fetches the installed release from a `v<version>` folder beside the feed's own, with that release's `feed.json`, signature and MSI. A site feed without that folder has no rollback, and event 41 says so. Trouble the agent had before the update isn't held against the new release. A rollback restores positions from the default state folder alone, not from a `state_dir` the config sets.
 
 `msiexec /x hyperi-agent-<version>.msi /qn /norestart`, or Add or Remove Programs, uninstalls it. The config stays in `C:\ProgramData\HyperI\Agent`, and so does the state.
 
@@ -61,9 +61,9 @@ sudo sh install.sh
 The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries.
 
 - Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
-- Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state.
-- Removing the package keeps the config, the state and the user.
-- A first deb or rpm install, and any tarball install, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
+- Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
+- Removing the package keeps the config, the state and the user, and so does `sudo sh install.sh --uninstall` for a tarball install.
+- A first install, from a deb, an rpm or the tarball, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
 Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
@@ -76,7 +76,7 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/macos/latest/install.sh
 sudo sh install.sh
 ```
 
-It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. Running a newer `install.sh` upgrades it. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
+It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The program is in `/Library/Application Support/HyperI/Agent/bin`, which root alone can write, with a link at `/usr/local/bin/hyperi-agent`. The daemon starts once a config or managed profile is there. Running a newer `install.sh` upgrades it. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
 
 Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 
@@ -97,6 +97,7 @@ A fleet installs the agent with the tool that already manages its hosts, and set
 ```bash
 # Debian and Ubuntu
 curl -fsSL https://downloads.hyperi.io/keys/hyperi-packages.asc -o /etc/apt/keyrings/hyperi-packages.asc
+chmod 0644 /etc/apt/keyrings/hyperi-packages.asc
 echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] https://downloads.hyperi.io/hyperi-agent/apt stable main" >/etc/apt/sources.list.d/hyperi-agent.list
 apt-get update && apt-get install -y hyperi-agent
 ```

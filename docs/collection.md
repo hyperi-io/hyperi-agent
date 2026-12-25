@@ -39,7 +39,7 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 Without the integration, the `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or the receiver blocks it for 5 seconds, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 

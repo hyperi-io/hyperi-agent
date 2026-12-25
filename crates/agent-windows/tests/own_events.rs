@@ -24,7 +24,7 @@ use agent_windows::service::write_event;
 const MESSAGE_FILE: &str = r"%SystemRoot%\System32\EventCreate.exe";
 
 /// The kinds the agent writes, and the type each is written as.
-const EVENTS: [(Kind, Severity, &str); 9] = [
+const EVENTS: [(Kind, Severity, &str); 10] = [
     (Kind::ServiceStarted, Severity::Information, "Information"),
     (Kind::ServiceStopped, Severity::Information, "Information"),
     (Kind::ServiceFailed, Severity::Error, "Error"),
@@ -34,6 +34,7 @@ const EVENTS: [(Kind, Severity, &str); 9] = [
     (Kind::ChannelDenied, Severity::Warning, "Warning"),
     (Kind::Gap, Severity::Warning, "Warning"),
     (Kind::ConfigRefused, Severity::Error, "Error"),
+    (Kind::ReloadRefused, Severity::Warning, "Warning"),
 ];
 
 /// A registered source, unregistered when dropped.

@@ -972,6 +972,9 @@ fn assemble(
     let mut pipeline_config = setup.config.pipeline_config();
     pipeline_config.tap.clone_from(&shared.tap);
     pipeline_config.spool = setup.config.spool_config(&setup.state_dir);
+    if pipeline_config.spool.is_none() {
+        pipeline_config.left_over_spool = Some(setup.state_dir.join("spool"));
+    }
     let sink_stats = Arc::clone(shared.stats);
     pipeline_config.sink_filter = RecordFilter::with_scrubbing(
         setup.config.sink.filters(),
@@ -1026,8 +1029,8 @@ fn reload_config(
     shared: &Shared<'_>,
 ) -> Option<(Assembled, Current)> {
     let refused = |why: &anyhow::Error| {
-        tracing::error!(
-            agent_event = Kind::ConfigRefused.name(),
+        tracing::warn!(
+            agent_event = Kind::ReloadRefused.name(),
             config = %path.display(),
             error = %format!("{why:#}"),
             "config reload refused; still running the current config"
@@ -1892,7 +1895,7 @@ mod tests {
             let refused = name.contains("refused") || name.contains("bad");
             let logged = std::mem::take(&mut *events.lock().unwrap());
             let kinds: Vec<Kind> = logged.iter().map(|(kind, _)| *kind).collect();
-            let wanted: &[Kind] = if refused { &[Kind::ConfigRefused] } else { &[] };
+            let wanted: &[Kind] = if refused { &[Kind::ReloadRefused] } else { &[] };
             assert_eq!(kinds, wanted, "{name}: {logged:?}");
             assert!(!format!("{logged:?}").contains("S3cret"), "{logged:?}");
             if refused {

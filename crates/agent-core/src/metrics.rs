@@ -319,7 +319,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: CERT_EXPIRY,
         instrument: Instrument::Gauge,
         unit: Some(Unit::Seconds),
-        description: "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
+        description: "Unix time the sink's client certificate stops being valid, as loaded. Absent when the sink has none, and 0 once a reload removes it",
         labels: &[],
         group: "app",
     },

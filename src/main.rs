@@ -43,7 +43,7 @@ fn main() -> ExitCode {
         if let Err(e) = hyperi_agent::logging::init(args.command.default_log_level()) {
             eprintln!("logger: {e:#}");
         }
-        match hyperi_agent::dispatch(args).await {
+        match Box::pin(hyperi_agent::dispatch(args)).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("hyperi-agent: {e:#}");
