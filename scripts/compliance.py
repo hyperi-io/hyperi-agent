@@ -89,6 +89,7 @@ UNTRUSTED = {
     "writable": "can be changed by an account that is not an administrator",
     "link": "is a link",
     "unread": "could not be looked at",
+    "mismatch": "is not the one this version came with",
 }
 
 
