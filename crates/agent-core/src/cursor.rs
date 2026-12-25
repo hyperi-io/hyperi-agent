@@ -55,31 +55,43 @@ pub type Cursors = HashMap<StreamId, Cursor>;
 /// A read-only view of the cursors the pipeline has stored, for a source that acts on what is
 /// kept rather than what it sent. A cursor shows here only once its commit to the store succeeds.
 #[derive(Debug, Clone, Default)]
-pub struct StoredCursors(Arc<Mutex<Cursors>>);
+pub struct StoredCursors {
+    cursors: Arc<Mutex<Cursors>>,
+    /// Held from before a commit is written until it shows here.
+    commit: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl StoredCursors {
     /// A view of `stored`, which its owner updates as each commit succeeds.
     #[must_use]
-    pub const fn shared(stored: Arc<Mutex<Cursors>>) -> Self {
-        Self(stored)
+    pub fn shared(stored: Arc<Mutex<Cursors>>) -> Self {
+        Self {
+            cursors: stored,
+            commit: Arc::default(),
+        }
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Cursors> {
+        self.cursors.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for a commit under way, and holds off the next one and [`Self::matching`] until
+    /// dropped.
+    pub(crate) async fn committing(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.commit.lock().await
     }
 
     /// `stream`'s stored cursor, if it has one.
     #[must_use]
     pub fn get(&self, stream: &StreamId) -> Option<Cursor> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(stream)
-            .cloned()
+        self.lock().get(stream).cloned()
     }
 
-    /// The stored cursors of the streams `keep` takes.
-    #[must_use]
-    pub fn matching(&self, keep: impl Fn(&StreamId) -> bool) -> Cursors {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// The stored cursors of the streams `keep` takes, for a source about to start. It waits for
+    /// a commit under way, so none is older than the one on disk.
+    pub async fn matching(&self, keep: impl Fn(&StreamId) -> bool) -> Cursors {
+        let _commit = self.committing().await;
+        self.lock()
             .iter()
             .filter(|(stream, _)| keep(stream))
             .map(|(stream, cursor)| (stream.clone(), cursor.clone()))
@@ -130,6 +142,9 @@ const fn first_format() -> u8 {
 pub struct CursorStore {
     dir: PathBuf,
     state: Arc<Mutex<State>>,
+    /// How long a commit takes to return once it is on disk.
+    #[cfg(test)]
+    pub(crate) slow: std::time::Duration,
 }
 
 #[derive(Debug, Default)]
@@ -157,6 +172,8 @@ impl CursorStore {
         Ok(Self {
             dir,
             state: Arc::default(),
+            #[cfg(test)]
+            slow: std::time::Duration::ZERO,
         })
     }
 
@@ -242,6 +259,8 @@ impl CursorStore {
             return Ok(());
         }
         self.write(&next, &next_sequences)?;
+        #[cfg(test)]
+        std::thread::sleep(self.slow);
         state.cursors = next;
         state.sequences = next_sequences;
         let legacy = std::mem::take(&mut state.legacy);

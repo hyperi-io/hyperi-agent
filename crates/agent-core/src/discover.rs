@@ -431,7 +431,7 @@ impl Source for ServicesSource {
                                 .filter(|(stream, _)| source.owns(stream))
                                 .map(|(s, c)| (s.clone(), c.clone()))
                                 .collect();
-                            cursors.extend(ctx.stored.matching(|stream| source.owns(stream)));
+                            cursors.extend(ctx.stored.matching(|stream| source.owns(stream)).await);
                             let own = stop.child_token();
                             let child_ctx = SourceCtx {
                                 cursors,
