@@ -47,7 +47,7 @@
       }
     },
     "metrics": {
-      "description": "What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.",
+      "description": "What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on.",
       "$ref": "#/$defs/MetricsSection",
       "default": {
         "enabled": null,
@@ -189,7 +189,7 @@
       }
     },
     "state_dir": {
-      "description": "Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.",
+      "description": "Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml`, `last-good-policy.json` and the Windows `agent.log` whatever this says.",
       "type": [
         "string",
         "null"
@@ -1018,7 +1018,7 @@
       "type": "object",
       "properties": {
         "exclude": {
-          "description": "Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.",
+          "description": "Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes make: `veth` and hex digits, `docker*`, `br-*`, `cni*`, `flannel*`, `cali*`, `cilium*` and `lxc*`. Setting it replaces that list.",
           "type": "array",
           "default": [
             "lo",
@@ -2115,7 +2115,7 @@
               "default": false
             },
             "format": {
-              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Those three add `event.fields` and keep the line as `event.message`. `cri` and\n`docker-json` unwrap container logs, and join the pieces of a long line first.\n`windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`\nline. Its local times need the host's UTC offset, which the agent reads only on\nWindows, so elsewhere their times don't parse.",
+              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Those two add `event.fields` and keep the line as `event.message`. `cri` and\n`docker-json` unwrap container logs, and join the pieces of a long line first.\n`windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`\nline. Its local times need the host's UTC offset, which the agent reads only on\nWindows, so elsewhere their times don't parse.",
               "$ref": "#/$defs/FormatSection",
               "default": "plain"
             },

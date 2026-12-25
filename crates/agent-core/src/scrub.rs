@@ -119,7 +119,7 @@ pub struct TallyRow {
     pub rule: String,
     /// `secret`, `field`, `text` or `pii`.
     pub layer: &'static str,
-    /// `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, or
+    /// What was done, as grippo's [`FindKind`] names it, such as `redacted` or `malformed`, or
     /// `skipped_rule` for a rule the build left out, whose count is 1.
     pub kind: &'static str,
     /// How many, since the agent started.

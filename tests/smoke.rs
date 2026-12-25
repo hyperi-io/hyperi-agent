@@ -20,6 +20,10 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// Seconds a test waits for the agent to do something. A debug build takes 8 to 10 s to ship its
+/// first line on a loaded host.
+const WAIT: u64 = 60;
+
 fn agent(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
         .args(args)
@@ -321,6 +325,117 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     }
 }
 
+/// Config, environment, accepted, what stderr says.
+type ValidateCase<'a> = (&'a str, Vec<(&'a str, &'a str)>, bool, &'a str);
+
+#[test]
+fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = write_config(dir.path(), &file_source(dir.path()));
+    let edited = |name: &str, edit: &dyn Fn(&str) -> String| {
+        let path = dir.path().join(name);
+        fs::write(&path, edit(&fs::read_to_string(&good).unwrap())).unwrap();
+        path.display().to_string()
+    };
+    let glob = dir.path().join("*.log").display().to_string();
+    let relative = edited("relative.yaml", &|text| text.replace(&glob, "logs/*.log"));
+    let retired = edited("retired.yaml", &|text| format!("tls: {{ a: 1 }}\n{text}"));
+    let auth = edited("auth.yaml", &|text| {
+        let head = text.split("sink:").next().unwrap();
+        format!(
+            "{head}sink:\n  type: http\n  endpoints: [{{ url: 'https://h.example/x', auth: {{ type: bearer, token: 12345678 }} }}]\n"
+        )
+    });
+    let absent = dir.path().join("absent.yaml").display().to_string();
+    let state = dir.path().join("state").display().to_string();
+    let out = dir.path().join("out.ndjson").display().to_string();
+    let policy_only = [
+        ("HYPERI_AGENT__STATE_DIR", state.as_str()),
+        ("HYPERI_AGENT__SINK__TYPE", "file"),
+        ("HYPERI_AGENT__SINK__PATH", out.as_str()),
+        (
+            "HYPERI_AGENT__SOURCES",
+            r#"[{type="file",name="logs",paths=["/x/*.log"]}]"#,
+        ),
+    ];
+    let secret = "S3cretValue";
+    let bearer = format!("Bearer {secret}");
+    // (config, environment, accepted, what stderr says)
+    let cases: [ValidateCase<'_>; 8] = [
+        (
+            &relative,
+            vec![],
+            true,
+            "sources[0].paths[0]: `logs/*.log` is relative",
+        ),
+        (&retired, vec![], false, "tls: retired"),
+        (
+            &retired,
+            vec![("HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS", "7")],
+            true,
+            "tls: retired",
+        ),
+        (
+            &absent,
+            vec![("HYPERI_AGENT__SPOOOL__ENABLED", "true")],
+            true,
+            "spoool: the agent has no such section",
+        ),
+        (&absent, vec![("HYPERI_AGENT__AGENT__ID", "0123")], true, ""),
+        (
+            &absent,
+            vec![
+                ("HYPERI_AGENT__SINK__TYPE", "http"),
+                (
+                    "HYPERI_AGENT__SINK__ENDPOINTS",
+                    r#"[{url="https://h.example/x"}]"#,
+                ),
+                ("HYPERI_AGENT__SINK__HEADERS", &bearer),
+                // An empty variable is unset, so the file sink's path is gone.
+                ("HYPERI_AGENT__SINK__PATH", ""),
+            ],
+            false,
+            "found a string, expected a map",
+        ),
+        (
+            &good,
+            vec![("HYPERI_AGENT__AGENT__TAGS", secret)],
+            false,
+            "found a string",
+        ),
+        (&auth, vec![], false, "found integer, expected a string"),
+    ];
+    for (config, env, accepted, says) in cases {
+        let base = if config == absent {
+            &policy_only[..]
+        } else {
+            &[]
+        };
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--config", config])
+            .env_remove("LOG_LEVEL")
+            .env_remove("RUST_LOG")
+            .envs(base.iter().copied())
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), accepted, "{env:?}: {stderr}");
+        assert!(
+            stderr.contains(says),
+            "{env:?}: wanted `{says}` in {stderr}"
+        );
+        assert!(
+            !says.is_empty() || stderr.is_empty(),
+            "{env:?} warned: {stderr}"
+        );
+        assert!(
+            !stderr.contains(secret) && !stderr.contains("12345678"),
+            "the refused value is printed: {stderr}"
+        );
+    }
+}
+
 #[test]
 fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys() {
     let dir = tempfile::tempdir().unwrap();
@@ -475,8 +590,7 @@ fn run_ships_a_tailed_line_to_the_sink() {
         .unwrap();
 
     let out = dir.path().join("out.ndjson");
-    // A debug build takes 8 to 10 s from start to this line on a loaded build host.
-    let until = Instant::now() + Duration::from_secs(60);
+    let until = Instant::now() + Duration::from_secs(WAIT);
     let mut shipped = String::new();
     while Instant::now() < until && !shipped.contains("hello from the smoke test") {
         shipped = fs::read_to_string(&out).unwrap_or_default();
@@ -549,7 +663,7 @@ fn shipped_numbers(dir: &Path) -> Vec<usize> {
 }
 
 /// Runs the agent until `done` holds, then kills it as a crash would, and says whether `done`
-/// held within 20 s. What the agent logged goes to `agent.stderr` in `dir`.
+/// held within [`WAIT`]. What the agent logged goes to `agent.stderr` in `dir`.
 fn run_until(dir: &Path, config: &str, mut done: impl FnMut() -> bool) -> bool {
     let log = fs::File::create(dir.join("agent.stderr")).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
@@ -558,7 +672,7 @@ fn run_until(dir: &Path, config: &str, mut done: impl FnMut() -> bool) -> bool {
         .stderr(log)
         .spawn()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(WAIT);
     let mut reached = false;
     while Instant::now() < until && !reached {
         reached = done();
@@ -668,7 +782,7 @@ fn an_agent_refuses_a_cursor_file_from_a_newer_agent_and_leaves_it_alone() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(WAIT);
     let mut status = None;
     while Instant::now() < until && status.is_none() {
         status = child.try_wait().unwrap();
@@ -774,7 +888,7 @@ fn the_service_control_manager_starts_and_stops_the_agent() {
     service.sc("start");
     service.wait_for("RUNNING");
     assert!(
-        wait_until(15, || shipped(dir.path(), "hello from the service")),
+        wait_until(WAIT, || shipped(dir.path(), "hello from the service")),
         "the service shipped nothing"
     );
 
@@ -796,6 +910,10 @@ fn a_service_start_through_a_junction_is_refused_and_says_why() {
     let config = write_config(dir.path(), &file_source(dir.path()));
     let service = ScService::install("Junction", &config);
     let log = service_log();
+    // The service tests share this folder, and a config an earlier one started on would run here.
+    for kept in ["last-good-config.yaml", "last-good-policy.json"] {
+        let _ = fs::remove_file(log.with_file_name(kept));
+    }
     let logged = fs::metadata(&log).map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
     let elsewhere = service_dir().unwrap();
     let state = dir.path().join("state");
@@ -851,7 +969,7 @@ fn the_service_control_manager_restarts_the_agent_after_a_crash() {
     ]);
     service.sc("start");
     let first = service.wait_for("RUNNING");
-    assert!(wait_until(15, || shipped(dir.path(), "before the crash")));
+    assert!(wait_until(WAIT, || shipped(dir.path(), "before the crash")));
 
     let pid = sc_word(&first, "PID", 0).unwrap().to_owned();
     let killed = Command::new("taskkill")
@@ -872,7 +990,7 @@ fn the_service_control_manager_restarts_the_agent_after_a_crash() {
     let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
     std::io::Write::write_all(&mut file, b"after the crash\n").unwrap();
     assert!(
-        wait_until(15, || shipped(dir.path(), "after the crash")),
+        wait_until(WAIT, || shipped(dir.path(), "after the crash")),
         "the restarted agent did not read on"
     );
 }
@@ -890,7 +1008,10 @@ fn a_parameter_change_reloads_the_config_and_a_refused_one_keeps_the_last() {
     let service = ScService::install("Reload", &config);
     service.sc("start");
     service.wait_for("RUNNING");
-    assert!(wait_until(15, || shipped(dir.path(), "before the reload")));
+    assert!(wait_until(WAIT, || shipped(
+        dir.path(),
+        "before the reload"
+    )));
     let paramchange = || sc_exe(&["control", &service.0, "paramchange"]);
     let append = |text: &str| {
         let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
@@ -905,18 +1026,18 @@ fn a_parameter_change_reloads_the_config_and_a_refused_one_keeps_the_last() {
         "the service refused the control: {sent}"
     );
     assert!(
-        wait_until(15, || shipped(dir.path(), "agent config reloaded")),
+        wait_until(WAIT, || shipped(dir.path(), "agent config reloaded")),
         "the pipeline did not restart: {}",
         last_service_error(service.2)
     );
     append("after the reload\n");
-    assert!(wait_until(15, || shipped(dir.path(), "after the reload")));
+    assert!(wait_until(WAIT, || shipped(dir.path(), "after the reload")));
 
     let logged = fs::metadata(service_log()).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
     fs::write(&config, format!("{good}no_such_key: 1\n")).unwrap();
     paramchange();
     assert!(
-        wait_until(15, || {
+        wait_until(WAIT, || {
             let text = fs::read(service_log()).unwrap_or_default();
             String::from_utf8_lossy(text.get(logged..).unwrap_or_default())
                 .contains("config reload refused")
@@ -929,7 +1050,10 @@ fn a_parameter_change_reloads_the_config_and_a_refused_one_keeps_the_last() {
         "a refused config stopped the service"
     );
     append("after the refusal\n");
-    assert!(wait_until(15, || shipped(dir.path(), "after the refusal")));
+    assert!(wait_until(WAIT, || shipped(
+        dir.path(),
+        "after the refusal"
+    )));
 }
 
 /// With the sink holding a batch unanswered, a stop still ends inside the 20 s the
@@ -969,7 +1093,7 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
     service.sc("start");
     service.wait_for("RUNNING");
     assert!(
-        wait_until(15, || accepted.load(std::sync::atomic::Ordering::SeqCst)),
+        wait_until(WAIT, || accepted.load(std::sync::atomic::Ordering::SeqCst)),
         "the agent never reached the sink"
     );
 
@@ -1279,17 +1403,17 @@ fn sighup_restarts_the_pipeline_from_its_cursors_and_loses_nothing() {
     };
     let agent = Agent::start(dir, "agent.yaml");
     assert!(
-        wait_until(15, || shipped_lines(dir, "a", 20)),
+        wait_until(WAIT, || shipped_lines(dir, "a", 20)),
         "{}",
         agent.logged()
     );
 
     write_reload_config(dir, "  max_events: 9\n");
     agent.hup();
-    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    assert!(wait_until(WAIT, || reloads(dir) == 1), "{}", agent.logged());
     append_lines(dir, "b", 20);
     assert!(
-        wait_until(15, || shipped_lines(dir, "b", 20)),
+        wait_until(WAIT, || shipped_lines(dir, "b", 20)),
         "{}",
         agent.logged()
     );
@@ -1330,7 +1454,7 @@ fn sighup_with_a_refused_config_keeps_running_and_says_why() {
     append_lines(dir, "a", 5);
     let mut agent = Agent::start(dir, "agent.yaml");
     assert!(
-        wait_until(15, || shipped_lines(dir, "a", 5)),
+        wait_until(WAIT, || shipped_lines(dir, "a", 5)),
         "{}",
         agent.logged()
     );
@@ -1338,14 +1462,14 @@ fn sighup_with_a_refused_config_keeps_running_and_says_why() {
     write_reload_config(dir, "  no_such_key: 1\n");
     agent.hup();
     assert!(
-        wait_until(15, || agent.logged().contains("config reload refused")),
+        wait_until(WAIT, || agent.logged().contains("config reload refused")),
         "{}",
         agent.logged()
     );
     assert!(agent.logged().contains("no_such_key"), "{}", agent.logged());
     append_lines(dir, "b", 5);
     assert!(
-        wait_until(15, || shipped_lines(dir, "b", 5)),
+        wait_until(WAIT, || shipped_lines(dir, "b", 5)),
         "{}",
         agent.logged()
     );
@@ -1354,7 +1478,7 @@ fn sighup_with_a_refused_config_keeps_running_and_says_why() {
 
     write_reload_config(dir, "  max_events: 9\n");
     agent.hup();
-    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    assert!(wait_until(WAIT, || reloads(dir) == 1), "{}", agent.logged());
 }
 
 /// A reload that changes only `log.level` restarts nothing, and the level holds: at `error` the
@@ -1368,7 +1492,7 @@ fn sighup_with_only_a_log_level_change_does_not_restart_and_applies_at_once() {
     append_lines(dir, "a", 5);
     let mut agent = Agent::start(dir, "agent.yaml");
     assert!(
-        wait_until(15, || shipped_lines(dir, "a", 5)),
+        wait_until(WAIT, || shipped_lines(dir, "a", 5)),
         "{}",
         agent.logged()
     );
@@ -1380,13 +1504,15 @@ fn sighup_with_only_a_log_level_change_does_not_restart_and_applies_at_once() {
     .unwrap();
     agent.hup();
     assert!(
-        wait_until(15, || agent.logged().contains("only the log level changed")),
+        wait_until(WAIT, || agent
+            .logged()
+            .contains("only the log level changed")),
         "{}",
         agent.logged()
     );
     append_lines(dir, "b", 5);
     assert!(
-        wait_until(15, || shipped_lines(dir, "b", 5)),
+        wait_until(WAIT, || shipped_lines(dir, "b", 5)),
         "{}",
         agent.logged()
     );
@@ -1394,7 +1520,7 @@ fn sighup_with_only_a_log_level_change_does_not_restart_and_applies_at_once() {
 
     // The same config again restarts the pipeline, which logs its restart at info.
     agent.hup();
-    assert!(wait_until(15, || reloads(dir) == 1), "{}", agent.logged());
+    assert!(wait_until(WAIT, || reloads(dir) == 1), "{}", agent.logged());
     assert!(
         !agent
             .logged()
@@ -1403,4 +1529,170 @@ fn sighup_with_only_a_log_level_change_does_not_restart_and_applies_at_once() {
         agent.logged()
     );
     assert!(agent.alive());
+}
+
+/// `kill -TERM`, as systemd and launchd stop the agent.
+#[cfg(unix)]
+fn terminate(agent: &Agent) {
+    let sent = Command::new("kill")
+        .args(["-TERM", &agent.child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+/// A SIGTERM ships the lines the agent has in hand, though their batch is not full or due, and
+/// the agent ends with no failure.
+#[cfg(unix)]
+#[test]
+fn sigterm_ships_the_lines_in_hand_and_ends_with_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let text = reload_config_text(dir, "  max_events: 10\n");
+    fs::write(
+        dir.join("agent.yaml"),
+        text.replace("max_wait_ms: 50", "max_wait_ms: 3600000"),
+    )
+    .unwrap();
+    // Two batches fill, a warning of the agent's own among them, which shows the agent has read
+    // the file. The rest wait an hour.
+    append_lines(dir, "a", 25);
+    let mut agent = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(WAIT, || shipped_lines(dir, "a", 10)),
+        "shipped {:?}: {}",
+        messages(dir),
+        agent.logged()
+    );
+    assert!(!shipped_lines(dir, "a", 25), "the last batch was not held");
+
+    terminate(&agent);
+    let mut status = None;
+    assert!(
+        wait_until(WAIT, || {
+            status = agent.child.try_wait().unwrap();
+            status.is_some()
+        }),
+        "still running: {}",
+        agent.logged()
+    );
+    assert_eq!(status.unwrap().code(), Some(0), "{}", agent.logged());
+    assert!(shipped_lines(dir, "a", 25), "{}", agent.logged());
+}
+
+/// With no `sources`, the agent starts on what this host has, as the README's first config does.
+#[cfg(unix)]
+#[test]
+fn a_config_with_only_a_sink_runs_the_default_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(
+        dir.join("agent.yaml"),
+        format!(
+            "state_dir: '{}'\npipeline: {{ heartbeat_secs: 1, max_wait_ms: 50 }}\nsink: {{ type: file, path: '{}' }}\n",
+            dir.join("state").display(),
+            dir.join("out.ndjson").display()
+        ),
+    )
+    .unwrap();
+    let config = dir.join("agent.yaml").display().to_string();
+    let output = agent(&["validate", "--config", &config, "--explain"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("nothing was detected") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "a CI host has logs to read: {stderr}"
+        );
+        eprintln!("skipping: this host has no default source");
+        return;
+    }
+    assert!(output.status.success(), "{stderr}");
+
+    let mut agent = Agent::start(dir, "agent.yaml");
+    let from = |name: &str| {
+        fs::read_to_string(dir.join("out.ndjson"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|record| record["source"]["type"] == "agent" && record["source"]["name"] == name)
+    };
+    assert!(
+        wait_until(WAIT, || from("start").is_some()
+            && from("heartbeat").is_some()),
+        "{}",
+        agent.logged()
+    );
+    let beat = from("heartbeat").unwrap();
+    assert_eq!(
+        beat["event"]["collection"]["level"], "medium",
+        "the default selection reports its level: {beat}"
+    );
+    assert!(agent.alive(), "{}", agent.logged());
+}
+
+/// `hyperi-agent tap` shows a running agent's records as they are sent, and with the tap off
+/// there is nothing to attach to.
+#[cfg(unix)]
+#[test]
+fn the_tap_shows_a_scrubbed_record_and_opens_no_socket_when_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    // Split so secret scanners of this repo pass it over.
+    let token = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
+    let config = dir.join("agent.yaml").display().to_string();
+    write_reload_config(dir, "");
+    append_lines(dir, "a", 1);
+    let agent_on = Agent::start(dir, "agent.yaml");
+    assert!(
+        wait_until(WAIT, || shipped_lines(dir, "a", 1)),
+        "{}",
+        agent_on.logged()
+    );
+    let seen = dir.join("tap.out");
+    let mut tap = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["tap", "--source", "logs", "--config", &config])
+        .stdout(fs::File::create(&seen).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Nothing says when the viewer is attached, so a line is written until it shows one.
+    let mut n = 0;
+    let shown = wait_until(WAIT, || {
+        n += 1;
+        append_lines(dir, &format!("pushed-{n} with {token}"), 1);
+        fs::read_to_string(&seen).is_ok_and(|text| text.contains("pushed-"))
+    });
+    tap.kill().unwrap();
+    tap.wait().unwrap();
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(shown, "{text}{}", agent_on.logged());
+    assert!(
+        text.contains("[GITHUB_PAT_REDACTED]") && !text.contains(token),
+        "{text}"
+    );
+    drop(agent_on);
+
+    let off = tempfile::tempdir().unwrap();
+    let off = off.path();
+    let text = reload_config_text(off, "");
+    fs::write(
+        off.join("agent.yaml"),
+        format!("tap: {{ enabled: false }}\n{text}"),
+    )
+    .unwrap();
+    append_lines(off, "a", 1);
+    let agent_off = Agent::start(off, "agent.yaml");
+    assert!(
+        wait_until(WAIT, || shipped_lines(off, "a", 1)),
+        "{}",
+        agent_off.logged()
+    );
+    assert!(!agent_core::tap::unix::socket_path(&off.join("state")).exists());
+    let config = off.join("agent.yaml").display().to_string();
+    let output = agent(&["tap", "--config", &config]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("tap.enabled is false"),
+        "{stderr}"
+    );
 }
