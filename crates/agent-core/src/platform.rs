@@ -10,12 +10,13 @@
 //!
 //! Each OS crate implements [`Platform`]. The core never calls an OS API or names an OS path.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::catalogue::Catalogue;
 use crate::checks::facts::{Fact, FactRequest, Unreadable};
+use crate::checks::service::Packages;
 use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
@@ -293,16 +294,12 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
-    /// The installed versions of each package in `names`, with no epoch and no distro revision.
-    /// One that isn't installed isn't in the map.
+    /// The installed copies of each package in `names`. One that isn't installed isn't in the map.
     ///
     /// # Errors
     ///
     /// Why the host's package database was not read.
-    fn package_versions(
-        &self,
-        _names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn packages(&self, _names: &[&str]) -> Result<Packages, Unreadable> {
         Err(Unreadable::Error)
     }
 

@@ -12,7 +12,6 @@
 //! file (Red Hat, Fedora, Amazon Linux) or in its own `ndb` file (SUSE). The Berkeley DB file of
 //! rpm before 4.16 isn't read.
 
-use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -20,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_core::checks::facts::Unreadable;
+use agent_core::checks::service::{Package, Packages};
 use agent_core::secret::{check_trusted_path_owned_by, is_file_at};
 use rusqlite::{Connection, OpenFlags};
 
@@ -27,17 +27,15 @@ use rusqlite::{Connection, OpenFlags};
 const MAX_TEXT_BYTES: u64 = 256 << 20;
 /// The largest rpm header read whole.
 const MAX_HEADER: usize = 16 << 20;
-/// What is read of a header first, which holds the name and version of most.
+/// What is read of a header first, which holds what is wanted of most.
 const HEAD: usize = 16 << 10;
 /// The most slot pages an `ndb` file has, for over a million packages.
 const MAX_SLOT_PAGES: u32 = 4096;
 
 const RPMTAG_NAME: u32 = 1000;
 const RPMTAG_VERSION: u32 = 1001;
+const RPMTAG_RELEASE: u32 = 1002;
 const RPM_STRING: u32 = 6;
-
-/// The versions of each package asked for, one for each copy that differs.
-pub type Versions = BTreeMap<String, Vec<String>>;
 
 /// The databases a host can have. The first file there is of each kind is read.
 const DATABASES: &[(Kind, &[&str])] = &[
@@ -65,22 +63,21 @@ enum Kind {
     Rpm,
 }
 
-/// The installed versions of `names` as their vendor numbers them, with no epoch and no distro
-/// revision. A package that isn't installed isn't in the map.
+/// The installed copies of each of `names` that differ. A package that isn't installed isn't in the map.
 ///
 /// # Errors
 ///
 /// [`Unreadable::NotFound`] with no package database, or why one was not read.
-pub fn versions(names: &[&str]) -> Result<Versions, Unreadable> {
-    versions_under(Path::new("/"), names, &open_trusted)
+pub fn installed(names: &[&str]) -> Result<Packages, Unreadable> {
+    installed_under(Path::new("/"), names, &open_trusted)
 }
 
-fn versions_under(
+fn installed_under(
     root: &Path,
     names: &[&str],
     open: &dyn Fn(&Path) -> Result<File, Unreadable>,
-) -> Result<Versions, Unreadable> {
-    let mut found = Versions::new();
+) -> Result<Packages, Unreadable> {
+    let mut found = Packages::new();
     let mut is_there = false;
     for (kind, places) in DATABASES {
         let mut places = places.iter().map(|place| root.join(place));
@@ -89,11 +86,15 @@ fn versions_under(
         };
         is_there = true;
         let file = open(&path)?;
-        let mut add = |name: &str, version: &str| {
+        let mut add = |name: &str, version: &str, release: &str| {
             if names.contains(&name) {
                 let held = found.entry(name.to_owned()).or_default();
-                if !held.iter().any(|one| one == version) {
-                    held.push(version.to_owned());
+                let copy = Package {
+                    version: version.to_owned(),
+                    release: release.to_owned(),
+                };
+                if !held.contains(&copy) {
+                    held.push(copy);
                 }
             }
         };
@@ -113,6 +114,9 @@ fn versions_under(
         Err(Unreadable::NotFound)
     }
 }
+
+/// Takes a package's name, version and release.
+type Add<'a> = dyn FnMut(&str, &str, &str) + 'a;
 
 /// Opens a regular file that root alone can change.
 fn open_trusted(path: &Path) -> Result<File, Unreadable> {
@@ -167,7 +171,7 @@ fn stanzas<const N: usize>(
     }
 }
 
-fn dpkg(text: impl BufRead, add: &mut dyn FnMut(&str, &str)) -> Result<(), Unreadable> {
+fn dpkg(text: impl BufRead, add: &mut Add<'_>) -> Result<(), Unreadable> {
     stanzas(text, ["Package", "Status", "Version"], |stanza| {
         let [name, status, version] = stanza;
         // Its files are there in each of these states, and in no other.
@@ -177,24 +181,22 @@ fn dpkg(text: impl BufRead, add: &mut dyn FnMut(&str, &str)) -> Result<(), Unrea
             Some("installed" | "triggers-pending" | "triggers-awaited")
         ) {
             let version = version.split_once(':').map_or(version, |(_, rest)| rest);
-            add(name, version.rsplit_once('-').map_or(version, |(v, _)| v));
+            let (version, release) = version.rsplit_once('-').unwrap_or((version, ""));
+            add(name, version, release);
         }
     })
 }
 
-fn apk(text: impl BufRead, add: &mut dyn FnMut(&str, &str)) -> Result<(), Unreadable> {
+fn apk(text: impl BufRead, add: &mut Add<'_>) -> Result<(), Unreadable> {
     stanzas(text, ["P", "V"], |[name, version]| {
-        add(name, version.rsplit_once("-r").map_or(version, |(v, _)| v));
+        let (version, release) = version.rsplit_once("-r").unwrap_or((version, ""));
+        add(name, version, release);
     })
 }
 
 /// Reads rpm's SQLite file. With nothing in its log no lock is taken and no file beside it is
 /// made. Else the log is read too, as a program that has the file open can hold changes there.
-fn rpm_sqlite(
-    path: &Path,
-    names: &[&str],
-    add: &mut dyn FnMut(&str, &str),
-) -> Result<(), Unreadable> {
+fn rpm_sqlite(path: &Path, names: &[&str], add: &mut Add<'_>) -> Result<(), Unreadable> {
     let failed = |e: rusqlite::Error| {
         tracing::debug!(path = %path.display(), error = %e, "the rpm database was not read");
         Unreadable::Error
@@ -218,15 +220,15 @@ fn rpm_sqlite(
         while let Some(row) = rows.next().map_err(failed)? {
             let header = row.get_ref(0).map_err(failed)?;
             let header = header.as_blob().map_err(|_| Unreadable::Error)?;
-            let (name, version) = name_and_version(header).ok_or(Unreadable::Error)?;
-            add(&name, &version);
+            let [name, version, release] = package_of(header).ok_or(Unreadable::Error)?;
+            add(&name, &version, &release);
         }
     }
     Ok(())
 }
 
 /// Reads rpm's `ndb` file: pages of 16-byte slots, each naming where a package's header is.
-fn rpm_ndb(file: &File, add: &mut dyn FnMut(&str, &str)) -> Result<(), Unreadable> {
+fn rpm_ndb(file: &File, add: &mut Add<'_>) -> Result<(), Unreadable> {
     let read = |at: u64, length: usize| {
         let mut bytes = vec![0; length];
         file.read_exact_at(&mut bytes, at)
@@ -258,30 +260,31 @@ fn rpm_ndb(file: &File, add: &mut dyn FnMut(&str, &str)) -> Result<(), Unreadabl
         if length > MAX_HEADER {
             return Err(Unreadable::TooLarge);
         }
-        let mut found = name_and_version(&read(at + 16, length.min(HEAD))?);
+        let mut found = package_of(&read(at + 16, length.min(HEAD))?);
         if found.is_none() && length > HEAD {
-            found = name_and_version(&read(at + 16, length)?);
+            found = package_of(&read(at + 16, length)?);
         }
-        let (name, version) = found.ok_or(Unreadable::Error)?;
-        add(&name, &version);
+        let [name, version, release] = found.ok_or(Unreadable::Error)?;
+        add(&name, &version, &release);
     }
     Ok(())
 }
 
-/// The name and version in an rpm header: a count of entries and of bytes, the entries, then
-/// what they point into. None when `header` was cut before them.
-fn name_and_version(header: &[u8]) -> Option<(String, String)> {
+/// The name, version and release in an rpm header: a count of entries and of bytes, the entries,
+/// then what they point into. None when `header` was cut before them.
+fn package_of(header: &[u8]) -> Option<[String; 3]> {
     let word = |at: usize| {
         let word = header.get(at..at.checked_add(4)?)?.try_into().ok()?;
         Some(u32::from_be_bytes(word))
     };
     let entries = word(0)? as usize;
     let data = entries.checked_mul(16)?.checked_add(8)?;
-    let mut found = [None, None];
+    let mut found = [None, None, None];
     for entry in (8..data).step_by(16) {
         let place = match word(entry)? {
             RPMTAG_NAME => 0,
             RPMTAG_VERSION => 1,
+            RPMTAG_RELEASE => 2,
             _ => continue,
         };
         if word(entry + 4)? != RPM_STRING {
@@ -291,8 +294,8 @@ fn name_and_version(header: &[u8]) -> Option<(String, String)> {
         let text = header.get(from..)?;
         let end = text.iter().position(|b| *b == 0)?;
         found[place] = Some(String::from_utf8_lossy(&text[..end]).into_owned());
-        if let [Some(name), Some(version)] = &found {
-            return Some((name.clone(), version.clone()));
+        if let [Some(name), Some(version), Some(release)] = &found {
+            return Some([name.clone(), version.clone(), release.clone()]);
         }
     }
     None
@@ -304,13 +307,17 @@ mod tests {
 
     use super::*;
 
-    /// A header as rpm writes one, with a tag before the two that are read.
+    /// A header as rpm writes one, with a tag before the three that are read. `version` has the
+    /// release after a hyphen.
     fn header(name: &str, version: &str, padding: usize) -> Vec<u8> {
-        let text = format!("C\0{}{name}\0{version}\0", "x".repeat(padding));
+        let (version, release) = version.split_once('-').unwrap();
+        let text = format!("C\0{}{name}\0{version}\0{release}\0", "x".repeat(padding));
+        let place = 3 + padding + name.len();
         let entries = [
             (100_u32, 8_u32, 0),
             (RPMTAG_NAME, RPM_STRING, 2 + padding),
-            (RPMTAG_VERSION, RPM_STRING, 3 + padding + name.len()),
+            (RPMTAG_VERSION, RPM_STRING, place),
+            (RPMTAG_RELEASE, RPM_STRING, place + version.len() + 1),
         ];
         let mut out = Vec::new();
         for number in [entries.len(), text.len()] {
@@ -370,18 +377,23 @@ mod tests {
         fs::write(path, content).unwrap();
     }
 
-    fn read(root: &Path, names: &[&str]) -> Result<Versions, Unreadable> {
-        versions_under(root, names, &|path| {
+    fn read(root: &Path, names: &[&str]) -> Result<Packages, Unreadable> {
+        installed_under(root, names, &|path| {
             File::open(path).map_err(|e| reason(&e))
         })
     }
 
-    fn held(all: &[(&str, &[&str])]) -> Versions {
+    /// Each package with its copies, as a version, a space and a release.
+    fn held(all: &[(&str, &[&str])]) -> Packages {
+        let copy = |text: &&str| {
+            let (version, release) = text.split_once(' ').unwrap_or((text, ""));
+            Package {
+                version: version.to_owned(),
+                release: release.to_owned(),
+            }
+        };
         (all.iter())
-            .map(|(name, versions)| {
-                let versions = versions.iter().map(|v| (*v).to_owned()).collect();
-                ((*name).to_owned(), versions)
-            })
+            .map(|(name, copies)| ((*name).to_owned(), copies.iter().map(copy).collect()))
             .collect()
     }
 
@@ -397,8 +409,8 @@ mod tests {
         place(root.path(), "var/lib/dpkg/status", status);
         let names = ["nginx", "openssl", "apache2", "native", "gone"];
         let want: &[(&str, &[&str])] = &[
-            ("nginx", &["1.26.3"]),
-            ("openssl", &["3.5.5"]),
+            ("nginx", &["1.26.3 3+deb13u1"]),
+            ("openssl", &["3.5.5 1ubuntu3.8"]),
             ("native", &["12"]),
         ];
         assert_eq!(read(root.path(), &names), Ok(held(want)));
@@ -409,7 +421,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let installed = "C:Q1=\nP:apache2\nV:2.4.66-r0\nD:P:x\n\nP:libssl3\nV:3.5.4-r2\n";
         place(root.path(), "lib/apk/db/installed", installed);
-        let want: &[(&str, &[&str])] = &[("apache2", &["2.4.66"]), ("libssl3", &["3.5.4"])];
+        let want: &[(&str, &[&str])] = &[("apache2", &["2.4.66 0"]), ("libssl3", &["3.5.4 2"])];
         assert_eq!(
             read(root.path(), &["apache2", "libssl3", "nginx"]),
             Ok(held(want))
@@ -419,12 +431,15 @@ mod tests {
     #[test]
     fn rpm_gives_the_versions_of_what_is_installed_from_either_file() {
         let packages = [
-            ("nginx", header("nginx", "1.26.3", 0)),
-            ("kernel", header("kernel", "6.12.0", HEAD)),
-            ("kernel", header("kernel", "6.12.1", 0)),
-            ("rpm", header("rpm", "4.20.1", 0)),
+            ("nginx", header("nginx", "1.26.3-1.el9.ngx", 0)),
+            ("kernel", header("kernel", "6.12.0-1", HEAD)),
+            ("kernel", header("kernel", "6.12.0-2", 0)),
+            ("rpm", header("rpm", "4.20.1-1", 0)),
         ];
-        let want: &[(&str, &[&str])] = &[("nginx", &["1.26.3"]), ("kernel", &["6.12.0", "6.12.1"])];
+        let want: &[(&str, &[&str])] = &[
+            ("nginx", &["1.26.3 1.el9.ngx"]),
+            ("kernel", &["6.12.0 1", "6.12.0 2"]),
+        ];
 
         let root = tempfile::tempdir().unwrap();
         let headers: Vec<Vec<u8>> = packages.iter().map(|(_, header)| header.clone()).collect();
@@ -454,7 +469,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(read(root.path(), &["nginx"]), Err(Unreadable::NotFound));
 
-        let cut = ndb(&[header("nginx", "1.26.3", 0)]);
+        let cut = ndb(&[header("nginx", "1.26.3-1", 0)]);
         let mut wild = cut.clone();
         // A slot that points past the end of the file.
         wild[56..60].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -487,16 +502,16 @@ mod tests {
 
     #[test]
     fn a_header_with_wild_numbers_gives_nothing() {
-        let good = header("nginx", "1.26.3", 0);
-        assert!(name_and_version(&good).is_some());
-        for at in 0..56 {
+        let good = header("nginx", "1.26.3-1", 0);
+        assert!(package_of(&good).is_some());
+        for at in 0..72 {
             let mut bad = good.clone();
             bad[at] = 0xff;
             // It has to end, whatever it gives.
-            let _ = name_and_version(&bad);
+            let _ = package_of(&bad);
         }
         for end in 0..good.len() {
-            assert_eq!(name_and_version(&good[..end]), None);
+            assert_eq!(package_of(&good[..end]), None);
         }
     }
 }

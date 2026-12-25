@@ -18,6 +18,7 @@ use agent_core::checks::defaults::{
     Defaults, OS_CHECKS, Row, default_of, os_facts as facts_for, os_target,
 };
 use agent_core::checks::facts::{Fact, Found, Method, Target, Unreadable};
+use agent_core::checks::service::Packages;
 use agent_core::platform::{os_id, os_version};
 
 /// OpenSSL's config, the first of these a host has: Red Hat's, then every other's.
@@ -65,25 +66,23 @@ impl Versions {
     pub fn read() -> Self {
         #[cfg(target_os = "linux")]
         let packages =
-            crate::packages::versions(&[&OPENSSL_PACKAGES[..], &GNUTLS_PACKAGES].concat())
+            crate::packages::installed(&[&OPENSSL_PACKAGES[..], &GNUTLS_PACKAGES].concat())
                 .unwrap_or_default();
         #[cfg(not(target_os = "linux"))]
-        let packages = BTreeMap::new();
+        let packages = Packages::new();
         Self::from_host(&packages, linked)
     }
 
     /// The versions `packages` has, or the one that goes by the name of the file `linked` gives,
     /// as Red Hat's package database may be one that isn't read.
-    fn from_host(
-        packages: &BTreeMap<String, Vec<String>>,
-        linked: impl Fn(&str) -> Option<String>,
-    ) -> Self {
+    fn from_host(packages: &Packages, linked: impl Fn(&str) -> Option<String>) -> Self {
         let held = |names: &[&str], fits: &dyn Fn(&str) -> bool| {
             let mut all = names
                 .iter()
                 .filter_map(|name| packages.get(*name))
                 .flatten();
-            all.find(|version| fits(version)).cloned()
+            all.find(|copy| fits(&copy.version))
+                .map(|copy| copy.version.clone())
         };
         let is_older = |version: &str| version.starts_with("1.1.");
         let newer = held(&OPENSSL_PACKAGES, &|version| !version.starts_with("1."));

@@ -9,6 +9,7 @@
 use std::fs;
 
 use agent_core::checks::Shared;
+use agent_core::checks::service::Package;
 use serde_json::{Value, json};
 
 use super::*;
@@ -305,8 +306,11 @@ fn a_library_has_its_packages_version_or_its_files() {
     let read = |packages: &[(&str, &[&str])], linked: Option<(&str, &str)>| {
         let packages = (packages.iter())
             .map(|(name, versions)| {
-                let versions = versions.iter().map(|version| (*version).to_owned());
-                ((*name).to_owned(), versions.collect())
+                let copies = versions.iter().map(|version| Package {
+                    version: (*version).to_owned(),
+                    release: String::new(),
+                });
+                ((*name).to_owned(), copies.collect())
             })
             .collect();
         let found = Versions::from_host(&packages, |library| {

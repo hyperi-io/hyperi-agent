@@ -31,6 +31,8 @@ use agent_core::catalogue::Catalogue;
 #[cfg(target_os = "linux")]
 use agent_core::checks::facts::Unreadable;
 use agent_core::checks::facts::{Fact, FactRequest};
+#[cfg(target_os = "linux")]
+use agent_core::checks::service::Packages;
 use agent_core::config::{
     CollectionSection, ConfigError, FileSection, FilterSection, JournaldSection, Level,
     SourceSection, StartSection,
@@ -160,8 +162,8 @@ impl Platform for LinuxPlatform {
     }
 
     #[cfg(target_os = "linux")]
-    fn package_versions(&self, names: &[&str]) -> Result<packages::Versions, Unreadable> {
-        packages::versions(names)
+    fn packages(&self, names: &[&str]) -> Result<Packages, Unreadable> {
+        packages::installed(names)
     }
 
     fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {

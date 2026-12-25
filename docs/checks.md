@@ -26,7 +26,7 @@ The host's own libraries are read from:
 
 The services are nginx, Apache and PostgreSQL, each with the config [discovery](services.md) finds or the one in `discover.overrides`. What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads.
 
-A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists, and a word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
+A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
 
 `live: true` also connects to each running service on loopback, to show that it does what its config says. It's off by default. A test that can't run changes no result.
 

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::checks::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
-use agent_core::checks::service::{Copied, Installed, OnHost, facts, read};
+use agent_core::checks::service::{Copied, Installed, OnHost, Package, facts, read};
 use agent_core::checks::{Files, Shared, Version};
 use agent_core::config::ServiceOverride;
 use agent_core::discover;
@@ -99,6 +99,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
             &Installed {
                 version: Version::new(text("version")).as_ref(),
                 package: text("package"),
+                release: case.get("release").map_or("", |one| one.as_str().unwrap()),
                 config: Path::new(text("config")),
                 library: &library.transpose().unwrap().unwrap_or_default(),
             },
@@ -127,7 +128,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
             wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
         }
     }
-    assert!(count >= 36, "{count} cases");
+    assert!(count >= 37, "{count} cases");
     assert!(
         wrong.is_empty(),
         "{} of {count} differ:\n{}",
@@ -200,7 +201,7 @@ fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
         "/srv/pg/PG_VERSION": "12",
     }))
     .unwrap();
-    let packages = BTreeMap::from([("postgresql-17".to_owned(), vec!["17.2".to_owned()])]);
+    let packages = BTreeMap::from([("postgresql-17".to_owned(), vec![package("17.2")])]);
     let versions = |config: &str, instance: Option<&str>, files: &Held| {
         let copy = Copied {
             instance,
@@ -253,6 +254,40 @@ fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
 }
 
 #[test]
+fn a_packages_release_picks_its_builders_default() {
+    let shared = Shared::built_in().unwrap();
+    let conf = json!({ "/etc/nginx/nginx.conf": "http { server { listen 443 ssl; } }" });
+    let files = Held::deserialize(conf).unwrap();
+    let library = BTreeMap::from([("tls.versions".to_owned(), vec!["TLSv1.3".to_owned()])]);
+    // Red Hat's follows the library, and a plus is one of the marks between two parts.
+    for (release, count) in [
+        ("32.el9_9.2", 1),
+        ("9.module+el8.4.0+542+81547229", 1),
+        ("1.el9.ngx", 3),
+        ("6ubuntu14.25", 3),
+        ("1.xel9", 3),
+        ("", 3),
+    ] {
+        let copy = Copied {
+            instance: None,
+            config: Ok(Path::new("/etc/nginx/nginx.conf")),
+        };
+        let nginx = Package {
+            release: release.to_owned(),
+            ..package("1.20.1")
+        };
+        let packages = BTreeMap::from([("nginx".to_owned(), vec![nginx])]);
+        let service = &shared.services["nginx"];
+        let facts = facts(service, &shared, &files, copy, &packages, &library);
+        let fact = facts.iter().find(|fact| fact.check == "tls.versions");
+        let Found::Values(values) = &fact.unwrap().found else {
+            panic!("{release}: no versions")
+        };
+        assert_eq!(values.len(), count, "{release}: {values:?}");
+    }
+}
+
+#[test]
 fn a_copy_whose_config_cant_be_told_is_unknown_on_each_check() {
     let shared = Shared::built_in().unwrap();
     let files = Held(BTreeMap::new());
@@ -268,6 +303,13 @@ fn a_copy_whose_config_cant_be_told_is_unknown_on_each_check() {
             assert_eq!(fact.found, Found::Unreadable(Unreadable::NotFound));
             assert_eq!(fact.target.id.as_str(), service.id);
         }
+    }
+}
+
+fn package(version: &str) -> Package {
+    Package {
+        version: version.to_owned(),
+        release: String::new(),
     }
 }
 
@@ -324,7 +366,7 @@ fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<St
             assert!(names.contains(&"nginx-core"), "{names:?}");
             Ok(BTreeMap::from([(
                 "nginx-core".to_owned(),
-                vec!["1.28.0".to_owned()],
+                vec![package("1.28.0")],
             )]))
         },
     };

@@ -204,13 +204,15 @@ struct Bound {
     default: Vec<Row>,
 }
 
-/// What a service uses when nothing sets it, for the versions and packages it is for.
+/// What a service uses when nothing sets it, for the versions, packages and releases it is for.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
     from: Option<Version>,
     #[serde(default)]
     package: Vec<String>,
+    #[serde(default)]
+    release: Vec<String>,
     values: Option<Vec<String>>,
     #[serde(default)]
     library: bool,
@@ -223,6 +225,8 @@ pub struct Installed<'a> {
     pub version: Option<&'a Version>,
     /// The package it came from.
     pub package: &'a str,
+    /// The package's release, which says who built it.
+    pub release: &'a str,
     /// The config that is read first.
     pub config: &'a Path,
     /// What the host's TLS library uses, by check. One left out isn't known.
@@ -246,12 +250,21 @@ pub struct OnHost<'a> {
     pub overrides: &'a BTreeMap<String, ServiceOverride>,
     /// The host's files.
     pub files: &'a dyn Files,
-    /// The versions of the packages it is asked for.
-    pub packages: &'a dyn Fn(&[&str]) -> Result<Versions, Unreadable>,
+    /// The installed copies of the packages it is asked for.
+    pub packages: &'a dyn Fn(&[&str]) -> Result<Packages, Unreadable>,
 }
 
-/// The versions of packages, by name.
-type Versions = BTreeMap<String, Vec<String>>;
+/// An installed copy of a package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    /// Its version as its maintainer numbers it, with no epoch.
+    pub version: String,
+    /// What the one who built it adds, such as `32.el9_9.2`.
+    pub release: String,
+}
+
+/// The installed copies of packages that differ, by name.
+pub type Packages = BTreeMap<String, Vec<Package>>;
 
 impl OnHost<'_> {
     /// The facts of each copy of each service in `shared` that is installed. `os` has the facts
@@ -268,7 +281,7 @@ impl OnHost<'_> {
         let names: Vec<&str> = names.map(String::as_str).collect();
         let packages = (self.packages)(&names).unwrap_or_else(|why| {
             tracing::debug!(?why, "the versions of the detected services are not known");
-            Versions::new()
+            Packages::new()
         });
         let library = library_of(os);
         let mut facts = Vec::new();
@@ -454,7 +467,7 @@ pub fn read(
     out.0
 }
 
-/// The facts of one copy of `service`. `packages` has the versions of those that are installed,
+/// The facts of one copy of `service`. `packages` has those that are installed,
 /// and `library` what the host's TLS library uses, by check.
 #[must_use]
 pub fn facts(
@@ -462,7 +475,7 @@ pub fn facts(
     shared: &Shared,
     files: &dyn Files,
     copy: Copied<'_>,
-    packages: &BTreeMap<String, Vec<String>>,
+    packages: &Packages,
     library: &BTreeMap<String, Vec<String>>,
 ) -> Vec<Fact> {
     let target =
@@ -477,7 +490,7 @@ pub fn facts(
     target.role = Some(End::Server);
     let installed = (service.packages.iter())
         .find_map(|name| Some((name.as_str(), packages.get(name)?.first()?)));
-    target.version = installed.map_or_else(String::new, |(_, version)| version.clone());
+    target.version = installed.map_or_else(String::new, |(_, copy)| copy.version.clone());
     let readings = match copy.config {
         Err(why) => (service.checks.keys())
             .map(|check| Reading {
@@ -497,6 +510,7 @@ pub fn facts(
             let at = Installed {
                 version: version.as_ref(),
                 package: installed.map_or("", |(name, _)| name),
+                release: installed.map_or("", |(_, copy)| &copy.release),
                 config,
                 library,
             };
@@ -1038,7 +1052,10 @@ impl Reader<'_> {
                 (row.from.as_ref()).is_none_or(|from| version.is_some_and(|v| v >= from));
             let is_package =
                 row.package.is_empty() || row.package.iter().any(|name| name == self.at.package);
-            is_new_enough && is_package
+            let is_release = row.release.is_empty()
+                || (self.at.release.split(['.', '+', '_']))
+                    .any(|part| row.release.iter().any(|one| one == part));
+            is_new_enough && is_package && is_release
         })?;
         if row.library {
             return self.library(check, suites);

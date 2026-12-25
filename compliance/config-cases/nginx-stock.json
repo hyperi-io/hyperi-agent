@@ -3,6 +3,7 @@
   "service": "nginx",
   "version": "1.24.0",
   "package": "nginx",
+  "release": "1.el9.ngx",
   "config": "/etc/nginx/nginx.conf",
   "files": {
     "/etc/nginx/nginx.conf": "events {}\nhttp {\n    server {\n        listen 443 ssl;\n        ssl_certificate /etc/ssl/web1.pem;\n        ssl_certificate_key /etc/ssl/web1.key;\n    }\n}\n",

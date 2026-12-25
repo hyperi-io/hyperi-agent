@@ -356,7 +356,7 @@ impl Runner {
             found: &self.services,
             overrides: &self.source.settings.overrides,
             files: &HostFiles,
-            packages: &|names| self.source.platform.package_versions(names),
+            packages: &|names| self.source.platform.packages(names),
         };
         host.facts(&self.shared, os)
     }

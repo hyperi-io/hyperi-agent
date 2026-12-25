@@ -10,6 +10,7 @@
     "service": { "description": "An id in services/.", "type": "string" },
     "version": { "description": "The installed version. Empty when it isn't known.", "type": "string" },
     "package": { "description": "The package it came from.", "type": "string" },
+    "release": { "description": "The package's release, when a default goes by it.", "type": "string" },
     "config": { "description": "The config that is read first.", "type": "string" },
     "files": {
       "description": "Every file there is, by path: its text, or what is wrong with it.",
