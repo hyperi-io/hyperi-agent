@@ -34,6 +34,19 @@ In Apache's a relative path starts at `ServerRoot`, or at the config's folder wi
 
 In PostgreSQL's a relative include starts at the folder of the file that names it. `postgresql.auto.conf` is read last, from the data folder. An empty value is the same as none.
 
+## OpenSSL's own config
+
+A row in `defaults/linux.yaml` gives a check its values when the host's config has the same commands for it, in any order and with the names in any case. `Curves` is `Groups`.
+
+| Check | Commands that count |
+|---|---|
+| `tls.versions` | `MinProtocol`, `MaxProtocol` |
+| `tls.ciphers` | those two, `CipherString`, `Ciphersuites` |
+| `tls.groups` | `Groups`, `MaxProtocol`, `CipherString` |
+| `tls.signatures` | `SignatureAlgorithms`, `MinProtocol`, `CipherString` |
+
+The fact's method is `default` when none of them is set. With no row that fits, the names the config gives go to the judge, and what it leaves to the library is `not_set`. For GnuTLS every line counts for every check.
+
 ## In a site's own check
 
 A site's check can name a service in place of a file and a format:
