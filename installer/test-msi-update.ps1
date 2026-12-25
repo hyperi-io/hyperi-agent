@@ -182,12 +182,10 @@ Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a release not o
 Check ((Get-UpdateStatus).state -eq 'waiting') "the status says waiting (found $((Get-UpdateStatus).state))"
 
 # A release that stops in its health window is replaced by the one before, which comes back with
-# its state, and is skipped from then on. The agent crashes as the task starts, and Windows starts it
-# again 60 s later, so the task has to wait for it and still watch the release.
+# its state, and is skipped from then on.
 Set-UpdateSetting 'ring' 0
 Write-Feed $updateKey @{ rollout = $stages }
 $started = Get-Date
-Stop-Process -Name hyperi-agent -Force
 $before = Start-UpdateTask
 try {
     WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion for bucket 0"
@@ -237,7 +235,9 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 Restart-Service $Service
 
 # A rollback Windows Installer refuses leaves the newer release installed and running. The first
-# release stands in for the installed one, published with a file that is not an MSI.
+# release stands in for the installed one, published with a file that is not an MSI. The agent
+# crashes as the task starts, and Windows starts it again 60 s later, so the task waits for it and
+# still watches the release. A crash loosens the check of every later update for a day.
 Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs before the second update'
 Set-UpdateSetting 'ring' 0
@@ -249,8 +249,11 @@ Write-SignedJson (Join-Path $previousDir 'feed.json') @{
 } $updateKey
 Write-Feed $updateKey
 $started = Get-Date
+Stop-Process -Name hyperi-agent -Force
 $before = Start-UpdateTask
 WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion again"
+$waited = [int]((Get-Date) - $started).TotalSeconds
+Check ($waited -ge 60) "the task waited for the crashed service before it installed ($waited s)"
 Stop-Service $Service
 $result = Wait-UpdateTask $before
 Check ($result -ne 0 -and (Get-AgentVersion) -eq $SecondVersion) "a rollback that fails leaves $SecondVersion installed (task result $result)"

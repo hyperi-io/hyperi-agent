@@ -9,7 +9,8 @@
 # A hung test outlasts every limit GitHub has, and then GitHub keeps no log of the job.
 
 param([Parameter(Mandatory)] [int] $Minutes)
-$began = [DateTime]::Now
+# The watcher's own start is before that of any later step's shell.
+$began = (Get-Process -Id $PID).StartTime
 Start-Sleep -Seconds ($Minutes * 60)
 
 $processes = Get-CimInstance Win32_Process | Sort-Object CreationDate
