@@ -45,11 +45,12 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["key"],
-        "oneOf": [{ "required": ["word"] }, { "required": ["is"] }],
+        "oneOf": [{ "required": ["word"] }, { "required": ["is"] }, { "required": ["without"] }],
         "properties": {
           "key": { "$ref": "#/$defs/key" },
           "word": { "description": "One of these is a word of the value.", "$ref": "#/$defs/words" },
-          "is": { "description": "The value is one of these.", "$ref": "#/$defs/words" }
+          "is": { "description": "The value is one of these.", "$ref": "#/$defs/words" },
+          "without": { "description": "It has any value, and this other setting has none.", "$ref": "#/$defs/key" }
         }
       }
     },

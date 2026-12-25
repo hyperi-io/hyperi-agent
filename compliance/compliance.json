@@ -2454,8 +2454,13 @@
         {
           "key": "SSLEngine",
           "is": [
-            "on"
+            "on",
+            "optional"
           ]
+        },
+        {
+          "key": "SSLCertificateFile",
+          "without": "SSLEngine"
         }
       ],
       "checks": {

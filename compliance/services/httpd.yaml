@@ -7,7 +7,8 @@
 #
 # https://httpd.apache.org/docs/2.4/mod/mod_ssl.html. Red Hat's build (package httpd) follows
 # OpenSSL where SSLProtocol isn't set, and sets SSLCipherSuite PROFILE=SYSTEM. TLS 1.3 needs 2.4.37.
-# The distributions build OpenSSL without SSL 3.0, so `all` leaves it out here.
+# The distributions build OpenSSL without SSL 3.0, so `all` leaves it out here. A host on an https
+# port with a certificate and no SSLEngine has TLS on, and here one with a certificate is enough.
 
 schema: 1
 id: httpd
@@ -20,7 +21,8 @@ config:
 format: apache
 each: VirtualHost
 when:
-  - { key: SSLEngine, is: ["on"] }
+  - { key: SSLEngine, is: ["on", optional] }
+  - { key: SSLCertificateFile, without: SSLEngine }
 checks:
   tls.versions:
     - key: SSLProtocol
