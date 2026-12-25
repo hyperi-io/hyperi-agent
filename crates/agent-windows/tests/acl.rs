@@ -65,6 +65,12 @@ fn a_file_another_account_can_change_or_a_secret_it_can_read_is_refused() {
         icacls(target, &["/remove:g", USERS]);
     }
     check(&file, Readers::OwnerOnly).unwrap();
+
+    let deep = dir.path().join("d".repeat(150)).join("e".repeat(150));
+    std::fs::create_dir_all(&deep).unwrap();
+    let file = deep.join("agent.yaml");
+    std::fs::write(&file, "sink: {}\n").unwrap();
+    check(&file, Readers::OwnerOnly).unwrap();
 }
 
 #[test]

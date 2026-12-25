@@ -24,9 +24,7 @@
 use std::cell::UnsafeCell;
 use std::fs::File;
 use std::io;
-use std::iter;
 use std::mem;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::{Path, PathBuf};
@@ -57,6 +55,8 @@ use windows_sys::Win32::System::Ioctl::{
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE};
 use windows_sys::Win32::System::WindowsProgramming::FILE_FLAG_OPEN_REQUIRING_OPLOCK;
+
+use crate::links::wide_path;
 
 /// How often between two polls a lock that a write ended is asked for again at once. A script's
 /// few writes stay covered, and a busy log doesn't cost a request a line.
@@ -125,14 +125,17 @@ impl Leased {
             *self.overlapped.get() = OVERLAPPED::default();
             control(file, &input, self.output.get(), self.overlapped.get())
         };
-        if done.as_ref().is_err_and(|e| is(e, ERROR_IO_PENDING)) {
-            state.asked = Some(lock);
-            return Ok(());
+        if let Err(e) = done
+            && !is(&e, ERROR_IO_PENDING)
+        {
+            #[allow(unsafe_code)]
+            // SAFETY: a refused request never completes, so this count is still ours to drop.
+            drop(unsafe { Arc::from_raw(held) });
+            return Err(e);
         }
-        #[allow(unsafe_code)]
-        // SAFETY: a refused request never completes, so this count is still ours to drop.
-        drop(unsafe { Arc::from_raw(held) });
-        done.and_then(|()| Err(io::Error::other("the lock was not kept")))
+        // A request that ends at once goes to the port too, as one that waits does.
+        state.asked = Some(lock);
+        Ok(())
     }
 
     /// Acts on what ended the request.
@@ -324,11 +327,7 @@ pub fn open(path: &Path, links: Links) -> io::Result<Option<Box<dyn Lease>>> {
 /// Opens `path` so that every later open waits until a lock is asked for. `CreateFileW` takes
 /// the flag that does this and ignores it.
 fn open_locked(path: &Path, links: Links) -> io::Result<File> {
-    let name: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(iter::once(0))
-        .collect();
+    let name = wide_path(path);
     let link = if links == Links::Skip {
         FILE_FLAG_OPEN_REPARSE_POINT
     } else {

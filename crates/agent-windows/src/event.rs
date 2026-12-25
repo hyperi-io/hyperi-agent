@@ -22,6 +22,15 @@ pub const KIND: &str = "windows_event_log";
 /// The channel a Windows Event Collector writes forwarded events to.
 pub const FORWARDED: &str = "ForwardedEvents";
 
+/// The most forwarding hosts one source keeps a stamp for, above the 10,000 or so one collector
+/// serves. A stamp is kept for the life of the process, and a forwarded event names its own host.
+const MAX_HOSTS: usize = 16_384;
+/// The longest DNS name, so a host name kept with a stamp has a bounded size.
+const MAX_HOST_NAME: usize = 255;
+/// How deep an event's own elements are read as JSON. Deeper ones are kept as their XML, so a
+/// forwarded event can't exhaust the stack.
+const MAX_DEPTH: usize = 32;
+
 /// One event, parsed from the XML `EvtRender` returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
@@ -166,7 +175,11 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
         event_data(data, &mut body);
     }
     if let Some(user) = child(root, "UserData") {
-        body.insert("user_data".into(), element(user));
+        body.insert("user_data".into(), element(user, MAX_DEPTH));
+    }
+    // What the Event Log puts in place of a payload it could not decode.
+    if let Some(error) = child(root, "ProcessingErrorData") {
+        body.insert("processing_error_data".into(), element(error, MAX_DEPTH));
     }
     if let Some(message) = rendering
         .and_then(|r| child(r, "Message"))
@@ -189,6 +202,8 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
 pub struct Stamps {
     local: Interned<Stamp>,
     forwarded: HashMap<String, Interned<Stamp>>,
+    /// Whether a host was refused a stamp, which is logged once.
+    full: bool,
 }
 
 impl Stamps {
@@ -198,6 +213,7 @@ impl Stamps {
         Self {
             local,
             forwarded: HashMap::new(),
+            full: false,
         }
     }
 
@@ -208,9 +224,23 @@ impl Stamps {
     }
 
     /// The stamp of an event `computer` wrote and forwarded here, which names this host as `via`.
+    /// Past [`MAX_HOSTS`] a new host's events carry this host's stamp, and name their own in
+    /// `system.computer`.
     fn forwarded(&mut self, computer: &str) -> Interned<Stamp> {
         if let Some(&stamp) = self.forwarded.get(computer) {
             return stamp;
+        }
+        if self.forwarded.len() >= MAX_HOSTS || computer.len() > MAX_HOST_NAME {
+            if !self.full {
+                self.full = true;
+                tracing::warn!(
+                    source = %self.local.source.name,
+                    hosts = self.forwarded.len(),
+                    "a forwarding host is past the number or name length the agent keeps, so its \
+                     events carry this host's name, and their own in system.computer"
+                );
+            }
+            return self.local;
         }
         let stamp = self.local.with(|stamp| {
             stamp.host.id = None;
@@ -350,6 +380,20 @@ fn number(text: &str) -> Value {
         .map_or_else(|_| Value::from(text), Value::from)
 }
 
+/// Adds `value` under `name`, a repeated name's values as an array.
+fn put(map: &mut Map<String, Value>, name: &str, value: Value) {
+    match map.get_mut(name) {
+        Some(Value::Array(items)) => items.push(value),
+        Some(existing) => {
+            let first = existing.take();
+            *existing = Value::Array(vec![first, value]);
+        }
+        None => {
+            map.insert(name.to_owned(), value);
+        }
+    }
+}
+
 /// Named `Data` go in `event_data` by name, unnamed ones in `data` in order, `Binary` as hex.
 fn event_data(node: Node<'_, '_>, body: &mut Map<String, Value>) {
     let mut named = Map::new();
@@ -357,9 +401,7 @@ fn event_data(node: Node<'_, '_>, body: &mut Map<String, Value>) {
     for item in node.children().filter(Node::is_element) {
         let value = Value::from(item.text().unwrap_or_default());
         match (item.tag_name().name(), item.attribute("Name")) {
-            ("Data", Some(name)) => {
-                named.insert(name.to_owned(), value);
-            }
+            ("Data", Some(name)) => put(&mut named, name, value),
             ("Data", None) => unnamed.push(value),
             ("Binary", _) => {
                 body.insert("binary".into(), value);
@@ -376,8 +418,11 @@ fn event_data(node: Node<'_, '_>, body: &mut Map<String, Value>) {
 }
 
 /// An element as JSON: text when it has no children, else its attributes (`@` first) and
-/// children by name, a repeated name as an array.
-fn element(node: Node<'_, '_>) -> Value {
+/// children by name, a repeated name as an array. An element `depth` levels down is its XML.
+fn element(node: Node<'_, '_>, depth: usize) -> Value {
+    let Some(below) = depth.checked_sub(1) else {
+        return Value::from(&node.document().input_text()[node.range()]);
+    };
     let children: Vec<Node<'_, '_>> = node.children().filter(Node::is_element).collect();
     if children.is_empty() && node.attributes().next().is_none() {
         return Value::from(node.text().map_or_default(str::trim));
@@ -387,17 +432,7 @@ fn element(node: Node<'_, '_>) -> Value {
         map.insert(format!("@{}", a.name()), Value::from(a.value()));
     }
     for c in children {
-        let value = element(c);
-        match map.get_mut(c.tag_name().name()) {
-            Some(Value::Array(items)) => items.push(value),
-            Some(existing) => {
-                let first = existing.take();
-                *existing = Value::Array(vec![first, value]);
-            }
-            None => {
-                map.insert(c.tag_name().name().to_owned(), value);
-            }
-        }
+        put(&mut map, c.tag_name().name(), element(c, below));
     }
     if map.keys().all(|k| k.starts_with('@'))
         && let Some(text) = node.text().map(str::trim).filter(|t| !t.is_empty())
@@ -412,7 +447,10 @@ mod tests {
     use agent_core::record::{AgentInfo, Host, Interned, Stamp};
     use serde_json::json;
 
-    use super::{FORWARDED, Stamps, gap_record, parse, stamp, to_record, unrendered_record};
+    use super::{
+        FORWARDED, MAX_HOST_NAME, MAX_HOSTS, Stamps, gap_record, parse, stamp, to_record,
+        unrendered_record,
+    };
 
     const LOGON: &str = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>\
         <System><Provider Name='Microsoft-Windows-Security-Auditing' \
@@ -493,6 +531,46 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_name_and_a_payload_windows_could_not_decode_are_kept() {
+        let xml = "<Event><System><EventRecordID>1</EventRecordID></System><EventData>\
+            <Data Name='Path'>a</Data><Data Name='Path'>b</Data><Data Name='Path'>c</Data>\
+            <Data Name='User'>u</Data></EventData></Event>";
+        assert_eq!(
+            parse(xml).unwrap().body["event_data"],
+            json!({ "Path": ["a", "b", "c"], "User": "u" })
+        );
+
+        let xml = "<Event><System><EventRecordID>1</EventRecordID></System><ProcessingErrorData>\
+            <ErrorCode>15003</ErrorCode><DataItemName>Path</DataItemName>\
+            <EventPayload>0A0B</EventPayload></ProcessingErrorData></Event>";
+        assert_eq!(
+            parse(xml).unwrap().body["processing_error_data"],
+            json!({ "ErrorCode": "15003", "DataItemName": "Path", "EventPayload": "0A0B" })
+        );
+    }
+
+    #[test]
+    fn deeply_nested_user_data_is_cut_to_text_and_not_read_down_the_stack() {
+        let nested = |depth: usize| {
+            let xml = format!(
+                "<Event><System><EventRecordID>1</EventRecordID></System><UserData>{}x{}\
+                 </UserData></Event>",
+                "<a>".repeat(depth),
+                "</a>".repeat(depth)
+            );
+            let mut value = parse(&xml).unwrap().body["user_data"].take();
+            while let Some(inner) = value.get_mut("a") {
+                value = inner.take();
+            }
+            value
+        };
+        assert_eq!(nested(20), "x");
+        let cut = nested(100_000);
+        let text = cut.as_str().unwrap();
+        assert!(text.starts_with("<a><a>") && text.ends_with("</a></a>"));
+    }
+
+    #[test]
     fn control_characters_in_event_data_read_as_replacement_characters() {
         let data = "<Data Name='SubjectUserSid'>";
         for (raw, wanted) in [
@@ -540,6 +618,25 @@ mod tests {
             forwarded.id, local.id,
             "the same event read two ways has one id"
         );
+    }
+
+    #[test]
+    fn forwarding_hosts_past_the_cap_get_no_stamp_and_keep_their_name_in_the_event() {
+        let mut stamps = Stamps::new(local());
+        let event = |computer: &str| parse(&LOGON.replace("dc1.corp.example", computer)).unwrap();
+        let long = "h".repeat(MAX_HOST_NAME + 1);
+        let record = to_record(event(&long), FORWARDED, &mut stamps);
+        assert_eq!(record.stamp, stamps.local());
+
+        for n in 0..MAX_HOSTS {
+            stamps.forwarded(&format!("host{n}"));
+        }
+        let past = to_record(event("one-more"), FORWARDED, &mut stamps);
+        assert_eq!(past.stamp, stamps.local());
+        assert_eq!(past.event["system"]["computer"], "one-more");
+        assert_eq!(stamps.forwarded.len(), MAX_HOSTS);
+        let known = to_record(event("host7"), FORWARDED, &mut stamps);
+        assert_eq!(known.stamp.host.name, "host7");
     }
 
     #[test]
