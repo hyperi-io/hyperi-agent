@@ -14,7 +14,8 @@
 //! name the files, one set per `stderr`, `csvlog` and `jsonlog` destination. With it off, a
 //! `stderr` or `syslog` destination is the unit's journal, and on Debian `pg_ctlcluster` also
 //! sends stderr to `/var/log/postgresql/postgresql-<version>-<cluster>.log`, which no setting
-//! names. A `log_line_prefix` that does not open with a timestamp is not joined across the lines
+//! names. `postgresql.auto.conf` in the data directory, which `ALTER SYSTEM` writes, is read last.
+//! A `log_line_prefix` that does not open with a timestamp is not joined across the lines
 //! of one `stderr` record.
 
 use std::collections::BTreeMap;
@@ -167,6 +168,17 @@ impl Handler for PostgreSql {
         let mut values: BTreeMap<String, String> = BTreeMap::new();
         for setting in settings {
             values.insert(setting.name.to_ascii_lowercase(), setting.value);
+        }
+        // `ALTER SYSTEM` writes this one, and the server reads it last.
+        let data = values.get("data_directory").map(PathBuf::from);
+        let auto = data
+            .as_deref()
+            .unwrap_or_else(|| dir_of(config))
+            .join("postgresql.auto.conf");
+        if host.exists(&auto) {
+            for setting in reader.settings(&auto, "#", &mut |file, line| classify(file, line)) {
+                values.insert(setting.name.to_ascii_lowercase(), setting.value);
+            }
         }
         let mut found = Found::default();
         let units = units_of(host, installed);

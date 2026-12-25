@@ -50,7 +50,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::parse_guard::catch_parse;
-use crate::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, derive_id};
+use crate::record::{
+    self, AgentInfo, Host, Interned, Record, SourceInfo, derive_id, derive_id_from,
+};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceStats;
 use crate::throttle::Throttle;
@@ -85,8 +87,31 @@ const TAIL_WINDOW: u64 = 4096;
 /// names tag has this value, so a cursor written without a tail check never carries it.
 const TAIL_MARK: u8 = 0xF0;
 
+/// Marks a cursor of a file rewritten in place, in the byte where field names would begin.
+const REWRITES_MARK: u8 = 0xF1;
+
 /// The most bytes read from one file in one go.
 const READ_CHUNK: u64 = 1 << 20;
+
+/// What a file keeps of the buffer its unfinished last line is held in, once a long read is
+/// split into lines.
+const PARTIAL_KEEP: usize = 64 << 10;
+
+/// Reads of one file that fail in a row before it is closed and opened again, as a handle on a
+/// network file system can go stale.
+const REOPEN_AFTER_ERRORS: u32 = 5;
+
+/// Times in a row a file can be rewritten in place before it is read again only after a pause.
+const FREE_REWRITES: u32 = 3;
+
+/// A smaller file, such as a status page written whole each minute, is read at every rewrite.
+const PAUSED_REWRITE_BYTES: u64 = 64 << 10;
+
+/// The longest pause before a file rewritten over and over is read again.
+const MAX_REWRITE_PAUSE: Duration = Duration::from_hours(1);
+
+/// How long past its pause a file goes without a rewrite before the next counts as the first.
+const REWRITE_RUN: Duration = Duration::from_mins(10);
 
 /// The longest byte order mark: a file shorter than this may still be growing into one.
 const MAX_BOM: usize = 3;
@@ -101,7 +126,7 @@ pub const DEFAULT_MAX_WAIT_MS: u64 = 1000;
 /// How many folders below the fixed part of a pattern containing `**` are walked.
 const MAX_WALK_DEPTH: usize = 32;
 
-/// How many directory entries one listing of the patterns visits before it stops.
+/// How many directory entries the listing of one pattern visits before it stops.
 const MAX_SCAN_ENTRIES: usize = 200_000;
 
 /// Where a file found at the first listing, with no stored position, starts. A file that
@@ -341,7 +366,7 @@ impl Text {
     /// Byte index of the first newline character, searched on character boundaries only.
     fn find_newline(self, bytes: &[u8]) -> Option<usize> {
         match self {
-            Self::Utf8 | Self::CodePage(_) => bytes.iter().position(|&b| b == b'\n'),
+            Self::Utf8 | Self::CodePage(_) => memchr::memchr(b'\n', bytes),
             Self::Utf16Le => (0..bytes.len() / 2)
                 .map(|i| i * 2)
                 .find(|&i| bytes[i] == b'\n' && bytes[i + 1] == 0),
@@ -477,23 +502,32 @@ impl Head {
 }
 
 /// A stored position: where reading resumes, the head of the file it was taken in, a hash of
-/// the bytes just before the offset, and the field names in force there. A cursor of 8 bytes,
-/// written before heads were stored, is an offset alone. One with a head and no `tail` was
-/// written before tail checks were stored.
+/// the bytes just before the offset, how often the file was rewritten, and the field names in
+/// force there. A cursor of 8 bytes, written before heads were stored, is an offset alone. One
+/// with a head and no `tail` was written before tail checks were stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Position {
     offset: u64,
     head: Option<Head>,
     tail: Option<Head>,
+    rewrites: u32,
     names: Option<Names>,
 }
 
-/// The cursor layout is the offset (8 bytes), the head (2 length, 16 hash), then either field
-/// names or `TAIL_MARK`, the tail check (2 length, 16 hash) and field names. Names begin with
-/// a tag of 1 or 2, so the mark tells the two apart.
-fn encode_position(offset: u64, head: Head, tail: Option<Head>, names: Option<&Names>) -> Cursor {
+/// The cursor layout is the offset (8 bytes) and the head (2 length, 16 hash), then each of
+/// these when there is one: `TAIL_MARK` and the tail check (2 length, 16 hash), `REWRITES_MARK`
+/// and the count of rewrites (4 bytes), and field names. Names begin with a tag of 1 or 2, so
+/// the marks tell them apart. A file never rewritten carries no count, so an agent from before
+/// it was stored reads that cursor too.
+fn encode_position(
+    offset: u64,
+    head: Head,
+    tail: Option<Head>,
+    rewrites: u32,
+    names: Option<&Names>,
+) -> Cursor {
     let stored = names.and_then(Names::stored).unwrap_or_default();
-    let mut bytes = Vec::with_capacity(45 + stored.len());
+    let mut bytes = Vec::with_capacity(50 + stored.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
     bytes.extend_from_slice(&head.len.to_le_bytes());
     bytes.extend_from_slice(&head.hash);
@@ -501,6 +535,10 @@ fn encode_position(offset: u64, head: Head, tail: Option<Head>, names: Option<&N
         bytes.push(TAIL_MARK);
         bytes.extend_from_slice(&tail.len.to_le_bytes());
         bytes.extend_from_slice(&tail.hash);
+    }
+    if rewrites > 0 {
+        bytes.push(REWRITES_MARK);
+        bytes.extend_from_slice(&rewrites.to_le_bytes());
     }
     bytes.extend_from_slice(stored);
     Cursor(Bytes::from(bytes))
@@ -514,21 +552,31 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
             offset,
             head: None,
             tail: None,
+            rewrites: 0,
             names: None,
         });
     }
     let (head, rest) = split_head(rest)?;
-    let (tail, names) = match rest.split_first() {
+    let (tail, rest) = match rest.split_first() {
         Some((&TAIL_MARK, after)) => {
-            let (tail, names) = split_head(after)?;
-            (Some(tail), names)
+            let (tail, rest) = split_head(after)?;
+            (Some(tail), rest)
         }
         _ => (None, rest),
+    };
+    let (rewrites, names) = match rest.split_first() {
+        Some((&REWRITES_MARK, after)) => {
+            let (count, names) = after.split_first_chunk::<4>()?;
+            let count = NonZeroU32::new(u32::from_le_bytes(*count))?;
+            (count.get(), names)
+        }
+        _ => (0, rest),
     };
     Some(Position {
         offset,
         head: Some(head),
         tail,
+        rewrites,
         names: if names.is_empty() {
             None
         } else {
@@ -585,7 +633,17 @@ struct Tracked {
     partial: Vec<u8>,
     /// Inside an over-long line whose head has been sent.
     skipping: bool,
-    idle_polls: u32,
+    /// When the file last grew, or was opened.
+    grew_at: Instant,
+    /// NULs past `read_at` at the end of the file when it was last read, which a writer that
+    /// pads its log fills in later.
+    padding: u64,
+    /// The last line end taken and the check of the bytes before it, which a file refilled past
+    /// it under the same head does not pass.
+    mark: (u64, Head),
+    /// How often the file was rewritten, so a line of one filling and the same line of the next
+    /// get ids of their own.
+    rewrites: u32,
     /// The file's own index when it was tracked, which tells apart files that share a
     /// fingerprint.
     index: Option<String>,
@@ -640,6 +698,7 @@ impl Tracked {
             offset,
             self.head,
             Some(self.tail(offset)),
+            self.rewrites,
             self.names.as_ref(),
         )
     }
@@ -809,17 +868,29 @@ struct Tail {
     seen: HashSet<StreamId>,
     /// Streams with a stored cursor that scans have not found, and since when.
     missing: HashMap<StreamId, Instant>,
-    /// Quiet files closed while still in the glob, with the size and modified time they had.
-    closed: HashMap<StreamId, Stamp>,
+    /// The streams tracked, by the index of the file each holds.
+    by_index: HashMap<String, StreamId>,
+    /// Quiet files closed while still in the glob.
+    closed: HashMap<StreamId, Shut>,
     /// Files too old to read at the first listing under [`Start::Now`], with the size they had
     /// then, so a line written later is read from there and not from the first byte.
     dormant: HashMap<StreamId, u64>,
-    /// The fixed part of each pattern, resolved through links when first found.
-    canonical: HashMap<PathBuf, PathBuf>,
+    /// The fixed part of each pattern, resolved through its links.
+    canonical: HashMap<PathBuf, Prefix>,
     /// Fixed prefixes refused for a link nobody trustworthy owns, so each is reported once.
     refused: HashSet<PathBuf>,
     /// Listed files that would not open, with why, so each is reported once a cause.
     unopened: HashMap<PathBuf, io::ErrorKind>,
+    /// Folders and paths the last listing could not read, with why.
+    unlisted: HashMap<PathBuf, io::ErrorKind>,
+    /// Whether the last listing stopped at the entry limit.
+    capped: bool,
+    /// Streams whose last read failed, with why and how often in a row.
+    failing: HashMap<StreamId, (io::ErrorKind, u32)>,
+    /// Listed files that are not text, so each is reported once.
+    binary: HashSet<StreamId>,
+    /// Large files rewritten in place, by their index.
+    rewritten: HashMap<String, Rewritten>,
     /// Who must own each file, when the config names anyone.
     owners: Option<Owners>,
     /// Paces every record of the source, when it has a cap.
@@ -850,6 +921,31 @@ impl Drop for Tail {
     fn drop(&mut self) {
         self.stats.set_held_deleted_bytes(0);
     }
+}
+
+/// A quiet file closed while still in the glob.
+struct Shut {
+    /// The size and modified time it had.
+    stamp: Stamp,
+    index: Option<String>,
+    path: PathBuf,
+    real: PathBuf,
+}
+
+/// How often a file has been rewritten in place with no long break.
+struct Rewritten {
+    times: u32,
+    /// The next rewrite is not followed before this.
+    until: Instant,
+}
+
+/// How long the rewrite after `times` in a row is left alone.
+fn rewrite_pause(times: u32, scan: Duration) -> Duration {
+    if times <= FREE_REWRITES {
+        return Duration::ZERO;
+    }
+    let doublings = (times - FREE_REWRITES).min(16);
+    scan.saturating_mul(1 << doublings).min(MAX_REWRITE_PAUSE)
 }
 
 /// A file a scan opened, with its index as the scan read it.
@@ -956,11 +1052,17 @@ impl Tail {
             tracked: HashMap::new(),
             seen: HashSet::new(),
             missing: HashMap::new(),
+            by_index: HashMap::new(),
             closed: HashMap::new(),
             dormant: HashMap::new(),
             canonical: HashMap::new(),
             refused: HashSet::new(),
             unopened: HashMap::new(),
+            unlisted: HashMap::new(),
+            capped: false,
+            failing: HashMap::new(),
+            binary: HashSet::new(),
+            rewritten: HashMap::new(),
             last_scan: None,
             listed,
             rescan: false,
@@ -1032,7 +1134,11 @@ impl Tail {
             let fingerprint = match self.config.identity {
                 Identity::Native => false,
                 Identity::Fingerprint => true,
-                Identity::Auto => cfg!(windows) || network.covers(path),
+                Identity::Auto => {
+                    cfg!(windows)
+                        || ((network.covers(path) || network.covers(real))
+                            && !self.has_native_cursor(path))
+                }
             };
             let Some((stream, opened)) = self.identify(path, real, fingerprint) else {
                 continue;
@@ -1043,19 +1149,137 @@ impl Tail {
                 tracked.real.clone_from(real);
                 tracked.file.found();
             } else if let Some(opened) = opened {
-                if self.closed.get(&stream) == Some(&Stamp::of(opened.file.metadata())) {
+                let stamp = Stamp::of(opened.file.metadata());
+                if self.closed.get(&stream).is_some_and(|c| c.stamp == stamp) {
                     continue;
                 }
                 self.closed.remove(&stream);
                 self.track(stream, (path, real), opened, first, &mut moved)?;
             }
         }
-        self.closed.retain(|stream, _| seen.contains(stream));
+        let left: Vec<(StreamId, Shut)> = self
+            .closed
+            .extract_if(|stream, _| !seen.contains(stream))
+            .collect();
+        self.follow_renamed(left, first, &seen, &mut moved)?;
         self.dormant.retain(|stream, _| seen.contains(stream));
+        self.binary.retain(|stream| seen.contains(stream));
+        self.failing
+            .retain(|stream, _| seen.contains(stream) || self.tracked.contains_key(stream));
+        self.rewritten
+            .retain(|_, was| was.until.elapsed() < REWRITE_RUN);
         self.seen = seen;
         self.note_listed(began, complete)?;
         self.publish_held();
         self.clean_removed()
+    }
+
+    /// Whether a position is stored for the file at `path` under its device and inode. Such a file
+    /// keeps that stream where its mount is only now known to be a network one.
+    fn has_native_cursor(&self, path: &Path) -> bool {
+        path_id(path).is_some_and(|id| {
+            let native = StreamId(format!("{}{id}", self.prefix));
+            self.ctx.cursors.contains_key(&native)
+        })
+    }
+
+    /// Reads the rest of each file renamed out of the patterns while no handle was held on it, as
+    /// logrotate renames a log that was quiet, or one of a stopped agent. `left` holds the closed
+    /// files the listing no longer finds. At the first listing every stored stream it does not
+    /// find may be such a file, unless the patterns have changed since, which leaves files out on
+    /// purpose. Each is looked for by its index in the folder it was in.
+    fn follow_renamed(
+        &mut self,
+        left: Vec<(StreamId, Shut)>,
+        first: bool,
+        seen: &HashSet<StreamId>,
+        moved: &mut Moved<'_>,
+    ) -> Result<(), Closed> {
+        let mut wanted: HashMap<String, StreamId> = HashMap::new();
+        let mut folders: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+        let mut look_beside = |path: &Path, real: &Path| {
+            if let (Some(folder), Some(real)) = (path.parent(), real.parent()) {
+                folders.insert(folder.to_path_buf(), real.to_path_buf());
+            }
+        };
+        for (stream, shut) in left {
+            if let Some(index) = shut.index {
+                look_beside(&shut.path, &shut.real);
+                wanted.insert(index, stream);
+            }
+        }
+        // `listed` is dropped at the start when it was stored for other patterns.
+        if first && self.listed.is_some() {
+            for stream in self.ctx.cursors.keys() {
+                if native_parts(&self.prefix, stream).is_some()
+                    && !seen.contains(stream)
+                    && let Some(index) = stream.0.strip_prefix(&self.prefix)
+                {
+                    wanted.insert(index.to_owned(), stream.clone());
+                }
+            }
+            if !wanted.is_empty() {
+                for (path, real) in moved.listed {
+                    look_beside(path, real);
+                }
+            }
+        }
+        for (folder, real) in folders {
+            if wanted.is_empty() {
+                break;
+            }
+            let entries = fs::read_dir(readable(&folder)).into_iter().flatten();
+            for entry in entries.filter_map(Result::ok).take(MAX_SCAN_ENTRIES) {
+                let path = folder.join(entry.file_name());
+                if moved.listed.contains_key(&path)
+                    || !entry.file_type().is_ok_and(|kind| kind.is_file())
+                {
+                    continue;
+                }
+                let Some(index) = path_id(&path) else {
+                    continue;
+                };
+                if let Some(stream) = wanted.get(&index).cloned() {
+                    let real = real.join(entry.file_name());
+                    if self.follow(stream, (&path, &real), &index, moved)? {
+                        wanted.remove(&index);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Tracks the file at `path` as `stream` when it holds bytes past the stored position. No
+    /// pattern names the file, and an inode freed by one file is given to another, so it must
+    /// have the head and the tail the position was taken with.
+    fn follow(
+        &mut self,
+        stream: StreamId,
+        (path, real): (&Path, &Path),
+        wanted: &str,
+        moved: &mut Moved<'_>,
+    ) -> Result<bool, Closed> {
+        let opened = open_held(path, self.config.links, real, self.owners.as_ref());
+        let Ok(Opened { mut file, index }) = opened else {
+            return Ok(false);
+        };
+        let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
+        let (Some(position), Ok(meta)) = (stored, file.metadata()) else {
+            return Ok(false);
+        };
+        let size = meta.len();
+        let same = index.as_deref() == Some(wanted)
+            && position.head.is_some_and(|head| head.len > 0)
+            && position.offset < size
+            && read_head(&mut file, FINGERPRINT_BYTES)
+                .and_then(|head| describes(&position, &head, &mut file, size))
+                .unwrap_or(false);
+        if same {
+            tracing::info!(path = %path.display(), "reading the rest of a file renamed out of the patterns");
+            self.track(stream, (path, real), Opened { file, index }, false, moved)?;
+        }
+        Ok(same)
     }
 
     /// Stores that the patterns have been listed, after the cursors of the files found. Sent
@@ -1093,6 +1317,10 @@ impl Tail {
     fn read_all(&mut self) -> Result<bool, Closed> {
         let mut more = false;
         let streams: Vec<StreamId> = self.tracked.keys().cloned().collect();
+        let held = streams.len();
+        let quiet_for = |polls: u32| self.config.poll.saturating_mul(polls);
+        let release_after = quiet_for(self.config.release_after_idle_polls);
+        let close_after = quiet_for(self.config.close_after_idle_polls);
         for stream in streams {
             self.take_back(&stream)?;
             let growth = self.read_stream(&stream)?;
@@ -1109,27 +1337,34 @@ impl Tail {
                 &stream,
             )
             .send_if_due(tracked)?;
-            tracked.idle_polls = if growth == Growth::Idle {
-                tracked.idle_polls + 1
-            } else {
-                0
-            };
-            if !self.seen.contains(&stream)
-                && tracked.idle_polls >= self.config.release_after_idle_polls
-            {
+            if growth != Growth::Idle {
+                tracked.grew_at = Instant::now();
+            }
+            // Passes run back to back while a file has more to read, so time is what counts.
+            let quiet = tracked.grew_at.elapsed();
+            if !self.seen.contains(&stream) && quiet >= release_after {
                 tracing::debug!(path = %tracked.path.display(), "file left the glob and went quiet; releasing it");
                 self.release(&stream)?;
-            } else if tracked.idle_polls >= self.config.close_after_idle_polls {
+            } else if quiet >= close_after {
                 let stamp = Stamp::of(tracked.file.metadata());
                 // Bytes written since the last read would sit under the stamp and never reopen it.
-                if stamp.len != tracked.read_at {
-                    tracked.idle_polls = 0;
+                if stamp.len != tracked.read_at + tracked.padding {
+                    tracked.grew_at = Instant::now();
                     continue;
                 }
                 tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
+                let shut = Shut {
+                    stamp,
+                    index: tracked.index.clone(),
+                    path: tracked.path.clone(),
+                    real: tracked.real.clone(),
+                };
                 self.close(&stream)?;
-                self.closed.insert(stream, stamp);
+                self.closed.insert(stream, shut);
             }
+        }
+        if self.tracked.len() != held {
+            self.publish_held();
         }
         Ok(more)
     }
@@ -1173,7 +1408,7 @@ impl Tail {
     /// line with no newline is sent first, because none is coming, and so is a record still
     /// being joined.
     fn release(&mut self, stream: &StreamId) -> Result<(), Closed> {
-        let Some(mut tracked) = self.tracked.remove(stream) else {
+        let Some(mut tracked) = self.untrack(stream) else {
             return Ok(());
         };
         let shaper = shaper(
@@ -1189,8 +1424,15 @@ impl Tail {
         self.ctx
             .cursors
             .insert(stream.clone(), tracked.cursor(tracked.consumed));
-        self.publish_held();
         Ok(())
+    }
+
+    fn untrack(&mut self, stream: &StreamId) -> Option<Tracked> {
+        let tracked = self.tracked.remove(stream)?;
+        if let Some(index) = &tracked.index {
+            self.by_index.remove(index);
+        }
+        Some(tracked)
     }
 
     /// Closes a quiet file still in the glob. An unfinished last line stays unread, so the
@@ -1208,13 +1450,12 @@ impl Tail {
             stream,
         )
         .flush(tracked)?;
-        let Some(tracked) = self.tracked.remove(stream) else {
+        let Some(tracked) = self.untrack(stream) else {
             return Ok(());
         };
         self.ctx
             .cursors
             .insert(stream.clone(), tracked.cursor(tracked.consumed));
-        self.publish_held();
         Ok(())
     }
 
@@ -1223,6 +1464,7 @@ impl Tail {
     fn discover(&mut self) -> (BTreeMap<PathBuf, PathBuf>, bool) {
         let config = Arc::clone(&self.config);
         let mut walk = Walk::new(config.links);
+        let mut capped = None;
         for pattern in &config.paths {
             let (fixed, parts) = match split_pattern(pattern) {
                 Ok(split) => split,
@@ -1237,47 +1479,78 @@ impl Tail {
                 continue;
             };
             walk.expand(&fixed, &real, &parts);
+            if walk.capped {
+                capped = Some(pattern);
+            }
         }
-        if walk.capped {
+        if let Some(pattern) = capped
+            && !self.capped
+        {
             tracing::warn!(
-                limit = MAX_SCAN_ENTRIES,
-                "listing stopped at the entry limit; some files may not be read until the patterns are narrowed"
+                limit = walk.max_entries,
+                %pattern,
+                "listing stopped at the entry limit; some files may not be read until the pattern is narrowed"
             );
             self.stats.note_error(&format!(
-                "listing stopped at {MAX_SCAN_ENTRIES} entries; some files may not be read until the patterns are narrowed"
+                "listing stopped at {MAX_SCAN_ENTRIES} entries; some files may not be read until this pattern is narrowed: {pattern}"
             ));
         }
-        let complete = !walk.capped && !walk.denied && self.refused.is_empty();
+        self.capped = capped.is_some();
+        let complete = capped.is_none() && walk.failed.is_empty() && self.refused.is_empty();
+        self.note_unlisted(walk.failed);
         (walk.found, complete)
     }
 
-    /// The fixed part of a pattern resolved through links and kept from the first time it
-    /// resolves, so a link swapped in under it later is caught at the open. `None` when a link
-    /// on it is one that [`Links::Skip`] does not trust.
+    /// Reports each folder or path the listing could not read, once a cause.
+    fn note_unlisted(&mut self, failed: Vec<(PathBuf, io::Error)>) {
+        let before = std::mem::take(&mut self.unlisted);
+        for (path, e) in failed {
+            let known = before.get(&path) == Some(&e.kind());
+            if note_unopened(&mut self.unlisted, &path, e.kind()) && !known {
+                tracing::warn!(path = %path.display(), error = %e, "cannot list this path; no file below it is read");
+                self.stats
+                    .note_error(&format!("cannot list path: {e}: {}", path.display()));
+            }
+        }
+    }
+
+    /// The fixed part of a pattern resolved through its links. One that was a link at the first
+    /// listing may be pointed elsewhere, as a release is switched. A folder that has since become
+    /// a link keeps the path it had, so a link swapped in under it is caught at the open. `None`
+    /// when a link on it is one that [`Links::Skip`] does not trust.
     fn canonical_prefix(&mut self, fixed: &Path) -> Option<PathBuf> {
-        if let Some(real) = self.canonical.get(fixed) {
-            return Some(real.clone());
+        if self.config.links == Links::Follow {
+            let real = fs::canonicalize(readable(fixed));
+            return Some(real.unwrap_or_else(|_| fixed.to_path_buf()));
         }
-        if self.config.links == Links::Skip
-            && let Some(link) = untrusted_link(fixed, own_uid())
-        {
-            if self.refused.insert(fixed.to_path_buf()) {
-                tracing::warn!(link = %link.display(), "a link on the path is owned by an account the agent does not trust; not reading below it");
-                self.stats.note_error(&format!(
-                    "not reading below {}: the link is owned by an account the agent does not trust",
-                    link.display()
-                ));
+        match resolve_prefix(fixed, own_uid()) {
+            Ok(now) => {
+                self.refused.remove(fixed);
+                let known = self
+                    .canonical
+                    .entry(fixed.to_path_buf())
+                    .or_insert_with(|| now.clone());
+                if now.links.iter().all(|link| known.links.contains(link)) {
+                    *known = now;
+                }
+                Some(known.real.clone())
             }
-            return None;
+            Err(Unresolved::Missing) => {
+                self.refused.remove(fixed);
+                let known = self.canonical.get(fixed);
+                Some(known.map_or_else(|| fixed.to_path_buf(), |known| known.real.clone()))
+            }
+            Err(Unresolved::Untrusted(link)) => {
+                if self.refused.insert(fixed.to_path_buf()) {
+                    tracing::warn!(link = %link.display(), "a link on the path is owned by an account the agent does not trust; not reading below it");
+                    self.stats.note_error(&format!(
+                        "not reading below {}: the link is owned by an account the agent does not trust",
+                        link.display()
+                    ));
+                }
+                None
+            }
         }
-        self.refused.remove(fixed);
-        Some(match fs::canonicalize(readable(fixed)) {
-            Ok(real) => {
-                self.canonical.insert(fixed.to_path_buf(), real.clone());
-                real
-            }
-            Err(_) => fixed.to_path_buf(),
-        })
     }
 
     /// The stream a file belongs to, with the file opened when that took opening it. On Unix a
@@ -1304,10 +1577,7 @@ impl Tail {
             }
         }
         // Nor does a fingerprinted one, whose head the scan has checked in the file it holds.
-        if fingerprint
-            && before.is_some()
-            && let Some((stream, _)) = self.tracked.iter().find(|(_, t)| t.index == before)
-        {
+        if fingerprint && let Some(stream) = before.as_ref().and_then(|id| self.by_index.get(id)) {
             return Some((stream.clone(), None));
         }
         let opened = open_held(path, self.config.links, real, self.owners.as_ref());
@@ -1352,11 +1622,12 @@ impl Tail {
         if self.tracked.contains_key(&own) || self.ctx.cursors.contains_key(&own) {
             return Some((own, Some(Opened { file, index })));
         }
-        let taken = self
-            .tracked
-            .get(&shared)
-            .and_then(|t| t.index.as_deref())
-            .is_some_and(|other| other != id);
+        let holder = match (self.tracked.get(&shared), self.closed.get(&shared)) {
+            (Some(tracked), _) => tracked.index.as_deref(),
+            (None, Some(closed)) => closed.index.as_deref(),
+            (None, None) => None,
+        };
+        let taken = holder.is_some_and(|other| other != id);
         Some((
             if taken { own } else { shared },
             Some(Opened { file, index }),
@@ -1383,6 +1654,12 @@ impl Tail {
             return Ok(());
         };
         let size = meta.len();
+        if read_head(&mut file, BINARY_HEAD).is_ok_and(|head| is_binary(&head)) {
+            if self.binary.insert(stream) {
+                tracing::warn!(path = %path.display(), "a compressed or binary file is not read as a log; narrow the pattern to leave it out");
+            }
+            return Ok(());
+        }
         self.take_moved(&stream, path, &mut file, size, moved)?;
         let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
         let from_end = first_scan
@@ -1398,9 +1675,11 @@ impl Tail {
         let Ok(head_bytes) = read_head(&mut file, FINGERPRINT_BYTES) else {
             return Ok(());
         };
-        let head = Head::of(&head_bytes);
+        let head = Head::of(unpadded(&head_bytes));
         let (text, bom) = Text::settle(self.config.encoding, &head_bytes);
         let had_cursor = stored.is_some();
+        let mut rewrites = stored.as_ref().map_or_default(|p| p.rewrites);
+        let mut skipping = false;
         let format = &self.config.format;
         let mut names = format.initial_names();
         let replaced = match &stored {
@@ -1414,12 +1693,17 @@ impl Tail {
         let offset = match stored {
             Some(Position { offset, .. }) if replaced => {
                 tracing::warn!(path = %path.display(), "file was replaced since its cursor was stored; reading from the start");
-                let gap =
-                    self.gap_record(&stream, &path.display().to_string(), "rewritten", offset);
+                let gap = self.gap_record(
+                    &stream,
+                    &path.display().to_string(),
+                    "rewritten",
+                    (offset, rewrites),
+                );
+                rewrites = rewrites.saturating_add(1);
                 self.send_cursor(
                     stream.clone(),
                     Some(gap),
-                    encode_position(bom, head, no_tail, None),
+                    encode_position(bom, head, no_tail, rewrites, None),
                 )?;
                 bom
             }
@@ -1429,6 +1713,8 @@ impl Tail {
                 ..
             }) if offset <= size => {
                 names = stored_names.filter(|n| format.accepts(n)).or(names);
+                let limit = line_limit(self.config.max_line_bytes, text.unit());
+                skipping = inside_long_line(&mut file, offset, bom, text, limit);
                 offset
             }
             Some(Position { offset, .. }) => {
@@ -1437,12 +1723,13 @@ impl Tail {
                     &stream,
                     &path.display().to_string(),
                     "shorter_than_cursor",
-                    offset,
+                    (offset, rewrites),
                 );
+                rewrites = rewrites.saturating_add(1);
                 self.send_cursor(
                     stream.clone(),
                     Some(gap),
-                    encode_position(bom, head, no_tail, None),
+                    encode_position(bom, head, no_tail, rewrites, None),
                 )?;
                 bom
             }
@@ -1450,7 +1737,9 @@ impl Tail {
                 Some(end) if end <= size => align(end.max(bom), bom, text),
                 // A file shorter than a byte order mark may be growing into one, so it is read
                 // from the head and settled again.
-                _ if from_end && size >= MAX_BOM as u64 => align(size.max(bom), bom, text),
+                _ if from_end && size >= MAX_BOM as u64 => {
+                    align(text_end(&mut file, size, bom, text).max(bom), bom, text)
+                }
                 _ => bom,
             },
         };
@@ -1460,9 +1749,9 @@ impl Tail {
         if offset > bom && names.is_none() && format.names_in_file() {
             names = scan_names(&mut file, text, format, bom, offset);
         }
+        let tail = tail_at(&mut file, offset, bom);
         if !had_cursor {
-            let tail = tail_at(&mut file, offset, bom);
-            let cursor = encode_position(offset, head, Some(tail), names.as_ref());
+            let cursor = encode_position(offset, head, Some(tail), rewrites, names.as_ref());
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
@@ -1479,8 +1768,11 @@ impl Tail {
             read_at: offset,
             consumed: offset,
             partial: Vec::new(),
-            skipping: false,
-            idle_polls: 0,
+            skipping,
+            grew_at: Instant::now(),
+            padding: 0,
+            mark: (offset, tail),
+            rewrites,
             first: bom,
             pending: None,
             runs: [None, None],
@@ -1491,6 +1783,9 @@ impl Tail {
         };
         tracked.set_path(path, &self.config.format);
         self.dormant.remove(&stream);
+        if let Some(index) = &tracked.index {
+            self.by_index.insert(index.clone(), stream.clone());
+        }
         self.tracked.insert(stream, tracked);
         Ok(())
     }
@@ -1581,12 +1876,44 @@ impl Tail {
         };
         match head_check(tracked) {
             Ok(HeadCheck::Same) => Ok(()),
-            Ok(HeadCheck::Rewritten) => self.rewrite(stream, "rewritten"),
+            Ok(HeadCheck::Rewritten) => self.follow_rewrite(stream),
             Err(e) => {
                 tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; will retry");
                 Ok(())
             }
         }
+    }
+
+    /// Reads a file rewritten in place again from its start. A large one rewritten over and over,
+    /// as a database changes its header with each write and some writers a closing line, would be
+    /// sent whole each time, so after a few it waits, longer each time.
+    fn follow_rewrite(&mut self, stream: &StreamId) -> Result<(), Closed> {
+        let Some(tracked) = self.tracked.get(stream) else {
+            return Ok(());
+        };
+        let large = tracked
+            .file
+            .metadata()
+            .is_ok_and(|meta| meta.len() >= PAUSED_REWRITE_BYTES);
+        if large && let Some(index) = &tracked.index {
+            let times = match self.rewritten.get(index) {
+                Some(was) if Instant::now() < was.until => return Ok(()),
+                Some(was) => was.times + 1,
+                None => 1,
+            };
+            let pause = rewrite_pause(times, self.config.scan);
+            if times == FREE_REWRITES + 1 {
+                let path = tracked.path.display();
+                tracing::warn!(%path, "file keeps being rewritten in place; reading it again less and less often");
+                self.stats.note_error(&format!(
+                    "file keeps being rewritten in place, so it is read less often: {path}"
+                ));
+            }
+            let until = Instant::now() + pause;
+            self.rewritten
+                .insert(index.clone(), Rewritten { times, until });
+        }
+        self.rewrite(stream, "rewritten")
     }
 
     /// Reads a rewritten or truncated file again from its start. A record being joined is sent
@@ -1607,18 +1934,20 @@ impl Tail {
         .flush(tracked)?;
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
+        let rewrites = tracked.rewrites;
         let cursor = tracked.cursor(lost_after);
         tracing::warn!(%path, reason, "file was rewritten; reading from the start");
-        let gap = self.gap_record(stream, &path, reason, lost_after);
+        let gap = self.gap_record(stream, &path, reason, (lost_after, rewrites));
         if self.is_fingerprinted(stream) {
             self.send_cursor(stream.clone(), Some(gap), cursor)?;
-            self.tracked.remove(stream);
+            self.untrack(stream);
             return Ok(());
         }
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
         };
         if restart(tracked, &self.config).is_ok() {
+            tracked.rewrites = rewrites.saturating_add(1);
             let cursor = tracked.cursor(tracked.read_at);
             self.send_cursor(stream.clone(), Some(gap), cursor)?;
         }
@@ -1662,18 +1991,34 @@ impl Tail {
             self.rewrite(stream, "truncated")?;
             return Ok(Growth::Grew);
         }
-        let chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
+        let mut chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
             Ok(chunk) => chunk,
             Err(_) if tracked.file.is_lent() => return Ok(Growth::Idle),
             Err(e) => {
-                tracing::warn!(path = %tracked.path.display(), error = %e, "read failed; will retry");
-                self.stats.note_error(&format!(
-                    "cannot read file: {e}: {}",
-                    tracked.path.display()
-                ));
-                return Ok(Growth::Idle);
+                let path = tracked.path.display().to_string();
+                return self.read_failed(stream, &path, &e);
             }
         };
+        if !self.failing.is_empty() {
+            self.failing.remove(stream);
+        }
+        // A read that filled its chunk has not seen the end of the file.
+        let kept = if chunk.len() as u64 >= READ_CHUNK {
+            chunk.len()
+        } else {
+            let past = tracked.read_at.abs_diff(tracked.first);
+            before_padding(&chunk, past, tracked.text.unit())
+        };
+        tracked.padding = (chunk.len() - kept) as u64;
+        if kept < chunk.len() {
+            chunk.truncate(kept);
+            let unread = SeekFrom::Start(tracked.read_at + kept as u64);
+            if tracked.file.seek(unread).is_err() {
+                // The next listing opens the file again at its last whole line.
+                self.close(stream)?;
+                return Ok(Growth::Idle);
+            }
+        }
         if chunk.is_empty() {
             return Ok(Growth::Idle);
         }
@@ -1685,7 +2030,11 @@ impl Tail {
         match head_check(tracked) {
             Ok(HeadCheck::Same) => {}
             Ok(HeadCheck::Rewritten) => {
-                self.rewrite(stream, "rewritten")?;
+                if tracked.file.seek(SeekFrom::Start(tracked.read_at)).is_err() {
+                    self.close(stream)?;
+                    return Ok(Growth::Idle);
+                }
+                self.follow_rewrite(stream)?;
                 return Ok(Growth::Grew);
             }
             Err(e) => {
@@ -1698,6 +2047,10 @@ impl Tail {
         tracked.partial.extend_from_slice(&chunk);
 
         let lines = take_lines(tracked, self.config.max_line_bytes);
+        if tracked.partial.capacity() > PARTIAL_KEEP {
+            tracked.partial.shrink_to(PARTIAL_KEEP);
+        }
+        tracked.mark = (tracked.consumed, tracked.tail(tracked.consumed));
         shaper(
             &self.config,
             self.stamp,
@@ -1710,10 +2063,48 @@ impl Tail {
         Ok(if full { Growth::Full } else { Growth::Grew })
     }
 
-    /// A record saying lines may have been lost from a stream after `offset`.
-    fn gap_record(&self, stream: &StreamId, path: &str, reason: &str, offset: u64) -> Record {
+    /// Reports a read that failed, once a cause. After several in a row the file is closed, so
+    /// the next listing opens it again at its last whole line.
+    fn read_failed(
+        &mut self,
+        stream: &StreamId,
+        path: &str,
+        e: &io::Error,
+    ) -> Result<Growth, Closed> {
+        let failed = self
+            .failing
+            .entry(stream.clone())
+            .or_insert_with(|| (e.kind(), 0));
+        let new = failed.1 == 0 || failed.0 != e.kind();
+        *failed = (e.kind(), failed.1.saturating_add(1));
+        let reopen = failed.1.is_multiple_of(REOPEN_AFTER_ERRORS);
+        if new {
+            tracing::warn!(%path, error = %e, "read failed; will retry, and warn again only if the cause changes");
+            self.stats
+                .note_error(&format!("cannot read file: {e}: {path}"));
+        }
+        if reopen {
+            self.close(stream)?;
+        }
+        Ok(Growth::Idle)
+    }
+
+    /// A record saying lines may have been lost from a stream after `offset`, in the filling of
+    /// the file that came after `rewrites` others.
+    fn gap_record(
+        &self,
+        stream: &StreamId,
+        path: &str,
+        reason: &str,
+        (offset, rewrites): (u64, u32),
+    ) -> Record {
         record::gap_record(
-            gap_id(record::id_scope(&self.config.host), stream, reason, offset),
+            gap_id(
+                record::id_scope(&self.config.host),
+                stream,
+                reason,
+                (offset, rewrites),
+            ),
             self.stamp,
             &format!("possible gap in {path}: {reason}"),
             reason,
@@ -2166,7 +2557,7 @@ impl Shaper<'_> {
             id: line_id(
                 record::id_scope(&self.config.host),
                 self.stream,
-                line.start,
+                (line.start, tracked.rewrites),
                 &line.bytes,
             ),
             time,
@@ -2187,27 +2578,34 @@ impl Shaper<'_> {
     }
 }
 
-/// The id of a line's record: the same bytes at the same offset of the same stream, under the
-/// same `scope` (see [`record::id_scope`]), are the same id.
-fn line_id(scope: &str, stream: &StreamId, start: u64, bytes: &[u8]) -> String {
-    derive_id(&[
-        scope.as_bytes(),
-        stream.0.as_bytes(),
-        &start.to_le_bytes(),
-        bytes,
-    ])
+/// The id of a line's record: the same bytes at the same offset of the same filling of a stream,
+/// under the same `scope` (see [`record::id_scope`]), are the same id.
+fn line_id(scope: &str, stream: &StreamId, (start, rewrites): (u64, u32), bytes: &[u8]) -> String {
+    let start = start.to_le_bytes();
+    let parts = [scope.as_bytes(), stream.0.as_bytes(), &start, bytes];
+    let filling = rewrites.to_le_bytes();
+    derive_id_from(parts.into_iter().chain(filling_part(&filling)))
 }
 
-/// The id of a gap record: the same gap in the same stream is the same id, so a replay does
-/// not count it twice.
-fn gap_id(scope: &str, stream: &StreamId, reason: &str, offset: u64) -> String {
-    derive_id(&[
+/// The id of a gap record: the same gap in the same filling of a stream is the same id, so a
+/// replay does not count it twice.
+fn gap_id(scope: &str, stream: &StreamId, reason: &str, (offset, rewrites): (u64, u32)) -> String {
+    let offset = offset.to_le_bytes();
+    let parts = [
         scope.as_bytes(),
         stream.0.as_bytes(),
         b"gap",
         reason.as_bytes(),
-        &offset.to_le_bytes(),
-    ])
+        &offset,
+    ];
+    let filling = rewrites.to_le_bytes();
+    derive_id_from(parts.into_iter().chain(filling_part(&filling)))
+}
+
+/// What an id adds for how often the file was rewritten: nothing for the first filling, whose
+/// ids stay as they were before rewrites were counted.
+fn filling_part(rewrites: &[u8; 4]) -> Option<&[u8]> {
+    (*rewrites != [0; 4]).then_some(&rewrites[..])
 }
 
 struct Line {
@@ -2232,9 +2630,16 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut at = 0;
     while let Some(newline) = text.find_newline(&tracked.partial[at..]) {
-        let start = tracked.consumed;
+        let mut start = tracked.consumed;
         let end = start + (newline + unit) as u64;
-        let mut bytes = tracked.partial[at..at + newline].to_vec();
+        let mut line = &tracked.partial[at..at + newline];
+        // The hole a writer leaves when its file is truncated under it is no part of the line.
+        if line.len() > limit {
+            let hole = leading_nuls(line, unit);
+            line = &line[hole..];
+            start += hole as u64;
+        }
+        let mut bytes = line.to_vec();
         at += newline + unit;
         text.strip_carriage_return(&mut bytes);
         tracked.consumed = end;
@@ -2253,6 +2658,11 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
         });
     }
     tracked.partial.drain(..at);
+    if tracked.partial.len() > limit && !tracked.skipping {
+        let hole = leading_nuls(&tracked.partial, unit);
+        tracked.partial.drain(..hole);
+        tracked.consumed += hole as u64;
+    }
     if tracked.partial.len() > limit && !tracked.skipping {
         let start = tracked.consumed;
         let bytes = tracked.partial[..text.boundary(&tracked.partial, limit)].to_vec();
@@ -2285,6 +2695,81 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     lines
 }
 
+/// The NULs `bytes` begins with, in whole characters of `unit` bytes.
+fn leading_nuls(bytes: &[u8], unit: usize) -> usize {
+    bytes.iter().take_while(|&&b| b == 0).count() / unit * unit
+}
+
+/// `bytes` without the NULs it ends with.
+fn unpadded(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().rposition(|&b| b != 0).map_or(0, |at| at + 1);
+    &bytes[..end]
+}
+
+/// Where the NULs `chunk` ends with begin, on a character of `unit` bytes. `chunk` was read
+/// `past` bytes after the first line of the file. The length of `chunk` when it ends with none.
+fn before_padding(chunk: &[u8], past: u64, unit: usize) -> usize {
+    let text = unpadded(chunk).len();
+    let into = usize::try_from(past % unit as u64).unwrap_or(0);
+    ((into + text).next_multiple_of(unit) - into).min(chunk.len())
+}
+
+/// Where the text of a file of `size` bytes ends, before any NULs it is padded with.
+fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> u64 {
+    // Most files end in text, so a few bytes say whether the rest is worth reading.
+    for len in [16, READ_CHUNK] {
+        let start = size.saturating_sub(len);
+        let Ok(bytes) = usize::try_from(size - start)
+            .map_err(io::Error::other)
+            .and_then(|len| read_span(file, start, len))
+        else {
+            return size;
+        };
+        let written = unpadded(&bytes);
+        if !written.is_empty() {
+            let past = (start + written.len() as u64).saturating_sub(first);
+            return (first + past.next_multiple_of(text.unit() as u64)).min(size);
+        }
+    }
+    size
+}
+
+/// Whether `offset` stands inside a line whose first `limit` bytes were sent as a cut record:
+/// the `limit` bytes before it hold no newline. A hole of NULs is no line.
+fn inside_long_line<F: Read + Seek>(
+    file: &mut F,
+    offset: u64,
+    first: u64,
+    text: Text,
+    limit: usize,
+) -> bool {
+    let unit = text.unit();
+    if offset.saturating_sub(first) < limit as u64
+        || read_span(file, offset - unit as u64, unit).is_ok_and(|last| last == text.newline())
+    {
+        return false;
+    }
+    read_span(file, offset - limit as u64, limit)
+        .is_ok_and(|line| text.find_newline(&line).is_none() && line.iter().any(|&b| b != 0))
+}
+
+/// How many bytes [`is_binary`] needs.
+const BINARY_HEAD: usize = 10;
+
+/// Whether a file that starts with `head` is compressed or a systemd journal, whose bytes make
+/// no lines. No text starts so.
+fn is_binary(head: &[u8]) -> bool {
+    const MAGIC: &[&[u8]] = &[
+        b"\x1f\x8b\x08",
+        b"\xfd7zXZ\0",
+        b"\x28\xb5\x2f\xfd",
+        b"LPKSHHRH",
+    ];
+    // bzip2 has its block size, a digit, between two fixed parts.
+    MAGIC.iter().any(|magic| head.starts_with(magic))
+        || (head.starts_with(b"BZh") && head.get(4..10) == Some(b"1AY&SY"))
+}
+
 /// Up to one chunk from `reader`. After an error the reader is put back at `at`, so the bytes
 /// read before it are read again and none is skipped.
 fn read_chunk<R: Read + Seek>(reader: &mut R, at: u64) -> io::Result<Vec<u8>> {
@@ -2298,29 +2783,100 @@ fn read_chunk<R: Read + Seek>(reader: &mut R, at: u64) -> io::Result<Vec<u8>> {
     }
 }
 
-/// The first link on `fixed` that someone other than root and `own`, the agent's account,
-/// owns: whoever can create files in its folder can point it anywhere. Where `own` is not
-/// known only root's links are trusted.
-#[cfg(unix)]
-fn untrusted_link(fixed: &Path, own: Option<u32>) -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let mut at = PathBuf::new();
-    for component in fixed.components() {
-        at.push(component);
-        let Ok(meta) = fs::symlink_metadata(readable(&at)) else {
-            return None;
-        };
-        if meta.file_type().is_symlink() && meta.uid() != 0 && Some(meta.uid()) != own {
-            return Some(at);
-        }
-    }
-    None
+/// The fixed part of a pattern, resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Prefix {
+    /// The path with every link on it resolved.
+    real: PathBuf,
+    /// The links on the path as the pattern writes it.
+    links: Vec<PathBuf>,
 }
 
-/// The first link or junction on `fixed` whose owner the installed [`LinkCheck`] does not
-/// trust. Without a check no link is trusted.
+/// Why the fixed part of a pattern does not resolve.
+#[derive(Debug, PartialEq, Eq)]
+enum Unresolved {
+    /// Part of it is not there, or changed while it was read.
+    Missing,
+    /// This link on it is one that [`Links::Skip`] does not trust.
+    Untrusted(PathBuf),
+}
+
+/// The most links followed on one path, as the kernel has it.
+#[cfg(unix)]
+const MAX_LINKS: usize = 40;
+
+/// `fixed` resolved one step at a time, through links that root or `own`, the agent's account,
+/// owns: whoever can create files in a link's folder can point one of their own anywhere. Where
+/// `own` is not known only root's links are trusted. Each link is read where it was checked, so
+/// one swapped in behind the check is not followed.
+#[cfg(unix)]
+fn resolve_prefix(fixed: &Path, own: Option<u32>) -> Result<Prefix, Unresolved> {
+    use std::os::unix::fs::MetadataExt;
+    let missing = |_: io::Error| Unresolved::Missing;
+    let steps = |path: &Path| -> Vec<OsString> {
+        let steps = path.components().rev();
+        steps.map(|c| c.as_os_str().to_os_string()).collect()
+    };
+    let written = std::path::absolute(readable(fixed)).map_err(missing)?;
+    // The steps still to take, the next one last, and how many of them the pattern writes.
+    let mut ahead = steps(&written);
+    let mut as_written = ahead.len();
+    let (mut at, mut real) = (PathBuf::new(), PathBuf::new());
+    let mut links = Vec::new();
+    let mut followed = 0;
+    while let Some(step) = ahead.pop() {
+        let from_pattern = ahead.len() < as_written;
+        if from_pattern {
+            as_written = ahead.len();
+            at.push(&step);
+        }
+        match step.as_encoded_bytes() {
+            b"." => continue,
+            b".." => {
+                real.pop();
+                continue;
+            }
+            _ => real.push(&step),
+        }
+        let meta = fs::symlink_metadata(&real).map_err(missing)?;
+        if !meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.uid() != 0 && Some(meta.uid()) != own {
+            let link = if from_pattern { at } else { real };
+            return Err(Unresolved::Untrusted(link));
+        }
+        let target = fs::read_link(&real).map_err(missing)?;
+        let again = fs::symlink_metadata(&real).map_err(missing)?;
+        followed += 1;
+        if (again.dev(), again.ino(), again.uid()) != (meta.dev(), meta.ino(), meta.uid())
+            || followed > MAX_LINKS
+        {
+            return Err(Unresolved::Missing);
+        }
+        if from_pattern {
+            links.push(at.clone());
+        }
+        real.pop();
+        ahead.extend(steps(&target));
+    }
+    Ok(Prefix { real, links })
+}
+
+/// `fixed` resolved through links and junctions whose owner the installed [`LinkCheck`] trusts.
 #[cfg(not(unix))]
-fn untrusted_link(fixed: &Path, _own: Option<u32>) -> Option<PathBuf> {
+fn resolve_prefix(fixed: &Path, _own: Option<u32>) -> Result<Prefix, Unresolved> {
+    let links = trusted_links(fixed).map_err(Unresolved::Untrusted)?;
+    fs::canonicalize(readable(fixed))
+        .map(|real| Prefix { real, links })
+        .map_err(|_| Unresolved::Missing)
+}
+
+/// The links and junctions on `fixed`, or the first whose owner the installed [`LinkCheck`]
+/// does not trust. Without a check no link is trusted.
+#[cfg(not(unix))]
+fn trusted_links(fixed: &Path) -> Result<Vec<PathBuf>, PathBuf> {
+    let mut links = Vec::new();
     let mut at = PathBuf::new();
     for component in fixed.components() {
         at.push(component);
@@ -2329,17 +2885,19 @@ fn untrusted_link(fixed: &Path, _own: Option<u32>) -> Option<PathBuf> {
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(&at) else {
-            return None;
+            break;
         };
-        if meta.file_type().is_symlink()
-            && !LINK_CHECK
+        if meta.file_type().is_symlink() {
+            let trusted = LINK_CHECK
                 .get()
-                .is_some_and(|check| (check.trusted_owner)(&at).unwrap_or(false))
-        {
-            return Some(at);
+                .is_some_and(|check| (check.trusted_owner)(&at).unwrap_or(false));
+            if !trusted {
+                return Err(at);
+            }
+            links.push(at.clone());
         }
     }
-    None
+    Ok(links)
 }
 
 /// What the file tail needs to know about links on Windows, which this crate can't ask
@@ -2757,6 +3315,8 @@ impl<'a> Moved<'a> {
     }
 }
 
+/// Whether a file is still the one read so far: its first bytes and those before the last line
+/// end taken are what they were.
 fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     let size = tracked.file.metadata()?.len();
     if size < u64::from(tracked.head.len) {
@@ -2766,7 +3326,11 @@ fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     if !tracked.head.matches(&head) {
         return Ok(HeadCheck::Rewritten);
     }
-    tracked.head = Head::of(&head);
+    let (offset, tail) = tracked.mark;
+    if offset <= size && !tail_matches(&mut tracked.file, offset, tail)? {
+        return Ok(HeadCheck::Rewritten);
+    }
+    tracked.head = Head::of(unpadded(&head));
     Ok(HeadCheck::Same)
 }
 
@@ -2777,12 +3341,14 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     let (text, bom) = Text::settle(config.encoding, &head);
     tracked.file.seek(SeekFrom::Start(bom))?;
     tracked.text = text;
-    tracked.head = Head::of(&head);
+    tracked.head = Head::of(unpadded(&head));
     tracked.settled_len = head.len();
     tracked.read_at = bom;
     tracked.consumed = bom;
     tracked.partial.clear();
     tracked.skipping = false;
+    tracked.padding = 0;
+    tracked.mark = (bom, Head::of(b""));
     tracked.first = bom;
     tracked.pending = None;
     tracked.runs = [None, None];
@@ -2994,10 +3560,13 @@ struct Here<'a> {
 struct Walk {
     links: Links,
     max_depth: usize,
+    max_entries: usize,
+    /// Entries visited for the pattern being expanded.
     entries: usize,
+    /// Whether the last pattern expanded was cut at `max_entries`.
     capped: bool,
-    /// Whether a folder that exists could not be listed.
-    denied: bool,
+    /// Paths that exist, or may, and could not be read, with why.
+    failed: Vec<(PathBuf, io::Error)>,
     /// Folders already entered, as device and inode, when links are followed.
     visited: HashSet<(u64, u64)>,
     /// Each file found, mapped to the path it is expected to open as.
@@ -3009,16 +3578,20 @@ impl Walk {
         Self {
             links,
             max_depth: 0,
+            max_entries: MAX_SCAN_ENTRIES,
             entries: 0,
             capped: false,
-            denied: false,
+            failed: Vec::new(),
             visited: HashSet::new(),
             found: BTreeMap::new(),
         }
     }
 
-    /// Adds the files `parts` match below `fixed`, which resolves to `real`.
+    /// Adds the files `parts` match below `fixed`, which resolves to `real`. Each pattern has
+    /// the whole entry limit, so a folder filled up under one hides no file of another.
     fn expand(&mut self, fixed: &Path, real: &Path, parts: &[Part]) {
+        self.entries = 0;
+        self.capped = false;
         if parts.is_empty() {
             if self.stat(fixed) == Some(Kind::File) {
                 self.found
@@ -3120,7 +3693,7 @@ impl Walk {
         let read = match fs::read_dir(readable(dir)) {
             Ok(read) => read,
             Err(e) => {
-                self.denied |= e.kind() != io::ErrorKind::NotFound;
+                self.fail(dir, e);
                 return Vec::new();
             }
         };
@@ -3144,6 +3717,16 @@ impl Walk {
         entries
     }
 
+    /// Keeps why `path` could not be read. One that is not there is only not written yet.
+    fn fail(&mut self, path: &Path, e: io::Error) {
+        if !matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ) {
+            self.failed.push((path.to_path_buf(), e));
+        }
+    }
+
     fn stat_entry(&mut self, dir: &Path, name: &OsStr) -> Option<Entry> {
         if !self.count() {
             return None;
@@ -3156,18 +3739,20 @@ impl Walk {
     }
 
     /// What a path is, following links only when links are followed.
-    fn stat(&self, path: &Path) -> Option<Kind> {
+    fn stat(&mut self, path: &Path) -> Option<Kind> {
         let meta = match self.links {
             Links::Skip => fs::symlink_metadata(readable(path)),
             Links::Follow => fs::metadata(readable(path)),
         };
-        meta.ok().map(|m| kind_of(m.file_type()))
+        meta.map(|m| kind_of(m.file_type()))
+            .map_err(|e| self.fail(path, e))
+            .ok()
     }
 
     /// Counts one directory entry against the limit. False once it is spent.
     const fn count(&mut self) -> bool {
         self.entries += 1;
-        if self.entries > MAX_SCAN_ENTRIES {
+        if self.entries > self.max_entries {
             self.capped = true;
         }
         !self.capped
@@ -3208,6 +3793,13 @@ impl NetworkMounts {
 
 #[cfg(target_os = "linux")]
 fn network_mounts() -> NetworkMounts {
+    let mounts = fs::read_to_string("/proc/self/mountinfo");
+    network_mounts_in(&mounts.unwrap_or_default())
+}
+
+/// The network mounts a mountinfo file lists.
+#[cfg(target_os = "linux")]
+fn network_mounts_in(mountinfo: &str) -> NetworkMounts {
     const NETWORK: &[&str] = &[
         "nfs",
         "nfs4",
@@ -3217,16 +3809,14 @@ fn network_mounts() -> NetworkMounts {
         "9p",
         "ceph",
         "glusterfs",
-        "fuse.sshfs",
+        "sshfs",
     ];
-    let Ok(text) = fs::read_to_string("/proc/self/mountinfo") else {
-        return NetworkMounts(Vec::new());
-    };
-    let mounts: Vec<PathBuf> = text
+    let mounts: Vec<PathBuf> = mountinfo
         .lines()
         .filter_map(|line| {
             let (left, right) = line.split_once(" - ")?;
-            let fs_type = right.split(' ').next()?;
+            // A FUSE mount is typed `fuse.<name>`.
+            let fs_type = right.split(' ').next()?.trim_prefix("fuse.");
             let mount_point = left.split(' ').nth(4)?;
             NETWORK
                 .contains(&fs_type)
@@ -3542,6 +4132,10 @@ mod tests {
     fn a_link_on_the_fixed_prefix_is_trusted_only_when_root_or_the_agent_owns_it() {
         use std::os::unix::fs::{MetadataExt, symlink};
 
+        let untrusted_link = |path: &Path, own: Option<u32>| match resolve_prefix(path, own) {
+            Err(Unresolved::Untrusted(link)) => Some(link),
+            _ => None,
+        };
         let dir = tempfile::tempdir().unwrap();
         let real = dir.path().join("real");
         fs::create_dir_all(real.join("sub")).unwrap();
@@ -3607,11 +4201,181 @@ mod tests {
     #[test]
     fn a_link_root_owns_is_trusted_whoever_the_agent_is() {
         // `/proc/self` is a link to the process's own folder, and root made it.
+        let found = resolve_prefix(Path::new("/proc/self/fd"), Some(u32::MAX)).unwrap();
+        assert_eq!(found.links, [Path::new("/proc/self")]);
         assert_eq!(
-            untrusted_link(Path::new("/proc/self/fd"), Some(u32::MAX)),
-            None
+            found.real,
+            Path::new("/proc")
+                .join(std::process::id().to_string())
+                .join("fd")
         );
         assert!(own_uid().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fixed_prefix_resolves_as_the_kernel_resolves_it_and_names_the_links_it_writes() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let own = Some(fs::metadata(&root).unwrap().uid());
+        fs::create_dir_all(root.join("v2/logs")).unwrap();
+        symlink("v2", root.join("current")).unwrap();
+        symlink(root.join("current/logs"), root.join("logs")).unwrap();
+        symlink("../v2/./logs", root.join("v2/up")).unwrap();
+        symlink("loop", root.join("loop")).unwrap();
+        // (path, the links it writes)
+        let cases = [
+            ("v2/logs", vec![]),
+            ("current/logs", vec!["current"]),
+            ("logs", vec!["logs"]),
+            ("current/up", vec!["current", "current/up"]),
+            ("current/../v2/logs", vec!["current"]),
+        ];
+        for (path, links) in cases {
+            let path = root.join(path);
+            let found = resolve_prefix(&path, own).unwrap();
+            assert_eq!(found.real, fs::canonicalize(&path).unwrap(), "{path:?}");
+            let links: Vec<PathBuf> = links.iter().map(|link| root.join(link)).collect();
+            assert_eq!(found.links, links, "{path:?}");
+        }
+        for path in ["loop", "v2/none", "v2/none/deeper"] {
+            assert_eq!(
+                resolve_prefix(&root.join(path), own),
+                Err(Unresolved::Missing),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_pattern_is_listed_up_to_the_entry_limit_whatever_another_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name: &str, files: usize| {
+            let path = dir.path().join(name);
+            fs::create_dir_all(&path).unwrap();
+            for i in 0..files {
+                fs::write(path.join(format!("{i}.log")), "").unwrap();
+            }
+            path
+        };
+        let (full, other) = (folder("full", 5), folder("other", 2));
+        let mut walk = Walk::new(Links::Skip);
+        walk.max_entries = 3;
+        let parts = [Part::Glob(Pattern::new("*.log").unwrap())];
+        walk.expand(&full, &full, &parts);
+        assert!(walk.capped);
+        walk.expand(&other, &other, &parts);
+        assert!(!walk.capped);
+        let found = walk.found.keys().filter(|path| path.starts_with(&other));
+        assert_eq!(found.count(), 2);
+    }
+
+    #[test]
+    fn a_compressed_file_or_a_journal_is_told_from_text_by_its_first_bytes() {
+        for head in [
+            &b"\x1f\x8b\x08\0\0"[..],
+            b"\xfd7zXZ\0\0",
+            b"\x28\xb5\x2f\xfd\x04",
+            b"BZh91AY&SY\x01",
+            b"LPKSHHRH\0\0",
+        ] {
+            assert!(is_binary(head), "{head:?}");
+        }
+        for head in [
+            &b""[..],
+            b"\x1f\x8b",
+            b"BZh9 is a line",
+            b"BZh91AY",
+            b"LPK 1",
+            b"2026-01-01 up",
+            b"\xff\xfe2\0",
+        ] {
+            assert!(!is_binary(head), "{head:?}");
+        }
+    }
+
+    #[test]
+    fn padding_is_the_whole_characters_of_nuls_a_file_ends_with() {
+        // (what was read, bytes past the first line, bytes in a character, bytes before it)
+        let cases: [(&[u8], u64, usize, usize); 9] = [
+            (b"ab\n", 0, 1, 3),
+            (b"ab\n\0\0\0", 0, 1, 3),
+            (b"a\0b\0", 0, 1, 3),
+            (b"\0\0", 7, 1, 0),
+            (b"", 0, 2, 0),
+            (b"a\0\n\0", 0, 2, 4),
+            (b"a\0\n\0\0\0\0\0", 0, 2, 4),
+            (b"\0\n\0\0\0\0", 1, 2, 3),
+            (b"\0\0\0\0", 4, 2, 0),
+        ];
+        for (chunk, past, unit, want) in cases {
+            assert_eq!(before_padding(chunk, past, unit), want, "{chunk:?} {past}");
+        }
+        let ends = |bytes: &[u8], first: u64, text: Text| {
+            let mut file = io::Cursor::new(bytes.to_vec());
+            text_end(&mut file, bytes.len() as u64, first, text)
+        };
+        assert_eq!(ends(b"ab\n", 0, Text::Utf8), 3);
+        assert_eq!(ends(b"\xff\xfea\0\n\0", 2, Text::Utf16Le), 6);
+        assert_eq!(ends(&[b'\n', 0, 0, 0, 0, 0], 0, Text::Utf16Le), 2);
+        let mut padded = b"one\n".to_vec();
+        padded.resize(70_000, 0);
+        assert_eq!(ends(&padded, 0, Text::Utf8), 4);
+        assert_eq!(ends(&[0; 40], 0, Text::Utf8), 40, "nothing but padding");
+    }
+
+    #[test]
+    fn a_hole_before_a_line_is_no_part_of_it_and_costs_no_line() {
+        let hole = [&[0; 20][..], b"one\ntwo\n"].concat();
+        let (_temp, mut tracked) = tracked_with(&hole, Text::Utf8);
+        let got: Vec<(u64, Vec<u8>, bool)> = take_lines(&mut tracked, 8)
+            .into_iter()
+            .map(|line| (line.start, line.bytes, line.truncated))
+            .collect();
+        assert_eq!(
+            got,
+            [(20, b"one".to_vec(), false), (24, b"two".to_vec(), false)]
+        );
+
+        // The hole is read before the line after it is written.
+        let (_temp, mut tracked) = tracked_with(&[0; 20], Text::Utf8);
+        assert!(take_lines(&mut tracked, 8).is_empty());
+        assert_eq!((tracked.consumed, tracked.skipping), (20, false));
+        tracked.partial.extend_from_slice(b"one\n");
+        assert_eq!(take_lines(&mut tracked, 8)[0].bytes, b"one");
+    }
+
+    #[test]
+    fn a_position_inside_a_line_past_the_limit_is_told_from_one_at_a_line() {
+        // (the file, the position, whether it is inside a line whose head was sent)
+        let long = [b"ab\n", &[b'x'; 20][..]].concat();
+        let hole = [b"ab\n", &[0; 20][..]].concat();
+        let cases = [
+            (&long, 23, true),
+            (&long, 11, true),
+            (&long, 10, false),
+            (&long, 3, false),
+            (&long, 0, false),
+            (&hole, 23, false),
+        ];
+        for (bytes, offset, inside) in cases {
+            let mut file = io::Cursor::new(bytes.clone());
+            assert_eq!(
+                inside_long_line(&mut file, offset, 0, Text::Utf8, 8),
+                inside,
+                "{offset} {bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_rewritten_over_and_over_is_read_again_less_and_less_often() {
+        let scan = Duration::from_secs(10);
+        let waits: Vec<u64> = (1..=6).map(|n| rewrite_pause(n, scan).as_secs()).collect();
+        assert_eq!(waits, [0, 0, 0, 20, 40, 80]);
+        assert_eq!(rewrite_pause(u32::MAX, scan), MAX_REWRITE_PAUSE);
     }
 
     #[test]
@@ -3621,28 +4385,24 @@ mod tests {
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
         // Every shape a release has written: offset alone, then a head, then a head with names,
-        // then each of those two with a tail check.
+        // then each of those two with a tail check, then with a count of rewrites.
+        let stored_len = names.as_ref().unwrap().stored().unwrap().len();
         let shapes = [
-            (None, None, 26),
-            (
-                None,
-                names.clone(),
-                26 + names.as_ref().unwrap().stored().unwrap().len(),
-            ),
-            (Some(tail), None, 45),
-            (
-                Some(tail),
-                names.clone(),
-                45 + names.as_ref().unwrap().stored().unwrap().len(),
-            ),
+            (None, 0, None, 26),
+            (None, 0, names.clone(), 26 + stored_len),
+            (Some(tail), 0, None, 45),
+            (Some(tail), 0, names.clone(), 45 + stored_len),
+            (Some(tail), 7, None, 50),
+            (Some(tail), 7, names.clone(), 50 + stored_len),
         ];
-        for (tail, names, len) in shapes {
-            let cursor = encode_position(42, head, tail, names.as_ref());
+        for (tail, rewrites, names, len) in shapes {
+            let cursor = encode_position(42, head, tail, rewrites, names.as_ref());
             assert_eq!(cursor.0.len(), len);
             let want = Position {
                 offset: 42,
                 head: Some(head),
                 tail,
+                rewrites,
                 names,
             };
             assert_eq!(decode_position(&cursor), Some(want));
@@ -3654,12 +4414,22 @@ mod tests {
                 offset: 7,
                 head: None,
                 tail: None,
+                rewrites: 0,
                 names: None,
             })
         );
-        let mut marked = encode_position(42, head, Some(tail), None).0.to_vec();
+        let mut marked = encode_position(42, head, Some(tail), 0, None).0.to_vec();
+        let uncounted = [&marked[..], &[REWRITES_MARK, 0, 0, 0, 0]].concat();
         marked.truncate(40);
-        for bad in [&b""[..], &[1, 2, 3], &[0; 9], &[0; 10], &[0; 27], &marked] {
+        for bad in [
+            &b""[..],
+            &[1, 2, 3],
+            &[0; 9],
+            &[0; 10],
+            &[0; 27],
+            &marked,
+            &uncounted,
+        ] {
             assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
         }
     }
@@ -3667,10 +4437,11 @@ mod tests {
     #[test]
     fn the_tail_mark_is_no_names_tag_so_no_older_cursor_reads_as_one_with_a_tail() {
         assert!(Names::decode(&[TAIL_MARK]).is_none());
+        assert!(Names::decode(&[REWRITES_MARK]).is_none());
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: a", &mut names, false));
         let stored = names.unwrap().stored().unwrap().to_vec();
-        assert_ne!(stored[0], TAIL_MARK);
+        assert!(![TAIL_MARK, REWRITES_MARK].contains(&stored[0]));
     }
 
     fn pattern(len: usize) -> Vec<u8> {
@@ -3776,38 +4547,52 @@ mod tests {
     #[test]
     fn a_gap_has_one_id_for_one_stream_reason_and_offset() {
         let stream = StreamId("file:logs:1-2".into());
-        let id = gap_id("host", &stream, "truncated", 100);
-        assert_eq!(id, gap_id("host", &stream, "truncated", 100));
-        assert_ne!(id, gap_id("host", &stream, "rewritten", 100));
-        assert_ne!(id, gap_id("host", &stream, "truncated", 101));
-        assert_ne!(
-            id,
-            gap_id("host", &StreamId("file:logs:1-3".into()), "truncated", 100)
-        );
+        let other = StreamId("file:logs:1-3".into());
+        let id = gap_id("host", &stream, "truncated", (100, 0));
+        assert_eq!(id, gap_id("host", &stream, "truncated", (100, 0)));
+        for different in [
+            gap_id("host", &stream, "rewritten", (100, 0)),
+            gap_id("host", &stream, "truncated", (101, 0)),
+            gap_id("host", &stream, "truncated", (100, 1)),
+            gap_id("host", &other, "truncated", (100, 0)),
+        ] {
+            assert_ne!(id, different);
+        }
     }
 
     #[test]
     fn a_line_id_follows_the_install_and_what_it_read() {
         let stream = StreamId("file:logs:1-2".into());
-        let id = line_id("install-a", &stream, 42, b"same line");
-        assert_eq!(id, line_id("install-a", &stream, 42, b"same line"));
+        let other = StreamId("file:logs:1-3".into());
+        let id = line_id("install-a", &stream, (42, 0), b"same line");
+        assert_eq!(
+            id,
+            line_id("install-a", &stream, (42, 0), b"same line"),
+            "a replay keeps the id"
+        );
+        assert_eq!(
+            id,
+            derive_id(&[
+                b"install-a",
+                b"file:logs:1-2",
+                &42_u64.to_le_bytes(),
+                b"same line"
+            ]),
+            "a file never rewritten has the ids it had before rewrites were counted"
+        );
         let moved = [
-            line_id("install-b", &stream, 42, b"same line"),
-            line_id(
-                "install-a",
-                &StreamId("file:logs:1-3".into()),
-                42,
-                b"same line",
-            ),
-            line_id("install-a", &stream, 43, b"same line"),
-            line_id("install-a", &stream, 42, b"other line"),
+            line_id("install-b", &stream, (42, 0), b"same line"),
+            line_id("install-a", &other, (42, 0), b"same line"),
+            line_id("install-a", &stream, (43, 0), b"same line"),
+            line_id("install-a", &stream, (42, 1), b"same line"),
+            line_id("install-a", &stream, (42, 0), b"other line"),
         ];
         for other in moved {
             assert_ne!(id, other);
         }
         assert_ne!(
-            gap_id("install-a", &stream, "truncated", 100),
-            gap_id("install-b", &stream, "truncated", 100)
+            gap_id("install-a", &stream, "truncated", (100, 0)),
+            gap_id("install-b", &stream, "truncated", (100, 0))
         );
     }
 
@@ -3862,7 +4647,10 @@ mod tests {
             consumed: 0,
             partial: partial.to_vec(),
             skipping: false,
-            idle_polls: 0,
+            grew_at: Instant::now(),
+            padding: 0,
+            mark: (0, Head::of(b"")),
+            rewrites: 0,
             index: None,
             first: 0,
             pending: None,
@@ -3985,6 +4773,100 @@ mod tests {
         assert_eq!(texts.last().map(String::as_str), Some("next"), "{texts:?}");
         assert!(!tracked.skipping);
         assert_eq!(tracked.consumed, bytes.len() as u64);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn network_mounts_are_known_by_type_whether_or_not_fuse_serves_them() {
+        let mounts = network_mounts_in(
+            "36 35 98:0 / / rw - ext4 /dev/sda1 rw\n\
+             40 36 0:45 / /srv/nfs rw master:1 - nfs4 host:/x rw\n\
+             41 36 0:46 / /srv/gluster rw - fuse.glusterfs host:/x rw\n\
+             42 36 0:47 / /srv/ssh rw - fuse.sshfs host:/x rw\n\
+             43 36 0:48 / /srv/portal rw - fuse.portal portal rw\n",
+        );
+        for (path, network) in [
+            ("/srv/nfs/a.log", true),
+            ("/srv/gluster/a.log", true),
+            ("/srv/ssh/a.log", true),
+            ("/srv/portal/a.log", false),
+            ("/var/log/a.log", false),
+        ] {
+            assert_eq!(mounts.covers(Path::new(path)), network, "{path}");
+        }
+    }
+
+    /// A tail over `folder`, with what it sends. It polls when the test says so.
+    fn tail_over(folder: &Path) -> (Tail, mpsc::Receiver<Envelope>) {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "a".into(),
+        };
+        let pattern = folder.join("*.log").display().to_string();
+        let mut section = crate::config::FileSection::new("t", vec![pattern]);
+        section.identity = crate::config::IdentitySection::Native;
+        section.start = crate::config::StartSection::Oldest;
+        let (out, sent) = mpsc::channel(5000);
+        let ctx = SourceCtx {
+            cursors: Cursors::new(),
+            stored: crate::cursor::StoredCursors::default(),
+            out,
+            shutdown: CancellationToken::new(),
+            start_no: 1,
+            registry: Arc::default(),
+        };
+        let config = Arc::new(section.to_tail_config(&host, &agent));
+        (Tail::new(config, "file:t:".into(), ctx), sent)
+    }
+
+    #[test]
+    fn a_file_caught_up_on_keeps_no_more_than_a_small_buffer() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = format!("{}\n", "x".repeat(1023));
+        fs::write(dir.path().join("a.log"), line.repeat(1500)).unwrap();
+        let (mut tail, _sent) = tail_over(dir.path());
+        assert!(tail.scan().is_ok());
+        assert!(tail.read_all().is_ok_and(|more| more), "a whole chunk");
+        let tracked = tail.tracked.values().next().unwrap();
+        assert!(
+            tracked.partial.capacity() <= PARTIAL_KEEP,
+            "{} bytes kept for a line of {}",
+            tracked.partial.capacity(),
+            tracked.partial.len()
+        );
+    }
+
+    #[test]
+    fn a_read_that_keeps_failing_is_reported_once_a_cause_and_the_file_is_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.log"), "one\n").unwrap();
+        let (mut tail, _sent) = tail_over(dir.path());
+        assert!(tail.scan().is_ok());
+        assert!(tail.read_all().is_ok());
+        let stream = tail.tracked.keys().next().unwrap().clone();
+        let errors = |tail: &Tail| tail.stats.snapshot("t").errors;
+        let stale = io::Error::from(io::ErrorKind::StaleNetworkFileHandle);
+        for n in 1..REOPEN_AFTER_ERRORS {
+            assert!(tail.read_failed(&stream, "a.log", &stale).is_ok());
+            assert_eq!(errors(&tail), 1, "after {n} failures");
+        }
+        let other = io::Error::from(io::ErrorKind::TimedOut);
+        assert!(tail.read_failed(&stream, "a.log", &other).is_ok());
+        assert_eq!(errors(&tail), 2, "another cause");
+        assert!(!tail.tracked.contains_key(&stream), "closed");
+        assert!(tail.scan().is_ok());
+        assert!(
+            tail.tracked
+                .get(&stream)
+                .is_some_and(|tracked| tracked.consumed == 4),
+            "and opened again where it was"
+        );
     }
 
     #[cfg(target_os = "linux")]

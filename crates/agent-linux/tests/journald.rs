@@ -6,9 +6,13 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! The journald source against the host's own journal. A test skips, saying why, when the host
-//! has no `journalctl` or `logger`, or the journal does not show this user the entry written.
+//! The journald source against the host's own journal. Outside CI a test skips, saying why, when
+//! the host has no `journalctl` or `logger`, or the journal does not show this user the entry
+//! written.
 
+#![cfg(target_os = "linux")]
+
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::time::Duration;
 
@@ -68,6 +72,13 @@ fn visible(tag: &str) -> usize {
         })
 }
 
+/// Says why a test is skipped. In CI a skip is a failure, as a pass there means it was tested.
+fn skip(label: &str, why: &str) -> bool {
+    assert!(std::env::var_os("CI").is_none(), "{label}: {why}");
+    eprintln!("skipping {label}: {why}");
+    false
+}
+
 /// Whether this host can run the test: `journalctl` and `logger` exist and an entry written
 /// shows in the journal for this user. Says why when not.
 async fn usable(label: &str) -> bool {
@@ -78,8 +89,7 @@ async fn usable(label: &str) -> bool {
             .is_ok_and(|out| out.status.success())
     };
     if !works("journalctl") || Command::new("logger").arg("--version").output().is_err() {
-        eprintln!("skipping {label}: needs journalctl and logger on the path");
-        return false;
+        return skip(label, "needs journalctl and logger on the path");
     }
     let probe = tag_for(&format!("probe-{label}"));
     write_entry(&probe, "probe");
@@ -89,8 +99,10 @@ async fn usable(label: &str) -> bool {
         }
         sleep(Duration::from_millis(100)).await;
     }
-    eprintln!("skipping {label}: the journal does not show this user an entry it was just given");
-    false
+    skip(
+        label,
+        "the journal does not show this user an entry it was just given",
+    )
 }
 
 fn config(matches: &[String], start: StartSection) -> JournaldConfig {
@@ -271,6 +283,92 @@ async fn a_restart_resumes_after_the_stored_cursor_without_a_repeat() {
     no_child_left(&tag);
 }
 
+/// Prints entries 2 and 3 of an earlier boot and 4 of this one as `journalctl` does on systemd
+/// 252: `-f` prints the current boot alone, and `--after-cursor` skips two entries that fit the
+/// matches. Entry 1 fits no match, so only the check that the journal holds a cursor prints it.
+const STUB: &str = r#"#!/bin/sh
+at=0 skip=0 first=2 check=
+for arg; do
+    case $arg in
+        --version) exit 0 ;;
+        -f) first=4 ;;
+        1) check=1 ;;
+        --cursor=*) at=${arg##*=} ;;
+        --after-cursor=*) at=${arg##*=} skip=2 ;;
+    esac
+done
+if [ -n "$check" ]; then
+    echo "{\"__CURSOR\":\"s=a;i=$at\"}"
+    exit 0
+fi
+for n in 2 3 4; do
+    [ "$n" -ge "$first" ] && [ "$n" -ge "$at" ] || continue
+    if [ "$skip" -gt 0 ]; then
+        skip=$((skip - 1))
+        continue
+    fi
+    echo "{\"__CURSOR\":\"s=a;i=$n\",\"MESSAGE\":\"$n\"}"
+done
+[ "$first" = 2 ] || exec sleep 600
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn entries_of_an_earlier_boot_are_read_once_each_from_wherever_the_cursor_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("journalctl");
+    std::fs::write(&program, STUB).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (stored, wanted) in [
+        ("oldest", vec!["2", "3", "4"]),
+        ("s=a;i=1", vec!["2", "3", "4"]),
+        ("s=a;i=2", vec!["3", "4"]),
+        ("s=a;i=3", vec!["4"]),
+    ] {
+        let mut config = config(&["A=1".to_owned()], StartSection::Now);
+        config.program = program.clone().into();
+        let cursors = Cursors::from([(
+            StreamId("journald:journal".into()),
+            Cursor(Bytes::copy_from_slice(stored.as_bytes())),
+        )]);
+        let mut running = start(config, cursors);
+        let mut got = Vec::new();
+        for _ in &wanted {
+            got.push(message(&running.next_record().await.0).to_owned());
+        }
+        assert_eq!(got, wanted, "resumed from {stored}");
+        running.quiet().await;
+        running.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
+async fn a_cursor_from_an_earlier_boot_resumes_in_that_boot() {
+    let held = Command::new("journalctl")
+        .args(["-q", "--no-pager", "-o", "json", "-b", "-1", "-n", "5"])
+        .output()
+        .map_or_default(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let cursors: Vec<String> = held
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|entry| Some(entry["__CURSOR"].as_str()?.to_owned()))
+        .collect();
+    let Some((first, after)) = cursors.split_first() else {
+        eprintln!("skipping an earlier boot: the journal holds none this account can read");
+        return;
+    };
+    let stored = Cursors::from([(
+        StreamId("journald:journal".into()),
+        Cursor(Bytes::copy_from_slice(first.as_bytes())),
+    )]);
+    let mut resumed = start(config(&[], StartSection::Now), stored);
+    for cursor in after {
+        let (record, _) = resumed.next_record().await;
+        assert_eq!(record.event["__CURSOR"], cursor.as_str());
+    }
+    resumed.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
 async fn a_cursor_the_journal_does_not_hold_sends_a_gap_and_reads_from_the_oldest_entry() {
@@ -423,7 +521,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
 #[test]
 fn the_stream_is_one_per_source_name() {
     let Ok(source) = JournaldSource::try_new(config(&[], StartSection::Now)) else {
-        eprintln!("skipping the_stream_is_one_per_source_name: no journalctl");
+        skip("the_stream_is_one_per_source_name", "no journalctl");
         return;
     };
     assert!(source.owns(&StreamId("journald:journal".into())));

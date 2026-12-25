@@ -13,9 +13,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use agent_core::cursor::{Cursors, StoredCursors};
 use agent_core::file_tail::{
-    DateOrder, Format, Identity, Lease, Links, Multiline, Start, set_lender,
+    DateOrder, FileTailConfig, FileTailSource, Format, Identity, Lease, Links, Multiline, Start,
+    set_lender,
 };
+use agent_core::source::{Envelope, Source, SourceCtx};
 
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::pipeline::PipelineConfig;
@@ -46,6 +49,47 @@ fn multiline(max_lines: usize, max_wait_ms: u64) -> Multiline {
 
 fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// What a source sends for `tail`, up to the envelope that carries record number `records`.
+async fn envelopes(tail: FileTailConfig, records: usize) -> Vec<Envelope> {
+    let (out, mut sent) = tokio::sync::mpsc::channel(64);
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let task = FileTailSource::new(tail).spawn(SourceCtx {
+        cursors: Cursors::new(),
+        stored: StoredCursors::default(),
+        out,
+        shutdown: shutdown.clone(),
+        start_no: 1,
+        registry: Arc::default(),
+    });
+    let mut got: Vec<Envelope> = Vec::new();
+    while got.iter().filter(|e| e.record.is_some()).count() < records {
+        let next = tokio::time::timeout(WAIT, sent.recv()).await;
+        got.push(next.expect("an envelope in time").expect("still running"));
+    }
+    shutdown.cancel();
+    drop(sent);
+    task.await.unwrap().unwrap();
+    got
+}
+
+/// How many gap records a file source wrote for `reason`.
+fn gaps(fixture: &Fixture, reason: &str) -> usize {
+    let events = file_events(fixture);
+    events.iter().filter(|e| e["reason"] == reason).count()
+}
+
+/// Waits until the tail holds no handle on `path`, or a while where the OS lists none.
+async fn closed(path: &Path) {
+    if handles_on(path).is_some() {
+        assert!(
+            eventually(WAIT, || handles_on(path) == Some(0)).await,
+            "the quiet file is closed"
+        );
+    } else {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 /// The ids of the records a file source wrote for lines, gap records left out.
@@ -116,6 +160,97 @@ async fn a_rotated_file_is_read_to_its_end_and_the_new_file_from_its_start() {
         40,
         "duplicates after rotation: {delivered:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_quiet_file_renamed_out_of_the_pattern_is_read_to_its_end() {
+    let late = lines("late", 0..3);
+    let after = lines("after", 0..3);
+    let rotate = |fixture: &Fixture| {
+        let log = fixture.log("app.log");
+        append(&log, &late);
+        fs::rename(&log, fixture.log("app.log.1")).unwrap();
+        append(&log, &after);
+    };
+    let wanted: Vec<String> = [lines("before", 0..3), late.clone(), after.clone()].concat();
+    let sorted = |fixture: &Fixture| {
+        let mut delivered = fixture.delivered();
+        delivered.sort();
+        delivered
+    };
+
+    // Closed by the running agent, with no listing between its last lines and the rename.
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.close_after_idle_polls = 3;
+    tail.scan = Duration::from_secs(2);
+    append(&log, &lines("before", 0..3));
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
+    closed(&log).await;
+    rotate(&fixture);
+    let all_in = eventually(WAIT, || fixture.delivered().len() >= 9).await;
+    running.stop().await;
+    let mut want = wanted.clone();
+    want.sort();
+    assert!(all_in, "{:?}", fixture.delivered());
+    assert_eq!(sorted(&fixture), want);
+
+    // Rotated while the agent was stopped, beside a file no pattern names. Where the patterns
+    // have changed too, a file they no longer name was left out on purpose.
+    for changed in [false, true] {
+        let fixture = Fixture::new();
+        let mut tail = fixture.tail_config("*.log");
+        tail.start = Start::Now;
+        let running = fixture.start(tail.clone());
+        assert!(eventually(WAIT, || fixture.has_listed()).await);
+        append(&fixture.log("app.log"), &lines("before", 0..3));
+        assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
+        running.stop().await;
+        rotate(&fixture);
+        append(&fixture.log("notes.txt"), &["no pattern names this".into()]);
+        let mut expected = want.clone();
+        if changed {
+            tail.paths = vec![fixture.log("app.log").display().to_string()];
+            tail.start = Start::Oldest;
+            expected.retain(|line| !line.starts_with("late"));
+        }
+        let running = fixture.start(tail);
+        let count = expected.len();
+        let all_in = eventually(WAIT, || fixture.delivered().len() >= count).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        running.stop().await;
+        assert!(all_in, "{changed}: {:?}", fixture.delivered());
+        assert_eq!(sorted(&fixture), expected, "changed: {changed}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_left_the_pattern_is_kept_while_another_catches_up() {
+    const CHUNK: u64 = 1 << 20;
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    // A file is let go 50 s after it last grew, which is 50 polls and fewer than the reads the
+    // big file takes.
+    tail.poll = Duration::from_secs(1);
+    tail.release_after_idle_polls = 50;
+    let log = fixture.log("app.log");
+    append(&log, &["first".into()]);
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered() == ["first"]).await);
+
+    // One line, so it makes one record however many reads it takes.
+    let size = 64 * CHUNK;
+    let big = vec![b'x'; usize::try_from(size).unwrap()];
+    fs::write(fixture.log("big.tmp"), big).unwrap();
+    fs::rename(&log, fixture.log("app.old")).unwrap();
+    fs::rename(fixture.log("big.tmp"), fixture.log("big.log")).unwrap();
+    assert!(eventually(WAIT, || fixture.stored_offsets().contains(&size)).await);
+    append(&fixture.log("app.old"), &["last".into()]);
+    let read = eventually(WAIT, || fixture.delivered().contains(&"last".to_owned())).await;
+    running.stop().await;
+    assert!(read, "the renamed file was let go early");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -368,6 +503,227 @@ async fn a_file_rewritten_in_place_past_the_read_position_is_read_again_from_its
         &delivered[10..]
     );
     assert_eq!(&delivered[11..], lines("new", 0..20).as_slice());
+}
+
+/// Writes `bytes` at `offset` of `path` in place, so its size never drops.
+fn write_at(path: &Path, offset: u64, bytes: &[u8]) {
+    use std::io::{Seek as _, Write as _};
+    let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.seek(io::SeekFrom::Start(offset)).unwrap();
+    file.write_all(bytes).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_refilled_under_a_long_header_between_two_polls_is_read_from_its_start() {
+    let fixture = Fixture::new();
+    let log = fixture.log("table.log");
+    // The first 1024 bytes are the header's alone, so only the lines after it tell the fills apart.
+    let header: Vec<String> = (0..30)
+        .map(|i| format!("{i:02}{}", "-".repeat(60)))
+        .collect();
+    append(&log, &header);
+    let from = fs::metadata(&log).unwrap().len();
+    append(&log, &lines("old", 0..10));
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(WAIT, || fixture.delivered().len() == 40).await);
+
+    let fill = lines("new", 0..20).join("\n") + "\n";
+    write_at(&log, from, fill.as_bytes());
+    let all_in = eventually(WAIT, || fixture.delivered().len() >= 91).await;
+    running.stop().await;
+    let delivered = fixture.delivered();
+    assert!(all_in, "{:?}", &delivered[40..]);
+    assert_eq!(gaps(&fixture, "rewritten"), 1);
+    assert_eq!(&delivered[71..], lines("new", 0..20).as_slice());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_file_whose_first_bytes_keep_changing_is_not_sent_whole_each_time() {
+    let fixture = Fixture::new();
+    let log = fixture.log("index.log");
+    let mut bytes = vec![b'x'; 64 << 10];
+    bytes.push(b'\n');
+    fs::write(&log, &bytes).unwrap();
+    let running = fixture.start(fixture.tail_config("*.log"));
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
+    let mut last = String::new();
+    for i in 0..60 {
+        last = format!("{i:04}");
+        write_at(&log, 0, last.as_bytes());
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let ended = || {
+        fixture
+            .delivered()
+            .last()
+            .is_some_and(|m| m.starts_with(&last))
+    };
+    let read = eventually(WAIT, ended).await;
+    running.stop().await;
+    assert!(read, "the last change is read in the end");
+    let sent = gaps(&fixture, "rewritten");
+    assert!((1..=20).contains(&sent), "sent again {sent} times");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_truncated_under_a_writer_that_keeps_its_offset_loses_no_line() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let old = lines("old", 0..200);
+    append(&log, &old);
+    let offset = fs::metadata(&log).unwrap().len();
+    assert!(offset > 1024, "the hole is past the line limit");
+    let running = fixture.start_bulk(fixture.tail_config("*.log"));
+    assert!(eventually(WAIT, || fixture.delivered().len() == 200).await);
+
+    fs::write(&log, b"").unwrap();
+    write_at(&log, offset, b"new-0\nnew-1\n");
+    let all_in = eventually(WAIT, || {
+        fixture.delivered().last().is_some_and(|m| m == "new-1")
+    })
+    .await;
+    running.stop().await;
+    let delivered = fixture.delivered();
+    assert!(all_in, "{:?}", &delivered[200..]);
+    let new: Vec<&String> = delivered[200..]
+        .iter()
+        .filter(|m| !m.starts_with("possible gap in"))
+        .collect();
+    assert_eq!(new, ["new-0", "new-1"], "and the hole makes no record");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
+    for start in [Start::Oldest, Start::Now] {
+        let fixture = Fixture::new();
+        let log = fixture.log("smtp.log");
+        let mut text = b"one\n".to_vec();
+        let mut padded = text.clone();
+        padded.resize(64 << 10, 0);
+        fs::write(&log, padded).unwrap();
+        let mut tail = fixture.tail_config("*.log");
+        tail.start = start;
+        tail.close_after_idle_polls = 3;
+        let running = fixture.start(tail);
+        assert!(eventually(WAIT, || fixture.stored_offsets() == [4]).await);
+        let mut want: Vec<String> = Vec::new();
+        if start == Start::Oldest {
+            want.push("one".into());
+        }
+        // Past the first 1024 bytes too, which a file is told apart by.
+        for i in 0..4 {
+            closed(&log).await;
+            let line = format!("line-{i}-{}", "y".repeat(500));
+            let at = text.len() as u64;
+            text.extend_from_slice(line.as_bytes());
+            text.push(b'\n');
+            write_at(&log, at, &text[usize::try_from(at).unwrap()..]);
+            want.push(line);
+            let count = want.len();
+            assert!(
+                eventually(WAIT, || fixture.delivered().len() >= count).await,
+                "{start:?} line {i}: {:?}",
+                fixture.delivered()
+            );
+        }
+        running.stop().await;
+        assert_eq!(fixture.delivered(), want, "{start:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rest_of_a_cut_line_is_dropped_across_a_restart_too() {
+    use std::io::Write as _;
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    fs::write(&log, "x".repeat(3000)).unwrap();
+    let tail = fixture.tail_config("*.log");
+    let running = fixture.start(tail.clone());
+    assert!(eventually(WAIT, || fixture.stored_offsets() == [3000]).await);
+    running.stop().await;
+
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    file.write_all(b" token=abc\nnext\n").unwrap();
+    let running = fixture.start(tail);
+    let ended = || fixture.delivered().last().is_some_and(|m| m == "next");
+    assert!(eventually(WAIT, ended).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["x".repeat(1024), "next".into()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_line_after_each_truncation_has_an_id_of_its_own() {
+    let fixture = Fixture::new();
+    let log = fixture.log("app.log");
+    let tail = fixture.tail_config("*.log");
+    append(&log, &["service started".into(), "work".into()]);
+    let mut running = fixture.start(tail.clone());
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
+    for filling in 1..=2 {
+        fs::write(&log, "service started\n").unwrap();
+        let sent = || {
+            let events = file_events(&fixture);
+            // A listing or a read may be the first to find the file shorter.
+            events.iter().filter(|e| e["gap"] == true).count() == filling
+                && line_ids(&fixture).len() == filling * 2 + 1
+        };
+        assert!(eventually(WAIT, sent).await, "{:?}", fixture.delivered());
+        append(&log, &["work".into()]);
+        assert!(eventually(WAIT, || line_ids(&fixture).len() == filling * 2 + 2).await);
+        // The count outlives the agent.
+        running.stop().await;
+        running = fixture.start(tail.clone());
+    }
+    running.stop().await;
+    let records = read_records(&fixture.out());
+    let of_log = records.iter().filter(|r| &*r.stamp.source.kind == "file");
+    let ids: Vec<&String> = of_log.map(|r| &r.id).collect();
+    let distinct: std::collections::HashSet<&String> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), 8, "six lines and two gaps");
+    assert_eq!(distinct.len(), 8, "{ids:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compressed_file_the_pattern_matches_is_not_read() {
+    let fixture = Fixture::new();
+    append(&fixture.log("app.log"), &["plain".into()]);
+    fs::write(
+        fixture.log("app.log.1.gz"),
+        b"\x1f\x8b\x08\0junk\nmore junk\n",
+    )
+    .unwrap();
+    let running = fixture.start(fixture.tail_config("app.log*"));
+    assert!(eventually(WAIT, || !fixture.delivered().is_empty()).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["plain"]);
+    assert_eq!(fixture.stored_streams().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_sharing_its_head_with_a_closed_one_is_read_as_a_file_of_its_own() {
+    let fixture = Fixture::new();
+    let (a, b) = (fixture.log("a.log"), fixture.log("b.log"));
+    let banner = lines("banner", 0..120);
+    append(&a, &banner);
+    append(&a, &["only-a".into()]);
+    let mut tail = fixture.tail_config("*.log");
+    tail.identity = Identity::Fingerprint;
+    tail.close_after_idle_polls = 3;
+    let running = fixture.start_bulk(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 121).await);
+    closed(&a).await;
+    append(&fixture.log("b.tmp"), &banner);
+    append(&fixture.log("b.tmp"), &["only-b".into()]);
+    fs::rename(fixture.log("b.tmp"), &b).unwrap();
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 242).await);
+    append(&a, &["later-a".into()]);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 243).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    let delivered = fixture.delivered();
+    assert_eq!(delivered.len(), 243, "{:?}", &delivered[121..]);
+    assert!(!delivered.iter().any(|m| m.starts_with("possible gap in")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -963,6 +1319,30 @@ async fn the_folder_of_a_pattern_swapped_for_a_link_after_the_start_is_not_read(
     assert_eq!(fixture.delivered(), vec!["inside"]);
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_on_the_fixed_part_pointed_at_a_new_release_is_followed_there() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let root = fixture.dir.path();
+    for release in ["app-1.0", "app-2.0"] {
+        fs::create_dir_all(root.join(release)).unwrap();
+        append(&root.join(release).join("app.log"), &[release.into()]);
+    }
+    symlink("app-1.0", root.join("app")).unwrap();
+    let mut tail = fixture.tail_config("*.log");
+    tail.paths = vec![root.join("app/*.log").display().to_string()];
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered() == ["app-1.0"]).await);
+
+    symlink("app-2.0", root.join("app.next")).unwrap();
+    fs::rename(root.join("app.next"), root.join("app")).unwrap();
+    let read = eventually(WAIT, || fixture.delivered() == ["app-1.0", "app-2.0"]).await;
+    running.stop().await;
+    assert!(read, "{:?}", fixture.delivered());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stack_trace_is_one_record_and_the_last_record_is_sent_after_the_wait() {
     let fixture = Fixture::new();
@@ -1268,10 +1648,23 @@ async fn a_cri_run_is_sent_before_a_line_that_is_not_cri_and_never_joined_across
             cri(2, "stdout", "F", "two"),
         ],
     );
-    let running = fixture.start(tail);
+    let running = fixture.start(tail.clone());
     assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
     running.stop().await;
     assert_eq!(fixture.delivered(), ["one", "not a cri line", "two"]);
+
+    // A batch may end on any envelope, and what its cursor passes is not read again.
+    let sent = envelopes(tail, 3).await;
+    for (i, envelope) in sent.iter().enumerate() {
+        let cursor = u64::from_le_bytes(*envelope.cursor.0.first_chunk::<8>().unwrap());
+        for later in sent[i + 1..].iter().filter_map(|e| e.record.as_ref()) {
+            let offset = later.event["offset"].as_u64().unwrap();
+            assert!(
+                cursor <= offset,
+                "a cursor of {cursor} was sent before {later:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1662,7 +2055,7 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
     // A whole CRI line of a 19 byte piece is 59 bytes, so the limit cuts the run, not the line.
     tail.max_line_bytes = 60;
     // A slow runner must not reach the wait before "d", which would send the run uncut.
-    tail.piece_wait = Duration::from_secs(30);
+    tail.piece_wait = WAIT * 10;
     let piece = |sec: u32, ch: char| cri(sec, "stdout", "P", &ch.to_string().repeat(19));
     append(&log, &[piece(1, 'a'), piece(2, 'b'), piece(3, 'c')]);
     let running = fixture.start(tail.clone());
@@ -1671,9 +2064,7 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
 
     append(&log, &[piece(4, 'd')]);
     assert!(
-        eventually(Duration::from_millis(500), || fixture.delivered().len()
-            == 1)
-        .await,
+        eventually(WAIT, || fixture.delivered().len() == 1).await,
         "a full line waited for its last piece: {:?}",
         fixture.delivered()
     );

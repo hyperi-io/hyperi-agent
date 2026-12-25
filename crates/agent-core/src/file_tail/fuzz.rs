@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use bytes::Bytes;
 use serde_json::json;
@@ -99,6 +100,7 @@ pub fn position(data: &[u8]) {
                     position.offset,
                     head,
                     position.tail,
+                    position.rewrites,
                     position.names.as_ref(),
                 );
                 assert_eq!(
@@ -159,7 +161,10 @@ pub fn lines(data: &[u8]) {
         consumed: 0,
         partial: body.to_vec(),
         skipping: false,
-        idle_polls: 0,
+        grew_at: Instant::now(),
+        padding: 0,
+        mark: (0, Head::of(b"")),
+        rewrites: 0,
         index: None,
         first: 0,
         pending: None,
