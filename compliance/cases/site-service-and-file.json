@@ -29,7 +29,8 @@
           "service": "postgresql",
           "key": "log_connections",
           "default": "off",
-          "file": "/etc/postgresql.conf"
+          "file": "/etc/postgresql.conf",
+          "format": "key-value"
         }
       },
       "want": {

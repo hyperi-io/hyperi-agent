@@ -2468,6 +2468,11 @@
           {
             "key": "SSLProtocol",
             "kind": "toggles",
+            "unread": [
+              "SSLOpenSSLConfCmd Protocol",
+              "SSLOpenSSLConfCmd MinProtocol",
+              "SSLOpenSSLConfCmd MaxProtocol"
+            ],
             "all": [
               {
                 "from": "2.4.37",
@@ -2502,6 +2507,9 @@
         "tls.ciphers": [
           {
             "key": "SSLCipherSuite",
+            "over": [
+              "SSLOpenSSLConfCmd CipherString"
+            ],
             "unless": "TLSv1.3",
             "split": ":, ",
             "skip": [
@@ -2526,6 +2534,9 @@
           },
           {
             "key": "SSLCipherSuite TLSv1.3",
+            "over": [
+              "SSLOpenSSLConfCmd Ciphersuites"
+            ],
             "split": ":",
             "suites": "tls13",
             "default": [
@@ -2607,12 +2618,32 @@
           "is": [
             "on"
           ]
+        },
+        {
+          "key": "starttls",
+          "is": [
+            "on",
+            "only"
+          ]
         }
       ],
+      "listener": {
+        "key": "listen",
+        "default": "default_server",
+        "before": "1.29.2",
+        "checks": [
+          "tls.versions"
+        ]
+      },
       "checks": {
         "tls.versions": [
           {
             "key": "ssl_protocols",
+            "unread": [
+              "ssl_conf_command Protocol",
+              "ssl_conf_command MinProtocol",
+              "ssl_conf_command MaxProtocol"
+            ],
             "default": [
               {
                 "from": "1.27.3",
@@ -2644,6 +2675,9 @@
         "tls.ciphers": [
           {
             "key": "ssl_ciphers",
+            "over": [
+              "ssl_conf_command CipherString"
+            ],
             "split": ":, ",
             "skip": [
               "!",
@@ -2652,6 +2686,10 @@
               "@"
             ],
             "suites": "tls12",
+            "library": [
+              "DEFAULT",
+              "PROFILE=SYSTEM"
+            ],
             "default": [
               {
                 "from": "1.0.5",
@@ -2675,6 +2713,10 @@
         "tls.groups": [
           {
             "key": "ssl_ecdh_curve",
+            "over": [
+              "ssl_conf_command Groups",
+              "ssl_conf_command Curves"
+            ],
             "split": ":",
             "library": [
               "auto"
@@ -2718,7 +2760,14 @@
       "name": "PostgreSQL",
       "packages": [
         "postgresql-server",
-        "postgresql"
+        "postgresql",
+        "postgresql19",
+        "postgresql18",
+        "postgresql17",
+        "postgresql16"
+      ],
+      "owners": [
+        "postgres"
       ],
       "config": [
         {
@@ -2732,6 +2781,14 @@
         {
           "path": "/var/lib/pgsql/data/postgresql.conf",
           "version": "PG_VERSION"
+        },
+        {
+          "path": "/var/lib/postgresql/*/data/postgresql.conf",
+          "version": 1
+        },
+        {
+          "path": "/etc/postgresql/postgresql.conf",
+          "folder": "/var/lib/postgresql/*/data"
         }
       ],
       "format": "key-value",
@@ -2740,7 +2797,12 @@
           "key": "ssl",
           "is": [
             "on",
+            "t",
+            "tr",
+            "tru",
             "true",
+            "y",
+            "ye",
             "yes",
             "1"
           ]
@@ -2791,6 +2853,10 @@
               "@"
             ],
             "suites": "tls12",
+            "library": [
+              "DEFAULT",
+              "PROFILE=SYSTEM"
+            ],
             "default": [
               {
                 "values": [

@@ -19,13 +19,14 @@
           { "type": "string" },
           {
             "type": "object",
-            "minProperties": 1,
-            "maxProperties": 1,
             "additionalProperties": false,
+            "oneOf": [{ "required": ["denied"] }, { "required": ["writable"] }, { "required": ["fill"] }, { "required": ["owner", "text"] }],
             "properties": {
               "denied": { "description": "The reader has no permission.", "const": true },
               "writable": { "description": "An account that is not an administrator can change it.", "const": true },
-              "fill": { "description": "A comment this many bytes long.", "type": "integer", "minimum": 1 }
+              "fill": { "description": "A comment this many bytes long.", "type": "integer", "minimum": 1 },
+              "owner": { "description": "The account that owns it, when it isn't root.", "type": "string" },
+              "text": { "type": "string" }
             }
           }
         ]
@@ -46,7 +47,7 @@
         "oneOf": [{ "required": ["values"] }, { "required": ["unreadable"] }, { "required": ["off"] }],
         "properties": {
           "check": { "type": "string" },
-          "method": { "description": "config when a setting gave any of it, or default.", "enum": ["config", "default"] },
+          "method": { "description": "default for a default and for not_set, or config.", "enum": ["config", "default"] },
           "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
           "off": { "const": true },
           "unreadable": { "enum": ["permission_denied", "not_found", "too_large", "not_set", "untrusted", "error"] }

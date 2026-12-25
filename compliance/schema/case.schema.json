@@ -46,6 +46,6 @@
       }
     },
     "records": { "type": "array", "items": { "type": "object" } },
-    "state_after": { "description": "As in state.schema.json, or null when nothing was kept.", "type": ["object", "null"] }
+    "state_after": { "description": "As in state.schema.json, or null when nothing was kept. An untrusted reporter leaves the state it was given.", "type": ["object", "null"] }
   }
 }

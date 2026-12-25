@@ -39,7 +39,7 @@
     "value": {
       "oneOf": [
         { "type": "string", "pattern": "^[ -~]{0,256}$" },
-        { "type": "integer" },
+        { "description": "Written with no decimal point.", "type": "integer" },
         { "type": "boolean" }
       ]
     },
@@ -78,7 +78,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["key"],
-          "oneOf": [{ "required": ["file", "format"] }, { "required": ["service"], "not": { "anyOf": [{ "required": ["file"] }, { "required": ["format"] }] } }],
+          "oneOf": [{ "required": ["file", "format"], "not": { "required": ["service"] } }, { "required": ["service"], "not": { "anyOf": [{ "required": ["file"] }, { "required": ["format"] }] } }],
           "properties": {
             "service": { "description": "An id in services/, for its files and format.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
             "file": { "$ref": "#/$defs/path" },

@@ -2,15 +2,41 @@
 
 A file in `services/` tells any reader how one service is set, for TLS or for a rule of another kind. The reader knows the file formats. The file says which key holds what, how its value splits and what the service does when nothing sets it.
 
-- Each block of the kind `each` names is judged alone where `when` holds. It has its own setting, or the nearest one round it, or the default. Blocks with the same values give one fact.
-- The last value of a key wins, unless `repeat` says each one counts. A key of two words matches the start of the value, and in nginx any use of the first word replaces all those round it.
-- The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known.
+## From settings to facts
+
+- Each block of the kind `each` names is judged alone where `when` holds. It has its own setting, or the nearest one round it, or the default. Blocks with the same values give one fact, whose method is `config` when a setting gave any of them.
+- The last value of a key wins, unless `repeat` says each one counts. A setting in `over` wins over them all.
+- The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known. One version that `names.yaml` doesn't have makes them so.
 - A default is the first row that fits. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
-- An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep. A file, a folder or a pattern that can't be read adds its reason to each check, beside what was found. A pattern that matches nothing isn't a fault, and a plain path that isn't there is.
-- In Apache's format, `IfModule`, `IfDefine` and `IfVersion` count as if they held. PostgreSQL's `postgresql.auto.conf` is read last, from the data folder.
 - A value goes to the judge as it was written, so a keyword such as `HIGH` comes out as not recognised, and never as a pass.
 
-A site's own check can name a service in place of a file and a format:
+## Files
+
+- A config, each file it includes and each folder above them belong to root or to an account in `owners`, and nobody else can write to them. A certificate is read whoever owns it.
+- An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep. A file that is being read isn't read again from inside itself.
+- A pattern that matches nothing is no fault, nor is a path that `IncludeOptional` or `include_if_exists` names. Any other path that isn't there is.
+- A part that wasn't read adds its reason to each check, beside the values that were set. No default stands in then, and nothing is `off`, as that part could say otherwise.
+
+| Reason | When |
+|---|---|
+| `not_found` | The config, a file it includes or a certificate isn't there |
+| `permission_denied` | The reader may not open it, or list its folder |
+| `untrusted` | Someone else owns it or can write to it |
+| `too_large` | It's past a limit on size, number or depth |
+| `not_set` | It's a default nobody knows. Its method is `default` |
+| `error` | A loop, a variable in a path, an `unread` setting, the rest |
+
+## What each format adds
+
+In nginx's format a relative path starts at the config's folder. A key of two words matches the start of the value, and any use of the first word replaces all those round it. `443`, `*:443` and `0.0.0.0:443` are one address for `listener`. With no version, both a server's own settings and its default server's count.
+
+In Apache's a relative path starts at `ServerRoot`, or at the config's folder with none. `IfModule` for `mod_ssl` holds, and its opposite never does. A value in any other `If` block, or in a block for a folder, a path or a file, counts beside the one it would replace. What stands outside every host is a host too where `SSLEngine` turns TLS on there. A `.htaccess` file isn't read.
+
+In PostgreSQL's a relative include starts at the folder of the file that names it. `postgresql.auto.conf` is read last, from the data folder. An empty value is the same as none.
+
+## In a site's own check
+
+A site's check can name a service in place of a file and a format:
 
 ```yaml
 - id: site.pg-log-connections

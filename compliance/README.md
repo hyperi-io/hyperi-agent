@@ -15,7 +15,7 @@ What hyperi-agent and the edge integrations share, so one report reads them all:
 | `config-cases/` | A service's files, and the facts a reader has to give |
 | `examples/` | The product record, at start and daily |
 
-`compliance.json` is for a reporter with no YAML reader. In hyperi-agent, `uv run scripts/compliance.py` runs every case through a reference judge and checks the JSON file. An integration copies this folder from a release tag and never edits its copy.
+`compliance.json` is for a reporter with no YAML reader. In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks the JSON file. Of `config-cases/` it checks the form alone, and a reader's own tests check the facts. An integration copies this folder from a release tag and never edits its copy.
 
 ## Two halves
 
@@ -24,14 +24,14 @@ A reporter has a reader and a judge, and nothing passes between them but the fac
 - The reader finds the settings and gives each value as the TLS stack spells it. It says why when it can't read one, and never guesses a default it has no source for.
 - The judge takes facts, a profile, the time and the last state, and gives records. It reads nothing and runs nothing, so the cases test it whole.
 
-A judge passes when each case gives the same records, whatever the key order and white space.
+A judge passes when each case gives the same records, whatever the key order and white space. They follow the first fact of each target and check, then come the checks that went away, then the summary.
 
 ### Facts
 
 - An empty list is never a pass. A service with TLS off is `off`, a key set nowhere is `not_set`, and a package that isn't installed has no values. A path or a package database that is missing is `not_found`.
 - A setting is every value its key is given, in the file and in each file it includes. `default` stands in only when all of them were read.
 - A running service with a config that can't be read gives an unreadable fact, never none.
-- Two facts on one target and check make one record, the worst. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings.
+- Two facts on one target and check make one record, the worst: a failure, an unknown, a warning, a pass, then nothing to check. Of two unknowns a `not_set` is the lesser, of two warnings the one with the later date, and otherwise the first counts. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings.
 - A default comes from `defaults/` by the exact version of the OS, or of the library where `by` says so. No row is `not_set`.
 - A package version has no epoch and no distro revision. One that isn't plain numbers and dots is unknown.
 - More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
@@ -81,7 +81,7 @@ The live test is the belt to the config's braces: it asks the running service on
 ## When records go
 
 - The check runs at start and every hour. Two scans are at least a full second apart, a restart included, so no two records of one check have the same `time`.
-- Every check's record goes at start, once a day, and when its result changes. In between the summary goes alone, so an unchanged host sends one record an hour.
+- Every check's record goes at start, once a day, and when its result changes. In between the summary goes alone, one an hour.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
 
@@ -98,7 +98,7 @@ It's one record of our own on the path the product's records take. A customer's 
 A periodic job on every host is what malware looks for, so hijacking one must gain nothing that didn't already take an administrator.
 
 - A profile and a check are data. No value from one is ever run, put in a command line, used as a pattern or followed as a link. Neither file can use a YAML alias or nest more than 16 deep.
-- The profile, the check file, the program, the job and every folder above them can be written by an administrator alone. The reporter checks that at each run, and doesn't run otherwise. It sends one summary, `untrusted`, that names the first such path and leaves out the profile and `checker_hash`, as neither can be trusted. The state can be written by an administrator and the job's own account.
+- The profile, the check file, the program, the job and every folder above them can be written by an administrator alone. The reporter checks that at each run, and doesn't run otherwise. It sends one summary, `untrusted`, that names the first such path and leaves out the profile and `checker_hash`, as neither can be trusted. It judges no fact, leaves the state alone, readable or not, and always gives `interval`. A long path is cut, never the reason. The state can be written by an administrator and the job's own account.
 - hyperi-agent checks inside its own process, with no job, script or child process.
 - An integration's job is a oneshot of the OS's own scheduler, or on a Mac a child of the forwarder's LaunchDaemon with a time limit. It runs under a low-rights account that nothing else on the host uses. It holds no credential, and starts only the programs on a fixed list, each by its full path, with a clean environment. On Linux systemd takes its network away.
 - An integration writes records where its own account and an administrator alone can write, and the forwarder knows them by that place. A marker in a record proves nothing, as any user can log one. The receiver checks `device` against the host that sent it.

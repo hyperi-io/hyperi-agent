@@ -19,7 +19,7 @@
           "by": { "description": "Whose version the rows are by: the OS's, or the library's where it has one.", "enum": ["os", "library"] },
           "rows": {
             "type": "object",
-            "propertyNames": { "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+            "propertyNames": { "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
             "additionalProperties": { "$ref": "#/$defs/row" }
           }
         }

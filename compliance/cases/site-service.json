@@ -37,6 +37,21 @@
           "true"
         ]
       }
+    },
+    {
+      "id": "site.pg-password-hash",
+      "title": "PostgreSQL hashes passwords",
+      "target": "PostgreSQL",
+      "severity": "low",
+      "read": {
+        "setting": {
+          "service": "postgresql",
+          "key": "password_encryption"
+        }
+      },
+      "want": {
+        "one_of": "scram-sha-256"
+      }
     }
   ],
   "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -52,6 +67,19 @@
       "method": "config",
       "values": [
         "off"
+      ]
+    },
+    {
+      "target": {
+        "id": "pg-password-hash",
+        "name": "PostgreSQL",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.pg-password-hash",
+      "method": "config",
+      "values": [
+        "hunter2"
       ]
     }
   ],
@@ -131,7 +159,74 @@
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 2,
-      "message": "Site checks: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "message": "PostgreSQL, PostgreSQL hashes passwords: does not meet Site checks (found a value not shown, wanted scram-sha-256)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/pg-password-hash/site.pg-password-hash",
+        "title": "PostgreSQL hashes passwords"
+      },
+      "compliance": {
+        "control": "site.pg-password-hash",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found a value not shown, wanted scram-sha-256"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-service",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "pg-password-hash",
+        "name": "PostgreSQL",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "a value not shown",
+        "wanted": "scram-sha-256",
+        "outside": "a value not shown",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "Site checks: 2 checked, 0 passed, 0 warned, 2 failed, 0 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -173,10 +268,10 @@
         "scan_uid": "scan-site-service",
         "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "interval_secs": 3600,
-        "checks": 1,
+        "checks": 2,
         "passed": 0,
         "warned": 0,
-        "failed": 1,
+        "failed": 2,
         "unreadable": 0,
         "not_in_use": 0
       }
@@ -191,6 +286,13 @@
         "status_id": 3,
         "status_code": "not_allowed",
         "seen": "b4dc66dde806261bdda8607d8707aa727d308cd80272381a5583f63899918467",
+        "name": "PostgreSQL",
+        "kind": "site"
+      },
+      "pg-password-hash/site.pg-password-hash": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "f52fbd32b2b3b86ff88ef6c490628285f482af15ddcb29541f94bcf526a3f6c7",
         "name": "PostgreSQL",
         "kind": "site"
       }
