@@ -7,7 +7,7 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 //! Reads the agent process from outside it, with no unsafe code: `/proc` on Linux, `ps` and
-//! `lsof` on macOS, PowerShell on Windows. Only the Linux reader has been run.
+//! `lsof` on macOS, PowerShell on Windows.
 
 use anyhow::{Context, Result};
 

@@ -93,7 +93,7 @@ pub struct AgentConfig {
     /// How the agent names itself in records.
     #[serde(default)]
     pub agent: AgentSection,
-    /// Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml` and the Windows `agent.log` whatever this says.
+    /// Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml`, `last-good-policy.json` and the Windows `agent.log` whatever this says.
     #[serde(default)]
     pub state_dir: Option<PathBuf>,
     /// Batching and retry tuning.
@@ -120,7 +120,7 @@ pub struct AgentConfig {
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
-    /// What the agent measures about the host and about itself, and sends over an OTLP sink's connection. With any other sink it measures nothing.
+    /// What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on.
     #[serde(default)]
     pub metrics: MetricsSection,
     /// Retired, and refused at load: TLS 1.2 is a sink's `tls.exception`.
@@ -132,6 +132,32 @@ pub struct AgentConfig {
     /// The service definitions, built in and the site's own, read when the file is loaded.
     #[serde(skip)]
     pub catalogue: Catalogue,
+    /// What the config was read from, to start on it again.
+    #[serde(skip)]
+    pub origin: Origin,
+    /// Settings that load but can't do what they say, each naming its key.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
+}
+
+/// What a config was read from, so the agent can keep a copy once it has started on it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// The file's bytes as the trust check read them, or none with no file.
+    pub file: Option<Vec<u8>>,
+    /// The Group Policy or managed preferences layer. None where the OS has no such store, or
+    /// it could not be read.
+    pub policy: Option<serde_json::Value>,
+}
+
+/// The file can hold credentials, so only its size is shown.
+impl fmt::Debug for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Origin")
+            .field("file_bytes", &self.file.as_ref().map(Vec::len))
+            .field("has_policy", &self.policy.is_some())
+            .finish()
+    }
 }
 
 /// How the agent names itself in records.
@@ -312,7 +338,7 @@ impl Default for FilesystemMetricsSection {
 pub struct InterfaceMetricsSection {
     /// Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.
     pub include: Vec<String>,
-    /// Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows. Setting it replaces that list.
+    /// Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes make: `veth` and hex digits, `docker*`, `br-*`, `cni*`, `flannel*`, `cali*`, `cilium*` and `lxc*`. Setting it replaces that list.
     pub exclude: Vec<String>,
 }
 
@@ -913,7 +939,7 @@ pub struct FileSection {
     pub multiline: Option<MultilineSection>,
     /// How a record is split into fields. `plain` (the default) leaves the line as the
     /// message. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180
-    /// lines. Those three add `event.fields` and keep the line as `event.message`. `cri` and
+    /// lines. Those two add `event.fields` and keep the line as `event.message`. `cri` and
     /// `docker-json` unwrap container logs, and join the pieces of a long line first.
     /// `windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`
     /// line. Its local times need the host's UTC offset, which the agent reads only on
@@ -1972,13 +1998,13 @@ pub struct FileSinkSection {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// The file is not valid YAML or does not fit the schema.
-    #[error(transparent)]
-    Parse(#[from] scalo::yaml::YamlError),
+    #[error("{0}")]
+    Parse(ParseError),
     /// The file failed the trust check, or could not be read.
     #[error(transparent)]
     Untrusted(#[from] SecretFileError),
     /// Keys the schema does not have.
-    #[error("{file}: unknown keys: {}", keys.join(", "))]
+    #[error("{file}: unknown keys: {}", keys.iter().map(|key| shown_key(key)).collect::<Vec<_>>().join(", "))]
     UnknownKeys {
         /// The file.
         file: String,
@@ -1995,6 +2021,92 @@ pub enum ConfigError {
         /// What is wrong.
         message: String,
     },
+}
+
+/// Why a config's YAML did not parse or fit the schema. It holds no value from the file, as the
+/// value refused may be a credential.
+#[derive(Debug, thiserror::Error)]
+#[error("{file}: {message}")]
+pub struct ParseError {
+    /// The file.
+    pub file: String,
+    /// 1-based line, when known.
+    pub line: Option<u64>,
+    message: String,
+}
+
+impl From<scalo::yaml::YamlError> for ConfigError {
+    fn from(error: scalo::yaml::YamlError) -> Self {
+        let message = without_value(error.message());
+        Self::Parse(ParseError {
+            file: error.origin,
+            line: error.line,
+            message,
+        })
+    }
+}
+
+/// A YAML error's message rebuilt without the value it refused: `invalid type: string "x",
+/// expected a map at line 3` names the kind of value found, what was expected and where.
+fn without_value(message: &str) -> String {
+    /// The kinds serde names, each followed by the value in quotes or by nothing.
+    const KINDS: [&str; 10] = [
+        "boolean",
+        "integer",
+        "floating point",
+        "character",
+        "string",
+        "byte array",
+        "unit value",
+        "Option value",
+        "sequence",
+        "map",
+    ];
+    for what in ["invalid type", "invalid value"] {
+        let Some(rest) = message
+            .strip_prefix(what)
+            .and_then(|m| m.strip_prefix(": "))
+        else {
+            continue;
+        };
+        // The value can hold any text, so the last `, expected ` is the parser's own.
+        let (found, expected) = rest.rsplit_once(", expected ").unwrap_or((rest, ""));
+        let kind = found.split(['`', '"']).next().unwrap_or_default().trim();
+        let kind = KINDS
+            .into_iter()
+            .find(|k| *k == kind)
+            .unwrap_or("another type");
+        return if expected.is_empty() {
+            format!("{what}: found {kind}")
+        } else {
+            format!("{what}: found {kind}, expected {expected}")
+        };
+    }
+    if let Some(rest) = message.strip_prefix("unknown field `")
+        && let Some((key, rest)) = rest.split_once("`, expected")
+    {
+        return format!("unknown field `{}`, expected{rest}", shown_key(key));
+    }
+    message.to_owned()
+}
+
+/// A key as an error may show it. `token:abc` with no space after the colon reads as one key,
+/// so what follows a colon is left out.
+fn shown_key(key: &str) -> String {
+    key.split_once(':')
+        .map_or_else(|| key.to_owned(), |(name, _)| format!("{name}:..."))
+}
+
+/// scalo's cascade error as the config's own, with no value in it.
+fn cascade_error(file: &str, error: scalo::config::ConfigError) -> ConfigError {
+    match error {
+        scalo::config::ConfigError::Yaml(yaml) => yaml.into(),
+        other => ConfigError::Invalid {
+            file: file.to_owned(),
+            key: String::new(),
+            message: other.to_string(),
+        },
+    }
 }
 
 /// Builds the errors of one file's checks.
@@ -2198,14 +2310,68 @@ impl AgentConfig {
             }
             Err(e) => return Err(e.into()),
         };
-        let text = file_text(bytes).ok_or_else(|| ConfigError::Invalid {
+        let (text, strict, sink_type) = Self::read_strictly(bytes.clone(), &file)?;
+        let mut config = Self::finish(&text, &file, path, &managed_source(), sink_type)?;
+        // A set policy or environment key drops the section on the way through the cascade.
+        if strict.tls.is_some() {
+            config.warnings.push(format!("tls: {RETIRED_TLS}"));
+        }
+        config.origin = Origin {
+            file: Some(bytes),
+            policy: policy_layer(),
+        };
+        Ok(config)
+    }
+
+    /// The config kept in `copy` under the policy layer kept in `policy`, as the agent last
+    /// started on them, standing in for the config at `path`. The policy now in force is not
+    /// read. With no `copy`, the kept policy is the whole config.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] naming the kept file, and the line or key where it can.
+    pub fn load_kept(copy: &Path, policy: &Path, path: &Path) -> Result<Self, ConfigError> {
+        let file = policy.display().to_string();
+        let invalid = |message: String| ConfigError::Invalid {
             file: file.clone(),
+            key: String::new(),
+            message,
+        };
+        let layer: serde_json::Value =
+            serde_json::from_slice(&read_trusted_file(policy, Readers::Anyone)?)
+                .map_err(|_| invalid("not JSON".into()))?;
+        let mut whole = if copy.exists() {
+            let bytes = read_trusted_file(copy, Readers::Anyone)?;
+            let (_, config, _) = Self::read_strictly(bytes, &copy.display().to_string())?;
+            serde_json::to_value(&config).map_err(|_| invalid("the copy can't be merged".into()))?
+        } else {
+            serde_json::json!({})
+        };
+        overlay(&mut whole, layer);
+        let sink_type = whole.get("sink").and_then(|sink| sink.get("type")).cloned();
+        let text = scalo::yaml::to_string(&whole)?;
+        Self::finish(
+            &text,
+            &file,
+            path,
+            &scalo::config::ManagedSource::default(),
+            sink_type,
+        )
+    }
+
+    /// The text of a config file, the config it holds alone, and its sink's type, refusing any
+    /// key the schema does not know, which the cascade only logs.
+    fn read_strictly(
+        bytes: Vec<u8>,
+        file: &str,
+    ) -> Result<(String, Self, Option<serde_json::Value>), ConfigError> {
+        let text = file_text(bytes).ok_or_else(|| ConfigError::Invalid {
+            file: file.to_owned(),
             key: String::new(),
             message: "not UTF-8, or UTF-16 with a byte order mark".into(),
         })?;
-        // The strict read refuses unknown keys, which the cascade only logs.
         let loaded =
-            scalo::yaml::from_str_reporting::<Self>(&text, &file, scalo::yaml::Profile::Config)?;
+            scalo::yaml::from_str_reporting::<Self>(&text, file, scalo::yaml::Profile::Config)?;
         // serde_ignored writes the step into an `Option` as `?`, which no key's name has.
         let mut unknown: Vec<String> = loaded
             .unknown_keys
@@ -2214,7 +2380,7 @@ impl AgentConfig {
             .collect();
         let raw = scalo::yaml::from_str_reporting::<serde_json::Value>(
             &text,
-            &file,
+            file,
             scalo::yaml::Profile::Config,
         )
         .ok();
@@ -2222,43 +2388,50 @@ impl AgentConfig {
         if let Some(sink) = file_sink {
             unknown.extend(unknown_sink_keys(sink, "sink"));
         }
-        let file_sink_type = file_sink.and_then(|sink| sink.get("type")).cloned();
+        let sink_type = file_sink.and_then(|sink| sink.get("type")).cloned();
         if !unknown.is_empty() {
             return Err(ConfigError::UnknownKeys {
-                file,
+                file: file.to_owned(),
                 keys: unknown,
             });
         }
-        let invalid = |e: scalo::config::ConfigError| ConfigError::Invalid {
-            file: file.clone(),
-            key: String::new(),
-            message: e.to_string(),
-        };
+        Ok((text, loaded.value, sink_type))
+    }
+
+    /// `text` with the `managed` settings and the environment over it, checked and with its
+    /// secrets read.
+    fn finish(
+        text: &str,
+        file: &str,
+        path: &Path,
+        managed: &scalo::config::ManagedSource,
+        sink_type: Option<serde_json::Value>,
+    ) -> Result<Self, ConfigError> {
+        let invalid = |e| cascade_error(file, e);
         // scalo's `get_app_env` reads the global cascade, which the first call sets up and the
         // typed read below would build with no default environment. A reload keeps the first.
-        let _ = scalo::config::setup(policy_options(Some(managed_source())));
+        let _ = scalo::config::setup(policy_options(Some(managed.clone())));
         // The text the trust check read, so the file is never reopened by path.
-        let mut config = scalo::config::load_typed_managed_text::<Self>(
-            &text,
-            &file,
-            ENV_PREFIX,
-            &managed_source(),
-        )
-        .map_err(invalid)?;
+        let mut config =
+            scalo::config::load_typed_managed_text::<Self>(text, file, ENV_PREFIX, managed)
+                .map_err(invalid)?;
         // Serde reads a sink leniently, so the keys policy and the environment set are checked
         // against the sink type they leave, theirs or the file's.
         let overrides =
-            scalo::config::Config::new(policy_options(Some(managed_source()))).map_err(invalid)?;
+            scalo::config::Config::new(policy_options(Some(managed.clone()))).map_err(invalid)?;
         if overrides.contains("sink") {
             let mut sink = overrides
                 .unmarshal_key::<serde_json::Value>("sink")
                 .map_err(invalid)?;
-            if let (Some(set), Some(kind)) = (sink.as_object_mut(), file_sink_type) {
+            if let (Some(set), Some(kind)) = (sink.as_object_mut(), sink_type) {
                 set.entry("type").or_insert(kind);
             }
             let keys = unknown_sink_keys(&sink, "sink");
             if !keys.is_empty() {
-                return Err(ConfigError::UnknownKeys { file, keys });
+                return Err(ConfigError::UnknownKeys {
+                    file: file.to_owned(),
+                    keys,
+                });
             }
         }
         if overrides.contains("metrics") {
@@ -2267,67 +2440,67 @@ impl AgentConfig {
                 .map_err(invalid)?;
             let keys = unknown_metrics_otlp_keys(&metrics);
             if !keys.is_empty() {
-                return Err(ConfigError::UnknownKeys { file, keys });
+                return Err(ConfigError::UnknownKeys {
+                    file: file.to_owned(),
+                    keys,
+                });
             }
         }
-        config.catalogue = Catalogue::load(path, &config.discover.definitions)?;
-        config.validate(&file)?;
-        config.resolve_secrets(&file)?;
+        config.check_whole(file, path)?;
         Ok(config)
+    }
+
+    /// Reads the catalogue and the secrets the config names, and checks what parsing cannot.
+    fn check_whole(&mut self, file: &str, path: &Path) -> Result<(), ConfigError> {
+        self.catalogue = Catalogue::load(path, &self.discover.definitions)?;
+        self.validate(file)?;
+        self.warnings = self.find_warnings();
+        self.resolve_secrets(file)
     }
 
     /// With no config file, the config from policy and the environment alone, or `None` when
     /// they set no sink. Nothing from the working directory, a home folder or `.env` is read.
     fn from_policy(path: &Path) -> Result<Option<Self>, ConfigError> {
         let file = path.display().to_string();
-        let invalid = |e: scalo::config::ConfigError| ConfigError::Invalid {
-            file: file.clone(),
-            key: String::new(),
-            message: e.to_string(),
-        };
+        let invalid = |e| cascade_error(&file, e);
         let cascade =
             scalo::config::Config::new(policy_options(Some(managed_source()))).map_err(invalid)?;
         // scalo's own readers take the global cascade, which a load from a file sets up. A
         // reload keeps the first one.
         let _ = setup_policy_cascade();
-        if !cascade.contains("sink") {
+        let Some(sink) = section::<serde_json::Value>(&cascade, "sink", &file)? else {
             return Ok(None);
+        };
+        let mut keys = unknown_sink_keys(&sink, "sink");
+        if let Some(metrics) = section::<serde_json::Value>(&cascade, "metrics", &file)? {
+            keys.extend(unknown_metrics_otlp_keys(&metrics));
         }
-        // The cascade also holds scalo's own runtime defaults, so only the agent's sections are read.
-        let schema = serde_json::to_value(schemars::schema_for!(Self)).unwrap_or_default();
-        let mut sections = serde_json::Map::new();
-        for key in schema["properties"]
-            .as_object()
-            .into_iter()
-            .flat_map(|p| p.keys())
-        {
-            if cascade.contains(key) {
-                let value = cascade
-                    .unmarshal_key::<serde_json::Value>(key)
-                    .map_err(invalid)?;
-                sections.insert(key.clone(), value);
-            }
-        }
-        let mut keys = sections
-            .get("sink")
-            .map_or_default(|sink| unknown_sink_keys(sink, "sink"));
-        keys.extend(
-            sections
-                .get("metrics")
-                .map_or_default(unknown_metrics_otlp_keys),
-        );
         if !keys.is_empty() {
             return Err(ConfigError::UnknownKeys { file, keys });
         }
-        let mut config: Self = serde_json::from_value(serde_json::Value::Object(sections))
-            .map_err(|e| ConfigError::Invalid {
-                file: file.clone(),
-                key: String::new(),
-                message: e.to_string(),
-            })?;
-        config.catalogue = Catalogue::load(path, &config.discover.definitions)?;
-        config.validate(&file)?;
-        config.resolve_secrets(&file)?;
+        // The cascade also holds scalo's own settings, so each of the agent's sections is read
+        // alone, as scalo reads it: a number for a text field stays the text that was set.
+        let mut config = Self {
+            agent: section(&cascade, "agent", &file)?.unwrap_or_default(),
+            state_dir: section(&cascade, "state_dir", &file)?,
+            pipeline: section(&cascade, "pipeline", &file)?.unwrap_or_default(),
+            spool: section(&cascade, "spool", &file)?.unwrap_or_default(),
+            log: section(&cascade, "log", &file)?.unwrap_or_default(),
+            sources: section(&cascade, "sources", &file)?,
+            discover: section(&cascade, "discover", &file)?.unwrap_or_default(),
+            collection: section(&cascade, "collection", &file)?.unwrap_or_default(),
+            scrub: section(&cascade, "scrub", &file)?.unwrap_or_default(),
+            tap: section(&cascade, "tap", &file)?.unwrap_or_default(),
+            metrics: section(&cascade, "metrics", &file)?.unwrap_or_default(),
+            tls: None,
+            sink: cascade.unmarshal_key("sink").map_err(invalid)?,
+            catalogue: Catalogue::default(),
+            origin: Origin::default(),
+            warnings: Vec::new(),
+        };
+        config.check_whole(&file, path)?;
+        config.warnings.extend(unknown_sections(&cascade));
+        config.origin.policy = policy_layer();
         Ok(Some(config))
     }
 
@@ -2340,11 +2513,7 @@ impl AgentConfig {
     pub fn key_sources(path: &Path) -> Result<Vec<(String, KeySource)>, ConfigError> {
         let file = path.display().to_string();
         // The raw cascades, with and without policy, so a default is in both and never differs.
-        let invalid = |e: scalo::config::ConfigError| ConfigError::Invalid {
-            file: file.clone(),
-            key: String::new(),
-            message: e.to_string(),
-        };
+        let invalid = |e| cascade_error(&file, e);
         let cascade = |managed: Option<scalo::config::ManagedSource>| {
             let built = if path.exists() {
                 scalo::config::load_typed_cascade::<Self>(Some(&file), ENV_PREFIX, managed.as_ref())
@@ -2406,10 +2575,7 @@ impl AgentConfig {
         self.validate_discover(&check)?;
         self.validate_metrics(&check)?;
         if self.tls.is_some() {
-            return Err(check.invalid(
-                "tls",
-                "retired: a sink that needs TLS 1.2 sets `tls.exception` with `versions: tls12`",
-            ));
+            return Err(check.invalid("tls", RETIRED_TLS));
         }
         if let Some(eps) = self.collection.budget.eps {
             check.at_least("collection.budget.eps", eps, 1)?;
@@ -2436,6 +2602,63 @@ impl AgentConfig {
         }
         self.validate_scrub(&check)?;
         Self::validate_sink(&check, "sink", &self.sink)
+    }
+
+    /// The settings that load but can't do what they say. Refusing one would stop an agent that
+    /// an earlier release started.
+    fn find_warnings(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let listed = self.sources.iter().flatten().enumerate();
+        let files = listed.filter_map(|(i, source)| match source {
+            SourceSection::File(file) => Some((format!("sources[{i}].paths"), &file.paths)),
+            _ => None,
+        });
+        let overridden = self
+            .discover
+            .overrides
+            .iter()
+            .map(|(id, fixed)| (format!("discover.overrides.{id}.paths"), &fixed.paths));
+        for (key, paths) in files.chain(overridden) {
+            for (j, path) in paths.iter().enumerate() {
+                if !is_absolute(Path::new(path)) {
+                    found.push(format!(
+                        "{key}[{j}]: `{path}` is relative, so it is looked for under the agent's working directory: give an absolute path"
+                    ));
+                } else if let SinkSection::File(sink) = &self.sink
+                    && reads_back(path, sink)
+                {
+                    found.push(format!(
+                        "{key}[{j}]: `{path}` matches the file sink's own files, so each record written is read and sent again: move sink.path out of it"
+                    ));
+                }
+            }
+        }
+        if let Some(otlp) = &self.metrics.otlp {
+            found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
+        }
+        self.sink_warnings("sink", &self.sink, &mut found);
+        found
+    }
+
+    fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
+        match sink {
+            SinkSection::Http(http) => found.extend(proxy_warning(key, &http.proxy)),
+            SinkSection::Otlp(otlp) => found.extend(proxy_warning(key, &otlp.proxy)),
+            SinkSection::Routes(routes) => {
+                for (i, route) in routes.routes.iter().enumerate() {
+                    let key = format!("{key}.routes[{i}].sink");
+                    let (_, refused) = crate::filter::RecordFilter::usable(
+                        route.sink.filters(),
+                        self.pipeline.allow_complex_filters,
+                    );
+                    found.extend(refused.into_iter().map(|(j, why)| {
+                        format!("{key}.filters[{j}]: the rule is left out, as it can't run: {why}")
+                    }));
+                    self.sink_warnings(&key, &route.sink, found);
+                }
+            }
+            SinkSection::Syslog(_) | SinkSection::Grpc(_) | SinkSection::File(_) => {}
+        }
     }
 
     fn validate_scrub(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
@@ -2822,9 +3045,8 @@ impl AgentConfig {
                         format!("`{shown}` sends the credentials in clear: use https, or a loopback address"),
                     ));
                 }
-                _ => {
-                    return Err(check.invalid(key, format!("`{shown}` is not an http(s) URL")));
-                }
+                // What doesn't parse can't be split from its credentials, so it isn't shown.
+                _ => return Err(check.invalid(key, "not an http(s) URL")),
             }
             let url_credentials = Url::parse(&e.url)
                 .is_ok_and(|url| !url.username().is_empty() || url.password().is_some());
@@ -2888,10 +3110,7 @@ impl AgentConfig {
                 ));
             }
             _ => {
-                return Err(check.invalid(
-                    format!("{sink}.url"),
-                    format!("`{shown}` is not an http or https URL"),
-                ));
+                return Err(check.invalid(format!("{sink}.url"), "not an http or https URL"));
             }
         }
         if g.connect_timeout_ms < 100 {
@@ -2927,10 +3146,7 @@ impl AgentConfig {
                 ));
             }
             _ => {
-                return Err(check.invalid(
-                    format!("{sink}.endpoint"),
-                    format!("`{shown}` is not an http or https URL"),
-                ));
+                return Err(check.invalid(format!("{sink}.endpoint"), "not an http or https URL"));
             }
         }
         if o.timeout_ms < 100 {
@@ -3371,6 +3587,114 @@ fn unknown_metrics_otlp_keys(metrics: &serde_json::Value) -> Vec<String> {
         &mut note,
     );
     unknown
+}
+
+/// Why a `tls` section at the top of the config does nothing.
+const RETIRED_TLS: &str =
+    "retired: a sink that needs TLS 1.2 sets `tls.exception` with `versions: tls12`";
+
+/// Whether a source reading `pattern` reads what `sink` writes, its rotated files included.
+fn reads_back(pattern: &str, sink: &FileSinkSection) -> bool {
+    let options = glob::MatchOptions {
+        case_sensitive: !cfg!(windows),
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
+    let mut rotated = sink.path.clone().into_os_string();
+    rotated.push(".1");
+    glob::Pattern::new(pattern).is_ok_and(|pattern| {
+        pattern.matches_path_with(&sink.path, options)
+            || (sink.keep > 0 && pattern.matches_path_with(Path::new(&rotated), options))
+    })
+}
+
+/// Why `proxy` at `key` may not be what was meant. The value can hold a password, so it is not
+/// shown.
+fn proxy_warning(key: &str, proxy: &str) -> Option<String> {
+    let why = match proxy {
+        "none" | "system" => return None,
+        blank if blank.trim().is_empty() => "is blank, so requests go direct",
+        url if url.contains("://") => return None,
+        _ => "has no `http://`, so it is taken as the name of a proxy host",
+    };
+    Some(format!(
+        "{key}.proxy: the value {why}: give `none`, `system` or an http:// URL"
+    ))
+}
+
+/// The value `cascade` holds at `key`, when it holds one.
+fn section<T: serde::de::DeserializeOwned>(
+    cascade: &scalo::config::Config,
+    key: &str,
+    file: &str,
+) -> Result<Option<T>, ConfigError> {
+    if !cascade.contains(key) {
+        return Ok(None);
+    }
+    cascade
+        .unmarshal_key(key)
+        .map(Some)
+        .map_err(|e| cascade_error(file, e))
+}
+
+/// A warning for each section policy or the environment sets that the agent does not have.
+fn unknown_sections(cascade: &scalo::config::Config) -> Vec<String> {
+    let schema = serde_json::to_value(schemars::schema_for!(AgentConfig)).unwrap_or_default();
+    let set = cascade
+        .unmarshal::<serde_json::Value>()
+        .map_or_else(|_| serde_json::Map::new(), without_defaults);
+    set.keys()
+        .filter(|key| schema["properties"].get(key.as_str()).is_none())
+        .map(|key| match key.as_str() {
+            "tls" => format!("tls: {RETIRED_TLS}"),
+            _ => format!("{key}: the agent has no such section, so check its spelling"),
+        })
+        .collect()
+}
+
+/// A prefix no variable has, for a cascade read without the environment.
+const NO_ENV_PREFIX: &str = "HYPERI_AGENT_WITHOUT_ENVIRONMENT";
+
+/// The cascade without the environment: scalo's own defaults, and `managed` over them.
+fn cascade_without_env(managed: Option<scalo::config::ManagedSource>) -> Option<serde_json::Value> {
+    let options = scalo::config::ConfigOptions {
+        env_prefix: NO_ENV_PREFIX.to_owned(),
+        ..policy_options(managed)
+    };
+    let cascade = scalo::config::Config::new(options).ok()?;
+    cascade.unmarshal().ok()
+}
+
+/// The top-level entries of a cascade's `value` that aren't scalo's own defaults.
+fn without_defaults(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    let defaults = cascade_without_env(None).unwrap_or_default();
+    let serde_json::Value::Object(mut set) = value else {
+        return serde_json::Map::new();
+    };
+    set.retain(|key, value| defaults.get(key) != Some(value));
+    set
+}
+
+/// The policy layer now in force, empty when policy sets nothing. `None` where the OS has no
+/// policy store, or it can't be read.
+fn policy_layer() -> Option<serde_json::Value> {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return None;
+    }
+    cascade_without_env(Some(managed_source()))
+        .map(|value| serde_json::Value::Object(without_defaults(value)))
+}
+
+/// Merges `layer` over `base` as the cascade does: sections merge, anything else replaces.
+fn overlay(base: &mut serde_json::Value, layer: serde_json::Value) {
+    match (base, layer) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(layer)) => {
+            for (key, value) in layer {
+                overlay(base.entry(key).or_insert(serde_json::Value::Null), value);
+            }
+        }
+        (base, layer) => *base = layer,
+    }
 }
 
 /// The app environment when the host sets none through `APP_ENV`, `ENVIRONMENT`, `ENV` or the
@@ -4355,6 +4679,203 @@ sink:
             );
         }
         assert!(unnamed.is_empty(), "{unnamed:#?}");
+    }
+
+    #[test]
+    fn a_refused_value_is_never_in_the_error() {
+        let sinks = |sink: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            format!("{head}sink: {{ {sink} }}\n")
+        };
+        let auth = "type: bearer, token: abc";
+        // (config, what the error still says)
+        let cases = [
+            (
+                GOOD.replace(auth, "type: bearer, token: 12345678"),
+                "invalid type: found integer, expected a string",
+            ),
+            (
+                GOOD.replace(&format!("{{ {auth} }}"), "S3cretValue"),
+                "invalid type: found string, expected",
+            ),
+            (
+                GOOD.replace(auth, "type: bearer, token: ['S3cretValue, expected a b']"),
+                "invalid type: found sequence, expected",
+            ),
+            (
+                GOOD.replace(auth, "type: bearer, token:S3cretValue"),
+                "unknown field `token:...`",
+            ),
+            (
+                sinks("type: http, endpoints: 'https://u:S3cretValue@h.example/x'"),
+                "invalid type: found string, expected a sequence",
+            ),
+            (
+                sinks("type: http, endpoints: [{ url: 'u:S3cretValue@h.example/x' }]"),
+                "sink.endpoints[0].url: not an http(s) URL",
+            ),
+            (
+                sinks("type: http, endpoints: [{ url: 'https://u:S3cret/Value@h.example/x' }]"),
+                "sink.endpoints[0].url",
+            ),
+            (
+                sinks("type: http, headers: Bearer S3cretValue, endpoints: []"),
+                "invalid type: found string, expected a map",
+            ),
+            (
+                sinks("type: otlp, endpoint: 'u:S3cretValue@h.example'"),
+                "sink.endpoint: not an http or https URL",
+            ),
+            (
+                sinks("type: grpc, url: 'u:S3cretValue@h.example'"),
+                "sink.url: not an http or https URL",
+            ),
+            (format!("{GOOD}token:S3cretValue: 1\n"), "token:..."),
+        ];
+        for (text, needle) in cases {
+            let error = load(&text).expect_err(needle);
+            // `{:#}` is how the agent logs it, `{:?}` how a careless caller might.
+            for shown in [error.to_string(), format!("{error:?}")] {
+                assert!(
+                    !shown.contains("S3cret") && !shown.contains("12345678"),
+                    "the value is in: {shown}"
+                );
+            }
+            let source = std::error::Error::source(&error);
+            assert!(source.is_none(), "a cause could hold it: {source:?}");
+            let error = error.to_string();
+            assert!(error.contains(needle), "wanted `{needle}` in: {error}");
+        }
+    }
+
+    #[test]
+    fn a_setting_that_loads_but_cannot_work_is_named_in_a_warning() {
+        let source = |paths: &str| GOOD.replace("'/var/log/*.log'", paths);
+        let file_sink = |text: &str, sink: &str| {
+            let head = text.split("sink:\n").next().unwrap();
+            format!("{head}sink: {{ type: file, {sink} }}\n")
+        };
+        let proxy = |value: &str| {
+            GOOD.replace(
+                "  type: http\n",
+                &format!("  type: http\n  proxy: {value}\n"),
+            )
+        };
+        let route = |filters: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            format!(
+                "{head}sink:\n  type: routes\n  routes:\n    - name: lan\n      proof: static\n      \
+                 sink: {{ type: http, endpoints: [{{ url: 'https://hub.example/x' }}], filters: [{filters}] }}\n"
+            )
+        };
+        // (config, what each warning starts with)
+        let cases: [(String, &[&str]); 14] = [
+            (GOOD.to_owned(), &[]),
+            (
+                source("'/a/*.log', 'logs/*.log', '~/x.log'"),
+                &["sources[0].paths[1]: `logs/*.log`", "sources[0].paths[2]: `~/x.log`"],
+            ),
+            (source("'C:\\logs\\*.log'"), &[]),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "discover: { overrides: { nginx: { paths: ['a.log'] } } }\nstate_dir:",
+                ),
+                &["discover.overrides.nginx.paths[0]: `a.log`"],
+            ),
+            (
+                file_sink(GOOD, "path: /var/log/out.log"),
+                &["sources[0].paths[0]: `/var/log/*.log` matches the file sink's own files"],
+            ),
+            (
+                file_sink(&source("'/var/log/*'"), "path: /var/log/sub/out.log"),
+                &[],
+            ),
+            (
+                file_sink(&source("'/var/log/*.1'"), "path: /var/log/out"),
+                &["sources[0].paths[0]: `/var/log/*.1` matches"],
+            ),
+            (
+                file_sink(&source("'/var/log/*.1'"), "path: /var/log/out, keep: 0"),
+                &[],
+            ),
+            (proxy("'None'"), &["sink.proxy: the value has no `http://`"]),
+            (proxy("''"), &["sink.proxy: the value is blank"]),
+            (proxy("'http://u:S3cret@proxy.example:3128'"), &[]),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "metrics: { otlp: { endpoint: 'https://c.example', proxy: 'u:S3cret@p' } }\nstate_dir:",
+                ),
+                &["metrics.otlp.proxy: the value has no `http://`"],
+            ),
+            (route("{ expression: 'event.a == 1' }"), &[]),
+            (
+                route("{ expression: 'event.a == 1' }, { expression: 'event.a ==' }"),
+                &["sink.routes[0].sink.filters[1]: the rule is left out"],
+            ),
+        ];
+        for (text, wanted) in cases {
+            let warnings = load(&text)
+                .unwrap_or_else(|e| panic!("{text}: {e}"))
+                .warnings;
+            assert_eq!(warnings.len(), wanted.len(), "{text}: {warnings:?}");
+            for (warning, start) in warnings.iter().zip(wanted) {
+                assert!(warning.starts_with(start), "wanted `{start}` in: {warning}");
+                assert!(!warning.contains("S3cret"), "{warning}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_config_loads_under_the_policy_kept_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let (copy, policy) = (file("copy.yaml"), file("policy.json"));
+        let kept = |copy: &Path, layer: &serde_json::Value| {
+            std::fs::write(&policy, layer.to_string()).unwrap();
+            AgentConfig::load_kept(copy, &policy, &file("agent.yaml"))
+        };
+        std::fs::write(
+            &copy,
+            GOOD.replace("state_dir:", "agent: { id: 0123 }\nstate_dir:"),
+        )
+        .unwrap();
+
+        let config = kept(&copy, &serde_json::json!({})).unwrap();
+        assert_eq!(config.agent.id.as_deref(), Some("0123"), "text stays text");
+        assert_eq!(config.pipeline.cpu_cap_percent, 25);
+        assert_eq!(config.sink.kind(), "http");
+
+        // Policy changes one key of a section, and can switch the sink's type over the file's.
+        let layer = serde_json::json!({
+            "pipeline": { "cpu_cap_percent": 10 },
+            "sink": { "type": "syslog", "address": "collector.example:6514" },
+        });
+        let config = kept(&copy, &layer).unwrap();
+        assert_eq!(config.pipeline.cpu_cap_percent, 10);
+        assert_eq!(config.pipeline.max_events, 500);
+        assert_eq!(config.sink.kind(), "syslog");
+        assert_eq!(config.sources.as_ref().map(Vec::len), Some(2));
+
+        // With no copy the kept policy is the whole config.
+        let absent = file("absent.yaml");
+        assert_eq!(kept(&absent, &layer).unwrap().sink.kind(), "syslog");
+        assert!(kept(&absent, &serde_json::json!({})).is_err(), "no sink");
+
+        let refused = kept(
+            &copy,
+            &serde_json::json!({ "pipeline": { "cpu_cap_percent": 250 } }),
+        );
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("pipeline.cpu_cap_percent"), "{refused}");
+    }
+
+    #[test]
+    fn a_load_remembers_the_bytes_it_read_and_never_shows_them() {
+        let config = load(GOOD).unwrap();
+        assert_eq!(config.origin.file.as_deref(), Some(GOOD.as_bytes()));
+        assert!(!format!("{:?}", config.origin).contains("hub"));
     }
 
     #[test]
