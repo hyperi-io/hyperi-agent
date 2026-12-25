@@ -11,14 +11,16 @@
 //! Each OS crate implements [`Platform`]. The core never calls an OS API or names an OS path.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::catalogue::Catalogue;
+use crate::checks::facts::{Fact, FactRequest};
 use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
+use crate::secret::check_trusted_path_owned_by;
 use crate::source::Source;
 
 /// Facts about this host, read once at start.
@@ -277,6 +279,22 @@ pub trait Platform: Send + Sync {
     /// Dropped packets per interface, read natively. Empty where they can't be read.
     fn interface_drops(&self) -> Vec<InterfaceDrops> {
         Vec::new()
+    }
+
+    /// What `request`'s checks find on this host. It runs on a blocking thread, starts no
+    /// process, and keeps to `compliance/README.md`, "What a reader may open".
+    fn check_facts(&self, _request: &FactRequest<'_>) -> Vec<Fact> {
+        Vec::new()
+    }
+
+    /// Whether an administrator alone can change `path` and what it hangs from, the agent's own
+    /// account left out. The checks run only while this holds for the config and the program.
+    ///
+    /// # Errors
+    ///
+    /// Names the part of the path that failed.
+    fn check_admin_only(&self, path: &Path) -> Result<(), String> {
+        check_trusted_path_owned_by(path, "root").map_err(|e| e.to_string())
     }
 }
 

@@ -504,6 +504,32 @@ fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys
     }
 }
 
+#[test]
+fn a_sites_checks_are_read_from_the_environment_as_policy_writes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = write_config(dir.path(), &file_source(dir.path()));
+    let read = r#"read={package={name="openssl"}}"#;
+    // (what the check wants, what the warning says).
+    for (want, says) in [
+        (r#"{at_least="3.0.13"}"#, ""),
+        (
+            r#"{matches=".*"}"#,
+            "checks.site: nothing is checked, as check 1 is not valid",
+        ),
+    ] {
+        let site = format!(r#"[{{id="site.openssl", title="OpenSSL", {read}, want={want}}}]"#);
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--config", &good])
+            .env("HYPERI_AGENT__CHECKS__SITE", &site)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{site}: {stderr}");
+        assert!(stderr.contains(says), "{site}: {stderr}");
+        assert_eq!(stderr.contains("checks"), !says.is_empty(), "{stderr}");
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn explain_says_why_each_listed_service_is_not_read() {
@@ -1589,7 +1615,7 @@ fn a_config_with_only_a_sink_runs_the_default_sources() {
     fs::write(
         dir.join("agent.yaml"),
         format!(
-            "state_dir: '{}'\npipeline: {{ heartbeat_secs: 1, max_wait_ms: 50 }}\nsink: {{ type: file, path: '{}' }}\n",
+            "state_dir: '{}'\npipeline: {{ heartbeat_secs: 1, max_wait_ms: 50 }}\nchecks: {{ tls: {{ enabled: true }} }}\nsink: {{ type: file, path: '{}' }}\n",
             dir.join("state").display(),
             dir.join("out.ndjson").display()
         ),
@@ -1618,10 +1644,14 @@ fn a_config_with_only_a_sink_runs_the_default_sources() {
     };
     assert!(
         wait_until(WAIT, || from("start").is_some()
-            && from("heartbeat").is_some()),
+            && from("heartbeat").is_some()
+            && from("checks").is_some()),
         "{}",
         agent.logged()
     );
+    let found = from("checks").unwrap();
+    assert_eq!(found["event"]["class_uid"], 2003, "{found}");
+    assert_eq!(found["event"]["report"]["reason"], "start", "{found}");
     let beat = from("heartbeat").unwrap();
     assert_eq!(
         beat["event"]["collection"]["level"], "medium",

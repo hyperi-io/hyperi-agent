@@ -18,6 +18,7 @@ pub mod definition;
 mod engine;
 pub mod found;
 pub mod probe;
+mod read;
 #[cfg(test)]
 mod tests;
 pub mod unit;
@@ -32,6 +33,7 @@ use serde::Deserialize;
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread};
+pub use read::read_config;
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};

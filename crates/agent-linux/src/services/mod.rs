@@ -28,16 +28,14 @@
 //! has no source for it, except where the service itself documents its default in the config
 //! (Squid), or where a setting's default is a name the config's own settings complete.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::catalogue::conf;
 use agent_core::catalogue::found::open_folder;
-use agent_core::catalogue::{Catalogue, Handler, Handlers};
+use agent_core::catalogue::{Catalogue, Handler, Handlers, read_config};
 use agent_core::config::ConfigError;
 use agent_core::discover::Service;
-use agent_core::secret::{check_trusted_path, check_trusted_path_owned_by};
 
 mod bind;
 mod postgresql;
@@ -62,9 +60,6 @@ const UNIT_DIRS: &[&str] = &[
     "/run/systemd/generator.late",
 ];
 
-/// Largest config file read.
-const MAX_CONFIG_BYTES: u64 = 4 << 20;
-
 /// The host this process runs on.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FsHost;
@@ -75,13 +70,13 @@ impl Host for FsHost {
     }
 
     /// The check holds every folder and link on the way to the file to root and the agent's
-    /// user, which is what stops a swap between the check and the open.
+    /// user, and what is read is the file that passed.
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
-        read_config(path, None)
+        read_config(path, None).map(String::from_utf8_lossy_owned)
     }
 
     fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {
-        read_config(path, Some(owner))
+        read_config(path, Some(owner)).map(String::from_utf8_lossy_owned)
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -112,34 +107,6 @@ impl Host for FsHost {
             .map(|dir| Path::new(dir).join(name))
             .find(|path| path.is_file())
     }
-}
-
-/// A config file of at most [`MAX_CONFIG_BYTES`], after the trust check, with `owner` trusted in
-/// place of the agent's own user when given.
-fn read_config(path: &Path, owner: Option<&str>) -> Result<String, Unread> {
-    let kind =
-        std::fs::metadata(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-    if !kind.is_file() {
-        return Err(Unread::Failed("is not a regular file".to_owned()));
-    }
-    owner
-        .map_or_else(
-            || check_trusted_path(path),
-            |owner| check_trusted_path_owned_by(path, owner),
-        )
-        .map_err(|e| Unread::Untrusted(e.to_string()))?;
-    let file =
-        std::fs::File::open(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_CONFIG_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| Unread::Failed(format!("cannot be read: {e}")))?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(Unread::Failed(format!(
-            "is larger than {MAX_CONFIG_BYTES} bytes"
-        )));
-    }
-    Ok(String::from_utf8_lossy_owned(bytes))
 }
 
 /// Every Linux service `catalogue` holds, in its order.

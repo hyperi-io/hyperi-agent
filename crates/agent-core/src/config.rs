@@ -28,6 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::catalogue::Catalogue;
+use crate::checks::{Plan, Shared};
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
     DEFAULT_MAX_WAIT_MS, DateOrder, Encoding, FileTailConfig, Format, Identity, Links,
@@ -59,6 +60,9 @@ const MIN_BACKOFF_MAX_SECS: u64 = 1;
 const MIN_POLL_MS: u64 = 10;
 /// Shortest wait between metric samples, in seconds.
 pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
+
+/// Shortest wait between two scans of the host's settings, in seconds.
+const MIN_CHECKS_INTERVAL_SECS: u64 = 300;
 
 /// How long a file that left the glob stays open with nothing new before it is let go.
 const RELEASE_IDLE_MS: u64 = 30 * 1000;
@@ -128,6 +132,9 @@ pub struct AgentConfig {
     /// What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on.
     #[serde(default)]
     pub metrics: MetricsSection,
+    /// Checks of this host's settings, sent as records at start and each interval. Off until `tls.enabled` or `site` turns one on.
+    #[serde(default)]
+    pub checks: ChecksSection,
     /// Retired, and refused at load: TLS 1.2 is a sink's `tls.exception`.
     #[serde(default, skip_serializing)]
     #[schemars(skip)]
@@ -357,6 +364,93 @@ impl Default for InterfaceMetricsSection {
                 .collect(),
         }
     }
+}
+
+/// Checks of this host's settings, sent as records at start and each interval. A check reads and compares, and runs nothing.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChecksSection {
+    /// Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.
+    #[schemars(range(min = MIN_CHECKS_INTERVAL_SECS))]
+    pub interval_secs: u64,
+    /// The TLS settings of the OS and its services, compared with a reporting profile.
+    pub tls: TlsChecksSection,
+    /// The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported, and the config still loads.
+    #[schemars(with = "Vec<serde_json::Map<String, serde_json::Value>>")]
+    pub site: serde_json::Value,
+}
+
+impl Default for ChecksSection {
+    fn default() -> Self {
+        Self {
+            interval_secs: 3600,
+            tls: TlsChecksSection::default(),
+            site: serde_json::Value::Array(Vec::new()),
+        }
+    }
+}
+
+impl ChecksSection {
+    /// Whether `site` has anything in it, a mistake included.
+    pub(crate) fn has_site_checks(&self) -> bool {
+        self.site.as_array().is_none_or(|checks| !checks.is_empty())
+    }
+
+    /// What stops a set that is on from being checked, naming its key.
+    fn mistakes(&self) -> Vec<String> {
+        if !self.tls.enabled && !self.has_site_checks() {
+            return Vec::new();
+        }
+        let shared = match Shared::built_in() {
+            Ok(shared) => shared,
+            Err(why) => return vec![format!("checks: {why}")],
+        };
+        let tls = (self.tls.enabled)
+            .then(|| Plan::tls(&shared, &self.tls.profile).err())
+            .flatten()
+            .map(|refusal| ("tls.profile", refusal));
+        let site =
+            (Plan::site(&shared, &self.site, String::new()).err()).map(|refusal| ("site", refusal));
+        (tls.into_iter().chain(site))
+            .map(|(key, refusal)| {
+                format!("checks.{key}: nothing is checked, as {}", refusal.detail)
+            })
+            .collect()
+    }
+}
+
+/// The TLS settings of the OS and its services, compared with a reporting profile.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TlsChecksSection {
+    /// Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.
+    pub enabled: bool,
+    /// What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads.
+    #[schemars(with = "ReportingProfileSchema")]
+    pub profile: serde_json::Value,
+    /// Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.
+    pub live: bool,
+}
+
+impl Default for TlsChecksSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            profile: "cnsa2".into(),
+            live: false,
+        }
+    }
+}
+
+/// The schema of `checks.tls.profile`, which the checks read themselves so that a mistake never stops the config.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "read only by schemars")]
+enum ReportingProfileSchema {
+    /// The name of a built-in profile.
+    Named(String),
+    /// A profile of the site's own.
+    Whole(serde_json::Map<String, serde_json::Value>),
 }
 
 /// The agent's own log.
@@ -2497,6 +2591,7 @@ impl AgentConfig {
             scrub: section(&cascade, "scrub", &file)?.unwrap_or_default(),
             tap: section(&cascade, "tap", &file)?.unwrap_or_default(),
             metrics: section(&cascade, "metrics", &file)?.unwrap_or_default(),
+            checks: section(&cascade, "checks", &file)?.unwrap_or_default(),
             tls: None,
             sink: cascade.unmarshal_key("sink").map_err(invalid)?,
             catalogue: Catalogue::default(),
@@ -2579,6 +2674,11 @@ impl AgentConfig {
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
         self.validate_metrics(&check)?;
+        check.at_least(
+            "checks.interval_secs",
+            self.checks.interval_secs,
+            MIN_CHECKS_INTERVAL_SECS,
+        )?;
         if self.tls.is_some() {
             return Err(check.invalid("tls", RETIRED_TLS));
         }
@@ -2642,6 +2742,7 @@ impl AgentConfig {
             found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
         }
         self.sink_warnings("sink", &self.sink, &mut found);
+        found.extend(self.checks.mistakes());
         found
     }
 
@@ -4543,6 +4644,14 @@ sink:
                 "metrics.interval_secs: 0 is below the minimum, 10",
             ),
             (
+                &GOOD.replace("state_dir:", "checks: { interval_secs: 299 }\nstate_dir:"),
+                "checks.interval_secs: 299 is below the minimum, 300",
+            ),
+            (
+                &GOOD.replace("state_dir:", "checks: { tls: { profiles: [] } }\nstate_dir:"),
+                "profiles",
+            ),
+            (
                 &GOOD.replace(
                     "state_dir:",
                     "metrics: { host: { filesystems: { include_mountpoints: ['[bad'] } } }\nstate_dir:",
@@ -5008,6 +5117,62 @@ sink:
             }
             let loaded = load(&text).map(|config| config.metrics.is_on());
             assert_eq!(loaded.as_ref().ok().copied(), on, "{name}: {loaded:?}");
+        }
+    }
+
+    #[test]
+    fn checks_are_off_until_turned_on_and_a_mistake_in_one_still_loads() {
+        let site = "{ id: site.root, title: Root login, read: { setting: { file: /etc/ssh/sshd_config, format: words, key: PermitRootLogin } }, want: { one_of: [no] } }";
+        // config, TLS checks on, site checks, what the warning says
+        let cases = [
+            ("", false, 0, None),
+            ("checks: { tls: { enabled: true } }\n", true, 0, None),
+            (
+                "checks: { tls: { enabled: true, profile: { schema: 1, name: web, version: '1', extends: cnsa2, groups: x25519 } } }\n",
+                true,
+                0,
+                None,
+            ),
+            (&format!("checks: {{ site: [{site}] }}\n"), false, 1, None),
+            (
+                "checks: { tls: { enabled: true, profile: cnsa3 } }\n",
+                true,
+                0,
+                Some(
+                    "checks.tls.profile: nothing is checked, as this reporter has no profile of that name",
+                ),
+            ),
+            (
+                "checks: { tls: { enabled: true, profile: { schema: 1, name: web, version: '1', groups: x2519 } } }\n",
+                true,
+                0,
+                Some(
+                    "checks.tls.profile: nothing is checked, as groups: x2519 is not a known name",
+                ),
+            ),
+            (
+                &format!("checks: {{ site: [{site}, {site}] }}\n"),
+                false,
+                2,
+                Some("checks.site: nothing is checked, as site.root is there twice"),
+            ),
+            (
+                "checks: { site: [{ id: site.root, command: id }] }\n",
+                false,
+                1,
+                Some("checks.site: nothing is checked, as check 1 is not valid"),
+            ),
+        ];
+        for (checks, tls, site, says) in cases {
+            let config = load(&GOOD.replace("state_dir:", &format!("{checks}state_dir:")))
+                .unwrap_or_else(|e| panic!("{checks}: {e}"));
+            assert_eq!(config.checks.interval_secs, 3600);
+            assert_eq!(config.checks.tls.enabled, tls, "{checks}");
+            assert!(!config.checks.tls.live);
+            let listed = config.checks.site.as_array().map(Vec::len);
+            assert_eq!(listed, Some(site), "{checks}");
+            let warned = config.warnings.iter().find(|w| w.starts_with("checks"));
+            assert_eq!(warned.map(String::as_str), says, "{checks}");
         }
     }
 

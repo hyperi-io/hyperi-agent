@@ -10,6 +10,10 @@
 
 #[path = "integration/agent_metrics.rs"]
 mod agent_metrics;
+#[path = "integration/checks.rs"]
+mod checks;
+#[path = "integration/checks_source.rs"]
+mod checks_source;
 #[path = "common/mod.rs"]
 mod common;
 #[path = "integration/discover.rs"]
@@ -24,6 +28,8 @@ mod fuzz_seeds;
 mod grpc_sink;
 #[path = "integration/http_sink.rs"]
 mod http_sink;
+#[path = "common/json_schema.rs"]
+mod json_schema;
 #[path = "integration/level.rs"]
 mod level;
 #[path = "integration/otlp_metrics.rs"]

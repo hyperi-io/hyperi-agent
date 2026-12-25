@@ -7,497 +7,507 @@
   - [1.2. Property `AgentConfig > agent > id`](#agent_id)
   - [1.3. Property `AgentConfig > agent > tags`](#agent_tags)
     - [1.3.1. AgentConfig > agent > tags > tags items](#agent_tags_items)
-- [2. Property `AgentConfig > collection`](#collection)
-  - [2.1. Property `AgentConfig > collection > budget`](#collection_budget)
-    - [2.1.1. Property `AgentConfig > collection > budget > eps`](#collection_budget_eps)
-  - [2.2. Property `AgentConfig > collection > keep_credentials`](#collection_keep_credentials)
-  - [2.3. Property `AgentConfig > collection > level`](#collection_level)
-    - [2.3.1. Property `AgentConfig > collection > level > oneOf > item 0`](#collection_level_oneOf_i0)
-    - [2.3.2. Property `AgentConfig > collection > level > oneOf > item 1`](#collection_level_oneOf_i1)
-    - [2.3.3. Property `AgentConfig > collection > level > oneOf > item 2`](#collection_level_oneOf_i2)
-    - [2.3.4. Property `AgentConfig > collection > level > oneOf > item 3`](#collection_level_oneOf_i3)
-  - [2.4. Property `AgentConfig > collection > overlays`](#collection_overlays)
-    - [2.4.1. Property `AgentConfig > collection > overlays > add`](#collection_overlays_add)
-      - [2.4.1.1. AgentConfig > collection > overlays > add > Overlay](#collection_overlays_add_items)
-        - [2.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
-        - [2.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
-        - [2.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
-    - [2.4.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
-      - [2.4.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
-- [3. Property `AgentConfig > discover`](#discover)
-  - [3.1. Property `AgentConfig > discover > definitions`](#discover_definitions)
-    - [3.1.1. AgentConfig > discover > definitions > definitions items](#discover_definitions_items)
-  - [3.2. Property `AgentConfig > discover > exclude`](#discover_exclude)
-    - [3.2.1. AgentConfig > discover > exclude > exclude items](#discover_exclude_items)
-  - [3.3. Property `AgentConfig > discover > overrides`](#discover_overrides)
-    - [3.3.1. Property `AgentConfig > discover > overrides > ServiceOverride`](#discover_overrides_additionalProperties)
-      - [3.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`](#discover_overrides_additionalProperties_config)
-      - [3.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters`](#discover_overrides_additionalProperties_filters)
-        - [3.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection](#discover_overrides_additionalProperties_filters_items)
-          - [3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`](#discover_overrides_additionalProperties_filters_items_action)
-            - [3.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i0)
-            - [3.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i1)
-            - [3.3.1.2.1.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i2)
-            - [3.3.1.2.1.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 3`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i3)
-          - [3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`](#discover_overrides_additionalProperties_filters_items_expression)
-          - [3.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`](#discover_overrides_additionalProperties_filters_items_field)
-          - [3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields`](#discover_overrides_additionalProperties_filters_items_fields)
-            - [3.3.1.2.1.4.1. AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields > fields items](#discover_overrides_additionalProperties_filters_items_fields_items)
-          - [3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode`](#discover_overrides_additionalProperties_filters_items_mode)
-            - [3.3.1.2.1.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > ScrubModeSection`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0)
-              - [3.3.1.2.1.5.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0)
-              - [3.3.1.2.1.5.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1)
-              - [3.3.1.2.1.5.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2)
-            - [3.3.1.2.1.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 1`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i1)
-          - [3.3.1.2.1.6. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`](#discover_overrides_additionalProperties_filters_items_pattern)
-          - [3.3.1.2.1.7. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`](#discover_overrides_additionalProperties_filters_items_replace)
-      - [3.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
-        - [3.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
-      - [3.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`](#discover_overrides_additionalProperties_profile)
-  - [3.4. Property `AgentConfig > discover > rescan_secs`](#discover_rescan_secs)
-  - [3.5. Property `AgentConfig > discover > services`](#discover_services)
-    - [3.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`](#discover_services_anyOf_i0)
-      - [3.5.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`](#discover_services_anyOf_i0_oneOf_i0)
-      - [3.5.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`](#discover_services_anyOf_i0_oneOf_i1)
-    - [3.5.2. Property `AgentConfig > discover > services > anyOf > item 1`](#discover_services_anyOf_i1)
-      - [3.5.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items](#discover_services_anyOf_i1_items)
-- [4. Property `AgentConfig > log`](#log)
-  - [4.1. Property `AgentConfig > log > level`](#log_level)
-    - [4.1.1. Property `AgentConfig > log > level > oneOf > item 0`](#log_level_oneOf_i0)
-    - [4.1.2. Property `AgentConfig > log > level > oneOf > item 1`](#log_level_oneOf_i1)
-    - [4.1.3. Property `AgentConfig > log > level > oneOf > item 2`](#log_level_oneOf_i2)
-    - [4.1.4. Property `AgentConfig > log > level > oneOf > item 3`](#log_level_oneOf_i3)
-    - [4.1.5. Property `AgentConfig > log > level > oneOf > item 4`](#log_level_oneOf_i4)
-- [5. Property `AgentConfig > metrics`](#metrics)
-  - [5.1. Property `AgentConfig > metrics > enabled`](#metrics_enabled)
-  - [5.2. Property `AgentConfig > metrics > host`](#metrics_host)
-    - [5.2.1. Property `AgentConfig > metrics > host > enabled`](#metrics_host_enabled)
-    - [5.2.2. Property `AgentConfig > metrics > host > filesystems`](#metrics_host_filesystems)
-      - [5.2.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`](#metrics_host_filesystems_exclude_mountpoints)
-        - [5.2.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items](#metrics_host_filesystems_exclude_mountpoints_items)
-      - [5.2.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`](#metrics_host_filesystems_exclude_types)
-        - [5.2.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items](#metrics_host_filesystems_exclude_types_items)
-      - [5.2.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`](#metrics_host_filesystems_include_mountpoints)
-        - [5.2.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items](#metrics_host_filesystems_include_mountpoints_items)
-      - [5.2.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`](#metrics_host_filesystems_include_types)
-        - [5.2.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items](#metrics_host_filesystems_include_types_items)
-    - [5.2.3. Property `AgentConfig > metrics > host > interfaces`](#metrics_host_interfaces)
-      - [5.2.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`](#metrics_host_interfaces_exclude)
-        - [5.2.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items](#metrics_host_interfaces_exclude_items)
-      - [5.2.3.2. Property `AgentConfig > metrics > host > interfaces > include`](#metrics_host_interfaces_include)
-        - [5.2.3.2.1. AgentConfig > metrics > host > interfaces > include > include items](#metrics_host_interfaces_include_items)
-  - [5.3. Property `AgentConfig > metrics > interval_secs`](#metrics_interval_secs)
-  - [5.4. Property `AgentConfig > metrics > otlp`](#metrics_otlp)
-    - [5.4.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`](#metrics_otlp_anyOf_i0)
-      - [5.4.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`](#metrics_otlp_anyOf_i0_endpoint)
-      - [5.4.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`](#metrics_otlp_anyOf_i0_filters)
-        - [5.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection](#metrics_otlp_anyOf_i0_filters_items)
-      - [5.4.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`](#metrics_otlp_anyOf_i0_gzip)
-      - [5.4.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`](#metrics_otlp_anyOf_i0_headers)
-        - [5.4.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`](#metrics_otlp_anyOf_i0_headers_additionalProperties)
-      - [5.4.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`](#metrics_otlp_anyOf_i0_protocol)
-        - [5.4.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
-        - [5.4.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
-      - [5.4.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`](#metrics_otlp_anyOf_i0_proxy)
-      - [5.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`](#metrics_otlp_anyOf_i0_timeout_ms)
-      - [5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`](#metrics_otlp_anyOf_i0_tls)
-        - [5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-        - [5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
-          - [5.4.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
-            - [5.4.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
-              - [5.4.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
-                - [5.4.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
-                - [5.4.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
-                  - [5.4.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
-              - [5.4.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
-            - [5.4.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
-              - [5.4.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
-              - [5.4.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
-            - [5.4.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
-            - [5.4.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
-            - [5.4.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
-              - [5.4.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
-              - [5.4.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
-            - [5.4.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
-              - [5.4.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
-              - [5.4.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
-          - [5.4.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
-        - [5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-        - [5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-          - [5.4.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-        - [5.4.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-          - [5.4.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-          - [5.4.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-          - [5.4.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
-- [6. Property `AgentConfig > pipeline`](#pipeline)
-  - [6.1. Property `AgentConfig > pipeline > allow_complex_filters`](#pipeline_allow_complex_filters)
-  - [6.2. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
-  - [6.3. Property `AgentConfig > pipeline > backoff_max_secs`](#pipeline_backoff_max_secs)
-  - [6.4. Property `AgentConfig > pipeline > cpu_cap_percent`](#pipeline_cpu_cap_percent)
-  - [6.5. Property `AgentConfig > pipeline > heartbeat_secs`](#pipeline_heartbeat_secs)
-  - [6.6. Property `AgentConfig > pipeline > max_bytes`](#pipeline_max_bytes)
-  - [6.7. Property `AgentConfig > pipeline > max_events`](#pipeline_max_events)
-  - [6.8. Property `AgentConfig > pipeline > max_wait_ms`](#pipeline_max_wait_ms)
-  - [6.9. Property `AgentConfig > pipeline > memory_limit_mb`](#pipeline_memory_limit_mb)
-  - [6.10. Property `AgentConfig > pipeline > sink_failing_secs`](#pipeline_sink_failing_secs)
-- [7. Property `AgentConfig > scrub`](#scrub)
-  - [7.1. Property `AgentConfig > scrub > allow_values`](#scrub_allow_values)
-    - [7.1.1. AgentConfig > scrub > allow_values > AllowValuesSection](#scrub_allow_values_items)
-      - [7.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`](#scrub_allow_values_items_regexes)
-        - [7.1.1.1.1. AgentConfig > scrub > allow_values > allow_values items > regexes > regexes items](#scrub_allow_values_items_regexes_items)
-      - [7.1.1.2. Property `AgentConfig > scrub > allow_values > allow_values items > rules`](#scrub_allow_values_items_rules)
-        - [7.1.1.2.1. AgentConfig > scrub > allow_values > allow_values items > rules > rules items](#scrub_allow_values_items_rules_items)
-      - [7.1.1.3. Property `AgentConfig > scrub > allow_values > allow_values items > stopwords`](#scrub_allow_values_items_stopwords)
-        - [7.1.1.3.1. AgentConfig > scrub > allow_values > allow_values items > stopwords > stopwords items](#scrub_allow_values_items_stopwords_items)
-  - [7.2. Property `AgentConfig > scrub > except_fields`](#scrub_except_fields)
-    - [7.2.1. AgentConfig > scrub > except_fields > except_fields items](#scrub_except_fields_items)
-  - [7.3. Property `AgentConfig > scrub > exclude_rules`](#scrub_exclude_rules)
-    - [7.3.1. AgentConfig > scrub > exclude_rules > exclude_rules items](#scrub_exclude_rules_items)
-  - [7.4. Property `AgentConfig > scrub > hash_key_file`](#scrub_hash_key_file)
-  - [7.5. Property `AgentConfig > scrub > mode`](#scrub_mode)
-    - [7.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0)
-    - [7.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1)
-    - [7.5.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2)
-  - [7.6. Property `AgentConfig > scrub > pii`](#scrub_pii)
-  - [7.7. Property `AgentConfig > scrub > redaction`](#scrub_redaction)
-    - [7.7.1. Property `AgentConfig > scrub > redaction > oneOf > item 0`](#scrub_redaction_oneOf_i0)
-    - [7.7.2. Property `AgentConfig > scrub > redaction > oneOf > item 1`](#scrub_redaction_oneOf_i1)
-  - [7.8. Property `AgentConfig > scrub > secrets`](#scrub_secrets)
-- [8. Property `AgentConfig > sink`](#sink)
-  - [8.1. Property `AgentConfig > sink > oneOf > item 0`](#sink_oneOf_i0)
-    - [8.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`](#sink_oneOf_i0_body)
-      - [8.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 0`](#sink_oneOf_i0_body_oneOf_i0)
-      - [8.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 1`](#sink_oneOf_i0_body_oneOf_i1)
-      - [8.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 2`](#sink_oneOf_i0_body_oneOf_i2)
-    - [8.1.2. Property `AgentConfig > sink > oneOf > item 0 > delivered_status`](#sink_oneOf_i0_delivered_status)
-      - [8.1.2.1. AgentConfig > sink > oneOf > item 0 > delivered_status > delivered_status items](#sink_oneOf_i0_delivered_status_items)
-    - [8.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints`](#sink_oneOf_i0_endpoints)
-      - [8.1.3.1. AgentConfig > sink > oneOf > item 0 > endpoints > EndpointSection](#sink_oneOf_i0_endpoints_items)
-        - [8.1.3.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth`](#sink_oneOf_i0_endpoints_items_auth)
-          - [8.1.3.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i0)
-            - [8.1.3.1.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0 > type`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i0_type)
-          - [8.1.3.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1)
-            - [8.1.3.1.1.2.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password)
-            - [8.1.3.1.1.2.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password_file`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password_file)
-            - [8.1.3.1.1.2.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > type`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type)
-            - [8.1.3.1.1.2.4. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > user`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user)
-          - [8.1.3.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2)
-            - [8.1.3.1.1.3.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token)
-            - [8.1.3.1.1.3.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token_file`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file)
-            - [8.1.3.1.1.3.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > type`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type)
-        - [8.1.3.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > url`](#sink_oneOf_i0_endpoints_items_url)
-    - [8.1.4. Property `AgentConfig > sink > oneOf > item 0 > filters`](#sink_oneOf_i0_filters)
-      - [8.1.4.1. AgentConfig > sink > oneOf > item 0 > filters > FilterSection](#sink_oneOf_i0_filters_items)
-    - [8.1.5. Property `AgentConfig > sink > oneOf > item 0 > gzip`](#sink_oneOf_i0_gzip)
-    - [8.1.6. Property `AgentConfig > sink > oneOf > item 0 > headers`](#sink_oneOf_i0_headers)
-      - [8.1.6.1. Property `AgentConfig > sink > oneOf > item 0 > headers > additionalProperties`](#sink_oneOf_i0_headers_additionalProperties)
-    - [8.1.7. Property `AgentConfig > sink > oneOf > item 0 > proxy`](#sink_oneOf_i0_proxy)
-    - [8.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`](#sink_oneOf_i0_tls)
-      - [8.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
-        - [8.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
-          - [8.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
-            - [8.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
-              - [8.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
-              - [8.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
-                - [8.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
-            - [8.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
-          - [8.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
-            - [8.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
-            - [8.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
-          - [8.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
-          - [8.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
-          - [8.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
-            - [8.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
-            - [8.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
-          - [8.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
-            - [8.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
-            - [8.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
-        - [8.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
-      - [8.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
-  - [8.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
-    - [8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
-    - [8.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`](#sink_oneOf_i1_allow_insecure_transport)
-    - [8.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
-    - [8.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`](#sink_oneOf_i1_filters)
-      - [8.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
-    - [8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
-    - [8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
-      - [8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
-        - [8.2.6.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
-          - [8.2.6.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
-            - [8.2.6.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
-              - [8.2.6.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
-              - [8.2.6.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
-                - [8.2.6.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
-            - [8.2.6.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
-          - [8.2.6.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
-            - [8.2.6.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
-            - [8.2.6.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
-          - [8.2.6.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
-          - [8.2.6.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
-          - [8.2.6.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
-            - [8.2.6.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
-            - [8.2.6.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
-          - [8.2.6.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
-            - [8.2.6.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
-            - [8.2.6.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
-        - [8.2.6.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
-      - [8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.2.6.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.2.6.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.2.6.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.2.6.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.2.6.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
-      - [8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
-      - [8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
-    - [8.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
-  - [8.3. Property `AgentConfig > sink > oneOf > item 2`](#sink_oneOf_i2)
-    - [8.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`](#sink_oneOf_i2_connect_timeout_ms)
-    - [8.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`](#sink_oneOf_i2_filters)
-      - [8.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection](#sink_oneOf_i2_filters_items)
-    - [8.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`](#sink_oneOf_i2_tls)
-      - [8.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
-        - [8.3.3.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
-          - [8.3.3.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
-            - [8.3.3.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
-              - [8.3.3.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
-              - [8.3.3.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
-                - [8.3.3.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
-            - [8.3.3.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
-          - [8.3.3.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
-            - [8.3.3.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
-            - [8.3.3.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
-          - [8.3.3.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
-          - [8.3.3.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
-          - [8.3.3.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
-            - [8.3.3.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
-            - [8.3.3.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
-          - [8.3.3.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
-            - [8.3.3.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
-            - [8.3.3.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
-        - [8.3.3.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
-      - [8.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.3.3.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.3.3.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.3.3.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.3.3.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.3.3.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [8.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
-    - [8.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
-  - [8.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
-    - [8.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`](#sink_oneOf_i3_endpoint)
-    - [8.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`](#sink_oneOf_i3_filters)
-      - [8.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection](#sink_oneOf_i3_filters_items)
-    - [8.4.3. Property `AgentConfig > sink > oneOf > item 3 > gzip`](#sink_oneOf_i3_gzip)
-    - [8.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`](#sink_oneOf_i3_headers)
-      - [8.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`](#sink_oneOf_i3_headers_additionalProperties)
-    - [8.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`](#sink_oneOf_i3_protocol)
-      - [8.4.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
-      - [8.4.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
-    - [8.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`](#sink_oneOf_i3_proxy)
-    - [8.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`](#sink_oneOf_i3_timeout_ms)
-    - [8.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`](#sink_oneOf_i3_tls)
-      - [8.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
-      - [8.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
-        - [8.4.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
-          - [8.4.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
-            - [8.4.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
-              - [8.4.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
-              - [8.4.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
-                - [8.4.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
-            - [8.4.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
-          - [8.4.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
-            - [8.4.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
-            - [8.4.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
-          - [8.4.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
-          - [8.4.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
-          - [8.4.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
-            - [8.4.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
-            - [8.4.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
-          - [8.4.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
-            - [8.4.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
-            - [8.4.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
-        - [8.4.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
-      - [8.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
-      - [8.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
-        - [8.4.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
-      - [8.4.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
-        - [8.4.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
-        - [8.4.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
-        - [8.4.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
-    - [8.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
-  - [8.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
-    - [8.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`](#sink_oneOf_i4_filters)
-      - [8.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection](#sink_oneOf_i4_filters_items)
-    - [8.5.2. Property `AgentConfig > sink > oneOf > item 4 > keep`](#sink_oneOf_i4_keep)
-    - [8.5.3. Property `AgentConfig > sink > oneOf > item 4 > max_bytes`](#sink_oneOf_i4_max_bytes)
-    - [8.5.4. Property `AgentConfig > sink > oneOf > item 4 > path`](#sink_oneOf_i4_path)
-    - [8.5.5. Property `AgentConfig > sink > oneOf > item 4 > type`](#sink_oneOf_i4_type)
-  - [8.6. Property `AgentConfig > sink > oneOf > item 5`](#sink_oneOf_i5)
-    - [8.6.1. Property `AgentConfig > sink > oneOf > item 5 > filters`](#sink_oneOf_i5_filters)
-      - [8.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection](#sink_oneOf_i5_filters_items)
-    - [8.6.2. Property `AgentConfig > sink > oneOf > item 5 > metered`](#sink_oneOf_i5_metered)
-      - [8.6.2.1. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 0`](#sink_oneOf_i5_metered_oneOf_i0)
-      - [8.6.2.2. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 1`](#sink_oneOf_i5_metered_oneOf_i1)
-    - [8.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes`](#sink_oneOf_i5_routes)
-      - [8.6.3.1. AgentConfig > sink > oneOf > item 5 > routes > RouteSection](#sink_oneOf_i5_routes_items)
-        - [8.6.3.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > beacon`](#sink_oneOf_i5_routes_items_beacon)
-        - [8.6.3.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked`](#sink_oneOf_i5_routes_items_checked)
-          - [8.6.3.1.2.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > CheckedSection`](#sink_oneOf_i5_routes_items_checked_anyOf_i0)
-            - [8.6.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac`](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac)
-              - [8.6.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items)
-            - [8.6.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets`](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets)
-              - [8.6.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items)
-          - [8.6.3.1.2.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 1`](#sink_oneOf_i5_routes_items_checked_anyOf_i1)
-        - [8.6.3.1.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns`](#sink_oneOf_i5_routes_items_dns)
-          - [8.6.3.1.3.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback`](#sink_oneOf_i5_routes_items_dns_fallback)
-            - [8.6.3.1.3.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback > fallback items](#sink_oneOf_i5_routes_items_dns_fallback_items)
-          - [8.6.3.1.3.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers`](#sink_oneOf_i5_routes_items_dns_servers)
-            - [8.6.3.1.3.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers > servers items](#sink_oneOf_i5_routes_items_dns_servers_items)
-        - [8.6.3.1.4. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > name`](#sink_oneOf_i5_routes_items_name)
-        - [8.6.3.1.5. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > pin`](#sink_oneOf_i5_routes_items_pin)
-          - [8.6.3.1.5.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > pin > pin items](#sink_oneOf_i5_routes_items_pin_items)
-        - [8.6.3.1.6. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof`](#sink_oneOf_i5_routes_items_proof)
-          - [8.6.3.1.6.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 0`](#sink_oneOf_i5_routes_items_proof_oneOf_i0)
-          - [8.6.3.1.6.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 1`](#sink_oneOf_i5_routes_items_proof_oneOf_i1)
-          - [8.6.3.1.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 2`](#sink_oneOf_i5_routes_items_proof_oneOf_i2)
-        - [8.6.3.1.7. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > sink`](#sink_oneOf_i5_routes_items_sink)
-    - [8.6.4. Property `AgentConfig > sink > oneOf > item 5 > type`](#sink_oneOf_i5_type)
-- [9. Property `AgentConfig > sources`](#sources)
-  - [9.1. AgentConfig > sources > SourceSection](#sources_items)
-    - [9.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`](#sources_items_oneOf_i0)
-      - [9.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > clean_removed_secs`](#sources_items_oneOf_i0_clean_removed_secs)
-      - [9.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding`](#sources_items_oneOf_i0_encoding)
-        - [9.1.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 0`](#sources_items_oneOf_i0_encoding_oneOf_i0)
-        - [9.1.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 1`](#sources_items_oneOf_i0_encoding_oneOf_i1)
-        - [9.1.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 2`](#sources_items_oneOf_i0_encoding_oneOf_i2)
-        - [9.1.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 3`](#sources_items_oneOf_i0_encoding_oneOf_i3)
-        - [9.1.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 4`](#sources_items_oneOf_i0_encoding_oneOf_i4)
-        - [9.1.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 5`](#sources_items_oneOf_i0_encoding_oneOf_i5)
-        - [9.1.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 6`](#sources_items_oneOf_i0_encoding_oneOf_i6)
-        - [9.1.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 7`](#sources_items_oneOf_i0_encoding_oneOf_i7)
-        - [9.1.1.2.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 8`](#sources_items_oneOf_i0_encoding_oneOf_i8)
-        - [9.1.1.2.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 9`](#sources_items_oneOf_i0_encoding_oneOf_i9)
-        - [9.1.1.2.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 10`](#sources_items_oneOf_i0_encoding_oneOf_i10)
-        - [9.1.1.2.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 11`](#sources_items_oneOf_i0_encoding_oneOf_i11)
-        - [9.1.1.2.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 12`](#sources_items_oneOf_i0_encoding_oneOf_i12)
-        - [9.1.1.2.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 13`](#sources_items_oneOf_i0_encoding_oneOf_i13)
-        - [9.1.1.2.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 14`](#sources_items_oneOf_i0_encoding_oneOf_i14)
-        - [9.1.1.2.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 15`](#sources_items_oneOf_i0_encoding_oneOf_i15)
-        - [9.1.1.2.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 16`](#sources_items_oneOf_i0_encoding_oneOf_i16)
-        - [9.1.1.2.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 17`](#sources_items_oneOf_i0_encoding_oneOf_i17)
-        - [9.1.1.2.19. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 18`](#sources_items_oneOf_i0_encoding_oneOf_i18)
-        - [9.1.1.2.20. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 19`](#sources_items_oneOf_i0_encoding_oneOf_i19)
-        - [9.1.1.2.21. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 20`](#sources_items_oneOf_i0_encoding_oneOf_i20)
-      - [9.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > exclude`](#sources_items_oneOf_i0_exclude)
-        - [9.1.1.3.1. AgentConfig > sources > sources items > oneOf > item 0 > exclude > exclude items](#sources_items_oneOf_i0_exclude_items)
-      - [9.1.1.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > filters`](#sources_items_oneOf_i0_filters)
-        - [9.1.1.4.1. AgentConfig > sources > sources items > oneOf > item 0 > filters > FilterSection](#sources_items_oneOf_i0_filters_items)
-      - [9.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > follow_symlinks`](#sources_items_oneOf_i0_follow_symlinks)
-      - [9.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format`](#sources_items_oneOf_i0_format)
-        - [9.1.1.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 0`](#sources_items_oneOf_i0_format_oneOf_i0)
-        - [9.1.1.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 1`](#sources_items_oneOf_i0_format_oneOf_i1)
-        - [9.1.1.6.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2`](#sources_items_oneOf_i0_format_oneOf_i2)
-          - [9.1.1.6.3.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv`](#sources_items_oneOf_i0_format_oneOf_i2_csv)
-            - [9.1.1.6.3.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns`](#sources_items_oneOf_i0_format_oneOf_i2_csv_columns)
-              - [9.1.1.6.3.1.1.1. AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns > columns items](#sources_items_oneOf_i0_format_oneOf_i2_csv_columns_items)
-            - [9.1.1.6.3.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > header`](#sources_items_oneOf_i0_format_oneOf_i2_csv_header)
-        - [9.1.1.6.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 3`](#sources_items_oneOf_i0_format_oneOf_i3)
-        - [9.1.1.6.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 4`](#sources_items_oneOf_i0_format_oneOf_i4)
-        - [9.1.1.6.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5`](#sources_items_oneOf_i0_format_oneOf_i5)
-          - [9.1.1.6.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug)
-            - [9.1.1.6.6.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order)
-              - [9.1.1.6.6.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0)
-              - [9.1.1.6.6.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1)
-              - [9.1.1.6.6.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2)
-      - [9.1.1.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity`](#sources_items_oneOf_i0_identity)
-        - [9.1.1.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 0`](#sources_items_oneOf_i0_identity_oneOf_i0)
-        - [9.1.1.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 1`](#sources_items_oneOf_i0_identity_oneOf_i1)
-        - [9.1.1.7.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 2`](#sources_items_oneOf_i0_identity_oneOf_i2)
-      - [9.1.1.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > ignore_older_secs`](#sources_items_oneOf_i0_ignore_older_secs)
-      - [9.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > include`](#sources_items_oneOf_i0_include)
-        - [9.1.1.9.1. AgentConfig > sources > sources items > oneOf > item 0 > include > include items](#sources_items_oneOf_i0_include_items)
-      - [9.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_events_per_sec`](#sources_items_oneOf_i0_max_events_per_sec)
-      - [9.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`](#sources_items_oneOf_i0_max_line_bytes)
-      - [9.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`](#sources_items_oneOf_i0_multiline)
-        - [9.1.1.12.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`](#sources_items_oneOf_i0_multiline_anyOf_i0)
-          - [9.1.1.12.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_lines)
-          - [9.1.1.12.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms)
-          - [9.1.1.12.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`](#sources_items_oneOf_i0_multiline_anyOf_i0_start)
-        - [9.1.1.12.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`](#sources_items_oneOf_i0_multiline_anyOf_i1)
-      - [9.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`](#sources_items_oneOf_i0_name)
-      - [9.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`](#sources_items_oneOf_i0_paths)
-        - [9.1.1.14.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items](#sources_items_oneOf_i0_paths_items)
-      - [9.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`](#sources_items_oneOf_i0_poll_ms)
-      - [9.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`](#sources_items_oneOf_i0_scan_ms)
-      - [9.1.1.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`](#sources_items_oneOf_i0_start)
-        - [9.1.1.17.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
-        - [9.1.1.17.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
-      - [9.1.1.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`](#sources_items_oneOf_i0_type)
-    - [9.1.2. Property `AgentConfig > sources > sources items > oneOf > item 1`](#sources_items_oneOf_i1)
-      - [9.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`](#sources_items_oneOf_i1_channel)
-      - [9.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 1 > filters`](#sources_items_oneOf_i1_filters)
-        - [9.1.2.2.1. AgentConfig > sources > sources items > oneOf > item 1 > filters > FilterSection](#sources_items_oneOf_i1_filters_items)
-      - [9.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`](#sources_items_oneOf_i1_name)
-      - [9.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 1 > optional_channels`](#sources_items_oneOf_i1_optional_channels)
-        - [9.1.2.4.1. AgentConfig > sources > sources items > oneOf > item 1 > optional_channels > optional_channels items](#sources_items_oneOf_i1_optional_channels_items)
-      - [9.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 1 > query`](#sources_items_oneOf_i1_query)
-      - [9.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > query_list`](#sources_items_oneOf_i1_query_list)
-      - [9.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`](#sources_items_oneOf_i1_start)
-        - [9.1.2.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
-        - [9.1.2.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
-      - [9.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`](#sources_items_oneOf_i1_type)
-    - [9.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`](#sources_items_oneOf_i2)
-      - [9.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > filters`](#sources_items_oneOf_i2_filters)
-        - [9.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > filters > FilterSection](#sources_items_oneOf_i2_filters_items)
-      - [9.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`](#sources_items_oneOf_i2_matches)
-        - [9.1.3.2.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items](#sources_items_oneOf_i2_matches_items)
-      - [9.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`](#sources_items_oneOf_i2_name)
-      - [9.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`](#sources_items_oneOf_i2_start)
-        - [9.1.3.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
-        - [9.1.3.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
-      - [9.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`](#sources_items_oneOf_i2_type)
-      - [9.1.3.6. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
-        - [9.1.3.6.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
-    - [9.1.4. Property `AgentConfig > sources > sources items > oneOf > item 3`](#sources_items_oneOf_i3)
-      - [9.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`](#sources_items_oneOf_i3_filters)
-        - [9.1.4.1.1. AgentConfig > sources > sources items > oneOf > item 3 > filters > FilterSection](#sources_items_oneOf_i3_filters_items)
-      - [9.1.4.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > name`](#sources_items_oneOf_i3_name)
-      - [9.1.4.3. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream`](#sources_items_oneOf_i3_stream)
-        - [9.1.4.3.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 0`](#sources_items_oneOf_i3_stream_oneOf_i0)
-        - [9.1.4.3.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 1`](#sources_items_oneOf_i3_stream_oneOf_i1)
-      - [9.1.4.4. Property `AgentConfig > sources > sources items > oneOf > item 3 > type`](#sources_items_oneOf_i3_type)
-    - [9.1.5. Property `AgentConfig > sources > sources items > oneOf > item 4`](#sources_items_oneOf_i4)
-      - [9.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 4 > filters`](#sources_items_oneOf_i4_filters)
-        - [9.1.5.1.1. AgentConfig > sources > sources items > oneOf > item 4 > filters > FilterSection](#sources_items_oneOf_i4_filters_items)
-      - [9.1.5.2. Property `AgentConfig > sources > sources items > oneOf > item 4 > name`](#sources_items_oneOf_i4_name)
-      - [9.1.5.3. Property `AgentConfig > sources > sources items > oneOf > item 4 > predicate`](#sources_items_oneOf_i4_predicate)
-      - [9.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 4 > start`](#sources_items_oneOf_i4_start)
-        - [9.1.5.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
-        - [9.1.5.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
-      - [9.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 4 > type`](#sources_items_oneOf_i4_type)
-- [10. Property `AgentConfig > spool`](#spool)
-  - [10.1. Property `AgentConfig > spool > enabled`](#spool_enabled)
-  - [10.2. Property `AgentConfig > spool > max_mb`](#spool_max_mb)
-  - [10.3. Property `AgentConfig > spool > sync_interval_ms`](#spool_sync_interval_ms)
-  - [10.4. Property `AgentConfig > spool > when_full`](#spool_when_full)
-- [11. Property `AgentConfig > state_dir`](#state_dir)
-- [12. Property `AgentConfig > tap`](#tap)
-  - [12.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
+- [2. Property `AgentConfig > checks`](#checks)
+  - [2.1. Property `AgentConfig > checks > interval_secs`](#checks_interval_secs)
+  - [2.2. Property `AgentConfig > checks > site`](#checks_site)
+    - [2.2.1. AgentConfig > checks > site > site items](#checks_site_items)
+  - [2.3. Property `AgentConfig > checks > tls`](#checks_tls)
+    - [2.3.1. Property `AgentConfig > checks > tls > enabled`](#checks_tls_enabled)
+    - [2.3.2. Property `AgentConfig > checks > tls > live`](#checks_tls_live)
+    - [2.3.3. Property `AgentConfig > checks > tls > profile`](#checks_tls_profile)
+      - [2.3.3.1. Property `AgentConfig > checks > tls > profile > anyOf > item 0`](#checks_tls_profile_anyOf_i0)
+      - [2.3.3.2. Property `AgentConfig > checks > tls > profile > anyOf > item 1`](#checks_tls_profile_anyOf_i1)
+- [3. Property `AgentConfig > collection`](#collection)
+  - [3.1. Property `AgentConfig > collection > budget`](#collection_budget)
+    - [3.1.1. Property `AgentConfig > collection > budget > eps`](#collection_budget_eps)
+  - [3.2. Property `AgentConfig > collection > keep_credentials`](#collection_keep_credentials)
+  - [3.3. Property `AgentConfig > collection > level`](#collection_level)
+    - [3.3.1. Property `AgentConfig > collection > level > oneOf > item 0`](#collection_level_oneOf_i0)
+    - [3.3.2. Property `AgentConfig > collection > level > oneOf > item 1`](#collection_level_oneOf_i1)
+    - [3.3.3. Property `AgentConfig > collection > level > oneOf > item 2`](#collection_level_oneOf_i2)
+    - [3.3.4. Property `AgentConfig > collection > level > oneOf > item 3`](#collection_level_oneOf_i3)
+  - [3.4. Property `AgentConfig > collection > overlays`](#collection_overlays)
+    - [3.4.1. Property `AgentConfig > collection > overlays > add`](#collection_overlays_add)
+      - [3.4.1.1. AgentConfig > collection > overlays > add > Overlay](#collection_overlays_add_items)
+        - [3.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`](#collection_overlays_add_items_oneOf_i0)
+        - [3.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`](#collection_overlays_add_items_oneOf_i1)
+        - [3.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`](#collection_overlays_add_items_oneOf_i2)
+    - [3.4.2. Property `AgentConfig > collection > overlays > remove`](#collection_overlays_remove)
+      - [3.4.2.1. AgentConfig > collection > overlays > remove > Overlay](#collection_overlays_remove_items)
+- [4. Property `AgentConfig > discover`](#discover)
+  - [4.1. Property `AgentConfig > discover > definitions`](#discover_definitions)
+    - [4.1.1. AgentConfig > discover > definitions > definitions items](#discover_definitions_items)
+  - [4.2. Property `AgentConfig > discover > exclude`](#discover_exclude)
+    - [4.2.1. AgentConfig > discover > exclude > exclude items](#discover_exclude_items)
+  - [4.3. Property `AgentConfig > discover > overrides`](#discover_overrides)
+    - [4.3.1. Property `AgentConfig > discover > overrides > ServiceOverride`](#discover_overrides_additionalProperties)
+      - [4.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`](#discover_overrides_additionalProperties_config)
+      - [4.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters`](#discover_overrides_additionalProperties_filters)
+        - [4.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection](#discover_overrides_additionalProperties_filters_items)
+          - [4.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`](#discover_overrides_additionalProperties_filters_items_action)
+            - [4.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i0)
+            - [4.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i1)
+            - [4.3.1.2.1.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i2)
+            - [4.3.1.2.1.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 3`](#discover_overrides_additionalProperties_filters_items_action_oneOf_i3)
+          - [4.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`](#discover_overrides_additionalProperties_filters_items_expression)
+          - [4.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`](#discover_overrides_additionalProperties_filters_items_field)
+          - [4.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields`](#discover_overrides_additionalProperties_filters_items_fields)
+            - [4.3.1.2.1.4.1. AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields > fields items](#discover_overrides_additionalProperties_filters_items_fields_items)
+          - [4.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode`](#discover_overrides_additionalProperties_filters_items_mode)
+            - [4.3.1.2.1.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > ScrubModeSection`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0)
+              - [4.3.1.2.1.5.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0)
+              - [4.3.1.2.1.5.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1)
+              - [4.3.1.2.1.5.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2)
+            - [4.3.1.2.1.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 1`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i1)
+          - [4.3.1.2.1.6. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`](#discover_overrides_additionalProperties_filters_items_pattern)
+          - [4.3.1.2.1.7. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`](#discover_overrides_additionalProperties_filters_items_replace)
+      - [4.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`](#discover_overrides_additionalProperties_paths)
+        - [4.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items](#discover_overrides_additionalProperties_paths_items)
+      - [4.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`](#discover_overrides_additionalProperties_profile)
+  - [4.4. Property `AgentConfig > discover > rescan_secs`](#discover_rescan_secs)
+  - [4.5. Property `AgentConfig > discover > services`](#discover_services)
+    - [4.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`](#discover_services_anyOf_i0)
+      - [4.5.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`](#discover_services_anyOf_i0_oneOf_i0)
+      - [4.5.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`](#discover_services_anyOf_i0_oneOf_i1)
+    - [4.5.2. Property `AgentConfig > discover > services > anyOf > item 1`](#discover_services_anyOf_i1)
+      - [4.5.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items](#discover_services_anyOf_i1_items)
+- [5. Property `AgentConfig > log`](#log)
+  - [5.1. Property `AgentConfig > log > level`](#log_level)
+    - [5.1.1. Property `AgentConfig > log > level > oneOf > item 0`](#log_level_oneOf_i0)
+    - [5.1.2. Property `AgentConfig > log > level > oneOf > item 1`](#log_level_oneOf_i1)
+    - [5.1.3. Property `AgentConfig > log > level > oneOf > item 2`](#log_level_oneOf_i2)
+    - [5.1.4. Property `AgentConfig > log > level > oneOf > item 3`](#log_level_oneOf_i3)
+    - [5.1.5. Property `AgentConfig > log > level > oneOf > item 4`](#log_level_oneOf_i4)
+- [6. Property `AgentConfig > metrics`](#metrics)
+  - [6.1. Property `AgentConfig > metrics > enabled`](#metrics_enabled)
+  - [6.2. Property `AgentConfig > metrics > host`](#metrics_host)
+    - [6.2.1. Property `AgentConfig > metrics > host > enabled`](#metrics_host_enabled)
+    - [6.2.2. Property `AgentConfig > metrics > host > filesystems`](#metrics_host_filesystems)
+      - [6.2.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`](#metrics_host_filesystems_exclude_mountpoints)
+        - [6.2.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items](#metrics_host_filesystems_exclude_mountpoints_items)
+      - [6.2.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`](#metrics_host_filesystems_exclude_types)
+        - [6.2.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items](#metrics_host_filesystems_exclude_types_items)
+      - [6.2.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`](#metrics_host_filesystems_include_mountpoints)
+        - [6.2.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items](#metrics_host_filesystems_include_mountpoints_items)
+      - [6.2.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`](#metrics_host_filesystems_include_types)
+        - [6.2.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items](#metrics_host_filesystems_include_types_items)
+    - [6.2.3. Property `AgentConfig > metrics > host > interfaces`](#metrics_host_interfaces)
+      - [6.2.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`](#metrics_host_interfaces_exclude)
+        - [6.2.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items](#metrics_host_interfaces_exclude_items)
+      - [6.2.3.2. Property `AgentConfig > metrics > host > interfaces > include`](#metrics_host_interfaces_include)
+        - [6.2.3.2.1. AgentConfig > metrics > host > interfaces > include > include items](#metrics_host_interfaces_include_items)
+  - [6.3. Property `AgentConfig > metrics > interval_secs`](#metrics_interval_secs)
+  - [6.4. Property `AgentConfig > metrics > otlp`](#metrics_otlp)
+    - [6.4.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`](#metrics_otlp_anyOf_i0)
+      - [6.4.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`](#metrics_otlp_anyOf_i0_endpoint)
+      - [6.4.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`](#metrics_otlp_anyOf_i0_filters)
+        - [6.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection](#metrics_otlp_anyOf_i0_filters_items)
+      - [6.4.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`](#metrics_otlp_anyOf_i0_gzip)
+      - [6.4.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`](#metrics_otlp_anyOf_i0_headers)
+        - [6.4.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`](#metrics_otlp_anyOf_i0_headers_additionalProperties)
+      - [6.4.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`](#metrics_otlp_anyOf_i0_protocol)
+        - [6.4.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
+        - [6.4.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
+      - [6.4.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`](#metrics_otlp_anyOf_i0_proxy)
+      - [6.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`](#metrics_otlp_anyOf_i0_timeout_ms)
+      - [6.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`](#metrics_otlp_anyOf_i0_tls)
+        - [6.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+        - [6.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+          - [6.4.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+            - [6.4.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+              - [6.4.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+                - [6.4.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+                - [6.4.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                  - [6.4.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+              - [6.4.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+            - [6.4.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+              - [6.4.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+              - [6.4.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+            - [6.4.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+            - [6.4.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+            - [6.4.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+              - [6.4.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+              - [6.4.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+            - [6.4.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+              - [6.4.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+              - [6.4.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+          - [6.4.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+        - [6.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+        - [6.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+          - [6.4.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+        - [6.4.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+          - [6.4.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+          - [6.4.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+          - [6.4.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`](#metrics_otlp_anyOf_i1)
+- [7. Property `AgentConfig > pipeline`](#pipeline)
+  - [7.1. Property `AgentConfig > pipeline > allow_complex_filters`](#pipeline_allow_complex_filters)
+  - [7.2. Property `AgentConfig > pipeline > attempt_timeout_ms`](#pipeline_attempt_timeout_ms)
+  - [7.3. Property `AgentConfig > pipeline > backoff_max_secs`](#pipeline_backoff_max_secs)
+  - [7.4. Property `AgentConfig > pipeline > cpu_cap_percent`](#pipeline_cpu_cap_percent)
+  - [7.5. Property `AgentConfig > pipeline > heartbeat_secs`](#pipeline_heartbeat_secs)
+  - [7.6. Property `AgentConfig > pipeline > max_bytes`](#pipeline_max_bytes)
+  - [7.7. Property `AgentConfig > pipeline > max_events`](#pipeline_max_events)
+  - [7.8. Property `AgentConfig > pipeline > max_wait_ms`](#pipeline_max_wait_ms)
+  - [7.9. Property `AgentConfig > pipeline > memory_limit_mb`](#pipeline_memory_limit_mb)
+  - [7.10. Property `AgentConfig > pipeline > sink_failing_secs`](#pipeline_sink_failing_secs)
+- [8. Property `AgentConfig > scrub`](#scrub)
+  - [8.1. Property `AgentConfig > scrub > allow_values`](#scrub_allow_values)
+    - [8.1.1. AgentConfig > scrub > allow_values > AllowValuesSection](#scrub_allow_values_items)
+      - [8.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`](#scrub_allow_values_items_regexes)
+        - [8.1.1.1.1. AgentConfig > scrub > allow_values > allow_values items > regexes > regexes items](#scrub_allow_values_items_regexes_items)
+      - [8.1.1.2. Property `AgentConfig > scrub > allow_values > allow_values items > rules`](#scrub_allow_values_items_rules)
+        - [8.1.1.2.1. AgentConfig > scrub > allow_values > allow_values items > rules > rules items](#scrub_allow_values_items_rules_items)
+      - [8.1.1.3. Property `AgentConfig > scrub > allow_values > allow_values items > stopwords`](#scrub_allow_values_items_stopwords)
+        - [8.1.1.3.1. AgentConfig > scrub > allow_values > allow_values items > stopwords > stopwords items](#scrub_allow_values_items_stopwords_items)
+  - [8.2. Property `AgentConfig > scrub > except_fields`](#scrub_except_fields)
+    - [8.2.1. AgentConfig > scrub > except_fields > except_fields items](#scrub_except_fields_items)
+  - [8.3. Property `AgentConfig > scrub > exclude_rules`](#scrub_exclude_rules)
+    - [8.3.1. AgentConfig > scrub > exclude_rules > exclude_rules items](#scrub_exclude_rules_items)
+  - [8.4. Property `AgentConfig > scrub > hash_key_file`](#scrub_hash_key_file)
+  - [8.5. Property `AgentConfig > scrub > mode`](#scrub_mode)
+    - [8.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0)
+    - [8.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1)
+    - [8.5.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2)
+  - [8.6. Property `AgentConfig > scrub > pii`](#scrub_pii)
+  - [8.7. Property `AgentConfig > scrub > redaction`](#scrub_redaction)
+    - [8.7.1. Property `AgentConfig > scrub > redaction > oneOf > item 0`](#scrub_redaction_oneOf_i0)
+    - [8.7.2. Property `AgentConfig > scrub > redaction > oneOf > item 1`](#scrub_redaction_oneOf_i1)
+  - [8.8. Property `AgentConfig > scrub > secrets`](#scrub_secrets)
+- [9. Property `AgentConfig > sink`](#sink)
+  - [9.1. Property `AgentConfig > sink > oneOf > item 0`](#sink_oneOf_i0)
+    - [9.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`](#sink_oneOf_i0_body)
+      - [9.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 0`](#sink_oneOf_i0_body_oneOf_i0)
+      - [9.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 1`](#sink_oneOf_i0_body_oneOf_i1)
+      - [9.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 2`](#sink_oneOf_i0_body_oneOf_i2)
+    - [9.1.2. Property `AgentConfig > sink > oneOf > item 0 > delivered_status`](#sink_oneOf_i0_delivered_status)
+      - [9.1.2.1. AgentConfig > sink > oneOf > item 0 > delivered_status > delivered_status items](#sink_oneOf_i0_delivered_status_items)
+    - [9.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints`](#sink_oneOf_i0_endpoints)
+      - [9.1.3.1. AgentConfig > sink > oneOf > item 0 > endpoints > EndpointSection](#sink_oneOf_i0_endpoints_items)
+        - [9.1.3.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth`](#sink_oneOf_i0_endpoints_items_auth)
+          - [9.1.3.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i0)
+            - [9.1.3.1.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0 > type`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i0_type)
+          - [9.1.3.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1)
+            - [9.1.3.1.1.2.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password)
+            - [9.1.3.1.1.2.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password_file`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password_file)
+            - [9.1.3.1.1.2.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > type`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type)
+            - [9.1.3.1.1.2.4. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > user`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user)
+          - [9.1.3.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2)
+            - [9.1.3.1.1.3.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token)
+            - [9.1.3.1.1.3.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token_file`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file)
+            - [9.1.3.1.1.3.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > type`](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type)
+        - [9.1.3.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > url`](#sink_oneOf_i0_endpoints_items_url)
+    - [9.1.4. Property `AgentConfig > sink > oneOf > item 0 > filters`](#sink_oneOf_i0_filters)
+      - [9.1.4.1. AgentConfig > sink > oneOf > item 0 > filters > FilterSection](#sink_oneOf_i0_filters_items)
+    - [9.1.5. Property `AgentConfig > sink > oneOf > item 0 > gzip`](#sink_oneOf_i0_gzip)
+    - [9.1.6. Property `AgentConfig > sink > oneOf > item 0 > headers`](#sink_oneOf_i0_headers)
+      - [9.1.6.1. Property `AgentConfig > sink > oneOf > item 0 > headers > additionalProperties`](#sink_oneOf_i0_headers_additionalProperties)
+    - [9.1.7. Property `AgentConfig > sink > oneOf > item 0 > proxy`](#sink_oneOf_i0_proxy)
+    - [9.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`](#sink_oneOf_i0_tls)
+      - [9.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [9.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [9.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [9.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [9.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [9.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [9.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [9.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [9.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [9.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [9.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [9.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [9.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [9.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [9.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [9.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [9.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [9.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [9.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [9.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [9.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [9.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [9.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [9.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [9.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [9.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [9.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [9.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [9.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`](#sink_oneOf_i0_type)
+  - [9.2. Property `AgentConfig > sink > oneOf > item 1`](#sink_oneOf_i1)
+    - [9.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`](#sink_oneOf_i1_address)
+    - [9.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`](#sink_oneOf_i1_allow_insecure_transport)
+    - [9.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`](#sink_oneOf_i1_facility)
+    - [9.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`](#sink_oneOf_i1_filters)
+      - [9.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection](#sink_oneOf_i1_filters_items)
+    - [9.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`](#sink_oneOf_i1_max_message_bytes)
+    - [9.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`](#sink_oneOf_i1_tls)
+      - [9.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [9.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [9.2.6.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [9.2.6.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [9.2.6.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [9.2.6.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [9.2.6.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [9.2.6.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [9.2.6.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [9.2.6.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [9.2.6.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [9.2.6.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [9.2.6.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [9.2.6.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [9.2.6.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [9.2.6.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [9.2.6.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [9.2.6.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [9.2.6.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [9.2.6.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [9.2.6.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [9.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [9.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [9.2.6.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [9.2.6.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [9.2.6.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [9.2.6.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [9.2.6.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [9.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`](#sink_oneOf_i1_transport)
+      - [9.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`](#sink_oneOf_i1_transport_oneOf_i0)
+      - [9.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`](#sink_oneOf_i1_transport_oneOf_i1)
+    - [9.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`](#sink_oneOf_i1_type)
+  - [9.3. Property `AgentConfig > sink > oneOf > item 2`](#sink_oneOf_i2)
+    - [9.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`](#sink_oneOf_i2_connect_timeout_ms)
+    - [9.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`](#sink_oneOf_i2_filters)
+      - [9.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection](#sink_oneOf_i2_filters_items)
+    - [9.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`](#sink_oneOf_i2_tls)
+      - [9.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [9.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [9.3.3.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [9.3.3.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [9.3.3.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [9.3.3.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [9.3.3.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [9.3.3.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [9.3.3.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [9.3.3.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [9.3.3.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [9.3.3.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [9.3.3.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [9.3.3.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [9.3.3.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [9.3.3.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [9.3.3.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [9.3.3.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [9.3.3.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [9.3.3.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [9.3.3.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [9.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [9.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [9.3.3.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [9.3.3.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [9.3.3.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [9.3.3.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [9.3.3.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [9.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`](#sink_oneOf_i2_type)
+    - [9.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`](#sink_oneOf_i2_url)
+  - [9.4. Property `AgentConfig > sink > oneOf > item 3`](#sink_oneOf_i3)
+    - [9.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`](#sink_oneOf_i3_endpoint)
+    - [9.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`](#sink_oneOf_i3_filters)
+      - [9.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection](#sink_oneOf_i3_filters_items)
+    - [9.4.3. Property `AgentConfig > sink > oneOf > item 3 > gzip`](#sink_oneOf_i3_gzip)
+    - [9.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`](#sink_oneOf_i3_headers)
+      - [9.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`](#sink_oneOf_i3_headers_additionalProperties)
+    - [9.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`](#sink_oneOf_i3_protocol)
+      - [9.4.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`](#metrics_otlp_anyOf_i0_protocol_oneOf_i0)
+      - [9.4.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`](#metrics_otlp_anyOf_i0_protocol_oneOf_i1)
+    - [9.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`](#sink_oneOf_i3_proxy)
+    - [9.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`](#sink_oneOf_i3_timeout_ms)
+    - [9.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`](#sink_oneOf_i3_tls)
+      - [9.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`](#metrics_otlp_anyOf_i0_tls_client_identity)
+      - [9.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`](#metrics_otlp_anyOf_i0_tls_exception)
+        - [9.4.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0)
+          - [9.4.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers)
+            - [9.4.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)
+              - [9.4.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0)
+              - [9.4.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1)
+                - [9.4.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items)
+            - [9.4.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1)
+          - [9.4.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups)
+            - [9.4.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)
+            - [9.4.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1)
+          - [9.4.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name)
+          - [9.4.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason)
+          - [9.4.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures)
+            - [9.4.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)
+            - [9.4.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1)
+          - [9.4.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions)
+            - [9.4.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)
+            - [9.4.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1)
+        - [9.4.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)
+      - [9.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`](#metrics_otlp_anyOf_i0_tls_exclusive)
+      - [9.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`](#metrics_otlp_anyOf_i0_tls_extra_ca)
+        - [9.4.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items)
+      - [9.4.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`](#metrics_otlp_anyOf_i0_tls_profile)
+        - [9.4.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i0)
+        - [9.4.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1)
+        - [9.4.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2)
+    - [9.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`](#sink_oneOf_i3_type)
+  - [9.5. Property `AgentConfig > sink > oneOf > item 4`](#sink_oneOf_i4)
+    - [9.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`](#sink_oneOf_i4_filters)
+      - [9.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection](#sink_oneOf_i4_filters_items)
+    - [9.5.2. Property `AgentConfig > sink > oneOf > item 4 > keep`](#sink_oneOf_i4_keep)
+    - [9.5.3. Property `AgentConfig > sink > oneOf > item 4 > max_bytes`](#sink_oneOf_i4_max_bytes)
+    - [9.5.4. Property `AgentConfig > sink > oneOf > item 4 > path`](#sink_oneOf_i4_path)
+    - [9.5.5. Property `AgentConfig > sink > oneOf > item 4 > type`](#sink_oneOf_i4_type)
+  - [9.6. Property `AgentConfig > sink > oneOf > item 5`](#sink_oneOf_i5)
+    - [9.6.1. Property `AgentConfig > sink > oneOf > item 5 > filters`](#sink_oneOf_i5_filters)
+      - [9.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection](#sink_oneOf_i5_filters_items)
+    - [9.6.2. Property `AgentConfig > sink > oneOf > item 5 > metered`](#sink_oneOf_i5_metered)
+      - [9.6.2.1. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 0`](#sink_oneOf_i5_metered_oneOf_i0)
+      - [9.6.2.2. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 1`](#sink_oneOf_i5_metered_oneOf_i1)
+    - [9.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes`](#sink_oneOf_i5_routes)
+      - [9.6.3.1. AgentConfig > sink > oneOf > item 5 > routes > RouteSection](#sink_oneOf_i5_routes_items)
+        - [9.6.3.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > beacon`](#sink_oneOf_i5_routes_items_beacon)
+        - [9.6.3.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked`](#sink_oneOf_i5_routes_items_checked)
+          - [9.6.3.1.2.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > CheckedSection`](#sink_oneOf_i5_routes_items_checked_anyOf_i0)
+            - [9.6.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac`](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac)
+              - [9.6.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items)
+            - [9.6.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets`](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets)
+              - [9.6.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items)
+          - [9.6.3.1.2.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 1`](#sink_oneOf_i5_routes_items_checked_anyOf_i1)
+        - [9.6.3.1.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns`](#sink_oneOf_i5_routes_items_dns)
+          - [9.6.3.1.3.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback`](#sink_oneOf_i5_routes_items_dns_fallback)
+            - [9.6.3.1.3.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback > fallback items](#sink_oneOf_i5_routes_items_dns_fallback_items)
+          - [9.6.3.1.3.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers`](#sink_oneOf_i5_routes_items_dns_servers)
+            - [9.6.3.1.3.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers > servers items](#sink_oneOf_i5_routes_items_dns_servers_items)
+        - [9.6.3.1.4. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > name`](#sink_oneOf_i5_routes_items_name)
+        - [9.6.3.1.5. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > pin`](#sink_oneOf_i5_routes_items_pin)
+          - [9.6.3.1.5.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > pin > pin items](#sink_oneOf_i5_routes_items_pin_items)
+        - [9.6.3.1.6. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof`](#sink_oneOf_i5_routes_items_proof)
+          - [9.6.3.1.6.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 0`](#sink_oneOf_i5_routes_items_proof_oneOf_i0)
+          - [9.6.3.1.6.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 1`](#sink_oneOf_i5_routes_items_proof_oneOf_i1)
+          - [9.6.3.1.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 2`](#sink_oneOf_i5_routes_items_proof_oneOf_i2)
+        - [9.6.3.1.7. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > sink`](#sink_oneOf_i5_routes_items_sink)
+    - [9.6.4. Property `AgentConfig > sink > oneOf > item 5 > type`](#sink_oneOf_i5_type)
+- [10. Property `AgentConfig > sources`](#sources)
+  - [10.1. AgentConfig > sources > SourceSection](#sources_items)
+    - [10.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`](#sources_items_oneOf_i0)
+      - [10.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > clean_removed_secs`](#sources_items_oneOf_i0_clean_removed_secs)
+      - [10.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding`](#sources_items_oneOf_i0_encoding)
+        - [10.1.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 0`](#sources_items_oneOf_i0_encoding_oneOf_i0)
+        - [10.1.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 1`](#sources_items_oneOf_i0_encoding_oneOf_i1)
+        - [10.1.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 2`](#sources_items_oneOf_i0_encoding_oneOf_i2)
+        - [10.1.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 3`](#sources_items_oneOf_i0_encoding_oneOf_i3)
+        - [10.1.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 4`](#sources_items_oneOf_i0_encoding_oneOf_i4)
+        - [10.1.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 5`](#sources_items_oneOf_i0_encoding_oneOf_i5)
+        - [10.1.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 6`](#sources_items_oneOf_i0_encoding_oneOf_i6)
+        - [10.1.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 7`](#sources_items_oneOf_i0_encoding_oneOf_i7)
+        - [10.1.1.2.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 8`](#sources_items_oneOf_i0_encoding_oneOf_i8)
+        - [10.1.1.2.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 9`](#sources_items_oneOf_i0_encoding_oneOf_i9)
+        - [10.1.1.2.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 10`](#sources_items_oneOf_i0_encoding_oneOf_i10)
+        - [10.1.1.2.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 11`](#sources_items_oneOf_i0_encoding_oneOf_i11)
+        - [10.1.1.2.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 12`](#sources_items_oneOf_i0_encoding_oneOf_i12)
+        - [10.1.1.2.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 13`](#sources_items_oneOf_i0_encoding_oneOf_i13)
+        - [10.1.1.2.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 14`](#sources_items_oneOf_i0_encoding_oneOf_i14)
+        - [10.1.1.2.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 15`](#sources_items_oneOf_i0_encoding_oneOf_i15)
+        - [10.1.1.2.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 16`](#sources_items_oneOf_i0_encoding_oneOf_i16)
+        - [10.1.1.2.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 17`](#sources_items_oneOf_i0_encoding_oneOf_i17)
+        - [10.1.1.2.19. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 18`](#sources_items_oneOf_i0_encoding_oneOf_i18)
+        - [10.1.1.2.20. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 19`](#sources_items_oneOf_i0_encoding_oneOf_i19)
+        - [10.1.1.2.21. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 20`](#sources_items_oneOf_i0_encoding_oneOf_i20)
+      - [10.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > exclude`](#sources_items_oneOf_i0_exclude)
+        - [10.1.1.3.1. AgentConfig > sources > sources items > oneOf > item 0 > exclude > exclude items](#sources_items_oneOf_i0_exclude_items)
+      - [10.1.1.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > filters`](#sources_items_oneOf_i0_filters)
+        - [10.1.1.4.1. AgentConfig > sources > sources items > oneOf > item 0 > filters > FilterSection](#sources_items_oneOf_i0_filters_items)
+      - [10.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > follow_symlinks`](#sources_items_oneOf_i0_follow_symlinks)
+      - [10.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format`](#sources_items_oneOf_i0_format)
+        - [10.1.1.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 0`](#sources_items_oneOf_i0_format_oneOf_i0)
+        - [10.1.1.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 1`](#sources_items_oneOf_i0_format_oneOf_i1)
+        - [10.1.1.6.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2`](#sources_items_oneOf_i0_format_oneOf_i2)
+          - [10.1.1.6.3.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv`](#sources_items_oneOf_i0_format_oneOf_i2_csv)
+            - [10.1.1.6.3.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns`](#sources_items_oneOf_i0_format_oneOf_i2_csv_columns)
+              - [10.1.1.6.3.1.1.1. AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns > columns items](#sources_items_oneOf_i0_format_oneOf_i2_csv_columns_items)
+            - [10.1.1.6.3.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > header`](#sources_items_oneOf_i0_format_oneOf_i2_csv_header)
+        - [10.1.1.6.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 3`](#sources_items_oneOf_i0_format_oneOf_i3)
+        - [10.1.1.6.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 4`](#sources_items_oneOf_i0_format_oneOf_i4)
+        - [10.1.1.6.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5`](#sources_items_oneOf_i0_format_oneOf_i5)
+          - [10.1.1.6.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug)
+            - [10.1.1.6.6.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order)
+              - [10.1.1.6.6.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0)
+              - [10.1.1.6.6.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1)
+              - [10.1.1.6.6.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2)
+      - [10.1.1.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity`](#sources_items_oneOf_i0_identity)
+        - [10.1.1.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 0`](#sources_items_oneOf_i0_identity_oneOf_i0)
+        - [10.1.1.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 1`](#sources_items_oneOf_i0_identity_oneOf_i1)
+        - [10.1.1.7.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 2`](#sources_items_oneOf_i0_identity_oneOf_i2)
+      - [10.1.1.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > ignore_older_secs`](#sources_items_oneOf_i0_ignore_older_secs)
+      - [10.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > include`](#sources_items_oneOf_i0_include)
+        - [10.1.1.9.1. AgentConfig > sources > sources items > oneOf > item 0 > include > include items](#sources_items_oneOf_i0_include_items)
+      - [10.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_events_per_sec`](#sources_items_oneOf_i0_max_events_per_sec)
+      - [10.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`](#sources_items_oneOf_i0_max_line_bytes)
+      - [10.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`](#sources_items_oneOf_i0_multiline)
+        - [10.1.1.12.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`](#sources_items_oneOf_i0_multiline_anyOf_i0)
+          - [10.1.1.12.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_lines)
+          - [10.1.1.12.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`](#sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms)
+          - [10.1.1.12.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`](#sources_items_oneOf_i0_multiline_anyOf_i0_start)
+        - [10.1.1.12.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`](#sources_items_oneOf_i0_multiline_anyOf_i1)
+      - [10.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`](#sources_items_oneOf_i0_name)
+      - [10.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`](#sources_items_oneOf_i0_paths)
+        - [10.1.1.14.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items](#sources_items_oneOf_i0_paths_items)
+      - [10.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`](#sources_items_oneOf_i0_poll_ms)
+      - [10.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`](#sources_items_oneOf_i0_scan_ms)
+      - [10.1.1.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`](#sources_items_oneOf_i0_start)
+        - [10.1.1.17.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [10.1.1.17.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
+      - [10.1.1.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`](#sources_items_oneOf_i0_type)
+    - [10.1.2. Property `AgentConfig > sources > sources items > oneOf > item 1`](#sources_items_oneOf_i1)
+      - [10.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`](#sources_items_oneOf_i1_channel)
+      - [10.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 1 > filters`](#sources_items_oneOf_i1_filters)
+        - [10.1.2.2.1. AgentConfig > sources > sources items > oneOf > item 1 > filters > FilterSection](#sources_items_oneOf_i1_filters_items)
+      - [10.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`](#sources_items_oneOf_i1_name)
+      - [10.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 1 > optional_channels`](#sources_items_oneOf_i1_optional_channels)
+        - [10.1.2.4.1. AgentConfig > sources > sources items > oneOf > item 1 > optional_channels > optional_channels items](#sources_items_oneOf_i1_optional_channels_items)
+      - [10.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 1 > query`](#sources_items_oneOf_i1_query)
+      - [10.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > query_list`](#sources_items_oneOf_i1_query_list)
+      - [10.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`](#sources_items_oneOf_i1_start)
+        - [10.1.2.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [10.1.2.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
+      - [10.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`](#sources_items_oneOf_i1_type)
+    - [10.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`](#sources_items_oneOf_i2)
+      - [10.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > filters`](#sources_items_oneOf_i2_filters)
+        - [10.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > filters > FilterSection](#sources_items_oneOf_i2_filters_items)
+      - [10.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`](#sources_items_oneOf_i2_matches)
+        - [10.1.3.2.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items](#sources_items_oneOf_i2_matches_items)
+      - [10.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`](#sources_items_oneOf_i2_name)
+      - [10.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`](#sources_items_oneOf_i2_start)
+        - [10.1.3.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [10.1.3.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
+      - [10.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`](#sources_items_oneOf_i2_type)
+      - [10.1.3.6. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`](#sources_items_oneOf_i2_units)
+        - [10.1.3.6.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items](#sources_items_oneOf_i2_units_items)
+    - [10.1.4. Property `AgentConfig > sources > sources items > oneOf > item 3`](#sources_items_oneOf_i3)
+      - [10.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`](#sources_items_oneOf_i3_filters)
+        - [10.1.4.1.1. AgentConfig > sources > sources items > oneOf > item 3 > filters > FilterSection](#sources_items_oneOf_i3_filters_items)
+      - [10.1.4.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > name`](#sources_items_oneOf_i3_name)
+      - [10.1.4.3. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream`](#sources_items_oneOf_i3_stream)
+        - [10.1.4.3.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 0`](#sources_items_oneOf_i3_stream_oneOf_i0)
+        - [10.1.4.3.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 1`](#sources_items_oneOf_i3_stream_oneOf_i1)
+      - [10.1.4.4. Property `AgentConfig > sources > sources items > oneOf > item 3 > type`](#sources_items_oneOf_i3_type)
+    - [10.1.5. Property `AgentConfig > sources > sources items > oneOf > item 4`](#sources_items_oneOf_i4)
+      - [10.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 4 > filters`](#sources_items_oneOf_i4_filters)
+        - [10.1.5.1.1. AgentConfig > sources > sources items > oneOf > item 4 > filters > FilterSection](#sources_items_oneOf_i4_filters_items)
+      - [10.1.5.2. Property `AgentConfig > sources > sources items > oneOf > item 4 > name`](#sources_items_oneOf_i4_name)
+      - [10.1.5.3. Property `AgentConfig > sources > sources items > oneOf > item 4 > predicate`](#sources_items_oneOf_i4_predicate)
+      - [10.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 4 > start`](#sources_items_oneOf_i4_start)
+        - [10.1.5.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`](#sources_items_oneOf_i0_start_oneOf_i0)
+        - [10.1.5.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`](#sources_items_oneOf_i0_start_oneOf_i1)
+      - [10.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 4 > type`](#sources_items_oneOf_i4_type)
+- [11. Property `AgentConfig > spool`](#spool)
+  - [11.1. Property `AgentConfig > spool > enabled`](#spool_enabled)
+  - [11.2. Property `AgentConfig > spool > max_mb`](#spool_max_mb)
+  - [11.3. Property `AgentConfig > spool > sync_interval_ms`](#spool_sync_interval_ms)
+  - [11.4. Property `AgentConfig > spool > when_full`](#spool_when_full)
+- [12. Property `AgentConfig > state_dir`](#state_dir)
+- [13. Property `AgentConfig > tap`](#tap)
+  - [13.1. Property `AgentConfig > tap > enabled`](#tap_enabled)
 
 **Title:** AgentConfig
 
@@ -512,6 +522,7 @@
 | Property                     | Pattern | Type           | Deprecated | Definition                   | Title/Description                                                                                                                                                                                                                                                                        |
 | ---------------------------- | ------- | -------------- | ---------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [agent](#agent )           | No      | object         | No         | In #/$defs/AgentSection      | How the agent names itself in records.                                                                                                                                                                                                                                                   |
+| - [checks](#checks )         | No      | object         | No         | In #/$defs/ChecksSection     | Checks of this host's settings, sent as records at start and each interval. Off until \`tls.enabled\` or \`site\` turns one on.                                                                                                                                                          |
 | - [collection](#collection ) | No      | object         | No         | In #/$defs/CollectionSection | How much the platform's default selection collects, when \`sources\` is left out.                                                                                                                                                                                                        |
 | - [discover](#discover )     | No      | object         | No         | In #/$defs/DiscoverSection   | Catalogue services to find and read, beside \`sources\`. Off unless named.                                                                                                                                                                                                               |
 | - [log](#log )               | No      | object         | No         | In #/$defs/LogSection        | The agent's own log.                                                                                                                                                                                                                                                                     |
@@ -595,7 +606,152 @@
 | **Type**     | `string` |
 | **Required** | No       |
 
-## <a name="collection"></a>2. Property `AgentConfig > collection`
+## <a name="checks"></a>2. Property `AgentConfig > checks`
+
+|                           |                                                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Type**                  | `object`                                                                                            |
+| **Required**              | No                                                                                                  |
+| **Additional properties** | Not allowed                                                                                         |
+| **Default**               | `{"interval_secs": 3600, "site": [], "tls": {"enabled": false, "live": false, "profile": "cnsa2"}}` |
+| **Defined in**            | #/$defs/ChecksSection                                                                               |
+
+**Description:** Checks of this host's settings, sent as records at start and each interval. Off until `tls.enabled` or `site` turns one on.
+
+| Property                                  | Pattern | Type            | Deprecated | Definition                  | Title/Description                                                                                                                                                                                                                                       |
+| ----------------------------------------- | ------- | --------------- | ---------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [interval_secs](#checks_interval_secs ) | No      | integer         | No         | -                           | Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.                                                                                                              |
+| - [site](#checks_site )                   | No      | array of object | No         | -                           | The site's own checks, each with an \`id\` that starts with \`site.\`, a \`title\`, what to \`read\` and what to \`want\`, as in \`compliance/schema/checks.schema.json\`. A mistake in one stops them all and is reported, and the config still loads. |
+| - [tls](#checks_tls )                     | No      | object          | No         | In #/$defs/TlsChecksSection | The TLS settings of the OS and its services, compared with a reporting profile.                                                                                                                                                                         |
+
+### <a name="checks_interval_secs"></a>2.1. Property `AgentConfig > checks > interval_secs`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `integer` |
+| **Required** | No        |
+| **Format**   | `uint64`  |
+| **Default**  | `3600`    |
+
+**Description:** Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.
+
+| Restrictions |          |
+| ------------ | -------- |
+| **Minimum**  | &ge; 300 |
+
+### <a name="checks_site"></a>2.2. Property `AgentConfig > checks > site`
+
+|              |                   |
+| ------------ | ----------------- |
+| **Type**     | `array of object` |
+| **Required** | No                |
+| **Default**  | `[]`              |
+
+**Description:** The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported, and the config still loads.
+
+|                      | Array restrictions |
+| -------------------- | ------------------ |
+| **Min items**        | N/A                |
+| **Max items**        | N/A                |
+| **Items unicity**    | False              |
+| **Additional items** | False              |
+| **Tuple validation** | See below          |
+
+| Each item of this array must be  | Description |
+| -------------------------------- | ----------- |
+| [site items](#checks_site_items) | -           |
+
+#### <a name="checks_site_items"></a>2.2.1. AgentConfig > checks > site > site items
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `object`         |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+| Property                                       | Pattern | Type   | Deprecated | Definition | Title/Description |
+| ---------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
+| - additionalProperties | No      | object | No         | -          | -                 |
+
+### <a name="checks_tls"></a>2.3. Property `AgentConfig > checks > tls`
+
+|                           |                                                         |
+| ------------------------- | ------------------------------------------------------- |
+| **Type**                  | `object`                                                |
+| **Required**              | No                                                      |
+| **Additional properties** | Not allowed                                             |
+| **Default**               | `{"enabled": false, "live": false, "profile": "cnsa2"}` |
+| **Defined in**            | #/$defs/TlsChecksSection                                |
+
+**Description:** The TLS settings of the OS and its services, compared with a reporting profile.
+
+| Property                          | Pattern | Type    | Deprecated | Definition                        | Title/Description                                                                                                                                                                                                                                                                 |
+| --------------------------------- | ------- | ------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| - [enabled](#checks_tls_enabled ) | No      | boolean | No         | -                                 | Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.                                                                                                                                                                               |
+| - [live](#checks_tls_live )       | No      | boolean | No         | -                                 | Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.                                                                                                                                            |
+| - [profile](#checks_tls_profile ) | No      | object  | No         | In #/$defs/ReportingProfileSchema | What the settings are compared with: \`cnsa2\`, \`cnsa2-strict\` or a whole profile, as in \`compliance/schema/profile.schema.json\`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads. |
+
+#### <a name="checks_tls_enabled"></a>2.3.1. Property `AgentConfig > checks > tls > enabled`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.
+
+#### <a name="checks_tls_live"></a>2.3.2. Property `AgentConfig > checks > tls > live`
+
+|              |           |
+| ------------ | --------- |
+| **Type**     | `boolean` |
+| **Required** | No        |
+| **Default**  | `false`   |
+
+**Description:** Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.
+
+#### <a name="checks_tls_profile"></a>2.3.3. Property `AgentConfig > checks > tls > profile`
+
+|                           |                                |
+| ------------------------- | ------------------------------ |
+| **Type**                  | `combining`                    |
+| **Required**              | No                             |
+| **Additional properties** | Any type allowed               |
+| **Default**               | `"cnsa2"`                      |
+| **Defined in**            | #/$defs/ReportingProfileSchema |
+
+**Description:** What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads.
+
+| Any of(Option)                         |
+| -------------------------------------- |
+| [item 0](#checks_tls_profile_anyOf_i0) |
+| [item 1](#checks_tls_profile_anyOf_i1) |
+
+##### <a name="checks_tls_profile_anyOf_i0"></a>2.3.3.1. Property `AgentConfig > checks > tls > profile > anyOf > item 0`
+
+|              |          |
+| ------------ | -------- |
+| **Type**     | `string` |
+| **Required** | No       |
+
+**Description:** The name of a built-in profile.
+
+##### <a name="checks_tls_profile_anyOf_i1"></a>2.3.3.2. Property `AgentConfig > checks > tls > profile > anyOf > item 1`
+
+|                           |                  |
+| ------------------------- | ---------------- |
+| **Type**                  | `object`         |
+| **Required**              | No               |
+| **Additional properties** | Any type allowed |
+
+**Description:** A profile of the site's own.
+
+| Property                                                 | Pattern | Type   | Deprecated | Definition | Title/Description |
+| -------------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
+| - additionalProperties | No      | object | No         | -          | -                 |
+
+## <a name="collection"></a>3. Property `AgentConfig > collection`
 
 |                           |                                                                                                                |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -614,7 +770,7 @@
 | - [level](#collection_level )                       | No      | object  | No         | In #/$defs/LevelSetting    | \`auto\` starts at \`medium\`. \`low\`, \`medium\` or \`high\` pins that level.                                                                                                                                                                                                                                                                                                                                            |
 | - [overlays](#collection_overlays )                 | No      | object  | No         | In #/$defs/OverlaysSection | Overlays to add to, or remove from, the ones this host's roles pick.                                                                                                                                                                                                                                                                                                                                                       |
 
-### <a name="collection_budget"></a>2.1. Property `AgentConfig > collection > budget`
+### <a name="collection_budget"></a>3.1. Property `AgentConfig > collection > budget`
 
 |                           |                       |
 | ------------------------- | --------------------- |
@@ -630,7 +786,7 @@
 | -------------------------------- | ------- | --------------- | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [eps](#collection_budget_eps ) | No      | integer or null | No         | -          | Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an \`auto\` level steps down one level, never below \`low\`. It steps back up after an hour under half of it, never above \`medium\`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps. |
 
-#### <a name="collection_budget_eps"></a>2.1.1. Property `AgentConfig > collection > budget > eps`
+#### <a name="collection_budget_eps"></a>3.1.1. Property `AgentConfig > collection > budget > eps`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -645,7 +801,7 @@
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="collection_keep_credentials"></a>2.2. Property `AgentConfig > collection > keep_credentials`
+### <a name="collection_keep_credentials"></a>3.2. Property `AgentConfig > collection > keep_credentials`
 
 |              |           |
 | ------------ | --------- |
@@ -659,7 +815,7 @@ blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 
 in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
 still masks the credentials it finds.
 
-### <a name="collection_level"></a>2.3. Property `AgentConfig > collection > level`
+### <a name="collection_level"></a>3.3. Property `AgentConfig > collection > level`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -678,7 +834,7 @@ still masks the credentials it finds.
 | [item 2](#collection_level_oneOf_i2) |
 | [item 3](#collection_level_oneOf_i3) |
 
-#### <a name="collection_level_oneOf_i0"></a>2.3.1. Property `AgentConfig > collection > level > oneOf > item 0`
+#### <a name="collection_level_oneOf_i0"></a>3.3.1. Property `AgentConfig > collection > level > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -689,7 +845,7 @@ still masks the credentials it finds.
 
 Specific value: `"auto"`
 
-#### <a name="collection_level_oneOf_i1"></a>2.3.2. Property `AgentConfig > collection > level > oneOf > item 1`
+#### <a name="collection_level_oneOf_i1"></a>3.3.2. Property `AgentConfig > collection > level > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -700,7 +856,7 @@ Specific value: `"auto"`
 
 Specific value: `"low"`
 
-#### <a name="collection_level_oneOf_i2"></a>2.3.3. Property `AgentConfig > collection > level > oneOf > item 2`
+#### <a name="collection_level_oneOf_i2"></a>3.3.3. Property `AgentConfig > collection > level > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -711,7 +867,7 @@ Specific value: `"low"`
 
 Specific value: `"medium"`
 
-#### <a name="collection_level_oneOf_i3"></a>2.3.4. Property `AgentConfig > collection > level > oneOf > item 3`
+#### <a name="collection_level_oneOf_i3"></a>3.3.4. Property `AgentConfig > collection > level > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -722,7 +878,7 @@ Specific value: `"medium"`
 
 Specific value: `"high"`
 
-### <a name="collection_overlays"></a>2.4. Property `AgentConfig > collection > overlays`
+### <a name="collection_overlays"></a>3.4. Property `AgentConfig > collection > overlays`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -739,7 +895,7 @@ Specific value: `"high"`
 | - [add](#collection_overlays_add )       | No      | array | No         | -          | Overlays to turn on whatever the host's roles.       |
 | - [remove](#collection_overlays_remove ) | No      | array | No         | -          | Overlays to leave off, even where a role picks them. |
 
-#### <a name="collection_overlays_add"></a>2.4.1. Property `AgentConfig > collection > overlays > add`
+#### <a name="collection_overlays_add"></a>3.4.1. Property `AgentConfig > collection > overlays > add`
 
 |              |         |
 | ------------ | ------- |
@@ -761,7 +917,7 @@ Specific value: `"high"`
 | ----------------------------------------- | ------------------------------------------------- |
 | [Overlay](#collection_overlays_add_items) | Extra rules for a host role, on top of the level. |
 
-##### <a name="collection_overlays_add_items"></a>2.4.1.1. AgentConfig > collection > overlays > add > Overlay
+##### <a name="collection_overlays_add_items"></a>3.4.1.1. AgentConfig > collection > overlays > add > Overlay
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -778,7 +934,7 @@ Specific value: `"high"`
 | [item 1](#collection_overlays_add_items_oneOf_i1) |
 | [item 2](#collection_overlays_add_items_oneOf_i2) |
 
-###### <a name="collection_overlays_add_items_oneOf_i0"></a>2.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
+###### <a name="collection_overlays_add_items_oneOf_i0"></a>3.4.1.1.1. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -789,7 +945,7 @@ Specific value: `"high"`
 
 Specific value: `"dc"`
 
-###### <a name="collection_overlays_add_items_oneOf_i1"></a>2.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`
+###### <a name="collection_overlays_add_items_oneOf_i1"></a>3.4.1.1.2. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -800,7 +956,7 @@ Specific value: `"dc"`
 
 Specific value: `"webserver"`
 
-###### <a name="collection_overlays_add_items_oneOf_i2"></a>2.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`
+###### <a name="collection_overlays_add_items_oneOf_i2"></a>3.4.1.1.3. Property `AgentConfig > collection > overlays > add > add items > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -811,7 +967,7 @@ Specific value: `"webserver"`
 
 Specific value: `"sql"`
 
-#### <a name="collection_overlays_remove"></a>2.4.2. Property `AgentConfig > collection > overlays > remove`
+#### <a name="collection_overlays_remove"></a>3.4.2. Property `AgentConfig > collection > overlays > remove`
 
 |              |         |
 | ------------ | ------- |
@@ -833,7 +989,7 @@ Specific value: `"sql"`
 | -------------------------------------------- | ------------------------------------------------- |
 | [Overlay](#collection_overlays_remove_items) | Extra rules for a host role, on top of the level. |
 
-##### <a name="collection_overlays_remove_items"></a>2.4.2.1. AgentConfig > collection > overlays > remove > Overlay
+##### <a name="collection_overlays_remove_items"></a>3.4.2.1. AgentConfig > collection > overlays > remove > Overlay
 
 |                           |                                                                 |
 | ------------------------- | --------------------------------------------------------------- |
@@ -844,7 +1000,7 @@ Specific value: `"sql"`
 
 **Description:** Extra rules for a host role, on top of the level.
 
-## <a name="discover"></a>3. Property `AgentConfig > discover`
+## <a name="discover"></a>4. Property `AgentConfig > discover`
 
 |                           |                                                                                               |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
@@ -864,7 +1020,7 @@ Specific value: `"sql"`
 | - [rescan_secs](#discover_rescan_secs ) | No      | integer         | No         | -                           | Seconds between looks for services installed, changed or removed since the last. At least 10.                                                               |
 | - [services](#discover_services )       | No      | object          | No         | In #/$defs/ServiceSelection | \`none\`, \`all\`, or a list of catalogue ids.                                                                                                              |
 
-### <a name="discover_definitions"></a>3.1. Property `AgentConfig > discover > definitions`
+### <a name="discover_definitions"></a>4.1. Property `AgentConfig > discover > definitions`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -887,14 +1043,14 @@ the config's folder. Each is held to the config's trust check.
 | ------------------------------------------------ | ----------- |
 | [definitions items](#discover_definitions_items) | -           |
 
-#### <a name="discover_definitions_items"></a>3.1.1. AgentConfig > discover > definitions > definitions items
+#### <a name="discover_definitions_items"></a>4.1.1. AgentConfig > discover > definitions > definitions items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="discover_exclude"></a>3.2. Property `AgentConfig > discover > exclude`
+### <a name="discover_exclude"></a>4.2. Property `AgentConfig > discover > exclude`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -916,14 +1072,14 @@ the config's folder. Each is held to the config's trust check.
 | ---------------------------------------- | ----------- |
 | [exclude items](#discover_exclude_items) | -           |
 
-#### <a name="discover_exclude_items"></a>3.2.1. AgentConfig > discover > exclude > exclude items
+#### <a name="discover_exclude_items"></a>4.2.1. AgentConfig > discover > exclude > exclude items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="discover_overrides"></a>3.3. Property `AgentConfig > discover > overrides`
+### <a name="discover_overrides"></a>4.3. Property `AgentConfig > discover > overrides`
 
 |                           |                                                                                                 |
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -938,7 +1094,7 @@ the config's folder. Each is held to the config's trust check.
 | ----------------------------------------------- | ------- | ------ | ---------- | -------------------------- | ------------------------------------------------------------------- |
 | - [](#discover_overrides_additionalProperties ) | No      | object | No         | In #/$defs/ServiceOverride | Fixed places for one service, used instead of what discovery reads. |
 
-#### <a name="discover_overrides_additionalProperties"></a>3.3.1. Property `AgentConfig > discover > overrides > ServiceOverride`
+#### <a name="discover_overrides_additionalProperties"></a>4.3.1. Property `AgentConfig > discover > overrides > ServiceOverride`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -956,7 +1112,7 @@ the config's folder. Each is held to the config's trust check.
 | - [paths](#discover_overrides_additionalProperties_paths )     | No      | array of string | No         | -          | Log globs, in place of the ones its config names.                                                                                       |
 | - [profile](#discover_overrides_additionalProperties_profile ) | No      | string or null  | No         | -          | The named set of filter rules the service's definition offers, in place of its default<br />one. \`filters\` replaces it too, and wins. |
 
-##### <a name="discover_overrides_additionalProperties_config"></a>3.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`
+##### <a name="discover_overrides_additionalProperties_config"></a>4.3.1.1. Property `AgentConfig > discover > overrides > additionalProperties > config`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -966,7 +1122,7 @@ the config's folder. Each is held to the config's trust check.
 
 **Description:** The service's config file, in place of the one its registration names. An absolute path.
 
-##### <a name="discover_overrides_additionalProperties_filters"></a>3.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters`
+##### <a name="discover_overrides_additionalProperties_filters"></a>4.3.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters`
 
 |              |                 |
 | ------------ | --------------- |
@@ -989,7 +1145,7 @@ turns the definition's rules off.
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#discover_overrides_additionalProperties_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="discover_overrides_additionalProperties_filters_items"></a>3.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection
+###### <a name="discover_overrides_additionalProperties_filters_items"></a>4.3.1.2.1. AgentConfig > discover > overrides > additionalProperties > filters > FilterSection
 
 |                           |                       |
 | ------------------------- | --------------------- |
@@ -1016,7 +1172,7 @@ on a record lets it through unchanged.
 | - [pattern](#discover_overrides_additionalProperties_filters_items_pattern )       | No      | string or null  | No         | -                              | With \`mask\`: a regular expression, each match of which in the field is replaced.                                                                         |
 | - [replace](#discover_overrides_additionalProperties_filters_items_replace )       | No      | string or null  | No         | -                              | With \`mask\`: what replaces each match, with \`$1\` for a group. \`***\` when left out.                                                                   |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_action"></a>3.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`
+###### <a name="discover_overrides_additionalProperties_filters_items_action"></a>4.3.1.2.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -1035,7 +1191,7 @@ on a record lets it through unchanged.
 | [item 2](#discover_overrides_additionalProperties_filters_items_action_oneOf_i2) |
 | [item 3](#discover_overrides_additionalProperties_filters_items_action_oneOf_i3) |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i0"></a>3.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i0"></a>4.3.1.2.1.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1046,7 +1202,7 @@ on a record lets it through unchanged.
 
 Specific value: `"drop"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i1"></a>3.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i1"></a>4.3.1.2.1.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1057,7 +1213,7 @@ Specific value: `"drop"`
 
 Specific value: `"mask"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i2"></a>3.3.1.2.1.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 2`
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i2"></a>4.3.1.2.1.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -1068,7 +1224,7 @@ Specific value: `"mask"`
 
 Specific value: `"keep"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i3"></a>3.3.1.2.1.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 3`
+###### <a name="discover_overrides_additionalProperties_filters_items_action_oneOf_i3"></a>4.3.1.2.1.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > action > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -1079,7 +1235,7 @@ Specific value: `"keep"`
 
 Specific value: `"scrub"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_expression"></a>3.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`
+###### <a name="discover_overrides_additionalProperties_filters_items_expression"></a>4.3.1.2.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > expression`
 
 |              |          |
 | ------------ | -------- |
@@ -1089,7 +1245,7 @@ Specific value: `"scrub"`
 **Description:** The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
 lists its operators and functions.
 
-###### <a name="discover_overrides_additionalProperties_filters_items_field"></a>3.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`
+###### <a name="discover_overrides_additionalProperties_filters_items_field"></a>4.3.1.2.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > field`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1099,7 +1255,7 @@ lists its operators and functions.
 **Description:** With `mask`: the field to rewrite, a dotted path under `event`, such as
 `event.event_data.CommandLine`.
 
-###### <a name="discover_overrides_additionalProperties_filters_items_fields"></a>3.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields`
+###### <a name="discover_overrides_additionalProperties_filters_items_fields"></a>4.3.1.2.1.4. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1121,14 +1277,14 @@ under `event` is removed.
 | ----------------------------------------------------------------------------------- | ----------- |
 | [fields items](#discover_overrides_additionalProperties_filters_items_fields_items) | -           |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_fields_items"></a>3.3.1.2.1.4.1. AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields > fields items
+###### <a name="discover_overrides_additionalProperties_filters_items_fields_items"></a>4.3.1.2.1.4.1. AgentConfig > discover > overrides > additionalProperties > filters > filters items > fields > fields items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_mode"></a>3.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode`
+###### <a name="discover_overrides_additionalProperties_filters_items_mode"></a>4.3.1.2.1.5. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1143,7 +1299,7 @@ under `event` is removed.
 | [ScrubModeSection](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0) |
 | [item 1](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i1)           |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0"></a>3.3.1.2.1.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > ScrubModeSection`
+###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0"></a>4.3.1.2.1.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > ScrubModeSection`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -1160,7 +1316,7 @@ under `event` is removed.
 | [item 1](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1) |
 | [item 2](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2) |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0"></a>3.3.1.2.1.5.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`
+###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0"></a>4.3.1.2.1.5.1.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1171,7 +1327,7 @@ under `event` is removed.
 
 Specific value: `"enforce"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1"></a>3.3.1.2.1.5.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`
+###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1"></a>4.3.1.2.1.5.1.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1182,7 +1338,7 @@ Specific value: `"enforce"`
 
 Specific value: `"observe"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2"></a>3.3.1.2.1.5.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`
+###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2"></a>4.3.1.2.1.5.1.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -1193,14 +1349,14 @@ Specific value: `"observe"`
 
 Specific value: `"off"`
 
-###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i1"></a>3.3.1.2.1.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 1`
+###### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i1"></a>4.3.1.2.1.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="discover_overrides_additionalProperties_filters_items_pattern"></a>3.3.1.2.1.6. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`
+###### <a name="discover_overrides_additionalProperties_filters_items_pattern"></a>4.3.1.2.1.6. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > pattern`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1209,7 +1365,7 @@ Specific value: `"off"`
 
 **Description:** With `mask`: a regular expression, each match of which in the field is replaced.
 
-###### <a name="discover_overrides_additionalProperties_filters_items_replace"></a>3.3.1.2.1.7. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`
+###### <a name="discover_overrides_additionalProperties_filters_items_replace"></a>4.3.1.2.1.7. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > replace`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1218,7 +1374,7 @@ Specific value: `"off"`
 
 **Description:** With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
 
-##### <a name="discover_overrides_additionalProperties_paths"></a>3.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`
+##### <a name="discover_overrides_additionalProperties_paths"></a>4.3.1.3. Property `AgentConfig > discover > overrides > additionalProperties > paths`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1240,14 +1396,14 @@ Specific value: `"off"`
 | ------------------------------------------------------------------- | ----------- |
 | [paths items](#discover_overrides_additionalProperties_paths_items) | -           |
 
-###### <a name="discover_overrides_additionalProperties_paths_items"></a>3.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items
+###### <a name="discover_overrides_additionalProperties_paths_items"></a>4.3.1.3.1. AgentConfig > discover > overrides > additionalProperties > paths > paths items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="discover_overrides_additionalProperties_profile"></a>3.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`
+##### <a name="discover_overrides_additionalProperties_profile"></a>4.3.1.4. Property `AgentConfig > discover > overrides > additionalProperties > profile`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1258,7 +1414,7 @@ Specific value: `"off"`
 **Description:** The named set of filter rules the service's definition offers, in place of its default
 one. `filters` replaces it too, and wins.
 
-### <a name="discover_rescan_secs"></a>3.4. Property `AgentConfig > discover > rescan_secs`
+### <a name="discover_rescan_secs"></a>4.4. Property `AgentConfig > discover > rescan_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -1273,7 +1429,7 @@ one. `filters` replaces it too, and wins.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-### <a name="discover_services"></a>3.5. Property `AgentConfig > discover > services`
+### <a name="discover_services"></a>4.5. Property `AgentConfig > discover > services`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -1290,7 +1446,7 @@ one. `filters` replaces it too, and wins.
 | [SelectionKeyword](#discover_services_anyOf_i0) |
 | [item 1](#discover_services_anyOf_i1)           |
 
-#### <a name="discover_services_anyOf_i0"></a>3.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`
+#### <a name="discover_services_anyOf_i0"></a>4.5.1. Property `AgentConfig > discover > services > anyOf > SelectionKeyword`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -1306,7 +1462,7 @@ one. `filters` replaces it too, and wins.
 | [item 0](#discover_services_anyOf_i0_oneOf_i0) |
 | [item 1](#discover_services_anyOf_i0_oneOf_i1) |
 
-##### <a name="discover_services_anyOf_i0_oneOf_i0"></a>3.5.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`
+##### <a name="discover_services_anyOf_i0_oneOf_i0"></a>4.5.1.1. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1317,7 +1473,7 @@ one. `filters` replaces it too, and wins.
 
 Specific value: `"none"`
 
-##### <a name="discover_services_anyOf_i0_oneOf_i1"></a>3.5.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`
+##### <a name="discover_services_anyOf_i0_oneOf_i1"></a>4.5.1.2. Property `AgentConfig > discover > services > anyOf > item 0 > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1328,7 +1484,7 @@ Specific value: `"none"`
 
 Specific value: `"all"`
 
-#### <a name="discover_services_anyOf_i1"></a>3.5.2. Property `AgentConfig > discover > services > anyOf > item 1`
+#### <a name="discover_services_anyOf_i1"></a>4.5.2. Property `AgentConfig > discover > services > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1349,14 +1505,14 @@ Specific value: `"all"`
 | ------------------------------------------------- | ----------- |
 | [item 1 items](#discover_services_anyOf_i1_items) | -           |
 
-##### <a name="discover_services_anyOf_i1_items"></a>3.5.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items
+##### <a name="discover_services_anyOf_i1_items"></a>4.5.2.1. AgentConfig > discover > services > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-## <a name="log"></a>4. Property `AgentConfig > log`
+## <a name="log"></a>5. Property `AgentConfig > log`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -1372,7 +1528,7 @@ Specific value: `"all"`
 | ---------------------- | ------- | ------ | ---------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [level](#log_level ) | No      | object | No         | In #/$defs/LogLevel | The least severe message the agent logs. \`LOG_LEVEL\` or \`RUST_LOG\` in the environment<br />overrides it. A reload applies a change at once, with no restart. |
 
-### <a name="log_level"></a>4.1. Property `AgentConfig > log > level`
+### <a name="log_level"></a>5.1. Property `AgentConfig > log > level`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1393,7 +1549,7 @@ overrides it. A reload applies a change at once, with no restart.
 | [item 3](#log_level_oneOf_i3) |
 | [item 4](#log_level_oneOf_i4) |
 
-#### <a name="log_level_oneOf_i0"></a>4.1.1. Property `AgentConfig > log > level > oneOf > item 0`
+#### <a name="log_level_oneOf_i0"></a>5.1.1. Property `AgentConfig > log > level > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1404,7 +1560,7 @@ overrides it. A reload applies a change at once, with no restart.
 
 Specific value: `"error"`
 
-#### <a name="log_level_oneOf_i1"></a>4.1.2. Property `AgentConfig > log > level > oneOf > item 1`
+#### <a name="log_level_oneOf_i1"></a>5.1.2. Property `AgentConfig > log > level > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1415,7 +1571,7 @@ Specific value: `"error"`
 
 Specific value: `"warn"`
 
-#### <a name="log_level_oneOf_i2"></a>4.1.3. Property `AgentConfig > log > level > oneOf > item 2`
+#### <a name="log_level_oneOf_i2"></a>5.1.3. Property `AgentConfig > log > level > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -1426,7 +1582,7 @@ Specific value: `"warn"`
 
 Specific value: `"info"`
 
-#### <a name="log_level_oneOf_i3"></a>4.1.4. Property `AgentConfig > log > level > oneOf > item 3`
+#### <a name="log_level_oneOf_i3"></a>5.1.4. Property `AgentConfig > log > level > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -1437,7 +1593,7 @@ Specific value: `"info"`
 
 Specific value: `"debug"`
 
-#### <a name="log_level_oneOf_i4"></a>4.1.5. Property `AgentConfig > log > level > oneOf > item 4`
+#### <a name="log_level_oneOf_i4"></a>5.1.5. Property `AgentConfig > log > level > oneOf > item 4`
 
 |              |         |
 | ------------ | ------- |
@@ -1448,7 +1604,7 @@ Specific value: `"debug"`
 
 Specific value: `"trace"`
 
-## <a name="metrics"></a>5. Property `AgentConfig > metrics`
+## <a name="metrics"></a>6. Property `AgentConfig > metrics`
 
 |                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1467,7 +1623,7 @@ Specific value: `"trace"`
 | - [interval_secs](#metrics_interval_secs ) | No      | integer         | No         | -                             | Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.                                                                                                                                                                                                                                                  |
 | - [otlp](#metrics_otlp )                   | No      | Combination     | No         | -                             | A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on, unless \`enabled\` is false. It takes the keys of \`sink.type: otlp\`, \`filters\` excepted. Left out, \`enabled: true\` sends metrics over the sink's connection when the sink is OTLP.                                                                              |
 
-### <a name="metrics_enabled"></a>5.1. Property `AgentConfig > metrics > enabled`
+### <a name="metrics_enabled"></a>6.1. Property `AgentConfig > metrics > enabled`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1477,7 +1633,7 @@ Specific value: `"trace"`
 
 **Description:** Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
 
-### <a name="metrics_host"></a>5.2. Property `AgentConfig > metrics > host`
+### <a name="metrics_host"></a>6.2. Property `AgentConfig > metrics > host`
 
 |                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1495,7 +1651,7 @@ Specific value: `"trace"`
 | - [filesystems](#metrics_host_filesystems ) | No      | object  | No         | In #/$defs/FilesystemMetricsSection | Which filesystems are reported.                                                                                                                       |
 | - [interfaces](#metrics_host_interfaces )   | No      | object  | No         | In #/$defs/InterfaceMetricsSection  | Which network interfaces are reported.                                                                                                                |
 
-#### <a name="metrics_host_enabled"></a>5.2.1. Property `AgentConfig > metrics > host > enabled`
+#### <a name="metrics_host_enabled"></a>6.2.1. Property `AgentConfig > metrics > host > enabled`
 
 |              |           |
 | ------------ | --------- |
@@ -1505,7 +1661,7 @@ Specific value: `"trace"`
 
 **Description:** Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
 
-#### <a name="metrics_host_filesystems"></a>5.2.2. Property `AgentConfig > metrics > host > filesystems`
+#### <a name="metrics_host_filesystems"></a>6.2.2. Property `AgentConfig > metrics > host > filesystems`
 
 |                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1524,7 +1680,7 @@ Specific value: `"trace"`
 | - [include_mountpoints](#metrics_host_filesystems_include_mountpoints ) | No      | array of string | No         | -          | Mount point patterns to report, \`*\` standing for any run of characters. Empty reports every mount point the other lists leave.                                                                                                                                                                                 |
 | - [include_types](#metrics_host_filesystems_include_types )             | No      | array of string | No         | -          | Filesystem types to report, such as \`ext4\`, \`apfs\` or \`NTFS\`, matched without regard to case. Empty reports every type the other lists leave.                                                                                                                                                              |
 
-##### <a name="metrics_host_filesystems_exclude_mountpoints"></a>5.2.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`
+##### <a name="metrics_host_filesystems_exclude_mountpoints"></a>6.2.2.1. Property `AgentConfig > metrics > host > filesystems > exclude_mountpoints`
 
 |              |                                                                                                        |
 | ------------ | ------------------------------------------------------------------------------------------------------ |
@@ -1546,14 +1702,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------------------- | ----------- |
 | [exclude_mountpoints items](#metrics_host_filesystems_exclude_mountpoints_items) | -           |
 
-###### <a name="metrics_host_filesystems_exclude_mountpoints_items"></a>5.2.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items
+###### <a name="metrics_host_filesystems_exclude_mountpoints_items"></a>6.2.2.1.1. AgentConfig > metrics > host > filesystems > exclude_mountpoints > exclude_mountpoints items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_filesystems_exclude_types"></a>5.2.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`
+##### <a name="metrics_host_filesystems_exclude_types"></a>6.2.2.2. Property `AgentConfig > metrics > host > filesystems > exclude_types`
 
 |              |                                                                                                                                                                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1575,14 +1731,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------- | ----------- |
 | [exclude_types items](#metrics_host_filesystems_exclude_types_items) | -           |
 
-###### <a name="metrics_host_filesystems_exclude_types_items"></a>5.2.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items
+###### <a name="metrics_host_filesystems_exclude_types_items"></a>6.2.2.2.1. AgentConfig > metrics > host > filesystems > exclude_types > exclude_types items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_filesystems_include_mountpoints"></a>5.2.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`
+##### <a name="metrics_host_filesystems_include_mountpoints"></a>6.2.2.3. Property `AgentConfig > metrics > host > filesystems > include_mountpoints`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1604,14 +1760,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------------------- | ----------- |
 | [include_mountpoints items](#metrics_host_filesystems_include_mountpoints_items) | -           |
 
-###### <a name="metrics_host_filesystems_include_mountpoints_items"></a>5.2.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items
+###### <a name="metrics_host_filesystems_include_mountpoints_items"></a>6.2.2.3.1. AgentConfig > metrics > host > filesystems > include_mountpoints > include_mountpoints items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_filesystems_include_types"></a>5.2.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`
+##### <a name="metrics_host_filesystems_include_types"></a>6.2.2.4. Property `AgentConfig > metrics > host > filesystems > include_types`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1633,14 +1789,14 @@ Specific value: `"trace"`
 | -------------------------------------------------------------------- | ----------- |
 | [include_types items](#metrics_host_filesystems_include_types_items) | -           |
 
-###### <a name="metrics_host_filesystems_include_types_items"></a>5.2.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items
+###### <a name="metrics_host_filesystems_include_types_items"></a>6.2.2.4.1. AgentConfig > metrics > host > filesystems > include_types > include_types items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="metrics_host_interfaces"></a>5.2.3. Property `AgentConfig > metrics > host > interfaces`
+#### <a name="metrics_host_interfaces"></a>6.2.3. Property `AgentConfig > metrics > host > interfaces`
 
 |                           |                                                                                                                                                              |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1657,7 +1813,7 @@ Specific value: `"trace"`
 | - [exclude](#metrics_host_interfaces_exclude ) | No      | array of string | No         | -          | Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes make: \`veth\` and hex digits, \`docker*\`, \`br-*\`, \`cni*\`, \`flannel*\`, \`cali*\`, \`cilium*\` and \`lxc*\`. Setting it replaces that list. |
 | - [include](#metrics_host_interfaces_include ) | No      | array of string | No         | -          | Interface name patterns to report, \`*\` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.                                                                                                                                   |
 
-##### <a name="metrics_host_interfaces_exclude"></a>5.2.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`
+##### <a name="metrics_host_interfaces_exclude"></a>6.2.3.1. Property `AgentConfig > metrics > host > interfaces > exclude`
 
 |              |                                                                                                                                  |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -1679,14 +1835,14 @@ Specific value: `"trace"`
 | ------------------------------------------------------- | ----------- |
 | [exclude items](#metrics_host_interfaces_exclude_items) | -           |
 
-###### <a name="metrics_host_interfaces_exclude_items"></a>5.2.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items
+###### <a name="metrics_host_interfaces_exclude_items"></a>6.2.3.1.1. AgentConfig > metrics > host > interfaces > exclude > exclude items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_host_interfaces_include"></a>5.2.3.2. Property `AgentConfig > metrics > host > interfaces > include`
+##### <a name="metrics_host_interfaces_include"></a>6.2.3.2. Property `AgentConfig > metrics > host > interfaces > include`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -1708,14 +1864,14 @@ Specific value: `"trace"`
 | ------------------------------------------------------- | ----------- |
 | [include items](#metrics_host_interfaces_include_items) | -           |
 
-###### <a name="metrics_host_interfaces_include_items"></a>5.2.3.2.1. AgentConfig > metrics > host > interfaces > include > include items
+###### <a name="metrics_host_interfaces_include_items"></a>6.2.3.2.1. AgentConfig > metrics > host > interfaces > include > include items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="metrics_interval_secs"></a>5.3. Property `AgentConfig > metrics > interval_secs`
+### <a name="metrics_interval_secs"></a>6.3. Property `AgentConfig > metrics > interval_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -1730,7 +1886,7 @@ Specific value: `"trace"`
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-### <a name="metrics_otlp"></a>5.4. Property `AgentConfig > metrics > otlp`
+### <a name="metrics_otlp"></a>6.4. Property `AgentConfig > metrics > otlp`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1746,7 +1902,7 @@ Specific value: `"trace"`
 | [OtlpSection](#metrics_otlp_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i1)      |
 
-#### <a name="metrics_otlp_anyOf_i0"></a>5.4.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`
+#### <a name="metrics_otlp_anyOf_i0"></a>6.4.1. Property `AgentConfig > metrics > otlp > anyOf > OtlpSection`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -1768,7 +1924,7 @@ Specific value: `"trace"`
 | - [timeout_ms](#metrics_otlp_anyOf_i0_timeout_ms ) | No      | integer | No         | -                              | How long one export may take, connect and TLS handshake included. At least 100.                                                                                                                                         |
 | - [tls](#metrics_otlp_anyOf_i0_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                                                                                  |
 
-##### <a name="metrics_otlp_anyOf_i0_endpoint"></a>5.4.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`
+##### <a name="metrics_otlp_anyOf_i0_endpoint"></a>6.4.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > endpoint`
 
 |              |          |
 | ------------ | -------- |
@@ -1779,7 +1935,7 @@ Specific value: `"trace"`
 http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
 is read as the base.
 
-##### <a name="metrics_otlp_anyOf_i0_filters"></a>5.4.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`
+##### <a name="metrics_otlp_anyOf_i0_filters"></a>6.4.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -1801,7 +1957,7 @@ is read as the base.
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#metrics_otlp_anyOf_i0_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="metrics_otlp_anyOf_i0_filters_items"></a>5.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection
+###### <a name="metrics_otlp_anyOf_i0_filters_items"></a>6.4.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -1818,7 +1974,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-##### <a name="metrics_otlp_anyOf_i0_gzip"></a>5.4.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`
+##### <a name="metrics_otlp_anyOf_i0_gzip"></a>6.4.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > gzip`
 
 |              |           |
 | ------------ | --------- |
@@ -1829,7 +1985,7 @@ on a record lets it through unchanged.
 **Description:** Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request.
 
-##### <a name="metrics_otlp_anyOf_i0_headers"></a>5.4.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`
+##### <a name="metrics_otlp_anyOf_i0_headers"></a>6.4.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers`
 
 |                           |                                                                                                            |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -1845,14 +2001,14 @@ preferences reject header values, so set them in the config file.
 | ---------------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
 | - [](#metrics_otlp_anyOf_i0_headers_additionalProperties ) | No      | string | No         | -          | -                 |
 
-###### <a name="metrics_otlp_anyOf_i0_headers_additionalProperties"></a>5.4.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`
+###### <a name="metrics_otlp_anyOf_i0_headers_additionalProperties"></a>6.4.1.4.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > headers > additionalProperties`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_protocol"></a>5.4.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`
+##### <a name="metrics_otlp_anyOf_i0_protocol"></a>6.4.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -1869,7 +2025,7 @@ preferences reject header values, so set them in the config file.
 | [item 0](#metrics_otlp_anyOf_i0_protocol_oneOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_protocol_oneOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>5.4.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>6.4.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -1880,7 +2036,7 @@ preferences reject header values, so set them in the config file.
 
 Specific value: `"grpc"`
 
-###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>5.4.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>6.4.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -1891,7 +2047,7 @@ Specific value: `"grpc"`
 
 Specific value: `"http"`
 
-##### <a name="metrics_otlp_anyOf_i0_proxy"></a>5.4.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`
+##### <a name="metrics_otlp_anyOf_i0_proxy"></a>6.4.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > proxy`
 
 |              |          |
 | ------------ | -------- |
@@ -1901,7 +2057,7 @@ Specific value: `"http"`
 
 **Description:** `none`, `system`, or a proxy URL.
 
-##### <a name="metrics_otlp_anyOf_i0_timeout_ms"></a>5.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`
+##### <a name="metrics_otlp_anyOf_i0_timeout_ms"></a>6.4.1.7. Property `AgentConfig > metrics > otlp > anyOf > item 0 > timeout_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -1916,7 +2072,7 @@ Specific value: `"http"`
 | ------------ | -------- |
 | **Minimum**  | &ge; 100 |
 
-##### <a name="metrics_otlp_anyOf_i0_tls"></a>5.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
+##### <a name="metrics_otlp_anyOf_i0_tls"></a>6.4.1.8. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls`
 
 |                           |                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -1936,7 +2092,7 @@ Specific value: `"http"`
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
 | - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>5.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+###### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>6.4.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -1945,7 +2101,7 @@ Specific value: `"http"`
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>5.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>6.4.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1960,7 +2116,7 @@ Specific value: `"http"`
 | [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>5.4.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>6.4.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
 
 |                           |                            |
 | ------------------------- | -------------------------- |
@@ -1981,7 +2137,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
 | - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>5.4.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>6.4.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -1996,7 +2152,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>5.4.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>6.4.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2012,14 +2168,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>5.4.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>6.4.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>5.4.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>6.4.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2038,21 +2194,21 @@ profile for one sink. Each axis adds names after the profile's own.
 | --------------------------------------------------------------------------------------------- | ----------- |
 | [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>5.4.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>6.4.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>5.4.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>6.4.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>5.4.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>6.4.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2067,7 +2223,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>5.4.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>6.4.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -2078,14 +2234,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>5.4.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>6.4.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>5.4.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>6.4.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -2094,7 +2250,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>5.4.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>6.4.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
 
 |              |          |
 | ------------ | -------- |
@@ -2103,7 +2259,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Why the receiver can't meet the profile, logged at start.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>5.4.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>6.4.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2118,7 +2274,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>5.4.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>6.4.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -2129,14 +2285,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>5.4.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>6.4.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>5.4.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>6.4.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -2151,7 +2307,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>5.4.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>6.4.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -2162,21 +2318,21 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>5.4.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>6.4.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>5.4.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>6.4.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>5.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+###### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>6.4.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -2186,7 +2342,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>5.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>6.4.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2208,14 +2364,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>5.4.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>6.4.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>5.4.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>6.4.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -2233,7 +2389,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>5.4.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>6.4.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2244,7 +2400,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>5.4.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>6.4.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2255,7 +2411,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"cnsa2-strict"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>5.4.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>6.4.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -2266,14 +2422,14 @@ Specific value: `"cnsa2-strict"`
 
 Specific value: `"public-web"`
 
-#### <a name="metrics_otlp_anyOf_i1"></a>5.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
+#### <a name="metrics_otlp_anyOf_i1"></a>6.4.2. Property `AgentConfig > metrics > otlp > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-## <a name="pipeline"></a>6. Property `AgentConfig > pipeline`
+## <a name="pipeline"></a>7. Property `AgentConfig > pipeline`
 
 |                           |                                                                                                                                                                                                                                                      |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2298,7 +2454,7 @@ Specific value: `"public-web"`
 | - [memory_limit_mb](#pipeline_memory_limit_mb )             | No      | integer | No         | -          | Opt-in memory ceiling in MiB. Above it the agent stops reading until memory falls back. 0 turns it off.                                                                                                                                      |
 | - [sink_failing_secs](#pipeline_sink_failing_secs )         | No      | integer | No         | -          | Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off. |
 
-### <a name="pipeline_allow_complex_filters"></a>6.1. Property `AgentConfig > pipeline > allow_complex_filters`
+### <a name="pipeline_allow_complex_filters"></a>7.1. Property `AgentConfig > pipeline > allow_complex_filters`
 
 |              |           |
 | ------------ | --------- |
@@ -2309,7 +2465,7 @@ Specific value: `"public-web"`
 **Description:** Lets filter rules use regular expressions, iteration and time functions, which cost
 up to 50 microseconds a record against about 1 for a plain comparison.
 
-### <a name="pipeline_attempt_timeout_ms"></a>6.2. Property `AgentConfig > pipeline > attempt_timeout_ms`
+### <a name="pipeline_attempt_timeout_ms"></a>7.2. Property `AgentConfig > pipeline > attempt_timeout_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -2324,7 +2480,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_backoff_max_secs"></a>6.3. Property `AgentConfig > pipeline > backoff_max_secs`
+### <a name="pipeline_backoff_max_secs"></a>7.3. Property `AgentConfig > pipeline > backoff_max_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -2339,7 +2495,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_cpu_cap_percent"></a>6.4. Property `AgentConfig > pipeline > cpu_cap_percent`
+### <a name="pipeline_cpu_cap_percent"></a>7.4. Property `AgentConfig > pipeline > cpu_cap_percent`
 
 |              |           |
 | ------------ | --------- |
@@ -2355,7 +2511,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | **Minimum**  | &ge; 0   |
 | **Maximum**  | &le; 100 |
 
-### <a name="pipeline_heartbeat_secs"></a>6.5. Property `AgentConfig > pipeline > heartbeat_secs`
+### <a name="pipeline_heartbeat_secs"></a>7.5. Property `AgentConfig > pipeline > heartbeat_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -2370,7 +2526,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="pipeline_max_bytes"></a>6.6. Property `AgentConfig > pipeline > max_bytes`
+### <a name="pipeline_max_bytes"></a>7.6. Property `AgentConfig > pipeline > max_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -2385,7 +2541,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_max_events"></a>6.7. Property `AgentConfig > pipeline > max_events`
+### <a name="pipeline_max_events"></a>7.7. Property `AgentConfig > pipeline > max_events`
 
 |              |           |
 | ------------ | --------- |
@@ -2400,7 +2556,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-### <a name="pipeline_max_wait_ms"></a>6.8. Property `AgentConfig > pipeline > max_wait_ms`
+### <a name="pipeline_max_wait_ms"></a>7.8. Property `AgentConfig > pipeline > max_wait_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -2415,7 +2571,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="pipeline_memory_limit_mb"></a>6.9. Property `AgentConfig > pipeline > memory_limit_mb`
+### <a name="pipeline_memory_limit_mb"></a>7.9. Property `AgentConfig > pipeline > memory_limit_mb`
 
 |              |           |
 | ------------ | --------- |
@@ -2430,7 +2586,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-### <a name="pipeline_sink_failing_secs"></a>6.10. Property `AgentConfig > pipeline > sink_failing_secs`
+### <a name="pipeline_sink_failing_secs"></a>7.10. Property `AgentConfig > pipeline > sink_failing_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -2445,7 +2601,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-## <a name="scrub"></a>7. Property `AgentConfig > scrub`
+## <a name="scrub"></a>8. Property `AgentConfig > scrub`
 
 |                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2468,7 +2624,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | - [redaction](#scrub_redaction )         | No      | object          | No         | In #/$defs/RedactionSection | What replaces what is found.                                                                                                                                                                                                                                                                  |
 | - [secrets](#scrub_secrets )             | No      | boolean         | No         | -                           | Finds credentials: by gitleaks' rules and grippo's own, under a field name such as \`db_password\` or \`x-api-key\`, and after a credential key in free text such as \`password=\` or \`Authorization:\`.                                                                                     |
 
-### <a name="scrub_allow_values"></a>7.1. Property `AgentConfig > scrub > allow_values`
+### <a name="scrub_allow_values"></a>8.1. Property `AgentConfig > scrub > allow_values`
 
 |              |         |
 | ------------ | ------- |
@@ -2490,7 +2646,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ----------------------------------------------- | ------------------------------------------------------------- |
 | [AllowValuesSection](#scrub_allow_values_items) | Values left alone: those a regex matches or a stopword is in. |
 
-#### <a name="scrub_allow_values_items"></a>7.1.1. AgentConfig > scrub > allow_values > AllowValuesSection
+#### <a name="scrub_allow_values_items"></a>8.1.1. AgentConfig > scrub > allow_values > AllowValuesSection
 
 |                           |                            |
 | ------------------------- | -------------------------- |
@@ -2507,7 +2663,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | - [rules](#scrub_allow_values_items_rules )         | No      | array of string | No         | -          | The gitleaks and grippo rules and personal data checks these apply to, by id. Empty applies them to all of them. |
 | - [stopwords](#scrub_allow_values_items_stopwords ) | No      | array of string | No         | -          | Words that leave a value alone when it holds one, in any case.                                                   |
 
-##### <a name="scrub_allow_values_items_regexes"></a>7.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`
+##### <a name="scrub_allow_values_items_regexes"></a>8.1.1.1. Property `AgentConfig > scrub > allow_values > allow_values items > regexes`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2529,14 +2685,14 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | -------------------------------------------------------- | ----------- |
 | [regexes items](#scrub_allow_values_items_regexes_items) | -           |
 
-###### <a name="scrub_allow_values_items_regexes_items"></a>7.1.1.1.1. AgentConfig > scrub > allow_values > allow_values items > regexes > regexes items
+###### <a name="scrub_allow_values_items_regexes_items"></a>8.1.1.1.1. AgentConfig > scrub > allow_values > allow_values items > regexes > regexes items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="scrub_allow_values_items_rules"></a>7.1.1.2. Property `AgentConfig > scrub > allow_values > allow_values items > rules`
+##### <a name="scrub_allow_values_items_rules"></a>8.1.1.2. Property `AgentConfig > scrub > allow_values > allow_values items > rules`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2558,14 +2714,14 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ---------------------------------------------------- | ----------- |
 | [rules items](#scrub_allow_values_items_rules_items) | -           |
 
-###### <a name="scrub_allow_values_items_rules_items"></a>7.1.1.2.1. AgentConfig > scrub > allow_values > allow_values items > rules > rules items
+###### <a name="scrub_allow_values_items_rules_items"></a>8.1.1.2.1. AgentConfig > scrub > allow_values > allow_values items > rules > rules items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="scrub_allow_values_items_stopwords"></a>7.1.1.3. Property `AgentConfig > scrub > allow_values > allow_values items > stopwords`
+##### <a name="scrub_allow_values_items_stopwords"></a>8.1.1.3. Property `AgentConfig > scrub > allow_values > allow_values items > stopwords`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2587,14 +2743,14 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------------------------------------------------------ | ----------- |
 | [stopwords items](#scrub_allow_values_items_stopwords_items) | -           |
 
-###### <a name="scrub_allow_values_items_stopwords_items"></a>7.1.1.3.1. AgentConfig > scrub > allow_values > allow_values items > stopwords > stopwords items
+###### <a name="scrub_allow_values_items_stopwords_items"></a>8.1.1.3.1. AgentConfig > scrub > allow_values > allow_values items > stopwords > stopwords items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="scrub_except_fields"></a>7.2. Property `AgentConfig > scrub > except_fields`
+### <a name="scrub_except_fields"></a>8.2. Property `AgentConfig > scrub > except_fields`
 
 |              |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -2616,14 +2772,14 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------------------------------------------- | ----------- |
 | [except_fields items](#scrub_except_fields_items) | -           |
 
-#### <a name="scrub_except_fields_items"></a>7.2.1. AgentConfig > scrub > except_fields > except_fields items
+#### <a name="scrub_except_fields_items"></a>8.2.1. AgentConfig > scrub > except_fields > except_fields items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="scrub_exclude_rules"></a>7.3. Property `AgentConfig > scrub > exclude_rules`
+### <a name="scrub_exclude_rules"></a>8.3. Property `AgentConfig > scrub > exclude_rules`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -2645,14 +2801,14 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | ------------------------------------------------- | ----------- |
 | [exclude_rules items](#scrub_exclude_rules_items) | -           |
 
-#### <a name="scrub_exclude_rules_items"></a>7.3.1. AgentConfig > scrub > exclude_rules > exclude_rules items
+#### <a name="scrub_exclude_rules_items"></a>8.3.1. AgentConfig > scrub > exclude_rules > exclude_rules items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-### <a name="scrub_hash_key_file"></a>7.4. Property `AgentConfig > scrub > hash_key_file`
+### <a name="scrub_hash_key_file"></a>8.4. Property `AgentConfig > scrub > hash_key_file`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -2662,7 +2818,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 **Description:** With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
 
-### <a name="scrub_mode"></a>7.5. Property `AgentConfig > scrub > mode`
+### <a name="scrub_mode"></a>8.5. Property `AgentConfig > scrub > mode`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -2680,7 +2836,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 | [item 1](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1) |
 | [item 2](#discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2) |
 
-#### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0"></a>7.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`
+#### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i0"></a>8.5.1. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2691,7 +2847,7 @@ up to 50 microseconds a record against about 1 for a plain comparison.
 
 Specific value: `"enforce"`
 
-#### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1"></a>7.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`
+#### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i1"></a>8.5.2. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2702,7 +2858,7 @@ Specific value: `"enforce"`
 
 Specific value: `"observe"`
 
-#### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2"></a>7.5.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`
+#### <a name="discover_overrides_additionalProperties_filters_items_mode_anyOf_i0_oneOf_i2"></a>8.5.3. Property `AgentConfig > discover > overrides > additionalProperties > filters > filters items > mode > anyOf > item 0 > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -2713,7 +2869,7 @@ Specific value: `"observe"`
 
 Specific value: `"off"`
 
-### <a name="scrub_pii"></a>7.6. Property `AgentConfig > scrub > pii`
+### <a name="scrub_pii"></a>8.6. Property `AgentConfig > scrub > pii`
 
 |              |           |
 | ------------ | --------- |
@@ -2723,7 +2879,7 @@ Specific value: `"off"`
 
 **Description:** Finds personal data, each confirmed by its own check: card numbers, IBANs, email addresses, and Australian ABN, ACN, TFN and Medicare numbers.
 
-### <a name="scrub_redaction"></a>7.7. Property `AgentConfig > scrub > redaction`
+### <a name="scrub_redaction"></a>8.7. Property `AgentConfig > scrub > redaction`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -2740,7 +2896,7 @@ Specific value: `"off"`
 | [item 0](#scrub_redaction_oneOf_i0) |
 | [item 1](#scrub_redaction_oneOf_i1) |
 
-#### <a name="scrub_redaction_oneOf_i0"></a>7.7.1. Property `AgentConfig > scrub > redaction > oneOf > item 0`
+#### <a name="scrub_redaction_oneOf_i0"></a>8.7.1. Property `AgentConfig > scrub > redaction > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2751,7 +2907,7 @@ Specific value: `"off"`
 
 Specific value: `"mask"`
 
-#### <a name="scrub_redaction_oneOf_i1"></a>7.7.2. Property `AgentConfig > scrub > redaction > oneOf > item 1`
+#### <a name="scrub_redaction_oneOf_i1"></a>8.7.2. Property `AgentConfig > scrub > redaction > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2762,7 +2918,7 @@ Specific value: `"mask"`
 
 Specific value: `"hash"`
 
-### <a name="scrub_secrets"></a>7.8. Property `AgentConfig > scrub > secrets`
+### <a name="scrub_secrets"></a>8.8. Property `AgentConfig > scrub > secrets`
 
 |              |           |
 | ------------ | --------- |
@@ -2772,7 +2928,7 @@ Specific value: `"hash"`
 
 **Description:** Finds credentials: by gitleaks' rules and grippo's own, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.
 
-## <a name="sink"></a>8. Property `AgentConfig > sink`
+## <a name="sink"></a>9. Property `AgentConfig > sink`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -2792,7 +2948,7 @@ Specific value: `"hash"`
 | [item 4](#sink_oneOf_i4) |
 | [item 5](#sink_oneOf_i5) |
 
-### <a name="sink_oneOf_i0"></a>8.1. Property `AgentConfig > sink > oneOf > item 0`
+### <a name="sink_oneOf_i0"></a>9.1. Property `AgentConfig > sink > oneOf > item 0`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -2814,7 +2970,7 @@ Specific value: `"hash"`
 | - [tls](#sink_oneOf_i0_tls )                           | No      | object           | No         | In #/$defs/TlsSection  | Trust and identity.                                                                                                 |
 | + [type](#sink_oneOf_i0_type )                         | No      | const            | No         | -                      | -                                                                                                                   |
 
-#### <a name="sink_oneOf_i0_body"></a>8.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`
+#### <a name="sink_oneOf_i0_body"></a>9.1.1. Property `AgentConfig > sink > oneOf > item 0 > body`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -2832,7 +2988,7 @@ Specific value: `"hash"`
 | [item 1](#sink_oneOf_i0_body_oneOf_i1) |
 | [item 2](#sink_oneOf_i0_body_oneOf_i2) |
 
-##### <a name="sink_oneOf_i0_body_oneOf_i0"></a>8.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 0`
+##### <a name="sink_oneOf_i0_body_oneOf_i0"></a>9.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -2843,7 +2999,7 @@ Specific value: `"hash"`
 
 Specific value: `"events"`
 
-##### <a name="sink_oneOf_i0_body_oneOf_i1"></a>8.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 1`
+##### <a name="sink_oneOf_i0_body_oneOf_i1"></a>9.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -2854,7 +3010,7 @@ Specific value: `"events"`
 
 Specific value: `"array"`
 
-##### <a name="sink_oneOf_i0_body_oneOf_i2"></a>8.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 2`
+##### <a name="sink_oneOf_i0_body_oneOf_i2"></a>9.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > body > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -2865,7 +3021,7 @@ Specific value: `"array"`
 
 Specific value: `"ndjson"`
 
-#### <a name="sink_oneOf_i0_delivered_status"></a>8.1.2. Property `AgentConfig > sink > oneOf > item 0 > delivered_status`
+#### <a name="sink_oneOf_i0_delivered_status"></a>9.1.2. Property `AgentConfig > sink > oneOf > item 0 > delivered_status`
 
 |              |                    |
 | ------------ | ------------------ |
@@ -2887,7 +3043,7 @@ Specific value: `"ndjson"`
 | --------------------------------------------------------------- | ----------- |
 | [delivered_status items](#sink_oneOf_i0_delivered_status_items) | -           |
 
-##### <a name="sink_oneOf_i0_delivered_status_items"></a>8.1.2.1. AgentConfig > sink > oneOf > item 0 > delivered_status > delivered_status items
+##### <a name="sink_oneOf_i0_delivered_status_items"></a>9.1.2.1. AgentConfig > sink > oneOf > item 0 > delivered_status > delivered_status items
 
 |              |           |
 | ------------ | --------- |
@@ -2900,7 +3056,7 @@ Specific value: `"ndjson"`
 | **Minimum**  | &ge; 0     |
 | **Maximum**  | &le; 65535 |
 
-#### <a name="sink_oneOf_i0_endpoints"></a>8.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints`
+#### <a name="sink_oneOf_i0_endpoints"></a>9.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints`
 
 |              |         |
 | ------------ | ------- |
@@ -2921,7 +3077,7 @@ Specific value: `"ndjson"`
 | ------------------------------------------------- | ------------------- |
 | [EndpointSection](#sink_oneOf_i0_endpoints_items) | One intake address. |
 
-##### <a name="sink_oneOf_i0_endpoints_items"></a>8.1.3.1. AgentConfig > sink > oneOf > item 0 > endpoints > EndpointSection
+##### <a name="sink_oneOf_i0_endpoints_items"></a>9.1.3.1. AgentConfig > sink > oneOf > item 0 > endpoints > EndpointSection
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -2937,7 +3093,7 @@ Specific value: `"ndjson"`
 | - [auth](#sink_oneOf_i0_endpoints_items_auth ) | No      | object | No         | In #/$defs/AuthSection | Credentials.                                                         |
 | + [url](#sink_oneOf_i0_endpoints_items_url )   | No      | string | No         | -                      | Full URL. Plain \`http://\` is accepted for a loopback address only. |
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth"></a>8.1.3.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth`
+###### <a name="sink_oneOf_i0_endpoints_items_auth"></a>9.1.3.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -2955,7 +3111,7 @@ Specific value: `"ndjson"`
 | [item 1](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1) |
 | [item 2](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2) |
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i0"></a>8.1.3.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i0"></a>9.1.3.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -2969,7 +3125,7 @@ Specific value: `"ndjson"`
 | ------------------------------------------------------------ | ------- | ----- | ---------- | ---------- | ----------------- |
 | + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i0_type ) | No      | const | No         | -          | -                 |
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i0_type"></a>8.1.3.1.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0 > type`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i0_type"></a>9.1.3.1.1.1.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 0 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -2978,7 +3134,7 @@ Specific value: `"ndjson"`
 
 Specific value: `"none"`
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1"></a>8.1.3.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1"></a>9.1.3.1.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -2995,7 +3151,7 @@ Specific value: `"none"`
 | + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type )                   | No      | const          | No         | -          | -                                                                                    |
 | + [user](#sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user )                   | No      | string         | No         | -          | User name.                                                                           |
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password"></a>8.1.3.1.1.2.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password"></a>9.1.3.1.1.2.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3005,7 +3161,7 @@ Specific value: `"none"`
 
 **Description:** Password. Give this or `password_file`.
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password_file"></a>8.1.3.1.1.2.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password_file`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_password_file"></a>9.1.3.1.1.2.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > password_file`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3015,7 +3171,7 @@ Specific value: `"none"`
 
 **Description:** An absolute path to a file holding the password, read at load under the trust check.
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type"></a>8.1.3.1.1.2.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > type`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_type"></a>9.1.3.1.1.2.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -3024,7 +3180,7 @@ Specific value: `"none"`
 
 Specific value: `"basic"`
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user"></a>8.1.3.1.1.2.4. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > user`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i1_user"></a>9.1.3.1.1.2.4. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 1 > user`
 
 |              |          |
 | ------------ | -------- |
@@ -3033,7 +3189,7 @@ Specific value: `"basic"`
 
 **Description:** User name.
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2"></a>8.1.3.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2"></a>9.1.3.1.1.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -3049,7 +3205,7 @@ Specific value: `"basic"`
 | - [token_file](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file ) | No      | string or null | No         | -          | An absolute path to a file holding the token, read at load under the trust check. |
 | + [type](#sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type )             | No      | const          | No         | -          | -                                                                                 |
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token"></a>8.1.3.1.1.3.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token"></a>9.1.3.1.1.3.1. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3059,7 +3215,7 @@ Specific value: `"basic"`
 
 **Description:** The token. Give this or `token_file`.
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file"></a>8.1.3.1.1.3.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token_file`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_token_file"></a>9.1.3.1.1.3.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > token_file`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3069,7 +3225,7 @@ Specific value: `"basic"`
 
 **Description:** An absolute path to a file holding the token, read at load under the trust check.
 
-###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type"></a>8.1.3.1.1.3.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > type`
+###### <a name="sink_oneOf_i0_endpoints_items_auth_oneOf_i2_type"></a>9.1.3.1.1.3.3. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > auth > oneOf > item 2 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -3078,7 +3234,7 @@ Specific value: `"basic"`
 
 Specific value: `"bearer"`
 
-###### <a name="sink_oneOf_i0_endpoints_items_url"></a>8.1.3.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > url`
+###### <a name="sink_oneOf_i0_endpoints_items_url"></a>9.1.3.1.2. Property `AgentConfig > sink > oneOf > item 0 > endpoints > endpoints items > url`
 
 |              |          |
 | ------------ | -------- |
@@ -3087,7 +3243,7 @@ Specific value: `"bearer"`
 
 **Description:** Full URL. Plain `http://` is accepted for a loopback address only.
 
-#### <a name="sink_oneOf_i0_filters"></a>8.1.4. Property `AgentConfig > sink > oneOf > item 0 > filters`
+#### <a name="sink_oneOf_i0_filters"></a>9.1.4. Property `AgentConfig > sink > oneOf > item 0 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -3109,7 +3265,7 @@ Specific value: `"bearer"`
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i0_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i0_filters_items"></a>8.1.4.1. AgentConfig > sink > oneOf > item 0 > filters > FilterSection
+##### <a name="sink_oneOf_i0_filters_items"></a>9.1.4.1. AgentConfig > sink > oneOf > item 0 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -3126,7 +3282,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i0_gzip"></a>8.1.5. Property `AgentConfig > sink > oneOf > item 0 > gzip`
+#### <a name="sink_oneOf_i0_gzip"></a>9.1.5. Property `AgentConfig > sink > oneOf > item 0 > gzip`
 
 |              |           |
 | ------------ | --------- |
@@ -3136,7 +3292,7 @@ on a record lets it through unchanged.
 
 **Description:** Compress request bodies.
 
-#### <a name="sink_oneOf_i0_headers"></a>8.1.6. Property `AgentConfig > sink > oneOf > item 0 > headers`
+#### <a name="sink_oneOf_i0_headers"></a>9.1.6. Property `AgentConfig > sink > oneOf > item 0 > headers`
 
 |                           |                                                                                                    |
 | ------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -3151,14 +3307,14 @@ on a record lets it through unchanged.
 | -------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
 | - [](#sink_oneOf_i0_headers_additionalProperties ) | No      | string | No         | -          | -                 |
 
-##### <a name="sink_oneOf_i0_headers_additionalProperties"></a>8.1.6.1. Property `AgentConfig > sink > oneOf > item 0 > headers > additionalProperties`
+##### <a name="sink_oneOf_i0_headers_additionalProperties"></a>9.1.6.1. Property `AgentConfig > sink > oneOf > item 0 > headers > additionalProperties`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="sink_oneOf_i0_proxy"></a>8.1.7. Property `AgentConfig > sink > oneOf > item 0 > proxy`
+#### <a name="sink_oneOf_i0_proxy"></a>9.1.7. Property `AgentConfig > sink > oneOf > item 0 > proxy`
 
 |              |          |
 | ------------ | -------- |
@@ -3168,7 +3324,7 @@ on a record lets it through unchanged.
 
 **Description:** `none`, `system`, or a proxy URL.
 
-#### <a name="sink_oneOf_i0_tls"></a>8.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`
+#### <a name="sink_oneOf_i0_tls"></a>9.1.8. Property `AgentConfig > sink > oneOf > item 0 > tls`
 
 |                           |                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -3188,7 +3344,7 @@ on a record lets it through unchanged.
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
 | - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>9.1.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3197,7 +3353,7 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>9.1.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3212,7 +3368,7 @@ on a record lets it through unchanged.
 | [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>9.1.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
 
 |                           |                            |
 | ------------------------- | -------------------------- |
@@ -3233,7 +3389,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
 | - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>9.1.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3248,7 +3404,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>9.1.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3264,14 +3420,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>9.1.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>9.1.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3290,21 +3446,21 @@ profile for one sink. Each axis adds names after the profile's own.
 | --------------------------------------------------------------------------------------------- | ----------- |
 | [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>9.1.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>9.1.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>9.1.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3319,7 +3475,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>9.1.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3330,14 +3486,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>9.1.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>9.1.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -3346,7 +3502,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>9.1.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
 
 |              |          |
 | ------------ | -------- |
@@ -3355,7 +3511,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Why the receiver can't meet the profile, logged at start.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>9.1.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3370,7 +3526,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>9.1.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3381,14 +3537,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>9.1.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>9.1.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3403,7 +3559,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>9.1.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3414,21 +3570,21 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>9.1.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>9.1.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>9.1.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3438,7 +3594,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>9.1.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3460,14 +3616,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>9.1.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>9.1.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -3485,7 +3641,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>9.1.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -3496,7 +3652,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>9.1.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -3507,7 +3663,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"cnsa2-strict"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>9.1.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -3518,7 +3674,7 @@ Specific value: `"cnsa2-strict"`
 
 Specific value: `"public-web"`
 
-#### <a name="sink_oneOf_i0_type"></a>8.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`
+#### <a name="sink_oneOf_i0_type"></a>9.1.9. Property `AgentConfig > sink > oneOf > item 0 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -3527,7 +3683,7 @@ Specific value: `"public-web"`
 
 Specific value: `"http"`
 
-### <a name="sink_oneOf_i1"></a>8.2. Property `AgentConfig > sink > oneOf > item 1`
+### <a name="sink_oneOf_i1"></a>9.2. Property `AgentConfig > sink > oneOf > item 1`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -3548,7 +3704,7 @@ Specific value: `"http"`
 | - [transport](#sink_oneOf_i1_transport )                               | No      | object  | No         | In #/$defs/SyslogTransport | \`tls\` or \`tcp\`.                                                                                                 |
 | + [type](#sink_oneOf_i1_type )                                         | No      | const   | No         | -                          | -                                                                                                                   |
 
-#### <a name="sink_oneOf_i1_address"></a>8.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
+#### <a name="sink_oneOf_i1_address"></a>9.2.1. Property `AgentConfig > sink > oneOf > item 1 > address`
 
 |              |          |
 | ------------ | -------- |
@@ -3557,7 +3713,7 @@ Specific value: `"http"`
 
 **Description:** `host:port`.
 
-#### <a name="sink_oneOf_i1_allow_insecure_transport"></a>8.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`
+#### <a name="sink_oneOf_i1_allow_insecure_transport"></a>9.2.2. Property `AgentConfig > sink > oneOf > item 1 > allow_insecure_transport`
 
 |              |           |
 | ------------ | --------- |
@@ -3567,7 +3723,7 @@ Specific value: `"http"`
 
 **Description:** Send plain `tcp` to an address other than this machine's. Off by default.
 
-#### <a name="sink_oneOf_i1_facility"></a>8.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`
+#### <a name="sink_oneOf_i1_facility"></a>9.2.3. Property `AgentConfig > sink > oneOf > item 1 > facility`
 
 |              |           |
 | ------------ | --------- |
@@ -3583,7 +3739,7 @@ Specific value: `"http"`
 | **Minimum**  | &ge; 0  |
 | **Maximum**  | &le; 23 |
 
-#### <a name="sink_oneOf_i1_filters"></a>8.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`
+#### <a name="sink_oneOf_i1_filters"></a>9.2.4. Property `AgentConfig > sink > oneOf > item 1 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -3605,7 +3761,7 @@ Specific value: `"http"`
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i1_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i1_filters_items"></a>8.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
+##### <a name="sink_oneOf_i1_filters_items"></a>9.2.4.1. AgentConfig > sink > oneOf > item 1 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -3622,7 +3778,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i1_max_message_bytes"></a>8.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
+#### <a name="sink_oneOf_i1_max_message_bytes"></a>9.2.5. Property `AgentConfig > sink > oneOf > item 1 > max_message_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -3637,7 +3793,7 @@ on a record lets it through unchanged.
 | ------------ | -------- |
 | **Minimum**  | &ge; 480 |
 
-#### <a name="sink_oneOf_i1_tls"></a>8.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`
+#### <a name="sink_oneOf_i1_tls"></a>9.2.6. Property `AgentConfig > sink > oneOf > item 1 > tls`
 
 |                           |                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -3657,7 +3813,7 @@ on a record lets it through unchanged.
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
 | - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>9.2.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -3666,7 +3822,7 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>9.2.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3681,7 +3837,7 @@ on a record lets it through unchanged.
 | [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.2.6.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>9.2.6.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
 
 |                           |                            |
 | ------------------------- | -------------------------- |
@@ -3702,7 +3858,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
 | - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.2.6.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>9.2.6.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3717,7 +3873,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.2.6.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>9.2.6.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3733,14 +3889,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.2.6.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>9.2.6.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.2.6.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>9.2.6.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3759,21 +3915,21 @@ profile for one sink. Each axis adds names after the profile's own.
 | --------------------------------------------------------------------------------------------- | ----------- |
 | [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.2.6.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>9.2.6.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.2.6.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>9.2.6.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.2.6.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>9.2.6.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3788,7 +3944,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.2.6.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>9.2.6.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3799,14 +3955,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.2.6.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>9.2.6.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.2.6.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>9.2.6.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -3815,7 +3971,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.2.6.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>9.2.6.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
 
 |              |          |
 | ------------ | -------- |
@@ -3824,7 +3980,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Why the receiver can't meet the profile, logged at start.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.2.6.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>9.2.6.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3839,7 +3995,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.2.6.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>9.2.6.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3850,14 +4006,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.2.6.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>9.2.6.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.2.6.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>9.2.6.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -3872,7 +4028,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.2.6.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>9.2.6.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3883,21 +4039,21 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.2.6.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>9.2.6.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.2.6.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>9.2.6.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>9.2.6.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -3907,7 +4063,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>9.2.6.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -3929,14 +4085,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.2.6.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>9.2.6.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.2.6.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>9.2.6.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -3954,7 +4110,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.2.6.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>9.2.6.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -3965,7 +4121,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.2.6.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>9.2.6.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -3976,7 +4132,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"cnsa2-strict"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.2.6.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>9.2.6.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -3987,7 +4143,7 @@ Specific value: `"cnsa2-strict"`
 
 Specific value: `"public-web"`
 
-#### <a name="sink_oneOf_i1_transport"></a>8.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`
+#### <a name="sink_oneOf_i1_transport"></a>9.2.7. Property `AgentConfig > sink > oneOf > item 1 > transport`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -4004,7 +4160,7 @@ Specific value: `"public-web"`
 | [item 0](#sink_oneOf_i1_transport_oneOf_i0) |
 | [item 1](#sink_oneOf_i1_transport_oneOf_i1) |
 
-##### <a name="sink_oneOf_i1_transport_oneOf_i0"></a>8.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`
+##### <a name="sink_oneOf_i1_transport_oneOf_i0"></a>9.2.7.1. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -4015,7 +4171,7 @@ Specific value: `"public-web"`
 
 Specific value: `"tls"`
 
-##### <a name="sink_oneOf_i1_transport_oneOf_i1"></a>8.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`
+##### <a name="sink_oneOf_i1_transport_oneOf_i1"></a>9.2.7.2. Property `AgentConfig > sink > oneOf > item 1 > transport > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -4026,7 +4182,7 @@ Specific value: `"tls"`
 
 Specific value: `"tcp"`
 
-#### <a name="sink_oneOf_i1_type"></a>8.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`
+#### <a name="sink_oneOf_i1_type"></a>9.2.8. Property `AgentConfig > sink > oneOf > item 1 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -4035,7 +4191,7 @@ Specific value: `"tcp"`
 
 Specific value: `"syslog"`
 
-### <a name="sink_oneOf_i2"></a>8.3. Property `AgentConfig > sink > oneOf > item 2`
+### <a name="sink_oneOf_i2"></a>9.3. Property `AgentConfig > sink > oneOf > item 2`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -4054,7 +4210,7 @@ loopback receiver.
 | + [type](#sink_oneOf_i2_type )                             | No      | const   | No         | -                     | -                                                                                                                   |
 | + [url](#sink_oneOf_i2_url )                               | No      | string  | No         | -                     | An \`https://\` URL, or \`http://\` to a loopback host and port.                                                    |
 
-#### <a name="sink_oneOf_i2_connect_timeout_ms"></a>8.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`
+#### <a name="sink_oneOf_i2_connect_timeout_ms"></a>9.3.1. Property `AgentConfig > sink > oneOf > item 2 > connect_timeout_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -4069,7 +4225,7 @@ loopback receiver.
 | ------------ | -------- |
 | **Minimum**  | &ge; 100 |
 
-#### <a name="sink_oneOf_i2_filters"></a>8.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`
+#### <a name="sink_oneOf_i2_filters"></a>9.3.2. Property `AgentConfig > sink > oneOf > item 2 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -4091,7 +4247,7 @@ loopback receiver.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i2_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i2_filters_items"></a>8.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection
+##### <a name="sink_oneOf_i2_filters_items"></a>9.3.2.1. AgentConfig > sink > oneOf > item 2 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -4108,7 +4264,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i2_tls"></a>8.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
+#### <a name="sink_oneOf_i2_tls"></a>9.3.3. Property `AgentConfig > sink > oneOf > item 2 > tls`
 
 |                           |                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -4128,7 +4284,7 @@ on a record lets it through unchanged.
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
 | - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>9.3.3.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -4137,7 +4293,7 @@ on a record lets it through unchanged.
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>9.3.3.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4152,7 +4308,7 @@ on a record lets it through unchanged.
 | [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.3.3.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>9.3.3.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
 
 |                           |                            |
 | ------------------------- | -------------------------- |
@@ -4173,7 +4329,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
 | - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.3.3.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>9.3.3.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4188,7 +4344,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.3.3.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>9.3.3.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4204,14 +4360,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.3.3.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>9.3.3.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.3.3.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>9.3.3.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -4230,21 +4386,21 @@ profile for one sink. Each axis adds names after the profile's own.
 | --------------------------------------------------------------------------------------------- | ----------- |
 | [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.3.3.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>9.3.3.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.3.3.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>9.3.3.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.3.3.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>9.3.3.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4259,7 +4415,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.3.3.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>9.3.3.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -4270,14 +4426,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.3.3.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>9.3.3.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.3.3.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>9.3.3.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -4286,7 +4442,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.3.3.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>9.3.3.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
 
 |              |          |
 | ------------ | -------- |
@@ -4295,7 +4451,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Why the receiver can't meet the profile, logged at start.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.3.3.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>9.3.3.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4310,7 +4466,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.3.3.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>9.3.3.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -4321,14 +4477,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.3.3.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>9.3.3.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.3.3.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>9.3.3.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4343,7 +4499,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.3.3.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>9.3.3.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -4354,21 +4510,21 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.3.3.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>9.3.3.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.3.3.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>9.3.3.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>9.3.3.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -4378,7 +4534,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>9.3.3.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -4400,14 +4556,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.3.3.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>9.3.3.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.3.3.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>9.3.3.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -4425,7 +4581,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.3.3.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>9.3.3.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -4436,7 +4592,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.3.3.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>9.3.3.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -4447,7 +4603,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"cnsa2-strict"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.3.3.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>9.3.3.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -4458,7 +4614,7 @@ Specific value: `"cnsa2-strict"`
 
 Specific value: `"public-web"`
 
-#### <a name="sink_oneOf_i2_type"></a>8.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
+#### <a name="sink_oneOf_i2_type"></a>9.3.4. Property `AgentConfig > sink > oneOf > item 2 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -4467,7 +4623,7 @@ Specific value: `"public-web"`
 
 Specific value: `"grpc"`
 
-#### <a name="sink_oneOf_i2_url"></a>8.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`
+#### <a name="sink_oneOf_i2_url"></a>9.3.5. Property `AgentConfig > sink > oneOf > item 2 > url`
 
 |              |          |
 | ------------ | -------- |
@@ -4476,7 +4632,7 @@ Specific value: `"grpc"`
 
 **Description:** An `https://` URL, or `http://` to a loopback host and port.
 
-### <a name="sink_oneOf_i3"></a>8.4. Property `AgentConfig > sink > oneOf > item 3`
+### <a name="sink_oneOf_i3"></a>9.4. Property `AgentConfig > sink > oneOf > item 3`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -4499,7 +4655,7 @@ Specific value: `"grpc"`
 | - [tls](#sink_oneOf_i3_tls )               | No      | object  | No         | In #/$defs/TlsSection          | Trust and identity, for an \`https://\` endpoint. \`extra_ca\` takes at most one file.                                                                                                                                  |
 | + [type](#sink_oneOf_i3_type )             | No      | const   | No         | -                              | -                                                                                                                                                                                                                       |
 
-#### <a name="sink_oneOf_i3_endpoint"></a>8.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`
+#### <a name="sink_oneOf_i3_endpoint"></a>9.4.1. Property `AgentConfig > sink > oneOf > item 3 > endpoint`
 
 |              |          |
 | ------------ | -------- |
@@ -4510,7 +4666,7 @@ Specific value: `"grpc"`
 http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
 is read as the base.
 
-#### <a name="sink_oneOf_i3_filters"></a>8.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`
+#### <a name="sink_oneOf_i3_filters"></a>9.4.2. Property `AgentConfig > sink > oneOf > item 3 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -4532,7 +4688,7 @@ is read as the base.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i3_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i3_filters_items"></a>8.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection
+##### <a name="sink_oneOf_i3_filters_items"></a>9.4.2.1. AgentConfig > sink > oneOf > item 3 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -4549,7 +4705,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i3_gzip"></a>8.4.3. Property `AgentConfig > sink > oneOf > item 3 > gzip`
+#### <a name="sink_oneOf_i3_gzip"></a>9.4.3. Property `AgentConfig > sink > oneOf > item 3 > gzip`
 
 |              |           |
 | ------------ | --------- |
@@ -4560,7 +4716,7 @@ on a record lets it through unchanged.
 **Description:** Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request.
 
-#### <a name="sink_oneOf_i3_headers"></a>8.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`
+#### <a name="sink_oneOf_i3_headers"></a>9.4.4. Property `AgentConfig > sink > oneOf > item 3 > headers`
 
 |                           |                                                                                                    |
 | ------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -4576,14 +4732,14 @@ preferences reject header values, so set them in the config file.
 | -------------------------------------------------- | ------- | ------ | ---------- | ---------- | ----------------- |
 | - [](#sink_oneOf_i3_headers_additionalProperties ) | No      | string | No         | -          | -                 |
 
-##### <a name="sink_oneOf_i3_headers_additionalProperties"></a>8.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`
+##### <a name="sink_oneOf_i3_headers_additionalProperties"></a>9.4.4.1. Property `AgentConfig > sink > oneOf > item 3 > headers > additionalProperties`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="sink_oneOf_i3_protocol"></a>8.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`
+#### <a name="sink_oneOf_i3_protocol"></a>9.4.5. Property `AgentConfig > sink > oneOf > item 3 > protocol`
 
 |                           |                             |
 | ------------------------- | --------------------------- |
@@ -4600,7 +4756,7 @@ preferences reject header values, so set them in the config file.
 | [item 0](#metrics_otlp_anyOf_i0_protocol_oneOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_protocol_oneOf_i1) |
 
-##### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>8.4.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
+##### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i0"></a>9.4.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -4611,7 +4767,7 @@ preferences reject header values, so set them in the config file.
 
 Specific value: `"grpc"`
 
-##### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>8.4.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
+##### <a name="metrics_otlp_anyOf_i0_protocol_oneOf_i1"></a>9.4.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > protocol > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -4622,7 +4778,7 @@ Specific value: `"grpc"`
 
 Specific value: `"http"`
 
-#### <a name="sink_oneOf_i3_proxy"></a>8.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`
+#### <a name="sink_oneOf_i3_proxy"></a>9.4.6. Property `AgentConfig > sink > oneOf > item 3 > proxy`
 
 |              |          |
 | ------------ | -------- |
@@ -4632,7 +4788,7 @@ Specific value: `"http"`
 
 **Description:** `none`, `system`, or a proxy URL.
 
-#### <a name="sink_oneOf_i3_timeout_ms"></a>8.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`
+#### <a name="sink_oneOf_i3_timeout_ms"></a>9.4.7. Property `AgentConfig > sink > oneOf > item 3 > timeout_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -4647,7 +4803,7 @@ Specific value: `"http"`
 | ------------ | -------- |
 | **Minimum**  | &ge; 100 |
 
-#### <a name="sink_oneOf_i3_tls"></a>8.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`
+#### <a name="sink_oneOf_i3_tls"></a>9.4.8. Property `AgentConfig > sink > oneOf > item 3 > tls`
 
 |                           |                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -4667,7 +4823,7 @@ Specific value: `"http"`
 | - [extra_ca](#metrics_otlp_anyOf_i0_tls_extra_ca )               | No      | array of string | No         | -                     | Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.                                                                                    |
 | - [profile](#metrics_otlp_anyOf_i0_tls_profile )                 | No      | object          | No         | In #/$defs/TlsProfile | The TLS profile: \`cnsa2\`, \`cnsa2-strict\` or \`public-web\`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.                            |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>8.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
+##### <a name="metrics_otlp_anyOf_i0_tls_client_identity"></a>9.4.8.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > client_identity`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -4676,7 +4832,7 @@ Specific value: `"http"`
 
 **Description:** Absolute path of a PEM file with a client certificate chain and key.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>8.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
+##### <a name="metrics_otlp_anyOf_i0_tls_exception"></a>9.4.8.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4691,7 +4847,7 @@ Specific value: `"http"`
 | [TlsExceptionSchema](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i1)             |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>8.4.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0"></a>9.4.8.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > TlsExceptionSchema`
 
 |                           |                            |
 | ------------------------- | -------------------------- |
@@ -4712,7 +4868,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | - [signatures](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures ) | No      | Combination | No         | -          | Signature schemes, or \`public_pki\` for a public CA's RSA or ECDSA chain.                                            |
 | - [versions](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions )     | No      | Combination | No         | -          | TLS versions, or \`tls12\`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.                                      |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>8.4.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers"></a>9.4.8.2.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4727,7 +4883,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>8.4.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0"></a>9.4.8.2.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > Names`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4743,14 +4899,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 0](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0) |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>8.4.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i0"></a>9.4.8.2.1.1.1.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 0`
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>8.4.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1"></a>9.4.8.2.1.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -4769,21 +4925,21 @@ profile for one sink. Each axis adds names after the profile's own.
 | --------------------------------------------------------------------------------------------- | ----------- |
 | [item 1 items](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>8.4.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i0_anyOf_i1_items"></a>9.4.8.2.1.1.1.2.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 0 > anyOf > item 1 > item 1 items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>8.4.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_ciphers_anyOf_i1"></a>9.4.8.2.1.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > ciphers > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>8.4.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups"></a>9.4.8.2.1.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4798,7 +4954,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>8.4.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i0"></a>9.4.8.2.1.2.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -4809,14 +4965,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>8.4.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_groups_anyOf_i1"></a>9.4.8.2.1.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > groups > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>8.4.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_name"></a>9.4.8.2.1.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -4825,7 +4981,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>8.4.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_reason"></a>9.4.8.2.1.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > reason`
 
 |              |          |
 | ------------ | -------- |
@@ -4834,7 +4990,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Why the receiver can't meet the profile, logged at start.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>8.4.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures"></a>9.4.8.2.1.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4849,7 +5005,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>8.4.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i0"></a>9.4.8.2.1.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -4860,14 +5016,14 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>8.4.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_signatures_anyOf_i1"></a>9.4.8.2.1.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > signatures > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>8.4.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions"></a>9.4.8.2.1.6. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -4882,7 +5038,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [Names](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0)  |
 | [item 1](#metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>8.4.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i0"></a>9.4.8.2.1.6.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > Names`
 
 |                           |                                                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -4893,21 +5049,21 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** One name, a comma-separated list, or a list.
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>8.4.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i0_versions_anyOf_i1"></a>9.4.8.2.1.6.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 0 > versions > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>8.4.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_exception_anyOf_i1"></a>9.4.8.2.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exception > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>8.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
+##### <a name="metrics_otlp_anyOf_i0_tls_exclusive"></a>9.4.8.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > exclusive`
 
 |              |           |
 | ------------ | --------- |
@@ -4917,7 +5073,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 **Description:** Trust only `extra_ca`, which then needs at least one file.
 
-##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>8.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
+##### <a name="metrics_otlp_anyOf_i0_tls_extra_ca"></a>9.4.8.4. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -4939,14 +5095,14 @@ profile for one sink. Each axis adds names after the profile's own.
 | ----------------------------------------------------------- | ----------- |
 | [extra_ca items](#metrics_otlp_anyOf_i0_tls_extra_ca_items) | -           |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>8.4.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
+###### <a name="metrics_otlp_anyOf_i0_tls_extra_ca_items"></a>9.4.8.4.1. AgentConfig > metrics > otlp > anyOf > item 0 > tls > extra_ca > extra_ca items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>8.4.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
+##### <a name="metrics_otlp_anyOf_i0_tls_profile"></a>9.4.8.5. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -4964,7 +5120,7 @@ profile for one sink. Each axis adds names after the profile's own.
 | [item 1](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i1) |
 | [item 2](#metrics_otlp_anyOf_i0_tls_profile_oneOf_i2) |
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>8.4.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i0"></a>9.4.8.5.1. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -4975,7 +5131,7 @@ profile for one sink. Each axis adds names after the profile's own.
 
 Specific value: `"cnsa2"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>8.4.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i1"></a>9.4.8.5.2. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -4986,7 +5142,7 @@ Specific value: `"cnsa2"`
 
 Specific value: `"cnsa2-strict"`
 
-###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>8.4.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
+###### <a name="metrics_otlp_anyOf_i0_tls_profile_oneOf_i2"></a>9.4.8.5.3. Property `AgentConfig > metrics > otlp > anyOf > item 0 > tls > profile > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -4997,7 +5153,7 @@ Specific value: `"cnsa2-strict"`
 
 Specific value: `"public-web"`
 
-#### <a name="sink_oneOf_i3_type"></a>8.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`
+#### <a name="sink_oneOf_i3_type"></a>9.4.9. Property `AgentConfig > sink > oneOf > item 3 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -5006,7 +5162,7 @@ Specific value: `"public-web"`
 
 Specific value: `"otlp"`
 
-### <a name="sink_oneOf_i4"></a>8.5. Property `AgentConfig > sink > oneOf > item 4`
+### <a name="sink_oneOf_i4"></a>9.5. Property `AgentConfig > sink > oneOf > item 4`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -5024,7 +5180,7 @@ Specific value: `"otlp"`
 | + [path](#sink_oneOf_i4_path )           | No      | string  | No         | -          | Live file, an absolute path.                                                                                        |
 | + [type](#sink_oneOf_i4_type )           | No      | const   | No         | -          | -                                                                                                                   |
 
-#### <a name="sink_oneOf_i4_filters"></a>8.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`
+#### <a name="sink_oneOf_i4_filters"></a>9.5.1. Property `AgentConfig > sink > oneOf > item 4 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -5046,7 +5202,7 @@ Specific value: `"otlp"`
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i4_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i4_filters_items"></a>8.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection
+##### <a name="sink_oneOf_i4_filters_items"></a>9.5.1.1. AgentConfig > sink > oneOf > item 4 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -5063,7 +5219,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i4_keep"></a>8.5.2. Property `AgentConfig > sink > oneOf > item 4 > keep`
+#### <a name="sink_oneOf_i4_keep"></a>9.5.2. Property `AgentConfig > sink > oneOf > item 4 > keep`
 
 |              |           |
 | ------------ | --------- |
@@ -5078,7 +5234,7 @@ on a record lets it through unchanged.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-#### <a name="sink_oneOf_i4_max_bytes"></a>8.5.3. Property `AgentConfig > sink > oneOf > item 4 > max_bytes`
+#### <a name="sink_oneOf_i4_max_bytes"></a>9.5.3. Property `AgentConfig > sink > oneOf > item 4 > max_bytes`
 
 |              |             |
 | ------------ | ----------- |
@@ -5093,7 +5249,7 @@ on a record lets it through unchanged.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-#### <a name="sink_oneOf_i4_path"></a>8.5.4. Property `AgentConfig > sink > oneOf > item 4 > path`
+#### <a name="sink_oneOf_i4_path"></a>9.5.4. Property `AgentConfig > sink > oneOf > item 4 > path`
 
 |              |          |
 | ------------ | -------- |
@@ -5102,7 +5258,7 @@ on a record lets it through unchanged.
 
 **Description:** Live file, an absolute path.
 
-#### <a name="sink_oneOf_i4_type"></a>8.5.5. Property `AgentConfig > sink > oneOf > item 4 > type`
+#### <a name="sink_oneOf_i4_type"></a>9.5.5. Property `AgentConfig > sink > oneOf > item 4 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -5111,7 +5267,7 @@ on a record lets it through unchanged.
 
 Specific value: `"file"`
 
-### <a name="sink_oneOf_i5"></a>8.6. Property `AgentConfig > sink > oneOf > item 5`
+### <a name="sink_oneOf_i5"></a>9.6. Property `AgentConfig > sink > oneOf > item 5`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -5130,7 +5286,7 @@ is proven.
 | + [routes](#sink_oneOf_i5_routes )   | No      | array  | No         | -                        | Tried in order: records go through the first route whose proof holds, and with none the<br />agent holds.                                                                                 |
 | + [type](#sink_oneOf_i5_type )       | No      | const  | No         | -                        | -                                                                                                                                                                                         |
 
-#### <a name="sink_oneOf_i5_filters"></a>8.6.1. Property `AgentConfig > sink > oneOf > item 5 > filters`
+#### <a name="sink_oneOf_i5_filters"></a>9.6.1. Property `AgentConfig > sink > oneOf > item 5 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -5152,7 +5308,7 @@ is proven.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sink_oneOf_i5_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-##### <a name="sink_oneOf_i5_filters_items"></a>8.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection
+##### <a name="sink_oneOf_i5_filters_items"></a>9.6.1.1. AgentConfig > sink > oneOf > item 5 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -5169,7 +5325,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-#### <a name="sink_oneOf_i5_metered"></a>8.6.2. Property `AgentConfig > sink > oneOf > item 5 > metered`
+#### <a name="sink_oneOf_i5_metered"></a>9.6.2. Property `AgentConfig > sink > oneOf > item 5 > metered`
 
 |                           |                       |
 | ------------------------- | --------------------- |
@@ -5187,7 +5343,7 @@ heartbeats and the gap records in the held batch still go, and `send` sends ever
 | [item 0](#sink_oneOf_i5_metered_oneOf_i0) |
 | [item 1](#sink_oneOf_i5_metered_oneOf_i1) |
 
-##### <a name="sink_oneOf_i5_metered_oneOf_i0"></a>8.6.2.1. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 0`
+##### <a name="sink_oneOf_i5_metered_oneOf_i0"></a>9.6.2.1. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -5198,7 +5354,7 @@ heartbeats and the gap records in the held batch still go, and `send` sends ever
 
 Specific value: `"hold"`
 
-##### <a name="sink_oneOf_i5_metered_oneOf_i1"></a>8.6.2.2. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 1`
+##### <a name="sink_oneOf_i5_metered_oneOf_i1"></a>9.6.2.2. Property `AgentConfig > sink > oneOf > item 5 > metered > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -5209,7 +5365,7 @@ Specific value: `"hold"`
 
 Specific value: `"send"`
 
-#### <a name="sink_oneOf_i5_routes"></a>8.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes`
+#### <a name="sink_oneOf_i5_routes"></a>9.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes`
 
 |              |         |
 | ------------ | ------- |
@@ -5231,7 +5387,7 @@ agent holds.
 | ------------------------------------------- | ------------------------------------------------------- |
 | [RouteSection](#sink_oneOf_i5_routes_items) | One way to reach the destination, and how it is proven. |
 
-##### <a name="sink_oneOf_i5_routes_items"></a>8.6.3.1. AgentConfig > sink > oneOf > item 5 > routes > RouteSection
+##### <a name="sink_oneOf_i5_routes_items"></a>9.6.3.1. AgentConfig > sink > oneOf > item 5 > routes > RouteSection
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -5252,7 +5408,7 @@ agent holds.
 | - [proof](#sink_oneOf_i5_routes_items_proof )     | No      | object          | No         | In #/$defs/ProofLevel  | The weakest proof the route accepts: \`verified\`, \`checked\` or \`static\`.                                                                    |
 | + [sink](#sink_oneOf_i5_routes_items_sink )       | No      | object          | No         | Same as [sink](#sink ) | Where records go while this route is chosen: an \`http\`, \`syslog\` or \`grpc\` sink.                                                           |
 
-###### <a name="sink_oneOf_i5_routes_items_beacon"></a>8.6.3.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > beacon`
+###### <a name="sink_oneOf_i5_routes_items_beacon"></a>9.6.3.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > beacon`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -5267,7 +5423,7 @@ agent holds.
 | **Minimum**  | &ge; 0     |
 | **Maximum**  | &le; 65535 |
 
-###### <a name="sink_oneOf_i5_routes_items_checked"></a>8.6.3.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked`
+###### <a name="sink_oneOf_i5_routes_items_checked"></a>9.6.3.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -5282,7 +5438,7 @@ agent holds.
 | [CheckedSection](#sink_oneOf_i5_routes_items_checked_anyOf_i0) |
 | [item 1](#sink_oneOf_i5_routes_items_checked_anyOf_i1)         |
 
-###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0"></a>8.6.3.1.2.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > CheckedSection`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0"></a>9.6.3.1.2.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > CheckedSection`
 
 |                           |                        |
 | ------------------------- | ---------------------- |
@@ -5298,7 +5454,7 @@ agent holds.
 | + [gateway_mac](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac ) | No      | array of string | No         | -          | The default gateway's MAC address is one of these, as \`00:11:22:33:44:55\`.   |
 | + [subnets](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets )         | No      | array of string | No         | -          | The host's address toward the gateway is in one of these, as \`10.20.0.0/16\`. |
 
-###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac"></a>8.6.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac"></a>9.6.3.1.2.1.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -5319,14 +5475,14 @@ agent holds.
 | ----------------------------------------------------------------------------------- | ----------- |
 | [gateway_mac items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items) | -           |
 
-###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items"></a>8.6.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_gateway_mac_items"></a>9.6.3.1.2.1.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > gateway_mac > gateway_mac items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets"></a>8.6.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets"></a>9.6.3.1.2.1.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -5347,21 +5503,21 @@ agent holds.
 | --------------------------------------------------------------------------- | ----------- |
 | [subnets items](#sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items) | -           |
 
-###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items"></a>8.6.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i0_subnets_items"></a>9.6.3.1.2.1.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 0 > subnets > subnets items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i1"></a>8.6.3.1.2.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 1`
+###### <a name="sink_oneOf_i5_routes_items_checked_anyOf_i1"></a>9.6.3.1.2.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > checked > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-###### <a name="sink_oneOf_i5_routes_items_dns"></a>8.6.3.1.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns`
+###### <a name="sink_oneOf_i5_routes_items_dns"></a>9.6.3.1.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns`
 
 |                           |                                                                                                                        |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -5378,7 +5534,7 @@ agent holds.
 | - [fallback](#sink_oneOf_i5_routes_items_dns_fallback ) | No      | array of string | No         | -          | DNS over HTTPS resolvers asked when a TLS proof fails and no route is \`verified\`, each an<br />\`https\` URL with an IP for its host. \`[]\` turns the cross-check off. |
 | - [servers](#sink_oneOf_i5_routes_items_dns_servers )   | No      | array of string | No         | -          | DNS servers asked for the route's host in place of the OS resolver, as \`10.0.0.53\` or<br />\`10.0.0.53:53\`, for split-horizon names and split-tunnel VPNs.             |
 
-###### <a name="sink_oneOf_i5_routes_items_dns_fallback"></a>8.6.3.1.3.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback`
+###### <a name="sink_oneOf_i5_routes_items_dns_fallback"></a>9.6.3.1.3.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback`
 
 |              |                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------- |
@@ -5401,14 +5557,14 @@ agent holds.
 | ---------------------------------------------------------------- | ----------- |
 | [fallback items](#sink_oneOf_i5_routes_items_dns_fallback_items) | -           |
 
-###### <a name="sink_oneOf_i5_routes_items_dns_fallback_items"></a>8.6.3.1.3.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback > fallback items
+###### <a name="sink_oneOf_i5_routes_items_dns_fallback_items"></a>9.6.3.1.3.1.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > fallback > fallback items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i5_routes_items_dns_servers"></a>8.6.3.1.3.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers`
+###### <a name="sink_oneOf_i5_routes_items_dns_servers"></a>9.6.3.1.3.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -5431,14 +5587,14 @@ agent holds.
 | -------------------------------------------------------------- | ----------- |
 | [servers items](#sink_oneOf_i5_routes_items_dns_servers_items) | -           |
 
-###### <a name="sink_oneOf_i5_routes_items_dns_servers_items"></a>8.6.3.1.3.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers > servers items
+###### <a name="sink_oneOf_i5_routes_items_dns_servers_items"></a>9.6.3.1.3.2.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > dns > servers > servers items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i5_routes_items_name"></a>8.6.3.1.4. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > name`
+###### <a name="sink_oneOf_i5_routes_items_name"></a>9.6.3.1.4. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > name`
 
 |              |          |
 | ------------ | -------- |
@@ -5447,7 +5603,7 @@ agent holds.
 
 **Description:** Names the route in the log and the heartbeat.
 
-###### <a name="sink_oneOf_i5_routes_items_pin"></a>8.6.3.1.5. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > pin`
+###### <a name="sink_oneOf_i5_routes_items_pin"></a>9.6.3.1.5. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > pin`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -5470,14 +5626,14 @@ sink's `tls.extra_ca` when `tls.exclusive` is set.
 | -------------------------------------------------- | ----------- |
 | [pin items](#sink_oneOf_i5_routes_items_pin_items) | -           |
 
-###### <a name="sink_oneOf_i5_routes_items_pin_items"></a>8.6.3.1.5.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > pin > pin items
+###### <a name="sink_oneOf_i5_routes_items_pin_items"></a>9.6.3.1.5.1. AgentConfig > sink > oneOf > item 5 > routes > routes items > pin > pin items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sink_oneOf_i5_routes_items_proof"></a>8.6.3.1.6. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof`
+###### <a name="sink_oneOf_i5_routes_items_proof"></a>9.6.3.1.6. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -5495,7 +5651,7 @@ sink's `tls.extra_ca` when `tls.exclusive` is set.
 | [item 1](#sink_oneOf_i5_routes_items_proof_oneOf_i1) |
 | [item 2](#sink_oneOf_i5_routes_items_proof_oneOf_i2) |
 
-###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i0"></a>8.6.3.1.6.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 0`
+###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i0"></a>9.6.3.1.6.1. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -5506,7 +5662,7 @@ sink's `tls.extra_ca` when `tls.exclusive` is set.
 
 Specific value: `"verified"`
 
-###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i1"></a>8.6.3.1.6.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 1`
+###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i1"></a>9.6.3.1.6.2. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -5517,7 +5673,7 @@ Specific value: `"verified"`
 
 Specific value: `"checked"`
 
-###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i2"></a>8.6.3.1.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 2`
+###### <a name="sink_oneOf_i5_routes_items_proof_oneOf_i2"></a>9.6.3.1.6.3. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > proof > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -5528,7 +5684,7 @@ Specific value: `"checked"`
 
 Specific value: `"static"`
 
-###### <a name="sink_oneOf_i5_routes_items_sink"></a>8.6.3.1.7. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > sink`
+###### <a name="sink_oneOf_i5_routes_items_sink"></a>9.6.3.1.7. Property `AgentConfig > sink > oneOf > item 5 > routes > routes items > sink`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -5539,7 +5695,7 @@ Specific value: `"static"`
 
 **Description:** Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.
 
-#### <a name="sink_oneOf_i5_type"></a>8.6.4. Property `AgentConfig > sink > oneOf > item 5 > type`
+#### <a name="sink_oneOf_i5_type"></a>9.6.4. Property `AgentConfig > sink > oneOf > item 5 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -5548,7 +5704,7 @@ Specific value: `"static"`
 
 Specific value: `"routes"`
 
-## <a name="sources"></a>9. Property `AgentConfig > sources`
+## <a name="sources"></a>10. Property `AgentConfig > sources`
 
 |              |                 |
 | ------------ | --------------- |
@@ -5570,7 +5726,7 @@ Specific value: `"routes"`
 | ------------------------------- | ----------- |
 | [SourceSection](#sources_items) | One source. |
 
-### <a name="sources_items"></a>9.1. AgentConfig > sources > SourceSection
+### <a name="sources_items"></a>10.1. AgentConfig > sources > SourceSection
 
 |                           |                       |
 | ------------------------- | --------------------- |
@@ -5589,7 +5745,7 @@ Specific value: `"routes"`
 | [item 3](#sources_items_oneOf_i3) |
 | [item 4](#sources_items_oneOf_i4) |
 
-#### <a name="sources_items_oneOf_i0"></a>9.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`
+#### <a name="sources_items_oneOf_i0"></a>10.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -5620,7 +5776,7 @@ Specific value: `"routes"`
 | - [start](#sources_items_oneOf_i0_start )                           | No      | object          | No         | In #/$defs/StartSection    | Where a file found at the first listing, with no stored position, starts. A file<br />that appears later is read from its first byte.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | + [type](#sources_items_oneOf_i0_type )                             | No      | const           | No         | -                          | -                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-##### <a name="sources_items_oneOf_i0_clean_removed_secs"></a>9.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > clean_removed_secs`
+##### <a name="sources_items_oneOf_i0_clean_removed_secs"></a>10.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > clean_removed_secs`
 
 |              |           |
 | ------------ | --------- |
@@ -5635,7 +5791,7 @@ Specific value: `"routes"`
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-##### <a name="sources_items_oneOf_i0_encoding"></a>9.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding`
+##### <a name="sources_items_oneOf_i0_encoding"></a>10.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -5671,7 +5827,7 @@ Specific value: `"routes"`
 | [item 19](#sources_items_oneOf_i0_encoding_oneOf_i19) |
 | [item 20](#sources_items_oneOf_i0_encoding_oneOf_i20) |
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i0"></a>9.1.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i0"></a>10.1.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -5682,7 +5838,7 @@ Specific value: `"routes"`
 
 Specific value: `"auto"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i1"></a>9.1.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i1"></a>10.1.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -5693,7 +5849,7 @@ Specific value: `"auto"`
 
 Specific value: `"utf-8"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i2"></a>9.1.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 2`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i2"></a>10.1.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -5704,7 +5860,7 @@ Specific value: `"utf-8"`
 
 Specific value: `"utf-16le"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i3"></a>9.1.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 3`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i3"></a>10.1.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -5715,7 +5871,7 @@ Specific value: `"utf-16le"`
 
 Specific value: `"utf-16be"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i4"></a>9.1.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 4`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i4"></a>10.1.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 4`
 
 |              |         |
 | ------------ | ------- |
@@ -5726,7 +5882,7 @@ Specific value: `"utf-16be"`
 
 Specific value: `"windows-874"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i5"></a>9.1.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 5`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i5"></a>10.1.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 5`
 
 |              |         |
 | ------------ | ------- |
@@ -5737,7 +5893,7 @@ Specific value: `"windows-874"`
 
 Specific value: `"windows-1250"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i6"></a>9.1.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 6`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i6"></a>10.1.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 6`
 
 |              |         |
 | ------------ | ------- |
@@ -5748,7 +5904,7 @@ Specific value: `"windows-1250"`
 
 Specific value: `"windows-1251"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i7"></a>9.1.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 7`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i7"></a>10.1.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 7`
 
 |              |         |
 | ------------ | ------- |
@@ -5759,7 +5915,7 @@ Specific value: `"windows-1251"`
 
 Specific value: `"windows-1252"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i8"></a>9.1.1.2.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 8`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i8"></a>10.1.1.2.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 8`
 
 |              |         |
 | ------------ | ------- |
@@ -5770,7 +5926,7 @@ Specific value: `"windows-1252"`
 
 Specific value: `"windows-1253"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i9"></a>9.1.1.2.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 9`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i9"></a>10.1.1.2.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 9`
 
 |              |         |
 | ------------ | ------- |
@@ -5781,7 +5937,7 @@ Specific value: `"windows-1253"`
 
 Specific value: `"windows-1254"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i10"></a>9.1.1.2.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 10`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i10"></a>10.1.1.2.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 10`
 
 |              |         |
 | ------------ | ------- |
@@ -5792,7 +5948,7 @@ Specific value: `"windows-1254"`
 
 Specific value: `"windows-1255"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i11"></a>9.1.1.2.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 11`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i11"></a>10.1.1.2.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 11`
 
 |              |         |
 | ------------ | ------- |
@@ -5803,7 +5959,7 @@ Specific value: `"windows-1255"`
 
 Specific value: `"windows-1256"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i12"></a>9.1.1.2.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 12`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i12"></a>10.1.1.2.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 12`
 
 |              |         |
 | ------------ | ------- |
@@ -5814,7 +5970,7 @@ Specific value: `"windows-1256"`
 
 Specific value: `"windows-1257"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i13"></a>9.1.1.2.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 13`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i13"></a>10.1.1.2.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 13`
 
 |              |         |
 | ------------ | ------- |
@@ -5825,7 +5981,7 @@ Specific value: `"windows-1257"`
 
 Specific value: `"windows-1258"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i14"></a>9.1.1.2.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 14`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i14"></a>10.1.1.2.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 14`
 
 |              |         |
 | ------------ | ------- |
@@ -5836,7 +5992,7 @@ Specific value: `"windows-1258"`
 
 Specific value: `"shift_jis"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i15"></a>9.1.1.2.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 15`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i15"></a>10.1.1.2.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 15`
 
 |              |         |
 | ------------ | ------- |
@@ -5847,7 +6003,7 @@ Specific value: `"shift_jis"`
 
 Specific value: `"euc-jp"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i16"></a>9.1.1.2.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 16`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i16"></a>10.1.1.2.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 16`
 
 |              |         |
 | ------------ | ------- |
@@ -5858,7 +6014,7 @@ Specific value: `"euc-jp"`
 
 Specific value: `"euc-kr"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i17"></a>9.1.1.2.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 17`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i17"></a>10.1.1.2.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 17`
 
 |              |         |
 | ------------ | ------- |
@@ -5869,7 +6025,7 @@ Specific value: `"euc-kr"`
 
 Specific value: `"gbk"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i18"></a>9.1.1.2.19. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 18`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i18"></a>10.1.1.2.19. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 18`
 
 |              |         |
 | ------------ | ------- |
@@ -5880,7 +6036,7 @@ Specific value: `"gbk"`
 
 Specific value: `"gb18030"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i19"></a>9.1.1.2.20. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 19`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i19"></a>10.1.1.2.20. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 19`
 
 |              |         |
 | ------------ | ------- |
@@ -5891,7 +6047,7 @@ Specific value: `"gb18030"`
 
 Specific value: `"big5"`
 
-###### <a name="sources_items_oneOf_i0_encoding_oneOf_i20"></a>9.1.1.2.21. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 20`
+###### <a name="sources_items_oneOf_i0_encoding_oneOf_i20"></a>10.1.1.2.21. Property `AgentConfig > sources > sources items > oneOf > item 0 > encoding > oneOf > item 20`
 
 |              |         |
 | ------------ | ------- |
@@ -5902,7 +6058,7 @@ Specific value: `"big5"`
 
 Specific value: `"koi8-r"`
 
-##### <a name="sources_items_oneOf_i0_exclude"></a>9.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > exclude`
+##### <a name="sources_items_oneOf_i0_exclude"></a>10.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > exclude`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -5924,14 +6080,14 @@ Specific value: `"koi8-r"`
 | ------------------------------------------------------ | ----------- |
 | [exclude items](#sources_items_oneOf_i0_exclude_items) | -           |
 
-###### <a name="sources_items_oneOf_i0_exclude_items"></a>9.1.1.3.1. AgentConfig > sources > sources items > oneOf > item 0 > exclude > exclude items
+###### <a name="sources_items_oneOf_i0_exclude_items"></a>10.1.1.3.1. AgentConfig > sources > sources items > oneOf > item 0 > exclude > exclude items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i0_filters"></a>9.1.1.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > filters`
+##### <a name="sources_items_oneOf_i0_filters"></a>10.1.1.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -5953,7 +6109,7 @@ Specific value: `"koi8-r"`
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sources_items_oneOf_i0_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="sources_items_oneOf_i0_filters_items"></a>9.1.1.4.1. AgentConfig > sources > sources items > oneOf > item 0 > filters > FilterSection
+###### <a name="sources_items_oneOf_i0_filters_items"></a>10.1.1.4.1. AgentConfig > sources > sources items > oneOf > item 0 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -5970,7 +6126,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-##### <a name="sources_items_oneOf_i0_follow_symlinks"></a>9.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > follow_symlinks`
+##### <a name="sources_items_oneOf_i0_follow_symlinks"></a>10.1.1.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > follow_symlinks`
 
 |              |           |
 | ------------ | --------- |
@@ -5985,7 +6141,7 @@ Administrators, `TrustedInstaller` or the agent's account, and a hard-linked fil
 skipped, so a user who can write a log directory cannot point the agent at a file only the
 service account can read.
 
-##### <a name="sources_items_oneOf_i0_format"></a>9.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format`
+##### <a name="sources_items_oneOf_i0_format"></a>10.1.1.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format`
 
 |                           |                       |
 | ------------------------- | --------------------- |
@@ -6012,7 +6168,7 @@ Windows, so elsewhere their times don't parse.
 | [item 4](#sources_items_oneOf_i0_format_oneOf_i4) |
 | [item 5](#sources_items_oneOf_i0_format_oneOf_i5) |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i0"></a>9.1.1.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i0"></a>10.1.1.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6023,7 +6179,7 @@ Windows, so elsewhere their times don't parse.
 
 Specific value: `"plain"`
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i1"></a>9.1.1.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i1"></a>10.1.1.6.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6035,7 +6191,7 @@ other `#` lines are skipped. A `-` value is empty.
 
 Specific value: `"w3c"`
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i2"></a>9.1.1.6.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i2"></a>10.1.1.6.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -6049,7 +6205,7 @@ Specific value: `"w3c"`
 | ----------------------------------------------------- | ------- | ------ | ---------- | --------------------- | ----------------- |
 | + [csv](#sources_items_oneOf_i0_format_oneOf_i2_csv ) | No      | object | No         | In #/$defs/CsvSection | CSV settings.     |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv"></a>9.1.1.6.3.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv"></a>10.1.1.6.3.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv`
 
 |                           |                    |
 | ------------------------- | ------------------ |
@@ -6065,7 +6221,7 @@ Specific value: `"w3c"`
 | - [columns](#sources_items_oneOf_i0_format_oneOf_i2_csv_columns ) | No      | array of string | No         | -          | The field names, in place of a header line. Needed when \`header\` is \`false\`, and not<br />allowed when it is \`true\`. |
 | - [header](#sources_items_oneOf_i0_format_oneOf_i2_csv_header )   | No      | boolean         | No         | -          | The first line of each file holds the field names. With \`false\`, \`columns\` names them.                                 |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv_columns"></a>9.1.1.6.3.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv_columns"></a>10.1.1.6.3.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6088,14 +6244,14 @@ allowed when it is `true`.
 | -------------------------------------------------------------------------- | ----------- |
 | [columns items](#sources_items_oneOf_i0_format_oneOf_i2_csv_columns_items) | -           |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv_columns_items"></a>9.1.1.6.3.1.1.1. AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns > columns items
+###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv_columns_items"></a>10.1.1.6.3.1.1.1. AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > columns > columns items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv_header"></a>9.1.1.6.3.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > header`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i2_csv_header"></a>10.1.1.6.3.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 2 > csv > header`
 
 |              |           |
 | ------------ | --------- |
@@ -6105,7 +6261,7 @@ allowed when it is `true`.
 
 **Description:** The first line of each file holds the field names. With `false`, `columns` names them.
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i3"></a>9.1.1.6.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 3`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i3"></a>10.1.1.6.4. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 3`
 
 |              |         |
 | ------------ | ------- |
@@ -6118,7 +6274,7 @@ adds `namespace`, `pod`, `pod_uid`, `container` and `restart`.
 
 Specific value: `"cri"`
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i4"></a>9.1.1.6.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 4`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i4"></a>10.1.1.6.5. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 4`
 
 |              |         |
 | ------------ | ------- |
@@ -6129,7 +6285,7 @@ Specific value: `"cri"`
 
 Specific value: `"docker-json"`
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i5"></a>9.1.1.6.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5"></a>10.1.1.6.6. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -6149,7 +6305,7 @@ is but does not parse keeps its message with `event.parse_error`.
 | --------------------------------------------------------------------------------- | ------- | ------ | ---------- | -------------------------- | -------------------------------------- |
 | + [windows-dns-debug](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug ) | No      | object | No         | In #/$defs/DnsDebugSection | Windows DNS Server debug log settings. |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug"></a>9.1.1.6.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug"></a>10.1.1.6.6.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -6164,7 +6320,7 @@ is but does not parse keeps its message with `event.parse_error`.
 | ------------------------------------------------------------------------------------- | ------- | ------ | ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [date_order](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order ) | No      | object | No         | In #/$defs/DateOrderSection | The order of day, month and year in the date the server writes, which is the short date<br />format of the host (\`sShortDate\`). Read it wrong and a day of 12 or less is read as the<br />other of month and day, with no error. A day over 12 in the month place is an error. |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order"></a>9.1.1.6.6.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order"></a>10.1.1.6.6.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -6184,7 +6340,7 @@ other of month and day, with no error. A day over 12 in the month place is an er
 | [item 1](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1) |
 | [item 2](#sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2) |
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0"></a>9.1.1.6.6.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i0"></a>10.1.1.6.6.1.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6195,7 +6351,7 @@ other of month and day, with no error. A day over 12 in the month place is an er
 
 Specific value: `"mdy"`
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1"></a>9.1.1.6.6.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i1"></a>10.1.1.6.6.1.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6206,7 +6362,7 @@ Specific value: `"mdy"`
 
 Specific value: `"dmy"`
 
-###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2"></a>9.1.1.6.6.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`
+###### <a name="sources_items_oneOf_i0_format_oneOf_i5_windows-dns-debug_date_order_oneOf_i2"></a>10.1.1.6.6.1.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > format > oneOf > item 5 > windows-dns-debug > date_order > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -6217,7 +6373,7 @@ Specific value: `"dmy"`
 
 Specific value: `"ymd"`
 
-##### <a name="sources_items_oneOf_i0_identity"></a>9.1.1.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity`
+##### <a name="sources_items_oneOf_i0_identity"></a>10.1.1.7. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity`
 
 |                           |                         |
 | ------------------------- | ----------------------- |
@@ -6235,7 +6391,7 @@ Specific value: `"ymd"`
 | [item 1](#sources_items_oneOf_i0_identity_oneOf_i1) |
 | [item 2](#sources_items_oneOf_i0_identity_oneOf_i2) |
 
-###### <a name="sources_items_oneOf_i0_identity_oneOf_i0"></a>9.1.1.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_identity_oneOf_i0"></a>10.1.1.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6246,7 +6402,7 @@ Specific value: `"ymd"`
 
 Specific value: `"auto"`
 
-###### <a name="sources_items_oneOf_i0_identity_oneOf_i1"></a>9.1.1.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_identity_oneOf_i1"></a>10.1.1.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6257,7 +6413,7 @@ Specific value: `"auto"`
 
 Specific value: `"native"`
 
-###### <a name="sources_items_oneOf_i0_identity_oneOf_i2"></a>9.1.1.7.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 2`
+###### <a name="sources_items_oneOf_i0_identity_oneOf_i2"></a>10.1.1.7.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > identity > oneOf > item 2`
 
 |              |         |
 | ------------ | ------- |
@@ -6268,7 +6424,7 @@ Specific value: `"native"`
 
 Specific value: `"fingerprint"`
 
-##### <a name="sources_items_oneOf_i0_ignore_older_secs"></a>9.1.1.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > ignore_older_secs`
+##### <a name="sources_items_oneOf_i0_ignore_older_secs"></a>10.1.1.8. Property `AgentConfig > sources > sources items > oneOf > item 0 > ignore_older_secs`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6285,7 +6441,7 @@ where it ended, else from its first byte.
 | ------------ | ------ |
 | **Minimum**  | &ge; 0 |
 
-##### <a name="sources_items_oneOf_i0_include"></a>9.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > include`
+##### <a name="sources_items_oneOf_i0_include"></a>10.1.1.9. Property `AgentConfig > sources > sources items > oneOf > item 0 > include`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6307,14 +6463,14 @@ where it ended, else from its first byte.
 | ------------------------------------------------------ | ----------- |
 | [include items](#sources_items_oneOf_i0_include_items) | -           |
 
-###### <a name="sources_items_oneOf_i0_include_items"></a>9.1.1.9.1. AgentConfig > sources > sources items > oneOf > item 0 > include > include items
+###### <a name="sources_items_oneOf_i0_include_items"></a>10.1.1.9.1. AgentConfig > sources > sources items > oneOf > item 0 > include > include items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i0_max_events_per_sec"></a>9.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_events_per_sec`
+##### <a name="sources_items_oneOf_i0_max_events_per_sec"></a>10.1.1.10. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_events_per_sec`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6330,7 +6486,7 @@ until the next is due, and none is dropped. Left out, there is no cap.
 | ------------ | ------ |
 | **Minimum**  | &ge; 1 |
 
-##### <a name="sources_items_oneOf_i0_max_line_bytes"></a>9.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`
+##### <a name="sources_items_oneOf_i0_max_line_bytes"></a>10.1.1.11. Property `AgentConfig > sources > sources items > oneOf > item 0 > max_line_bytes`
 
 |              |           |
 | ------------ | --------- |
@@ -6345,7 +6501,7 @@ until the next is due, and none is dropped. Left out, there is no cap.
 | ------------ | ------ |
 | **Minimum**  | &ge; 2 |
 
-##### <a name="sources_items_oneOf_i0_multiline"></a>9.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`
+##### <a name="sources_items_oneOf_i0_multiline"></a>10.1.1.12. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline`
 
 |                           |                  |
 | ------------------------- | ---------------- |
@@ -6362,7 +6518,7 @@ out, every line is a record.
 | [MultilineSection](#sources_items_oneOf_i0_multiline_anyOf_i0) |
 | [item 1](#sources_items_oneOf_i0_multiline_anyOf_i1)           |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0"></a>9.1.1.12.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0"></a>10.1.1.12.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > MultilineSection`
 
 |                           |                          |
 | ------------------------- | ------------------------ |
@@ -6383,7 +6539,7 @@ keeps the stored position at its first line, so a restart sends it whole.
 | - [max_wait_ms](#sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms ) | No      | integer | No         | -          | Milliseconds with no further line after which the record is sent. At least 10.                                     |
 | + [start](#sources_items_oneOf_i0_multiline_anyOf_i0_start )             | No      | string  | No         | -          | A regular expression. A line that matches begins a record.                                                         |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_lines"></a>9.1.1.12.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_lines"></a>10.1.1.12.1.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_lines`
 
 |              |           |
 | ------------ | --------- |
@@ -6400,7 +6556,7 @@ next line begins another.
 | **Minimum**  | &ge; 1      |
 | **Maximum**  | &le; 100000 |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms"></a>9.1.1.12.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_max_wait_ms"></a>10.1.1.12.1.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > max_wait_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -6415,7 +6571,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_start"></a>9.1.1.12.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i0_start"></a>10.1.1.12.1.3. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 0 > start`
 
 |              |          |
 | ------------ | -------- |
@@ -6424,14 +6580,14 @@ next line begins another.
 
 **Description:** A regular expression. A line that matches begins a record.
 
-###### <a name="sources_items_oneOf_i0_multiline_anyOf_i1"></a>9.1.1.12.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`
+###### <a name="sources_items_oneOf_i0_multiline_anyOf_i1"></a>10.1.1.12.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > multiline > anyOf > item 1`
 
 |              |        |
 | ------------ | ------ |
 | **Type**     | `null` |
 | **Required** | No     |
 
-##### <a name="sources_items_oneOf_i0_name"></a>9.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`
+##### <a name="sources_items_oneOf_i0_name"></a>10.1.1.13. Property `AgentConfig > sources > sources items > oneOf > item 0 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -6440,7 +6596,7 @@ next line begins another.
 
 **Description:** Unique among sources.
 
-##### <a name="sources_items_oneOf_i0_paths"></a>9.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`
+##### <a name="sources_items_oneOf_i0_paths"></a>10.1.1.14. Property `AgentConfig > sources > sources items > oneOf > item 0 > paths`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6461,14 +6617,14 @@ next line begins another.
 | -------------------------------------------------- | ----------- |
 | [paths items](#sources_items_oneOf_i0_paths_items) | -           |
 
-###### <a name="sources_items_oneOf_i0_paths_items"></a>9.1.1.14.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items
+###### <a name="sources_items_oneOf_i0_paths_items"></a>10.1.1.14.1. AgentConfig > sources > sources items > oneOf > item 0 > paths > paths items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i0_poll_ms"></a>9.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`
+##### <a name="sources_items_oneOf_i0_poll_ms"></a>10.1.1.15. Property `AgentConfig > sources > sources items > oneOf > item 0 > poll_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -6483,7 +6639,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-##### <a name="sources_items_oneOf_i0_scan_ms"></a>9.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`
+##### <a name="sources_items_oneOf_i0_scan_ms"></a>10.1.1.16. Property `AgentConfig > sources > sources items > oneOf > item 0 > scan_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -6498,7 +6654,7 @@ next line begins another.
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-##### <a name="sources_items_oneOf_i0_start"></a>9.1.1.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`
+##### <a name="sources_items_oneOf_i0_start"></a>10.1.1.17. Property `AgentConfig > sources > sources items > oneOf > item 0 > start`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -6516,7 +6672,7 @@ that appears later is read from its first byte.
 | [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>9.1.1.17.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>10.1.1.17.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6527,7 +6683,7 @@ that appears later is read from its first byte.
 
 Specific value: `"now"`
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>9.1.1.17.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>10.1.1.17.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6538,7 +6694,7 @@ Specific value: `"now"`
 
 Specific value: `"oldest"`
 
-##### <a name="sources_items_oneOf_i0_type"></a>9.1.1.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`
+##### <a name="sources_items_oneOf_i0_type"></a>10.1.1.18. Property `AgentConfig > sources > sources items > oneOf > item 0 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -6547,7 +6703,7 @@ Specific value: `"oldest"`
 
 Specific value: `"file"`
 
-#### <a name="sources_items_oneOf_i1"></a>9.1.2. Property `AgentConfig > sources > sources items > oneOf > item 1`
+#### <a name="sources_items_oneOf_i1"></a>10.1.2. Property `AgentConfig > sources > sources items > oneOf > item 1`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -6568,7 +6724,7 @@ Specific value: `"file"`
 | - [start](#sources_items_oneOf_i1_start )                         | No      | object          | No         | In #/$defs/StartSection | Where a new channel starts.                                                                                         |
 | + [type](#sources_items_oneOf_i1_type )                           | No      | const           | No         | -                       | -                                                                                                                   |
 
-##### <a name="sources_items_oneOf_i1_channel"></a>9.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`
+##### <a name="sources_items_oneOf_i1_channel"></a>10.1.2.1. Property `AgentConfig > sources > sources items > oneOf > item 1 > channel`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -6577,7 +6733,7 @@ Specific value: `"file"`
 
 **Description:** One channel, with `query` as its `XPath` filter.
 
-##### <a name="sources_items_oneOf_i1_filters"></a>9.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 1 > filters`
+##### <a name="sources_items_oneOf_i1_filters"></a>10.1.2.2. Property `AgentConfig > sources > sources items > oneOf > item 1 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -6599,7 +6755,7 @@ Specific value: `"file"`
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sources_items_oneOf_i1_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="sources_items_oneOf_i1_filters_items"></a>9.1.2.2.1. AgentConfig > sources > sources items > oneOf > item 1 > filters > FilterSection
+###### <a name="sources_items_oneOf_i1_filters_items"></a>10.1.2.2.1. AgentConfig > sources > sources items > oneOf > item 1 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -6616,7 +6772,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-##### <a name="sources_items_oneOf_i1_name"></a>9.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`
+##### <a name="sources_items_oneOf_i1_name"></a>10.1.2.3. Property `AgentConfig > sources > sources items > oneOf > item 1 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -6625,7 +6781,7 @@ on a record lets it through unchanged.
 
 **Description:** Unique among sources.
 
-##### <a name="sources_items_oneOf_i1_optional_channels"></a>9.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 1 > optional_channels`
+##### <a name="sources_items_oneOf_i1_optional_channels"></a>10.1.2.4. Property `AgentConfig > sources > sources items > oneOf > item 1 > optional_channels`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6647,14 +6803,14 @@ on a record lets it through unchanged.
 | -------------------------------------------------------------------------- | ----------- |
 | [optional_channels items](#sources_items_oneOf_i1_optional_channels_items) | -           |
 
-###### <a name="sources_items_oneOf_i1_optional_channels_items"></a>9.1.2.4.1. AgentConfig > sources > sources items > oneOf > item 1 > optional_channels > optional_channels items
+###### <a name="sources_items_oneOf_i1_optional_channels_items"></a>10.1.2.4.1. AgentConfig > sources > sources items > oneOf > item 1 > optional_channels > optional_channels items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i1_query"></a>9.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 1 > query`
+##### <a name="sources_items_oneOf_i1_query"></a>10.1.2.5. Property `AgentConfig > sources > sources items > oneOf > item 1 > query`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -6663,7 +6819,7 @@ on a record lets it through unchanged.
 
 **Description:** `XPath` filter for `channel`.
 
-##### <a name="sources_items_oneOf_i1_query_list"></a>9.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > query_list`
+##### <a name="sources_items_oneOf_i1_query_list"></a>10.1.2.6. Property `AgentConfig > sources > sources items > oneOf > item 1 > query_list`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -6672,7 +6828,7 @@ on a record lets it through unchanged.
 
 **Description:** A WEF-format `QueryList` file, in place of `channel`. An absolute path.
 
-##### <a name="sources_items_oneOf_i1_start"></a>9.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`
+##### <a name="sources_items_oneOf_i1_start"></a>10.1.2.7. Property `AgentConfig > sources > sources items > oneOf > item 1 > start`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -6689,7 +6845,7 @@ on a record lets it through unchanged.
 | [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>9.1.2.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>10.1.2.7.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6700,7 +6856,7 @@ on a record lets it through unchanged.
 
 Specific value: `"now"`
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>9.1.2.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>10.1.2.7.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6711,7 +6867,7 @@ Specific value: `"now"`
 
 Specific value: `"oldest"`
 
-##### <a name="sources_items_oneOf_i1_type"></a>9.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`
+##### <a name="sources_items_oneOf_i1_type"></a>10.1.2.8. Property `AgentConfig > sources > sources items > oneOf > item 1 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -6720,7 +6876,7 @@ Specific value: `"oldest"`
 
 Specific value: `"windows_event_log"`
 
-#### <a name="sources_items_oneOf_i2"></a>9.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`
+#### <a name="sources_items_oneOf_i2"></a>10.1.3. Property `AgentConfig > sources > sources items > oneOf > item 2`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -6739,7 +6895,7 @@ Specific value: `"windows_event_log"`
 | + [type](#sources_items_oneOf_i2_type )       | No      | const           | No         | -                       | -                                                                                                                                                                                                         |
 | - [units](#sources_items_oneOf_i2_units )     | No      | array of string | No         | -                       | Unit names, a shorthand for \`_SYSTEMD_UNIT=<unit>\` matches. A name with no \`.\` is a<br />service: \`sshd\` is \`sshd.service\`.                                                                       |
 
-##### <a name="sources_items_oneOf_i2_filters"></a>9.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > filters`
+##### <a name="sources_items_oneOf_i2_filters"></a>10.1.3.1. Property `AgentConfig > sources > sources items > oneOf > item 2 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -6761,7 +6917,7 @@ Specific value: `"windows_event_log"`
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sources_items_oneOf_i2_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="sources_items_oneOf_i2_filters_items"></a>9.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > filters > FilterSection
+###### <a name="sources_items_oneOf_i2_filters_items"></a>10.1.3.1.1. AgentConfig > sources > sources items > oneOf > item 2 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -6778,7 +6934,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-##### <a name="sources_items_oneOf_i2_matches"></a>9.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`
+##### <a name="sources_items_oneOf_i2_matches"></a>10.1.3.2. Property `AgentConfig > sources > sources items > oneOf > item 2 > matches`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6802,14 +6958,14 @@ journal is read.
 | ------------------------------------------------------ | ----------- |
 | [matches items](#sources_items_oneOf_i2_matches_items) | -           |
 
-###### <a name="sources_items_oneOf_i2_matches_items"></a>9.1.3.2.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items
+###### <a name="sources_items_oneOf_i2_matches_items"></a>10.1.3.2.1. AgentConfig > sources > sources items > oneOf > item 2 > matches > matches items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-##### <a name="sources_items_oneOf_i2_name"></a>9.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`
+##### <a name="sources_items_oneOf_i2_name"></a>10.1.3.3. Property `AgentConfig > sources > sources items > oneOf > item 2 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -6818,7 +6974,7 @@ journal is read.
 
 **Description:** Unique among sources.
 
-##### <a name="sources_items_oneOf_i2_start"></a>9.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`
+##### <a name="sources_items_oneOf_i2_start"></a>10.1.3.4. Property `AgentConfig > sources > sources items > oneOf > item 2 > start`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -6835,7 +6991,7 @@ journal is read.
 | [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>9.1.3.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>10.1.3.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6846,7 +7002,7 @@ journal is read.
 
 Specific value: `"now"`
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>9.1.3.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>10.1.3.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6857,7 +7013,7 @@ Specific value: `"now"`
 
 Specific value: `"oldest"`
 
-##### <a name="sources_items_oneOf_i2_type"></a>9.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`
+##### <a name="sources_items_oneOf_i2_type"></a>10.1.3.5. Property `AgentConfig > sources > sources items > oneOf > item 2 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -6866,7 +7022,7 @@ Specific value: `"oldest"`
 
 Specific value: `"journald"`
 
-##### <a name="sources_items_oneOf_i2_units"></a>9.1.3.6. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`
+##### <a name="sources_items_oneOf_i2_units"></a>10.1.3.6. Property `AgentConfig > sources > sources items > oneOf > item 2 > units`
 
 |              |                   |
 | ------------ | ----------------- |
@@ -6889,14 +7045,14 @@ service: `sshd` is `sshd.service`.
 | -------------------------------------------------- | ----------- |
 | [units items](#sources_items_oneOf_i2_units_items) | -           |
 
-###### <a name="sources_items_oneOf_i2_units_items"></a>9.1.3.6.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items
+###### <a name="sources_items_oneOf_i2_units_items"></a>10.1.3.6.1. AgentConfig > sources > sources items > oneOf > item 2 > units > units items
 
 |              |          |
 | ------------ | -------- |
 | **Type**     | `string` |
 | **Required** | No       |
 
-#### <a name="sources_items_oneOf_i3"></a>9.1.4. Property `AgentConfig > sources > sources items > oneOf > item 3`
+#### <a name="sources_items_oneOf_i3"></a>10.1.4. Property `AgentConfig > sources > sources items > oneOf > item 3`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -6913,7 +7069,7 @@ service: `sshd` is `sshd.service`.
 | + [stream](#sources_items_oneOf_i3_stream )   | No      | object | No         | In #/$defs/HyperiAuditStream | \`audit\` for the Endpoint Security events the integration's rules match, \`syslog\` for the unified log records its predicate picks. Each stream is read by one source. |
 | + [type](#sources_items_oneOf_i3_type )       | No      | const  | No         | -                            | -                                                                                                                                                                        |
 
-##### <a name="sources_items_oneOf_i3_filters"></a>9.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`
+##### <a name="sources_items_oneOf_i3_filters"></a>10.1.4.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -6935,7 +7091,7 @@ service: `sshd` is `sshd.service`.
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sources_items_oneOf_i3_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="sources_items_oneOf_i3_filters_items"></a>9.1.4.1.1. AgentConfig > sources > sources items > oneOf > item 3 > filters > FilterSection
+###### <a name="sources_items_oneOf_i3_filters_items"></a>10.1.4.1.1. AgentConfig > sources > sources items > oneOf > item 3 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -6952,7 +7108,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-##### <a name="sources_items_oneOf_i3_name"></a>9.1.4.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > name`
+##### <a name="sources_items_oneOf_i3_name"></a>10.1.4.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -6961,7 +7117,7 @@ on a record lets it through unchanged.
 
 **Description:** Unique among sources.
 
-##### <a name="sources_items_oneOf_i3_stream"></a>9.1.4.3. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream`
+##### <a name="sources_items_oneOf_i3_stream"></a>10.1.4.3. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream`
 
 |                           |                           |
 | ------------------------- | ------------------------- |
@@ -6977,7 +7133,7 @@ on a record lets it through unchanged.
 | [item 0](#sources_items_oneOf_i3_stream_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i3_stream_oneOf_i1) |
 
-###### <a name="sources_items_oneOf_i3_stream_oneOf_i0"></a>9.1.4.3.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 0`
+###### <a name="sources_items_oneOf_i3_stream_oneOf_i0"></a>10.1.4.3.1. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -6988,7 +7144,7 @@ on a record lets it through unchanged.
 
 Specific value: `"audit"`
 
-###### <a name="sources_items_oneOf_i3_stream_oneOf_i1"></a>9.1.4.3.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 1`
+###### <a name="sources_items_oneOf_i3_stream_oneOf_i1"></a>10.1.4.3.2. Property `AgentConfig > sources > sources items > oneOf > item 3 > stream > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -6999,7 +7155,7 @@ Specific value: `"audit"`
 
 Specific value: `"syslog"`
 
-##### <a name="sources_items_oneOf_i3_type"></a>9.1.4.4. Property `AgentConfig > sources > sources items > oneOf > item 3 > type`
+##### <a name="sources_items_oneOf_i3_type"></a>10.1.4.4. Property `AgentConfig > sources > sources items > oneOf > item 3 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -7008,7 +7164,7 @@ Specific value: `"syslog"`
 
 Specific value: `"hyperi_audit"`
 
-#### <a name="sources_items_oneOf_i4"></a>9.1.5. Property `AgentConfig > sources > sources items > oneOf > item 4`
+#### <a name="sources_items_oneOf_i4"></a>10.1.5. Property `AgentConfig > sources > sources items > oneOf > item 4`
 
 |                           |             |
 | ------------------------- | ----------- |
@@ -7026,7 +7182,7 @@ Specific value: `"hyperi_audit"`
 | - [start](#sources_items_oneOf_i4_start )         | No      | object         | No         | In #/$defs/StartSection | Where the log is read from when no position is stored.                                                                                                                                                                                                                                                                                                     |
 | + [type](#sources_items_oneOf_i4_type )           | No      | const          | No         | -                       | -                                                                                                                                                                                                                                                                                                                                                          |
 
-##### <a name="sources_items_oneOf_i4_filters"></a>9.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 4 > filters`
+##### <a name="sources_items_oneOf_i4_filters"></a>10.1.5.1. Property `AgentConfig > sources > sources items > oneOf > item 4 > filters`
 
 |              |         |
 | ------------ | ------- |
@@ -7048,7 +7204,7 @@ Specific value: `"hyperi_audit"`
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [FilterSection](#sources_items_oneOf_i4_filters_items) | One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as ... |
 
-###### <a name="sources_items_oneOf_i4_filters_items"></a>9.1.5.1.1. AgentConfig > sources > sources items > oneOf > item 4 > filters > FilterSection
+###### <a name="sources_items_oneOf_i4_filters_items"></a>10.1.5.1.1. AgentConfig > sources > sources items > oneOf > item 4 > filters > FilterSection
 
 |                           |                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -7065,7 +7221,7 @@ in order, and the first that matches drops the record. Keep rules run on a recor
 sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
 on a record lets it through unchanged.
 
-##### <a name="sources_items_oneOf_i4_name"></a>9.1.5.2. Property `AgentConfig > sources > sources items > oneOf > item 4 > name`
+##### <a name="sources_items_oneOf_i4_name"></a>10.1.5.2. Property `AgentConfig > sources > sources items > oneOf > item 4 > name`
 
 |              |          |
 | ------------ | -------- |
@@ -7074,7 +7230,7 @@ on a record lets it through unchanged.
 
 **Description:** Unique among sources.
 
-##### <a name="sources_items_oneOf_i4_predicate"></a>9.1.5.3. Property `AgentConfig > sources > sources items > oneOf > item 4 > predicate`
+##### <a name="sources_items_oneOf_i4_predicate"></a>10.1.5.3. Property `AgentConfig > sources > sources items > oneOf > item 4 > predicate`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -7084,7 +7240,7 @@ on a record lets it through unchanged.
 
 **Description:** A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.
 
-##### <a name="sources_items_oneOf_i4_start"></a>9.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 4 > start`
+##### <a name="sources_items_oneOf_i4_start"></a>10.1.5.4. Property `AgentConfig > sources > sources items > oneOf > item 4 > start`
 
 |                           |                      |
 | ------------------------- | -------------------- |
@@ -7101,7 +7257,7 @@ on a record lets it through unchanged.
 | [item 0](#sources_items_oneOf_i0_start_oneOf_i0) |
 | [item 1](#sources_items_oneOf_i0_start_oneOf_i1) |
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>9.1.5.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i0"></a>10.1.5.4.1. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 0`
 
 |              |         |
 | ------------ | ------- |
@@ -7112,7 +7268,7 @@ on a record lets it through unchanged.
 
 Specific value: `"now"`
 
-###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>9.1.5.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
+###### <a name="sources_items_oneOf_i0_start_oneOf_i1"></a>10.1.5.4.2. Property `AgentConfig > sources > sources items > oneOf > item 0 > start > oneOf > item 1`
 
 |              |         |
 | ------------ | ------- |
@@ -7123,7 +7279,7 @@ Specific value: `"now"`
 
 Specific value: `"oldest"`
 
-##### <a name="sources_items_oneOf_i4_type"></a>9.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 4 > type`
+##### <a name="sources_items_oneOf_i4_type"></a>10.1.5.5. Property `AgentConfig > sources > sources items > oneOf > item 4 > type`
 
 |              |         |
 | ------------ | ------- |
@@ -7132,7 +7288,7 @@ Specific value: `"oldest"`
 
 Specific value: `"unified_log"`
 
-## <a name="spool"></a>10. Property `AgentConfig > spool`
+## <a name="spool"></a>11. Property `AgentConfig > spool`
 
 |                           |                                                                                     |
 | ------------------------- | ----------------------------------------------------------------------------------- |
@@ -7151,7 +7307,7 @@ Specific value: `"unified_log"`
 | - [sync_interval_ms](#spool_sync_interval_ms ) | No      | integer | No         | -                          | Milliseconds between syncs of the queue to disk. A queued batch's position in its log is stored once a sync covers it, so a power cut loses none of it. At least 10. |
 | - [when_full](#spool_when_full )               | No      | const   | No         | In #/$defs/WhenFullSection | What a full queue does.                                                                                                                                              |
 
-### <a name="spool_enabled"></a>10.1. Property `AgentConfig > spool > enabled`
+### <a name="spool_enabled"></a>11.1. Property `AgentConfig > spool > enabled`
 
 |              |           |
 | ------------ | --------- |
@@ -7161,7 +7317,7 @@ Specific value: `"unified_log"`
 
 **Description:** Turns the queue on. It lives in `spool` under `state_dir`, and a healthy sink never writes to it.
 
-### <a name="spool_max_mb"></a>10.2. Property `AgentConfig > spool > max_mb`
+### <a name="spool_max_mb"></a>11.2. Property `AgentConfig > spool > max_mb`
 
 |              |           |
 | ------------ | --------- |
@@ -7176,7 +7332,7 @@ Specific value: `"unified_log"`
 | ------------ | ------- |
 | **Minimum**  | &ge; 64 |
 
-### <a name="spool_sync_interval_ms"></a>10.3. Property `AgentConfig > spool > sync_interval_ms`
+### <a name="spool_sync_interval_ms"></a>11.3. Property `AgentConfig > spool > sync_interval_ms`
 
 |              |           |
 | ------------ | --------- |
@@ -7191,7 +7347,7 @@ Specific value: `"unified_log"`
 | ------------ | ------- |
 | **Minimum**  | &ge; 10 |
 
-### <a name="spool_when_full"></a>10.4. Property `AgentConfig > spool > when_full`
+### <a name="spool_when_full"></a>11.4. Property `AgentConfig > spool > when_full`
 
 |                |                         |
 | -------------- | ----------------------- |
@@ -7204,7 +7360,7 @@ Specific value: `"unified_log"`
 
 Specific value: `"block"`
 
-## <a name="state_dir"></a>11. Property `AgentConfig > state_dir`
+## <a name="state_dir"></a>12. Property `AgentConfig > state_dir`
 
 |              |                  |
 | ------------ | ---------------- |
@@ -7214,7 +7370,7 @@ Specific value: `"block"`
 
 **Description:** Cursors, the reject file, the spool, the instance id and, on Linux and macOS, the tap socket live here, an absolute path. Defaults to the platform's state directory, which keeps `last-good-config.yaml`, `last-good-policy.json` and the Windows `agent.log` whatever this says.
 
-## <a name="tap"></a>12. Property `AgentConfig > tap`
+## <a name="tap"></a>13. Property `AgentConfig > tap`
 
 |                           |                     |
 | ------------------------- | ------------------- |
@@ -7230,7 +7386,7 @@ Specific value: `"block"`
 | -------------------------- | ------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | - [enabled](#tap_enabled ) | No      | boolean | No         | -          | Lets an administrator watch records live with \`hyperi-agent tap\`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. |
 
-### <a name="tap_enabled"></a>12.1. Property `AgentConfig > tap > enabled`
+### <a name="tap_enabled"></a>13.1. Property `AgentConfig > tap > enabled`
 
 |              |           |
 | ------------ | --------- |

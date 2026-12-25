@@ -1,0 +1,470 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/tests/integration/checks_source.rs
+// Purpose:   The periodic checks through a real pipeline, over a host and a clock the test sets
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The periodic checks through a real pipeline, over a host and a clock the test sets.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agent_core::checks::facts::{Fact, FactRequest, Found, Kind, Method, Target, TargetId};
+use agent_core::checks::source::{ChecksSource, Settings};
+use agent_core::checks::state::stamp;
+use agent_core::config::{ChecksSection, CollectionSection, SourceSection, TlsChecksSection};
+use agent_core::cursor::{CursorStore, Cursors};
+use agent_core::platform::{BuildError, DefaultPaths, Detected, HostFacts, Platform};
+use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::sink::{Delivery, DeliveryFuture, Sink};
+use agent_core::source::{Source, SourceCtx};
+use serde_json::{Value, json};
+use time::{Duration as Span, OffsetDateTime};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::checks::{record_problems, schema};
+use crate::common::{Fixture, Running, WAIT, agent, eventually, host, pipeline_config};
+
+/// A host whose facts are those the clock was last read with, so no scan sees half a change.
+#[derive(Default)]
+struct FakeHost {
+    facts: Mutex<Vec<Fact>>,
+    asked: AtomicUsize,
+    /// The file an account that is not an administrator can change.
+    open: Mutex<Option<&'static str>>,
+}
+
+impl Platform for FakeHost {
+    fn host(&self) -> HostFacts {
+        unimplemented!("the checks take the host they are given")
+    }
+
+    fn paths(&self) -> DefaultPaths {
+        unimplemented!("the checks take the paths they are given")
+    }
+
+    fn detect_sources(&self, _: &HostFacts, _: &CollectionSection) -> Vec<Detected> {
+        Vec::new()
+    }
+
+    fn build_source(
+        &self,
+        _: &SourceSection,
+        _: &Host,
+        _: &AgentInfo,
+    ) -> Result<Arc<dyn Source>, BuildError> {
+        unimplemented!("the checks are no config's source")
+    }
+
+    fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let facts = self.facts.lock().unwrap();
+        let is_asked = |fact: &&Fact| match request {
+            FactRequest::Tls { .. } => fact.check.starts_with("tls."),
+            FactRequest::Site(checks) => checks.iter().any(|check| check.id == fact.check),
+        };
+        facts.iter().filter(is_asked).cloned().collect()
+    }
+
+    fn check_admin_only(&self, path: &Path) -> Result<(), String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        match *self.open.lock().unwrap() {
+            Some(name) if path.ends_with(name) => Err(format!("{name}: others may change it")),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Keeps what the checks send while it is not shut, and takes everything else.
+#[derive(Default)]
+struct Taker {
+    is_shut: AtomicBool,
+    refused: AtomicUsize,
+    taken: Mutex<Vec<Record>>,
+}
+
+impl Sink for Taker {
+    fn deliver<'a>(&'a self, batch: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
+        let checks: Vec<Record> = (batch.iter())
+            .filter(|record| &*record.stamp.source.name == "checks")
+            .cloned()
+            .collect();
+        let answer = if !checks.is_empty() && self.is_shut.load(Ordering::SeqCst) {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            Delivery::Retry {
+                after: None,
+                reason: "shut".into(),
+            }
+        } else {
+            self.taken.lock().unwrap().extend(checks);
+            Delivery::Delivered
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+/// A record's control, reason and status code.
+type Told = (String, String, String);
+
+/// The same as a test writes it.
+type Row<'a> = (&'a str, &'a str, &'a str);
+
+fn told(rows: &[Row]) -> Vec<Told> {
+    let row =
+        |&(control, reason, code): &Row| (control.to_owned(), reason.to_owned(), code.to_owned());
+    rows.iter().map(row).collect()
+}
+
+struct Rig {
+    fixture: Fixture,
+    host: Arc<FakeHost>,
+    sink: Arc<Taker>,
+    /// The time, and what the host's settings are at it.
+    world: Arc<Mutex<(OffsetDateTime, Vec<Fact>)>>,
+}
+
+/// 2026-12-28 02:00:00 UTC, and `after` that.
+fn at(after: Span) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_798_423_200).unwrap() + after
+}
+
+impl Rig {
+    fn new(facts: Vec<Fact>) -> Self {
+        Self {
+            fixture: Fixture::new(),
+            host: Arc::default(),
+            sink: Arc::default(),
+            world: Arc::new(Mutex::new((at(Span::ZERO), facts))),
+        }
+    }
+
+    fn set(&self, after: Span, facts: Vec<Fact>) {
+        *self.world.lock().unwrap() = (at(after), facts);
+    }
+
+    fn source(&self, boot: &str, section: ChecksSection) -> ChecksSource {
+        let settings = Settings {
+            section,
+            config: Some("/etc/hyperi-agent/agent.yaml".into()),
+            program: Some("/usr/bin/hyperi-agent".into()),
+            boot: boot.into(),
+            checker_hash: Some("a".repeat(64)),
+        };
+        let (world, fake) = (Arc::clone(&self.world), Arc::clone(&self.host));
+        let clock = move || {
+            let (now, facts) = world.lock().unwrap().clone();
+            *fake.facts.lock().unwrap() = facts;
+            now
+        };
+        ChecksSource::new(settings, Arc::clone(&self.host) as _, host(), agent())
+            .timed(Duration::ZERO, Arc::new(clock))
+    }
+
+    fn start(&self, boot: &str, section: ChecksSection) -> Running {
+        let source = Arc::new(self.source(boot, section));
+        let sink = Arc::clone(&self.sink) as Arc<dyn Sink>;
+        (self.fixture).start_sources(vec![source], sink, pipeline_config())
+    }
+
+    /// Runs the checks until a shut sink refuses their records, then ends them as a crash does.
+    async fn run_shut(&self, boot: &str, section: ChecksSection) {
+        let refused = || self.sink.refused.load(Ordering::SeqCst);
+        let before = refused();
+        self.sink.is_shut.store(true, Ordering::SeqCst);
+        let running = self.start(boot, section);
+        assert!(
+            eventually(WAIT, || refused() > before).await,
+            "nothing was sent"
+        );
+        running.kill().await;
+        self.sink.is_shut.store(false, Ordering::SeqCst);
+    }
+
+    /// What the first scan at the time the clock has now sent, up to the summary `last`.
+    async fn scan_to(&self, last: &str) -> Vec<Told> {
+        let at = stamp(self.world.lock().unwrap().0);
+        let ends = |r: &Record| r.event["time"] == *at && r.event["compliance"]["control"] == last;
+        let has_ended = || self.sink.taken.lock().unwrap().iter().any(ends);
+        assert!(eventually(WAIT, has_ended).await, "no {last} at {at}");
+        let mut taken = std::mem::take(&mut *self.sink.taken.lock().unwrap());
+        let end = taken.iter().position(ends).unwrap();
+        taken.truncate(end + 1);
+        let schema = schema("record");
+        (taken.iter().filter(|r| r.event["time"] == *at))
+            .map(|Record { event, stamp, .. }| {
+                assert_eq!(record_problems(event, &schema), Vec::<String>::new());
+                assert_eq!(&*stamp.source.kind, "agent");
+                let text = |path| event.pointer(path).unwrap().as_str().unwrap().to_owned();
+                (
+                    text("/compliance/control"),
+                    text("/report/reason"),
+                    text("/compliance/status_code"),
+                )
+            })
+            .collect()
+    }
+
+    async fn scan(&self) -> Vec<Told> {
+        self.scan_to("tls.summary").await
+    }
+
+    /// The checks' stored streams, each with its cursor.
+    fn stored(&self) -> BTreeMap<String, Vec<u8>> {
+        CursorStore::open(self.fixture.dir.path().join("state").join("cursors"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .into_iter()
+            .filter(|(stream, _)| stream.0.starts_with("checks:"))
+            .map(|(stream, cursor)| (stream.0, cursor.0.to_vec()))
+            .collect()
+    }
+
+    fn asked(&self) -> usize {
+        self.host.asked.load(Ordering::SeqCst)
+    }
+}
+
+/// A service's TLS versions.
+fn versions(service: &str, values: &[&str]) -> Fact {
+    let target = Target::new(
+        TargetId::new(service).unwrap(),
+        service.into(),
+        Kind::Service,
+    );
+    let values = values.iter().map(|&value| value.to_owned()).collect();
+    Fact::new(
+        target,
+        "tls.versions",
+        Method::Config,
+        Found::Values(values),
+    )
+}
+
+fn good(service: &str) -> Fact {
+    versions(service, &["TLSv1.3"])
+}
+
+fn tls_on(profile: impl Into<Value>) -> ChecksSection {
+    ChecksSection {
+        tls: TlsChecksSection {
+            enabled: true,
+            profile: profile.into(),
+            live: false,
+        },
+        ..ChecksSection::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_check_is_told_at_start_and_daily_and_a_change_when_it_comes() {
+    let rig = Rig::new(vec![good("nginx"), good("postfix")]);
+    let running = rig.start("boot-1", tls_on("cnsa2-strict"));
+    let start = [
+        ("tls.versions", "start", "met"),
+        ("tls.versions", "start", "met"),
+        ("tls.summary", "start", "met"),
+    ];
+    assert_eq!(rig.scan().await, told(&start));
+
+    let steps: [(i64, &[&str], &[Row]); 3] = [
+        (1, &["TLSv1.3"], &[("tls.summary", "interval", "met")]),
+        (
+            2,
+            &["TLSv1", "TLSv1.3"],
+            &[
+                ("tls.versions", "change", "not_allowed"),
+                ("tls.summary", "interval", "fail"),
+            ],
+        ),
+        (
+            24,
+            &["TLSv1.3"],
+            &[
+                ("tls.versions", "change", "met"),
+                ("tls.versions", "daily", "met"),
+                ("tls.summary", "interval", "met"),
+            ],
+        ),
+    ];
+    for (hour, nginx, want) in steps {
+        rig.set(
+            Span::hours(hour),
+            vec![versions("nginx", nginx), good("postfix")],
+        );
+        assert_eq!(rig.scan().await, told(want), "hour {hour}");
+    }
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn records_no_sink_took_go_again_after_a_restart_and_the_state_waits_for_them() {
+    let rig = Rig::new(vec![good("nginx")]);
+    rig.run_shut("boot-1", tls_on("cnsa2")).await;
+    assert_eq!(rig.stored(), BTreeMap::new());
+
+    let running = rig.start("boot-1", tls_on("cnsa2"));
+    let start = [
+        ("tls.versions", "start", "met"),
+        ("tls.summary", "start", "met"),
+    ];
+    assert_eq!(rig.scan().await, told(&start));
+    running.stop().await;
+    let held = rig.stored();
+    let streams: Vec<&str> = held.keys().map(String::as_str).collect();
+    assert_eq!(streams, ["checks:tls", "checks:tls/nginx/tls.versions"]);
+
+    rig.set(Span::hours(1), vec![versions("nginx", &["SSLv3"])]);
+    rig.run_shut("boot-1", tls_on("cnsa2")).await;
+    assert_eq!(rig.stored(), held);
+
+    let running = rig.start("boot-1", tls_on("cnsa2"));
+    let change = [
+        ("tls.versions", "change", "not_allowed"),
+        ("tls.summary", "interval", "fail"),
+    ];
+    assert_eq!(rig.scan().await, told(&change));
+    running.stop().await;
+    assert_ne!(rig.stored(), held);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_that_goes_away_over_a_restart_or_with_its_set_is_told_once() {
+    let rig = Rig::new(vec![good("nginx"), good("postfix")]);
+    let running = rig.start("boot-1", tls_on("cnsa2"));
+    assert_eq!(rig.scan().await.len(), 3);
+    running.stop().await;
+
+    rig.set(Span::minutes(5), vec![good("nginx")]);
+    let running = rig.start("boot-2", tls_on("cnsa2"));
+    let gone = [
+        ("tls.versions", "start", "met"),
+        ("tls.versions", "start", "removed"),
+        ("tls.summary", "start", "met"),
+    ];
+    assert_eq!(rig.scan().await, told(&gone));
+    rig.set(Span::minutes(10), vec![good("nginx")]);
+    let quiet = [("tls.summary", "interval", "met")];
+    assert_eq!(rig.scan().await, told(&quiet));
+    running.stop().await;
+    let postfix = "checks:tls/postfix/tls.versions";
+    assert!(!rig.stored().contains_key(postfix));
+
+    let asked = rig.asked();
+    rig.set(Span::minutes(15), vec![good("nginx")]);
+    let running = rig.start("boot-2", ChecksSection::default());
+    let closed = [
+        ("tls.versions", "change", "removed"),
+        ("tls.summary", "interval", "none_apply"),
+    ];
+    assert_eq!(rig.scan().await, told(&closed));
+    let is_closed = || rig.stored().into_keys().eq(["checks:tls".to_owned()]);
+    assert!(eventually(WAIT, is_closed).await, "{:?}", rig.stored());
+    running.stop().await;
+    assert_eq!(rig.asked() - asked, 2, "more than the trust check ran");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clock_set_back_makes_the_state_count_as_none() {
+    let rig = Rig::new(vec![good("nginx")]);
+    let running = rig.start("boot-1", tls_on("cnsa2"));
+    let first = rig.scan().await;
+    rig.set(Span::hours(-1), vec![good("nginx")]);
+    assert_eq!(rig.scan().await, first);
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scan_that_cannot_run_sends_one_summary_and_leaves_the_state() {
+    let rig = Rig::new(vec![good("nginx")]);
+    let running = rig.start("boot-1", tls_on("cnsa2"));
+    assert_eq!(rig.scan().await.len(), 2);
+    running.stop().await;
+    let held = rig.stored();
+
+    // The profile as a reload brings it, then each file another account can change.
+    let broken = json!({ "schema": 1, "name": "site-web", "version": "1", "groups": "x99999" });
+    let cases = [
+        (tls_on(broken), None),
+        (tls_on("cnsa2"), Some("agent.yaml")),
+        (tls_on("cnsa2"), Some("hyperi-agent")),
+    ];
+    for (minute, (section, open)) in (1i64..).zip(cases) {
+        *rig.host.open.lock().unwrap() = open;
+        rig.set(Span::minutes(minute), vec![versions("nginx", &["SSLv3"])]);
+        let running = rig.start("boot-1", section);
+        let refused = [("tls.summary", "interval", "profile_error")];
+        assert_eq!(rig.scan().await, told(&refused), "{open:?}");
+        running.stop().await;
+        assert_eq!(rig.stored(), held, "{open:?}");
+    }
+
+    *rig.host.open.lock().unwrap() = None;
+    rig.set(Span::minutes(9), vec![good("nginx")]);
+    let ours = json!([{ "id": "tls.versions", "title": "Ours", "want": { "present": true } }]);
+    let section = ChecksSection {
+        site: ours,
+        ..tls_on("cnsa2")
+    };
+    let running = rig.start("boot-1", section);
+    let only_the_site = [
+        ("tls.summary", "interval", "met"),
+        ("site.summary", "start", "checks_error"),
+    ];
+    assert_eq!(rig.scan_to("site.summary").await, told(&only_the_site));
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sites_own_check_is_judged_beside_the_tls_checks() {
+    let mut fact = good("ssh-root-login");
+    fact.check = "site.ssh-root-login".into();
+    fact.found = Found::Values(vec!["yes".into()]);
+    let rig = Rig::new(vec![fact]);
+    let section = ChecksSection {
+        site: json!([{
+            "id": "site.ssh-root-login",
+            "title": "SSH root login",
+            "read": { "setting": { "file": "/etc/ssh/sshd_config", "format": "words", "key": "PermitRootLogin" } },
+            "want": { "one_of": "no" },
+        }]),
+        ..ChecksSection::default()
+    };
+    let running = rig.start("boot-1", section);
+    let want = [
+        ("site.ssh-root-login", "start", "not_allowed"),
+        ("site.summary", "start", "fail"),
+    ];
+    assert_eq!(rig.scan_to("site.summary").await, told(&want));
+    running.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn off_by_default_nothing_is_sent_and_the_host_is_never_asked() {
+    let rig = Rig::new(vec![versions("nginx", &["SSLv3"])]);
+    let (out, mut sent) = tokio::sync::mpsc::channel(8);
+    let shutdown = CancellationToken::new();
+    let source = rig.source("boot-1", ChecksSection::default());
+    let task = source.spawn(SourceCtx {
+        cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::default(),
+        out,
+        shutdown: shutdown.clone(),
+        start_no: 1,
+        registry: Arc::default(),
+    });
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_hours(24)).await;
+        tokio::task::yield_now().await;
+    }
+    assert!(sent.try_recv().is_err());
+    assert_eq!(rig.asked(), 0);
+    shutdown.cancel();
+    task.await.unwrap().unwrap();
+}

@@ -11,6 +11,7 @@
 //! The config says where a host's logs go and which certificates to trust, so a file another
 //! user can write is a way to redirect them.
 
+use std::fs::File;
 use std::path::Path;
 
 /// A file that failed the trust check or could not be read.
@@ -141,6 +142,28 @@ pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), Secre
     {
         let _ = owner;
         check_trusted_path(path)
+    }
+}
+
+/// Whether `path` names the open `file`, so a check of the path is a check of the file. Without
+/// Unix inodes it takes the identity [`set_file_identity`] set, and holds with none.
+///
+/// # Errors
+///
+/// Returns the error that stopped either being looked at.
+pub fn is_file_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (opened, named) = (file.metadata()?, std::fs::metadata(path)?);
+        Ok((opened.dev(), opened.ino()) == (named.dev(), named.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let Some(identity) = FILE_IDENTITY.get() else {
+            return Ok(true);
+        };
+        Ok(identity(file)? == identity(&File::open(path)?)?)
     }
 }
 

@@ -8,18 +8,13 @@
 
 //! The host's registry, environment and files, as service discovery reads them.
 
-use std::io::Read;
 use std::path::Path;
 
-use agent_core::catalogue::Unread;
+use agent_core::catalogue::{Unread, read_config};
 use agent_core::file_tail::decode_text;
-use agent_core::secret::check_trusted_path;
 use windows_registry::{Key, LOCAL_MACHINE, USERS};
 
 use super::Machine;
-
-/// Largest config file read.
-const MAX_CONFIG_BYTES: u64 = 4 << 20;
 
 /// Opens `key` under `HKEY_USERS` when it starts with `HKU\`, else under `HKEY_LOCAL_MACHINE`.
 fn open(key: &str) -> Option<Key> {
@@ -46,24 +41,7 @@ impl Machine for RegistryMachine {
     /// change the file or a folder above it, so a config another account can write cannot
     /// steer discovery.
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
-        let kind = std::fs::metadata(path)
-            .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-        if !kind.is_file() {
-            return Err(Unread::Failed("is not a regular file".to_owned()));
-        }
-        check_trusted_path(path).map_err(|e| Unread::Untrusted(e.to_string()))?;
-        let file = std::fs::File::open(path)
-            .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| Unread::Failed(format!("cannot be read: {e}")))?;
-        if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(Unread::Failed(format!(
-                "is larger than {MAX_CONFIG_BYTES} bytes"
-            )));
-        }
-        Ok(decode_text(&bytes))
+        read_config(path, None).map(|bytes| decode_text(&bytes))
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {

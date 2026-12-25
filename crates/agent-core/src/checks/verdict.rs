@@ -1,0 +1,379 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/checks/verdict.rs
+// Purpose:   What one fact comes to against a profile's axis or a check's wanted value
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! What one fact comes to against a profile's axis or a check's wanted value.
+
+use time::Date;
+
+use super::facts::{Fact, Found, Unreadable};
+use super::names::{Axis, MAX_TEXT, MAX_VALUE, Names, clean, distinct, joined};
+use super::profile::{Limits, Ruling};
+use super::spec::{Check, Read, Want, is_version};
+use crate::hashes::text_hash;
+
+/// Longest `status_detail`.
+pub(super) const MAX_DETAIL: usize = 500;
+/// Longest list inside a detail, which leaves room for the words around it.
+const MAX_PART: usize = 150;
+/// Most values of one setting. More are never judged in part.
+const MAX_VALUES: usize = 512;
+/// What a setting can say without being on the check's list and still be shown.
+const PLAIN_WORDS: [&str; 9] = [
+    "yes", "no", "on", "off", "true", "false", "enabled", "disabled", "none",
+];
+/// Stands in for a value that could be a secret.
+const NOT_SHOWN: &str = "a value not shown";
+
+/// How a check came out, the worst last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Grade {
+    #[default]
+    Other,
+    Pass,
+    Warn,
+    Unknown,
+    Fail,
+}
+
+impl Grade {
+    /// OCSF's `status_id` and its name.
+    pub(super) const fn status(self) -> (u8, &'static str) {
+        match self {
+            Self::Unknown => (0, "Unknown"),
+            Self::Pass => (1, "Pass"),
+            Self::Warn => (2, "Warning"),
+            Self::Fail => (3, "Fail"),
+            Self::Other => (99, "Other"),
+        }
+    }
+}
+
+/// What one check found.
+#[derive(Debug, Default)]
+pub(super) struct Verdict {
+    pub grade: Grade,
+    pub code: &'static str,
+    /// OCSF's `severity_id`.
+    pub severity: u8,
+    pub detail: String,
+    pub found: String,
+    pub wanted: String,
+    /// What was found that is not wanted.
+    pub outside: String,
+    /// On a warning, the last day it passes.
+    pub until: String,
+    /// What the live test said of the config.
+    pub live: &'static str,
+    /// Every value found.
+    pub values: Vec<String>,
+}
+
+impl Verdict {
+    /// The verdict on a check whose target has gone.
+    pub(super) fn removed() -> Self {
+        Self {
+            code: "removed",
+            severity: 1,
+            detail: "it is no longer there to check".to_owned(),
+            ..Self::default()
+        }
+    }
+
+    fn unreadable(why: Unreadable, wanted: String) -> Self {
+        Self {
+            grade: Grade::Unknown,
+            code: why.code(),
+            detail: why.says().to_owned(),
+            wanted,
+            ..Self::default()
+        }
+    }
+
+    /// The hash of every value found, as a list in a record can be cut.
+    pub(super) fn seen(&self) -> String {
+        text_hash(&self.values.join("\n"))
+    }
+
+    /// The record's message about the check `title` on `target`.
+    pub(super) fn message(&self, target: &str, title: &str, against: &str) -> String {
+        let detail = &self.detail;
+        let said = match self.grade {
+            Grade::Pass => format!("meets {against}"),
+            Grade::Warn => format!("meets {against} for now ({detail})"),
+            Grade::Fail => format!("does not meet {against} ({detail})"),
+            Grade::Unknown => format!("could not be checked ({detail})"),
+            Grade::Other if self.code == "removed" => "is no longer checked".to_owned(),
+            Grade::Other => format!("does not apply ({detail})"),
+        };
+        format!("{target}, {title}: {said}")
+    }
+}
+
+/// The values of `fact`, none for a service with TLS off, or why there is nothing to judge.
+fn values_of(fact: &Fact) -> Result<&[String], Unreadable> {
+    match &fact.found {
+        Found::Values(values) if values.len() > MAX_VALUES => Err(Unreadable::TooLarge),
+        Found::Values(values) => Ok(values),
+        Found::Off => Ok(&[]),
+        Found::Unreadable(why) => Err(*why),
+    }
+}
+
+/// The names of one fact by what the profile says of each.
+#[derive(Default)]
+struct Sorted {
+    refused: Vec<String>,
+    expired: Vec<String>,
+    unknown: Vec<String>,
+    dated: Vec<(String, Date)>,
+}
+
+/// Judges one TLS fact, with the live test of it where there was one.
+pub(super) fn judge_axis(
+    fact: &Fact,
+    live: Option<&Fact>,
+    axis: Axis,
+    limits: Option<&Limits>,
+    names: Names<'_>,
+    today: Date,
+) -> Verdict {
+    let Some(limits) = limits else {
+        return Verdict {
+            code: "not_in_profile",
+            detail: "the profile sets nothing for it".to_owned(),
+            ..Verdict::default()
+        };
+    };
+    let read = match values_of(fact) {
+        Ok([]) if fact.found != Found::Off => Err(Unreadable::NotSet),
+        read => read,
+    };
+    let readable = read.is_ok();
+    let values = names.canonical(axis, read.unwrap_or_default());
+    let (seen, tested) = match live.map(|live| &live.found) {
+        Some(Found::Values(seen)) => (names.canonical(axis, seen), true),
+        _ => (Vec::new(), false),
+    };
+    let extra = seen.iter().filter(|name| !values.contains(name));
+    let extra: Vec<String> = extra.cloned().collect();
+    let state = match (live, tested, readable) {
+        (None, ..) => "",
+        (Some(_), false, _) => "failed",
+        (_, _, false) => "only",
+        _ if extra.is_empty() => "agrees",
+        _ => "differs",
+    };
+    let wanted = limits.wanted();
+    let mut verdict = match read {
+        Err(why) => Verdict {
+            found: joined(&seen, MAX_TEXT),
+            ..Verdict::unreadable(why, wanted)
+        },
+        Ok(_) if values.is_empty() && seen.is_empty() => {
+            return Verdict {
+                code: "tls_off",
+                detail: "TLS is off".to_owned(),
+                wanted,
+                live: state,
+                ..Verdict::default()
+            };
+        }
+        Ok(_) => {
+            let mut shown = values.clone();
+            shown.extend(extra.iter().map(|name| format!("{name} (live)")));
+            Verdict {
+                grade: Grade::Pass,
+                code: "met",
+                found: joined(&shown, MAX_TEXT),
+                wanted,
+                ..Verdict::default()
+            }
+        }
+    };
+    verdict.live = state;
+    let sort = |found: &[String]| {
+        let mut sorted = Sorted::default();
+        for name in found.iter().cloned() {
+            if names.find(axis, &name).is_none() {
+                sorted.unknown.push(name);
+                continue;
+            }
+            match limits.rule(&name, today) {
+                Ruling::Allowed => {}
+                Ruling::Until(day) => sorted.dated.push((name, day)),
+                Ruling::Expired => sorted.expired.push(name),
+                Ruling::Refused => sorted.refused.push(name),
+            }
+        }
+        sorted
+    };
+    let config = sort(&values);
+    let needed = |(name, _): &&(String, Option<Date>)| readable && !values.contains(name);
+    let (absent, later): (Vec<_>, Vec<_>) = (limits.require.iter().filter(needed))
+        .partition(|(_, day)| day.is_none_or(|day| today >= day));
+    let absent: Vec<String> = absent.into_iter().map(|(name, _)| name.clone()).collect();
+    verdict.values = values;
+    verdict.values.extend(extra);
+    let both = sort(&verdict.values);
+    verdict.outside = joined(&[&both.refused[..], &both.expired].concat(), MAX_TEXT);
+
+    if !(both.refused.is_empty() && both.expired.is_empty() && absent.is_empty()) {
+        let mut parts: Vec<String> = [
+            ("not allowed", &both.refused),
+            ("no longer allowed", &both.expired),
+            ("missing", &absent),
+        ]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(said, names)| format!("{said}: {}", joined(names, MAX_PART)))
+        .collect();
+        let in_config =
+            !(config.refused.is_empty() && config.expired.is_empty() && absent.is_empty());
+        verdict.grade = Grade::Fail;
+        verdict.code = if version_limited(fact, axis, limits, names, &absent, today) {
+            parts.push("this version has no setting that meets the profile".to_owned());
+            "version_limit"
+        } else if readable && !in_config {
+            parts.push("the config does not show it, the running service does".to_owned());
+            "live_differs"
+        } else if !both.refused.is_empty() {
+            "not_allowed"
+        } else if !both.expired.is_empty() {
+            "expired"
+        } else {
+            "missing"
+        };
+        if !readable {
+            parts.push("seen by the live test alone, as the config was not read".to_owned());
+        }
+        verdict.detail = joined(&parts, MAX_DETAIL);
+    } else if readable && !both.unknown.is_empty() {
+        verdict.grade = Grade::Unknown;
+        verdict.code = "unrecognized";
+        verdict.detail = format!("not recognised: {}", joined(&both.unknown, MAX_PART));
+    } else if readable && !(both.dated.is_empty() && later.is_empty()) {
+        let needed = || (later.iter()).filter_map(|(name, day)| Some((name, (*day)?)));
+        let last = (both.dated.iter().map(|(_, day)| *day))
+            .chain(needed().filter_map(|(_, day)| day.previous_day()))
+            .min();
+        let parts: Vec<String> = (both.dated.iter())
+            .map(|(name, day)| format!("{name} until {day}"))
+            .chain(needed().map(|(name, day)| format!("{name} needed from {day}")))
+            .collect();
+        verdict.grade = Grade::Warn;
+        verdict.code = "allowed_until";
+        verdict.until = last.map_or_default(|day| day.to_string());
+        verdict.detail = joined(&parts, MAX_DETAIL);
+    }
+    verdict
+}
+
+/// Whether no setting of the installed version meets the profile.
+fn version_limited(
+    fact: &Fact,
+    axis: Axis,
+    limits: &Limits,
+    names: Names<'_>,
+    absent: &[String],
+    today: Date,
+) -> bool {
+    if fact.fixed {
+        return true;
+    }
+    let Some(available) = &fact.available else {
+        return false;
+    };
+    let available = names.canonical(axis, available);
+    let accepts =
+        |name: &String| matches!(limits.rule(name, today), Ruling::Allowed | Ruling::Until(_));
+    !available.iter().any(accepts) || absent.iter().any(|name| !available.contains(name))
+}
+
+/// Judges a fact that is not about TLS against what its check wants.
+pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
+    let one = |text: &String| std::slice::from_ref(text).to_vec();
+    let (lead, listed) = match &check.want {
+        Want::OneOf(listed) => ("", listed.0.clone()),
+        Want::NoneOf(listed) => ("none of ", listed.0.clone()),
+        Want::AtLeast(version) => ("at least ", one(version)),
+        Want::Present(true) => ("", vec!["present".to_owned()]),
+        Want::Present(false) => ("", vec!["absent".to_owned()]),
+        Want::Profile(axis) => ("", vec![axis.as_str().to_owned()]),
+    };
+    let asked = format!("{lead}{}", joined(&listed, MAX_TEXT));
+    let is_present = matches!(check.want, Want::Present(_));
+    let values: Vec<String> = match values_of(fact) {
+        Err(why) => return Verdict::unreadable(why, asked),
+        Ok([]) if !is_present => return Verdict::unreadable(Unreadable::NotSet, asked),
+        Ok(values) => values.iter().map(|v| clean(v, MAX_VALUE)).collect(),
+    };
+    let is_listed = |value: &str| listed.iter().any(|l| l.eq_ignore_ascii_case(value));
+    let shown = |value: &String| {
+        let safe = matches!(
+            check.read,
+            Some(Read::Package(_) | Read::File(_) | Read::Service(_))
+        ) || is_listed(value)
+            || PLAIN_WORDS.iter().any(|w| w.eq_ignore_ascii_case(value))
+            || (matches!(check.want, Want::AtLeast(_)) && is_version(value));
+        match (is_present, safe) {
+            (true, _) => "present".to_owned(),
+            (_, true) => value.clone(),
+            _ => NOT_SHOWN.to_owned(),
+        }
+    };
+    let outside = values.iter().filter(|value| match &check.want {
+        Want::OneOf(_) => !is_listed(value),
+        Want::NoneOf(_) => is_listed(value),
+        Want::AtLeast(least) => is_version(value) && numbers(value) < numbers(least),
+        Want::Present(_) | Want::Profile(_) => false,
+    });
+    let outside = distinct(outside.map(shown));
+    let wrong = match check.want {
+        Want::Present(wanted) => values.is_empty() == wanted,
+        _ => !outside.is_empty(),
+    };
+    let odd = matches!(check.want, Want::AtLeast(_)) && !values.iter().all(|v| is_version(v));
+    let mut said = distinct(values.iter().map(shown));
+    if said.is_empty() {
+        said.push("absent".to_owned());
+    }
+    let mut verdict = Verdict {
+        grade: Grade::Pass,
+        code: "met",
+        found: joined(&said, MAX_TEXT),
+        values,
+        ..Verdict::default()
+    };
+    if wrong {
+        verdict.grade = Grade::Fail;
+        verdict.code = "not_allowed";
+        verdict.outside = joined(&outside, MAX_TEXT);
+        verdict.detail = format!(
+            "found {}, wanted {}",
+            joined(&said, MAX_PART),
+            joined(&one(&asked), MAX_PART)
+        );
+    } else if odd {
+        verdict.grade = Grade::Unknown;
+        verdict.code = "unrecognized";
+        verdict
+            .detail
+            .push_str("its value is not a plain version number");
+    }
+    verdict.wanted = asked;
+    verdict
+}
+
+/// The numbers of a dotted version, so that `1.0` and `1.0.0` are equal.
+fn numbers(version: &str) -> Vec<u32> {
+    let mut numbers: Vec<u32> = version.split('.').flat_map(str::parse).collect();
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    numbers
+}

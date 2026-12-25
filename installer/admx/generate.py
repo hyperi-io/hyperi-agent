@@ -75,6 +75,7 @@ CATEGORIES = {
     "Tap": "Live view",
     "Spool": "Disk queue",
     "Scrub": "Secrets and personal data",
+    "Checks": "Checks",
 }
 
 
@@ -244,6 +245,23 @@ CHOICES = (
         example="C:\\ProgramData\\HyperI\\Agent\\scrub.key",
         note="The file holds the key, so only the agent's service account may read it.",
     ),
+    Choice("checks.tls.enabled", "Checks", "Check TLS settings"),
+    Choice(
+        "checks.tls.profile",
+        "Checks",
+        "TLS reporting profile",
+        "Profile",
+        example='{schema=1, name=site-web, version="2027.1", extends=cnsa2, groups=x25519}',
+    ),
+    Choice(
+        "checks.site",
+        "Checks",
+        "Site checks",
+        "Checks",
+        example='[{id="site.openssl", title="OpenSSL", read={package={name=openssl}}, want={at_least="3.0.13"}}]',
+        note="Set here, the list replaces the config file's checks rather than adding to them.",
+    ),
+    Choice("checks.interval_secs", "Checks", "Checks interval", "Seconds"),
 )
 
 # Text read as a list or section, so its explanation says how to write one.
@@ -253,6 +271,8 @@ INLINE_PATHS = {
     "discover.services",
     "sink.tls.exception",
     "metrics.otlp.tls.exception",
+    "checks.tls.profile",
+    "checks.site",
 }
 
 

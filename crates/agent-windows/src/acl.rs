@@ -91,18 +91,37 @@ const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-185329
 ///
 /// Names the account and the right that fail the check, or the call that could not be made.
 pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
+    let own = process_user()?;
+    let service = service_account();
+    check_trusting(path, readers, &|sid| {
+        is_trusted(sid, &own, service.as_deref())
+    })
+}
+
+/// [`check`] with the agent's own account and the service's left out, so an administrator alone
+/// can change `path` or a folder above it.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_admin_only(path: &Path) -> Result<(), String> {
+    check_trusting(path, Readers::Anyone, &|sid| is_trusted(sid, SYSTEM, None))
+}
+
+fn check_trusting(
+    path: &Path,
+    readers: Readers,
+    trusted: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
     let named = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
     if named.file_type().is_symlink() {
         return Err(format!("{}: is a link", path.display()));
     }
-    let own = process_user()?;
-    let service = service_account();
-    let trusted = |sid: &str| is_trusted(sid, &own, service.as_deref());
     let file = Descriptor::of(path)?;
-    file.refuse(CHANGES_FILE, &trusted, "change")?;
+    file.refuse(CHANGES_FILE, trusted, "change")?;
     if readers == Readers::OwnerOnly {
-        file.refuse(READS, &trusted, "read")?;
+        file.refuse(READS, trusted, "read")?;
     }
     let mut folders = folders_above(path);
     let mut linked = false;
@@ -114,7 +133,7 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
         if is_link {
             linked = true;
             Descriptor::of_link(folder)?
-                .refuse(CHANGES_LINK, &trusted, "repoint")
+                .refuse(CHANGES_LINK, trusted, "repoint")
                 .map_err(|e| format!("{}: a link, and {e}", folder.display()))?;
         }
     }
@@ -125,7 +144,7 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
     }
     for folder in &folders {
         Descriptor::of(folder)?
-            .refuse(EMPTIES_FOLDER, &trusted, "delete or rename what is in")
+            .refuse(EMPTIES_FOLDER, trusted, "delete or rename what is in")
             .map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     Ok(())

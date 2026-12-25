@@ -42,6 +42,9 @@
     <category name="Scrub" displayName="$(string.Category_Scrub)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Checks" displayName="$(string.Category_Checks)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
   </categories>
   <policies>
     <policy name="SinkType" class="Machine" displayName="$(string.SinkType)" explainText="$(string.SinkType_Help)" key="Software\Policies\HyperI\Agent\sink" presentation="$(presentation.SinkType)">
@@ -358,6 +361,33 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <text id="ScrubHashKeyFile" valueName="hash_key_file" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="ChecksTlsEnabled" class="Machine" displayName="$(string.ChecksTlsEnabled)" explainText="$(string.ChecksTlsEnabled_Help)" key="Software\Policies\HyperI\Agent\checks\tls" valueName="enabled">
+      <parentCategory ref="Checks" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="ChecksTlsProfile" class="Machine" displayName="$(string.ChecksTlsProfile)" explainText="$(string.ChecksTlsProfile_Help)" key="Software\Policies\HyperI\Agent\checks\tls" presentation="$(presentation.ChecksTlsProfile)">
+      <parentCategory ref="Checks" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="ChecksTlsProfile" valueName="profile" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="ChecksSite" class="Machine" displayName="$(string.ChecksSite)" explainText="$(string.ChecksSite_Help)" key="Software\Policies\HyperI\Agent\checks" presentation="$(presentation.ChecksSite)">
+      <parentCategory ref="Checks" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <text id="ChecksSite" valueName="site" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="ChecksIntervalSecs" class="Machine" displayName="$(string.ChecksIntervalSecs)" explainText="$(string.ChecksIntervalSecs_Help)" key="Software\Policies\HyperI\Agent\checks" presentation="$(presentation.ChecksIntervalSecs)">
+      <parentCategory ref="Checks" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <decimal id="ChecksIntervalSecs" valueName="interval_secs" required="true" minValue="300" maxValue="4294967295" />
       </elements>
     </policy>
   </policies>

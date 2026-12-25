@@ -47,7 +47,9 @@ To check an install:
 
 ## Records with `source.type: agent`
 
-The agent's own WARN and ERROR log lines also ship as records, on every OS, in the stream `agent:log` with `source.name: log`. The start record and the heartbeat are the other `agent` records.
+The agent's own WARN and ERROR log lines also ship as records, on every OS, in the stream `agent:log` with `source.name: log`. The start record, the heartbeat and the [checks](checks.md) of the host's settings are the other `agent` records.
+
+The start record's `message` is `hyperi-agent <version> by HyperI started, https://hyperi.io/open-source/hyperi-agent/`. A start on the last good config and a config reload have their own message. All three have `product`, with its `name`, `vendor_name`, `version` and `url_string`.
 
 ```json
 {
@@ -78,7 +80,7 @@ The agent sends a heartbeat every `pipeline.heartbeat_secs`, with its own counts
 - `last_delivered` is when a batch last reached the receiver. `oldest_unread_age_secs` is the age of the oldest record not yet sent, 0 when nothing waits. A record in the disk queue counts from when it was queued.
 - `sources` lists up to 20 sources, those with errors or gaps first and then the busiest, and `sources_omitted` counts the rest. Each has `read`, `dropped` (read and not sent, by its filters and its `include` and `exclude` patterns), `errors` with `last_error` (160 bytes at most) and `gaps`. Each source has `depth` (its records waiting in the pipeline) and `undecodable` when not 0. A file the source rejects, such as one with a second hard link, counts as an error.
 - `delivered` and `rejected` count records the sink stored and records sent to the reject file. `retries` counts delivery attempts answered with a retry, `restarts` source restarts after a failure, and `filtered` records the sink's filters dropped. `scrub` totals what [scrubbing](filters.md#scrubbing) found by kind, with `records_changed` and `skipped_rules`.
-- `uptime_secs`, `version` and `instance`, this install's id, say which agent sent it. `clock_steps` counts jumps of the system clock of more than 5 minutes between heartbeats, and `client_cert` has the loaded client certificate's `not_after` and `days_left`. A replaced certificate file needs a reload, which the log says once, at the daily check.
+- `uptime_secs`, `version` and `instance`, this install's id, say which agent sent it, and `product` names it as the start record does. `clock_steps` counts jumps of the system clock of more than 5 minutes between heartbeats, and `client_cert` has the loaded client certificate's `not_after` and `days_left`. A replaced certificate file needs a reload, which the log says once, at the daily check.
 - `sink`, with `sink.type: routes`, has the `route` in use and its `proof`, why records are `held` when no route is proven, `holds` and `held_secs`. It has `metered`, `network_source`, `reach` and `bulk_held`, and `dns_findings`, which names a hijack per route ([delivery.md](delivery.md)).
 
 ## Host state and hashes

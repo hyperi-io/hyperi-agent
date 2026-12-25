@@ -693,7 +693,7 @@
                 "default": false
               },
               "format": {
-                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those three add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line. Its local times need the host's UTC offset, which the agent reads only on Windows, so elsewhere their times don't parse.",
+                "description": "How a record is split into fields. plain (the default) leaves the line as the message. w3c reads the #Fields: lines of IIS style logs. csv splits RFC 4180 lines. Those two add event.fields and keep the line as event.message. cri and docker-json unwrap container logs, and join the pieces of a long line first. windows-dns-debug reads a Windows DNS Server debug log, one record per PACKET line. Its local times need the host's UTC offset, which the agent reads only on Windows, so elsewhere their times don't parse.",
                 "default": "plain",
                 "anyOf": [
                   {
@@ -1870,6 +1870,70 @@
           "type": "string",
           "options": {
             "infoText": "Config key: scrub.hash_key_file"
+          }
+        }
+      }
+    },
+    "checks": {
+      "title": "Checks",
+      "type": "object",
+      "properties": {
+        "tls": {
+          "title": "Tls",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "title": "Check TLS settings",
+              "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys. Default: false",
+              "property_order": 36,
+              "type": "boolean",
+              "options": {
+                "infoText": "Config key: checks.tls.enabled"
+              }
+            },
+            "profile": {
+              "title": "TLS reporting profile",
+              "description": "What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads. Default: cnsa2",
+              "property_order": 37,
+              "default": "cnsa2",
+              "anyOf": [
+                {
+                  "description": "The name of a built-in profile.",
+                  "type": "string"
+                },
+                {
+                  "description": "A profile of the site's own.",
+                  "type": "object"
+                }
+              ],
+              "options": {
+                "infoText": "Config key: checks.tls.profile"
+              }
+            }
+          }
+        },
+        "site": {
+          "title": "Site checks",
+          "description": "The site's own checks, each with an id that starts with site., a title, what to read and what to want, as in compliance/schema/checks.schema.json. A mistake in one stops them all and is reported, and the config still loads. Set here, the list replaces the config file's checks rather than adding to them.",
+          "property_order": 38,
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object"
+          },
+          "options": {
+            "infoText": "Config key: checks.site"
+          }
+        },
+        "interval_secs": {
+          "title": "Checks interval",
+          "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300. Default: 3600",
+          "property_order": 39,
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 4294967295,
+          "options": {
+            "infoText": "Config key: checks.interval_secs"
           }
         }
       }

@@ -166,6 +166,11 @@ impl Platform for WindowsPlatform {
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
     }
+
+    #[cfg(windows)]
+    fn check_admin_only(&self, path: &std::path::Path) -> Result<(), String> {
+        acl::check_admin_only(path)
+    }
 }
 
 /// Registry keys whose presence marks a role.

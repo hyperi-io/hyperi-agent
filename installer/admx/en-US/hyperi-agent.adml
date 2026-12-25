@@ -17,6 +17,7 @@
       <string id="Category_Tap">Live view</string>
       <string id="Category_Spool">Disk queue</string>
       <string id="Category_Scrub">Secrets and personal data</string>
+      <string id="Category_Checks">Checks</string>
       <string id="SinkType">Sink type</string>
       <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
 
@@ -397,6 +398,46 @@ Example: C:\ProgramData\HyperI\Agent\scrub.key
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value hash_key_file (REG_SZ). Config key: scrub.hash_key_file.</string>
+      <string id="ChecksTlsEnabled">Check TLS settings</string>
+      <string id="ChecksTlsEnabled_Help">Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\checks\tls, value enabled (REG_SZ). Config key: checks.tls.enabled.</string>
+      <string id="ChecksTlsProfile">TLS reporting profile</string>
+      <string id="ChecksTlsProfile_Help">What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads.
+
+The text is read as an environment variable's value is: a list in [ ], and a section in { } of key=value pairs. Quote a value that holds a comma or a bracket, and double each backslash inside quotes: "C:\\Logs\\*.log".
+
+Example: {schema=1, name=site-web, version="2027.1", extends=cnsa2, groups=x25519}
+
+Default: cnsa2
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\checks\tls, value profile (REG_SZ). Config key: checks.tls.profile.</string>
+      <string id="ChecksSite">Site checks</string>
+      <string id="ChecksSite_Help">The site's own checks, each with an id that starts with site., a title, what to read and what to want, as in compliance/schema/checks.schema.json. A mistake in one stops them all and is reported, and the config still loads.
+
+Set here, the list replaces the config file's checks rather than adding to them.
+
+The text is read as an environment variable's value is: a list in [ ], and a section in { } of key=value pairs. Quote a value that holds a comma or a bracket, and double each backslash inside quotes: "C:\\Logs\\*.log".
+
+Example: [{id="site.openssl", title="OpenSSL", read={package={name=openssl}}, want={at_least="3.0.13"}}]
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\checks, value site (REG_SZ). Config key: checks.site.</string>
+      <string id="ChecksIntervalSecs">Checks interval</string>
+      <string id="ChecksIntervalSecs_Help">Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.
+
+Default: 3600
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\checks, value interval_secs (REG_DWORD). Config key: checks.interval_secs.</string>
     </stringTable>
     <presentationTable>
       <presentation id="SinkType">
@@ -485,6 +526,15 @@ Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value hash_key_file (REG_SZ
       </presentation>
       <presentation id="ScrubHashKeyFile">
         <textBox refId="ScrubHashKeyFile"><label>Key file</label></textBox>
+      </presentation>
+      <presentation id="ChecksTlsProfile">
+        <textBox refId="ChecksTlsProfile"><label>Profile</label><defaultValue>cnsa2</defaultValue></textBox>
+      </presentation>
+      <presentation id="ChecksSite">
+        <textBox refId="ChecksSite"><label>Checks</label></textBox>
+      </presentation>
+      <presentation id="ChecksIntervalSecs">
+        <decimalTextBox refId="ChecksIntervalSecs" defaultValue="3600">Seconds</decimalTextBox>
       </presentation>
     </presentationTable>
   </resources>

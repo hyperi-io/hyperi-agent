@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
+use agent_core::checks::source::{ChecksSource, Settings as ChecksSettings};
 use agent_core::config::{
     AgentConfig, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
 };
@@ -40,6 +41,7 @@ use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{Detected, HostFacts, Platform};
+use agent_core::product;
 use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
@@ -386,6 +388,8 @@ enum Read<'a> {
 /// A loaded config with everything the platform fills in.
 struct Setup {
     path: PathBuf,
+    /// The file the config was read from. None when policy or the environment is all of it.
+    read_from: Option<PathBuf>,
     config: AgentConfig,
     state_dir: PathBuf,
     facts: HostFacts,
@@ -412,6 +416,10 @@ impl Setup {
         for warning in &config.warnings {
             tracing::warn!(config = %path.display(), "{warning}");
         }
+        let read_from = match read {
+            Read::File(file) => config.origin.file.is_some().then(|| file.to_owned()),
+            Read::Kept { policy, .. } => Some(policy.to_owned()),
+        };
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -447,6 +455,7 @@ impl Setup {
         );
         Ok(Self {
             path,
+            read_from,
             config,
             state_dir,
             facts,
@@ -909,6 +918,10 @@ struct Shared<'a> {
     /// When the agent started, so a restarted pipeline reports the agent's uptime.
     started: Instant,
     limits: Option<&'a str>,
+    /// This start of the agent, for the checks' records.
+    boot: String,
+    /// The program's path as it started, since Linux renames it once an upgrade replaces it.
+    program: Option<PathBuf>,
     /// The tap, opened once at boot so every pipeline a reload builds keeps its viewers.
     tap: Option<Arc<agent_core::tap::Tap>>,
     /// `tap.enabled` at boot, the value in force until the next restart.
@@ -975,6 +988,18 @@ fn assemble(
     if pipeline_config.spool.is_none() {
         pipeline_config.left_over_spool = Some(setup.state_dir.join("spool"));
     }
+    sources.push(Arc::new(ChecksSource::new(
+        ChecksSettings {
+            section: setup.config.checks.clone(),
+            config: setup.read_from.clone(),
+            program: shared.program.clone(),
+            boot: shared.boot.clone(),
+            checker_hash: hashes.binary().map(str::to_owned),
+        },
+        Arc::clone(shared.platform),
+        setup.host.clone(),
+        setup.agent.clone(),
+    )));
     let sink_stats = Arc::clone(shared.stats);
     pipeline_config.sink_filter = RecordFilter::with_scrubbing(
         setup.config.sink.filters(),
@@ -1131,6 +1156,8 @@ async fn run_pipelines(
         stats: counts,
         started: Instant::now(),
         limits: limits.as_deref(),
+        boot: new_id(),
+        program: std::env::current_exe().ok(),
         tap,
         tap_enabled,
     };
@@ -1461,7 +1488,7 @@ fn start_record(
             serde_json::json!({ "message": "agent config reloaded", "version": agent_core::VERSION })
         }
         (Start::Boot, None) => {
-            serde_json::json!({ "message": "agent started", "version": agent_core::VERSION })
+            serde_json::json!({ "message": product::started(), "version": agent_core::VERSION })
         }
         (Start::Boot, Some(reason)) => serde_json::json!({
             "message": "agent started on its last good config",
@@ -1469,6 +1496,7 @@ fn start_record(
             "config_refused": reason,
         }),
     };
+    event["product"] = product::product();
     if let (Some(limits), Some(map)) = (limits, event.as_object_mut()) {
         map.insert("limits".into(), limits.into());
     }
@@ -1822,6 +1850,8 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            boot: "boot".into(),
+            program: None,
             tap: None,
             tap_enabled: true,
         };
@@ -2202,6 +2232,8 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            boot: "boot".into(),
+            program: None,
             tap: Some(Arc::clone(&tap)),
             tap_enabled: true,
         };
@@ -2248,7 +2280,7 @@ mod tests {
             id: "a".into(),
         };
         for (start, refused, message, says_refused) in [
-            (Start::Boot, None, "agent started", false),
+            (Start::Boot, None, &*product::started(), false),
             (
                 Start::Boot,
                 Some("bad"),
@@ -2260,6 +2292,7 @@ mod tests {
             let record = start_record(&host, &agent, start, refused, None, &Hashes::default());
             assert_eq!(record.event["message"], message);
             assert_eq!(record.event.get("config_refused").is_some(), says_refused);
+            assert_eq!(record.event["product"], product::product());
         }
     }
 
@@ -2281,6 +2314,8 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            boot: "boot".into(),
+            program: None,
             tap: None,
             tap_enabled: true,
         };

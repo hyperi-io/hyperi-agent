@@ -54,6 +54,12 @@ impl Hashes {
         Self::new(config_hash(config), BINARY.get().cloned())
     }
 
+    /// The running binary's hash, when it is known.
+    #[must_use]
+    pub fn binary(&self) -> Option<&str> {
+        self.binary.as_deref()
+    }
+
     /// Adds `config_hash` and `binary_hash` to `event`, for each one that is known.
     pub fn add_to(&self, event: &mut Value) {
         for (key, hash) in [("config_hash", &self.config), ("binary_hash", &self.binary)] {
@@ -112,10 +118,19 @@ pub fn config_hash(config: &AgentConfig) -> Option<String> {
     let mut value = serde_json::to_value(config).ok()?;
     value.as_object_mut()?.remove("log");
     redact(&mut value);
+    Some(value_hash(&value))
+}
+
+/// The hex SHA-256 of `value` as JSON with its keys in order.
+pub(crate) fn value_hash(value: &Value) -> String {
     let mut canonical = String::new();
-    write_canonical(&value, &mut canonical);
-    let digest = Sha256::digest(canonical.as_bytes());
-    Some(hex(&digest[..]))
+    write_canonical(value, &mut canonical);
+    text_hash(&canonical)
+}
+
+/// The hex SHA-256 of `text`.
+pub(crate) fn text_hash(text: &str) -> String {
+    hex(&Sha256::digest(text.as_bytes())[..])
 }
 
 fn hex(digest: &[u8]) -> String {

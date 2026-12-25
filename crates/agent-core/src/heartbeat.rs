@@ -204,6 +204,7 @@ impl HeartbeatSource {
             "message": "heartbeat",
             "uptime_secs": self.started.elapsed().as_secs(),
             "version": self.stamp.agent.version,
+            "product": crate::product::product(),
         });
         if let (Some(fields), Some(instance)) = (event.as_object_mut(), INSTANCE.get()) {
             fields.insert("instance".into(), instance.as_str().into());
@@ -413,6 +414,7 @@ mod tests {
         assert_eq!(beat.event["memory_pauses"], 0);
         assert_eq!(beat.event["memory_paused"], false);
         assert_eq!(beat.event["version"], "9.9.9");
+        assert_eq!(beat.event["product"], crate::product::product());
         assert_eq!(beat.event["clock_steps"], 0);
         assert!(beat.event.get("client_cert").is_none());
         assert!(beat.event.get("audit").is_none());

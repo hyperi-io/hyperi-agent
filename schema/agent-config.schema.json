@@ -13,6 +13,19 @@
         "tags": []
       }
     },
+    "checks": {
+      "description": "Checks of this host's settings, sent as records at start and each interval. Off until `tls.enabled` or `site` turns one on.",
+      "$ref": "#/$defs/ChecksSection",
+      "default": {
+        "interval_secs": 3600,
+        "site": [],
+        "tls": {
+          "enabled": false,
+          "live": false,
+          "profile": "cnsa2"
+        }
+      }
+    },
     "collection": {
       "description": "How much the platform's default selection collects, when `sources` is left out.",
       "$ref": "#/$defs/CollectionSection",
@@ -413,6 +426,38 @@
         "gateway_mac",
         "subnets"
       ]
+    },
+    "ChecksSection": {
+      "description": "Checks of this host's settings, sent as records at start and each interval. A check reads and compares, and runs nothing.",
+      "type": "object",
+      "properties": {
+        "interval_secs": {
+          "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 3600,
+          "minimum": 300
+        },
+        "site": {
+          "description": "The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported, and the config still loads.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "tls": {
+          "description": "The TLS settings of the OS and its services, compared with a reporting profile.",
+          "$ref": "#/$defs/TlsChecksSection",
+          "default": {
+            "enabled": false,
+            "live": false,
+            "profile": "cnsa2"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "CollectionSection": {
       "description": "How much the platform's default selection collects.",
@@ -1500,6 +1545,20 @@
         }
       ]
     },
+    "ReportingProfileSchema": {
+      "description": "The schema of `checks.tls.profile`, which the checks read themselves so that a mistake never stops the config.",
+      "anyOf": [
+        {
+          "description": "The name of a built-in profile.",
+          "type": "string"
+        },
+        {
+          "description": "A profile of the site's own.",
+          "type": "object",
+          "additionalProperties": true
+        }
+      ]
+    },
     "RouteSection": {
       "description": "One way to reach the destination, and how it is proven.",
       "type": "object",
@@ -2465,6 +2524,28 @@
           "description": "Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.",
           "type": "boolean",
           "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "TlsChecksSection": {
+      "description": "The TLS settings of the OS and its services, compared with a reporting profile.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.",
+          "type": "boolean",
+          "default": false
+        },
+        "live": {
+          "description": "Also connects to each running service on loopback, to show that it does what its config says. A test that can't run changes no result.",
+          "type": "boolean",
+          "default": false
+        },
+        "profile": {
+          "description": "What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads.",
+          "$ref": "#/$defs/ReportingProfileSchema",
+          "default": "cnsa2"
         }
       },
       "additionalProperties": false
