@@ -21,6 +21,7 @@ use agent_core::config::{ChecksSection, CollectionSection, SourceSection, TlsChe
 use agent_core::cursor::{CursorStore, Cursors};
 use agent_core::platform::{BuildError, DefaultPaths, Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::secret::{Distrust, Untrusted};
 use agent_core::sink::{Delivery, DeliveryFuture, Sink};
 use agent_core::source::{Source, SourceCtx};
 use serde_json::{Value, json};
@@ -72,10 +73,13 @@ impl Platform for FakeHost {
         facts.iter().filter(is_asked).cloned().collect()
     }
 
-    fn check_admin_only(&self, path: &Path) -> Result<(), String> {
+    fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         match *self.open.lock().unwrap() {
-            Some(name) if path.ends_with(name) => Err(format!("{name}: others may change it")),
+            Some(name) if path.ends_with(name) => Err(Untrusted {
+                why: Distrust::Writable,
+                detail: format!("{name}: others may change it"),
+            }),
             _ => Ok(()),
         }
     }
@@ -391,15 +395,15 @@ async fn a_scan_that_cannot_run_sends_one_summary_and_leaves_the_state() {
     // The profile as a reload brings it, then each file another account can change.
     let broken = json!({ "schema": 1, "name": "site-web", "version": "1", "groups": "x99999" });
     let cases = [
-        (tls_on(broken), None),
-        (tls_on("cnsa2"), Some("agent.yaml")),
-        (tls_on("cnsa2"), Some("hyperi-agent")),
+        (tls_on(broken), None, "profile_error"),
+        (tls_on("cnsa2"), Some("agent.yaml"), "untrusted"),
+        (tls_on("cnsa2"), Some("hyperi-agent"), "untrusted"),
     ];
-    for (minute, (section, open)) in (1i64..).zip(cases) {
+    for (minute, (section, open, code)) in (1i64..).zip(cases) {
         *rig.host.open.lock().unwrap() = open;
         rig.set(Span::minutes(minute), vec![versions("nginx", &["SSLv3"])]);
         let running = rig.start("boot-1", section);
-        let refused = [("tls.summary", "interval", "profile_error")];
+        let refused = [("tls.summary", "interval", code)];
         assert_eq!(rig.scan().await, told(&refused), "{open:?}");
         running.stop().await;
         assert_eq!(rig.stored(), held, "{open:?}");
@@ -433,12 +437,18 @@ async fn a_sites_own_check_is_judged_beside_the_tls_checks() {
             "title": "SSH root login",
             "read": { "setting": { "file": "/etc/ssh/sshd_config", "format": "words", "key": "PermitRootLogin" } },
             "want": { "one_of": "no" },
+        }, {
+            "id": "site.nginx-tokens",
+            "title": "nginx version in replies",
+            "read": { "setting": { "service": "nginx", "key": "server_tokens" } },
+            "want": { "one_of": "off" },
         }]),
         ..ChecksSection::default()
     };
     let running = rig.start("boot-1", section);
     let want = [
         ("site.ssh-root-login", "start", "not_allowed"),
+        ("site.nginx-tokens", "start", "error"),
         ("site.summary", "start", "fail"),
     ];
     assert_eq!(rig.scan_to("site.summary").await, told(&want));

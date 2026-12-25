@@ -13,6 +13,7 @@
 
 use std::collections::HashSet;
 
+use serde::de::{Error as _, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -80,21 +81,66 @@ pub enum Read {
 
 /// One key of a config file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "SettingDoc")]
 pub struct Setting {
-    /// The file's full path.
-    pub file: String,
-    /// How the file is laid out.
-    #[serde(deserialize_with = "word")]
-    pub format: Format,
+    /// The files the key is in.
+    pub place: Place,
     /// The section the key is in.
-    #[serde(default, deserialize_with = "given")]
     pub section: Option<String>,
     /// The key.
     pub key: String,
     /// Its value when it is set nowhere.
-    #[serde(default, deserialize_with = "default_value")]
     pub default: Option<String>,
+}
+
+/// Where a setting's files are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// One file, by its full path.
+    File(String, Format),
+    /// The files of a service, by its id in `compliance/services`.
+    Service(String),
+}
+
+/// A setting as written, with `service` or with `file` and `format`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingDoc {
+    #[serde(default, deserialize_with = "given")]
+    service: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    file: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    format: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    section: Option<String>,
+    key: String,
+    #[serde(default, deserialize_with = "default_value")]
+    default: Option<String>,
+}
+
+impl TryFrom<SettingDoc> for Setting {
+    type Error = serde::de::value::Error;
+
+    fn try_from(doc: SettingDoc) -> Result<Self, Self::Error> {
+        let place = match (doc.service, doc.file, doc.format) {
+            (Some(service), None, None) => Place::Service(service),
+            (None, Some(file), Some(format)) => {
+                Place::File(file, Format::deserialize(format.into_deserializer())?)
+            }
+            _ => {
+                return Err(Self::Error::custom(
+                    "neither a service nor a file and its format",
+                ));
+            }
+        };
+        Ok(Self {
+            place,
+            section: doc.section,
+            key: doc.key,
+            default: doc.default,
+        })
+    }
 }
 
 /// How a config file is laid out.
@@ -232,7 +278,7 @@ fn scalar(value: &Value) -> Option<String> {
 fn default_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     scalar(&Value::deserialize(deserializer)?)
         .map(Some)
-        .ok_or_else(|| serde::de::Error::custom("not a value"))
+        .ok_or_else(|| D::Error::custom("not a value"))
 }
 
 impl Check {
@@ -259,7 +305,10 @@ impl Check {
         let id = TargetId::new(self.id.strip_prefix(SITE)?)?;
         let name = self.target.as_ref().unwrap_or(&self.title).clone();
         let path = match &self.read {
-            Some(Read::Setting(setting)) => setting.file.clone(),
+            Some(Read::Setting(Setting {
+                place: Place::File(path, _),
+                ..
+            })) => path.clone(),
             Some(Read::File(file)) => file.path.clone(),
             _ => String::new(),
         };
@@ -274,7 +323,11 @@ impl Read {
     fn holds(&self) -> bool {
         match self {
             Self::Setting(s) => {
-                is_path(&s.file)
+                let is_placed = match &s.place {
+                    Place::File(path, _) => is_path(path),
+                    Place::Service(id) => fits(id, 63, is_lower_or_digit, is_id_byte),
+                };
+                is_placed
                     && s.section.as_deref().is_none_or(|s| printable(s, 128))
                     && printable(&s.key, 128)
             }

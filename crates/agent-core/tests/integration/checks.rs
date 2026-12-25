@@ -9,12 +9,13 @@
 //! The periodic checks against `compliance/`, and through a real pipeline.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_core::checks::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use agent_core::checks::judge::{Device, Scan};
 use agent_core::checks::state::{State, stamp};
-use agent_core::checks::{Plan, Shared};
+use agent_core::checks::{Loose, Plan, Set, Shared};
+use agent_core::secret::Distrust;
 use scalo::crypto::CryptoProfile;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -108,6 +109,23 @@ fn run_case(shared: &Shared, case: &Value) -> (Vec<Value>, Value) {
         let rows = results.iter().map(|(row, one)| (row.as_str(), one.clone()));
         State::read(state["boot"].as_str()?, state["full"].as_str()?, rows, now)
     });
+    if let Some(untrusted) = case.get("untrusted") {
+        let loose = Loose {
+            path: Path::new(text("/untrusted/path")),
+            why: match untrusted["why"].as_str().unwrap() {
+                "writable" => Distrust::Writable,
+                "link" => Distrust::Link,
+                "unread" => Distrust::Unread,
+                "mismatch" => Distrust::Mismatch,
+                other => panic!("no such reason: {other}"),
+            },
+        };
+        let mut sets = [Set::Tls, Set::Site].into_iter();
+        let set = sets.find(|set| set.as_str() == case["set"]).unwrap();
+        // It takes no state, so what is stored stays, a damaged one included.
+        let state = case.get("state").cloned().unwrap_or_default();
+        return (vec![scan.untrusted(shared, set, loose)], state);
+    }
     let plan = case.get("checks").map_or_else(
         || Plan::tls(shared, &case["profile"]),
         |checks| Plan::site(shared, checks, text("/checks_hash").to_owned()),
@@ -248,6 +266,7 @@ fn a_profile_loads_or_names_its_first_mistake() {
         json!({ "extends": "cnsa2", "groups": { "allow": "0x001D", "replace": true } }),
         json!({ "groups": many(128) }),
         json!({ "certificates": ["RSA-3072", "ec p384"] }),
+        json!({ "signatures": "RSAE-PSS/SHA256" }),
         json!({ "title": "Web", "source": "https://example.com/a" }),
         dated("2027-06-30"),
         needed(json!("x25519")),
@@ -263,6 +282,14 @@ fn a_profile_loads_or_names_its_first_mistake() {
     }
 
     let unknown = [
+        (
+            json!({ "certificates": "RSA-03072" }),
+            "certificates: RSA-03072 is not a known name",
+        ),
+        (
+            json!({ "certificates": { "until": [{ "name": "RSA-PSS", "date": "2030-01-01" }] } }),
+            "certificates: RSA-PSS is not a known name",
+        ),
         (
             json!({ "groups": "x2519" }),
             "groups: x2519 is not a known name",
@@ -389,6 +416,16 @@ fn a_sites_check_loads_only_as_the_schema_has_it() {
         (setting(json!({ "key": "" })), false),
         (setting(json!({ "key": null })), false),
         (setting(json!({ "run": "id" })), false),
+        (setting(json!({ "service": "nginx", "file": null })), false),
+        (
+            setting(json!({ "service": "nginx", "file": null, "format": null })),
+            true,
+        ),
+        (
+            setting(json!({ "service": "../nginx", "file": null, "format": null })),
+            false,
+        ),
+        (setting(json!({ "format": null })), false),
         (key(r"HKLM\SOFTWARE\Site"), true),
         (key(r"HKLM\SYSTEM\Site"), true),
         (key(r"HKLM\SAM\Site"), false),
@@ -484,6 +521,11 @@ fn a_sites_check_loads_only_as_the_schema_has_it() {
         let mistake = (!right).then(|| "check 1 is not valid".to_owned());
         assert_eq!(detail(&json!([row])), mistake, "{row}");
     }
+
+    // The schema takes a file and a service together, which names no one place.
+    let two_places = setting(json!({ "service": "nginx" }));
+    let two_places = json!([site_check("site.a", &two_places, &root)]);
+    assert_eq!(detail(&two_places).as_deref(), Some("check 1 is not valid"));
 
     let good = site_check("site.a", &owner, &root);
     let cases = [

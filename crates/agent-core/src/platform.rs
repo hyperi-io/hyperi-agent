@@ -20,7 +20,7 @@ use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
-use crate::secret::check_trusted_path_owned_by;
+use crate::secret::{self, Untrusted};
 use crate::source::Source;
 
 /// Facts about this host, read once at start.
@@ -292,9 +292,9 @@ pub trait Platform: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Names the part of the path that failed.
-    fn check_admin_only(&self, path: &Path) -> Result<(), String> {
-        check_trusted_path_owned_by(path, "root").map_err(|e| e.to_string())
+    /// Why not, and the part of the path that failed.
+    fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
+        secret::check_admin_only(path)
     }
 }
 

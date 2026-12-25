@@ -12,7 +12,7 @@
 //! program. Where that can't be shown, one summary says so and nothing is judged.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,14 +21,15 @@ use time::OffsetDateTime;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::facts::FactRequest;
+use super::facts::{Fact, FactRequest, Found, Method, Unreadable};
 use super::judge::{Device, Scan};
 use super::state::{STREAMS, State, head_stream, no_state, rows_prefix};
-use super::{Plan, Refusal, Set, Shared};
+use super::{Check, Loose, Plan, Read, Refusal, Set, Shared};
 use crate::config::ChecksSection;
 use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::platform::Platform;
 use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id, id_scope};
+use crate::secret::Untrusted;
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::{hashes, product};
 
@@ -109,26 +110,21 @@ impl ChecksSource {
         }
     }
 
-    /// What anyone but an administrator may be able to change, if there is any such thing.
-    fn untrusted(&self) -> Option<&'static str> {
+    /// The first file in use that more than an administrator may control: the config, then the
+    /// program.
+    fn loose(&self) -> Option<Loose<'_>> {
         let Settings {
             config, program, ..
         } = &*self.settings;
-        let config = config
+        // A program that can't be named can't be looked at.
+        let program = program
             .as_deref()
-            .map(|path| ("the config file", Some(path)));
-        config
-            .into_iter()
-            .chain([("the program", program.as_deref())])
-            .find_map(|(what, path)| {
-                let checked = path.map_or_else(
-                    || Err("its path is not known".to_owned()),
-                    |path| self.platform.check_admin_only(path),
-                );
-                let why = checked.err()?;
-                tracing::warn!(error = %why, "the checks did not run: an account that is not an administrator may change {what}");
-                Some(what)
-            })
+            .unwrap_or_else(|| Path::new(product::NAME));
+        (config.as_deref().into_iter().chain([program])).find_map(|path| {
+            let Untrusted { why, detail } = self.platform.check_admin_only(path).err()?;
+            tracing::warn!(path = %path.display(), error = %detail, "the checks did not run: an administrator may not control this file alone");
+            Some(Loose { path, why })
+        })
     }
 }
 
@@ -243,30 +239,30 @@ impl Runner {
     /// `cursors` on to what the pipeline holds once it has delivered what is returned.
     fn scan(&self, cursors: &mut Cursors) -> Vec<Sent> {
         let now = (self.source.clock)();
-        let untrusted = self.source.untrusted();
+        let loose = self.source.loose();
         let mut out = Vec::new();
         for (set, plan) in [Set::Tls, Set::Site].into_iter().zip(&self.plans) {
             let on = self.source.is_on(set);
             if !on && !has_results(set, cursors) {
                 continue;
             }
-            let refusal = match (untrusted, plan) {
-                (Some(what), plan) => Some(Refusal::untrusted(plan, what)),
-                (None, Err(refusal)) => Some(Refusal::clone(refusal)),
-                (None, Ok(_)) => None,
-            };
             let from = out.len();
-            match (refusal, plan) {
-                (None, Ok(plan)) => self.judge(set, plan, on, now, cursors, &mut out),
-                (Some(refusal), _) if on => {
+            let uid = self.scan_uid(set, now);
+            let refused = match (loose, plan) {
+                (Some(loose), _) => Some(self.at(now, &uid).untrusted(&self.shared, set, loose)),
+                (None, Err(refusal)) => {
                     let before = State::from_cursors(set, cursors, now);
-                    let uid = self.scan_uid(set, now);
-                    let summary = self.at(now, &uid).refused(&refusal, before.as_ref());
-                    let head = head_stream(set);
-                    let cursor = cursors.get(&head).cloned().unwrap_or_else(no_state);
-                    out.push((head, Some(self.record(now, summary)), cursor));
+                    Some(self.at(now, &uid).refused(refusal, before.as_ref()))
                 }
-                _ => {}
+                (None, Ok(plan)) => {
+                    self.judge(set, plan, on, now, cursors, &mut out);
+                    None
+                }
+            };
+            if let Some(summary) = refused.filter(|_| on) {
+                let head = head_stream(set);
+                let cursor = cursors.get(&head).cloned().unwrap_or_else(no_state);
+                out.push((head, Some(self.record(now, summary)), cursor));
             }
             for (stream, _, cursor) in &out[from..] {
                 if cursor.is_forget() {
@@ -297,11 +293,11 @@ impl Runner {
             },
             Set::Site => FactRequest::Site(&plan.written),
         };
-        let facts = if on {
-            self.source.platform.check_facts(&request)
-        } else {
-            Vec::new()
-        };
+        let mut facts = Vec::new();
+        if on {
+            facts = self.source.platform.check_facts(&request);
+            unread(&plan.written, &mut facts);
+        }
         let before = State::from_cursors(set, cursors, now);
         let uid = self.scan_uid(set, now);
         let judged = (self.at(now, &uid)).judge(&self.shared, plan, &facts, before.as_ref());
@@ -368,6 +364,24 @@ impl Runner {
             sequence: None,
             event,
         }
+    }
+}
+
+/// Adds an unreadable fact for each of `checks`, a site's own, that no reader answered, so it is
+/// told as unknown and never left out.
+fn unread(checks: &[Check], facts: &mut Vec<Fact>) {
+    for check in checks {
+        if facts.iter().any(|fact| fact.check == check.id) {
+            continue;
+        }
+        let method = match &check.read {
+            Some(Read::Setting(_)) => Method::Config,
+            Some(Read::Registry(_)) => Method::Registry,
+            _ => Method::Api,
+        };
+        let why = Found::Unreadable(Unreadable::Error);
+        let target = check.site_target();
+        facts.extend(target.map(|target| Fact::new(target, &*check.id, method, why)));
     }
 }
 

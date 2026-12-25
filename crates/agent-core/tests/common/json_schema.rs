@@ -45,6 +45,10 @@ fn check(root: &Value, schema: &Value, doc: &Value, at: &str, found: &mut Vec<St
                 let options = rule.as_array().unwrap();
                 options.iter().filter(|one| holds(root, one, doc)).count() == 1
             }
+            "anyOf" => {
+                let options = rule.as_array().unwrap();
+                options.iter().any(|one| holds(root, one, doc))
+            }
             "not" => !holds(root, rule, doc),
             _ => match doc {
                 Value::String(text) => holds_text(keyword, rule, text),

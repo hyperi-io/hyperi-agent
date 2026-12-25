@@ -168,7 +168,10 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(windows)]
-    fn check_admin_only(&self, path: &std::path::Path) -> Result<(), String> {
+    fn check_admin_only(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<(), agent_core::secret::Untrusted> {
         acl::check_admin_only(path)
     }
 }

@@ -1651,7 +1651,7 @@ fn a_config_with_only_a_sink_runs_the_default_sources() {
     );
     let found = from("checks").unwrap();
     assert_eq!(found["event"]["class_uid"], 2003, "{found}");
-    assert_eq!(found["event"]["report"]["reason"], "start", "{found}");
+    assert_eq!(found["event"]["compliance"]["control"], "tls.summary");
     let beat = from("heartbeat").unwrap();
     assert_eq!(
         beat["event"]["collection"]["level"], "medium",

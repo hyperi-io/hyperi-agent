@@ -20,7 +20,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-use agent_core::secret::Readers;
+use agent_core::secret::{Distrust, Readers, Untrusted};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
@@ -96,6 +96,7 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
     check_trusting(path, readers, &|sid| {
         is_trusted(sid, &own, service.as_deref())
     })
+    .map_err(|failed| failed.detail)
 }
 
 /// [`check`] with the agent's own account and the service's left out, so an administrator alone
@@ -104,7 +105,7 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
 /// # Errors
 ///
 /// As [`check`].
-pub fn check_admin_only(path: &Path) -> Result<(), String> {
+pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
     check_trusting(path, Readers::Anyone, &|sid| is_trusted(sid, SYSTEM, None))
 }
 
@@ -112,16 +113,24 @@ fn check_trusting(
     path: &Path,
     readers: Readers,
     trusted: &dyn Fn(&str) -> bool,
-) -> Result<(), String> {
+) -> Result<(), Untrusted> {
+    let writable = |detail| Untrusted {
+        why: Distrust::Writable,
+        detail,
+    };
     let named = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
     if named.file_type().is_symlink() {
-        return Err(format!("{}: is a link", path.display()));
+        return Err(Untrusted {
+            why: Distrust::Link,
+            detail: format!("{}: is a link", path.display()),
+        });
     }
     let file = Descriptor::of(path)?;
-    file.refuse(CHANGES_FILE, trusted, "change")?;
+    file.refuse(CHANGES_FILE, trusted, "change")
+        .map_err(writable)?;
     if readers == Readers::OwnerOnly {
-        file.refuse(READS, trusted, "read")?;
+        file.refuse(READS, trusted, "read").map_err(writable)?;
     }
     let mut folders = folders_above(path);
     let mut linked = false;
@@ -134,7 +143,7 @@ fn check_trusting(
             linked = true;
             Descriptor::of_link(folder)?
                 .refuse(CHANGES_LINK, trusted, "repoint")
-                .map_err(|e| format!("{}: a link, and {e}", folder.display()))?;
+                .map_err(|e| writable(format!("{}: a link, and {e}", folder.display())))?;
         }
     }
     if linked {
@@ -145,7 +154,7 @@ fn check_trusting(
     for folder in &folders {
         Descriptor::of(folder)?
             .refuse(EMPTIES_FOLDER, trusted, "delete or rename what is in")
-            .map_err(|e| format!("{}: {e}", folder.display()))?;
+            .map_err(|e| writable(format!("{}: {e}", folder.display())))?;
     }
     Ok(())
 }

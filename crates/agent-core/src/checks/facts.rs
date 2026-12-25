@@ -29,7 +29,8 @@ pub enum FactRequest<'a> {
         /// The name of each target of [`Kind::Os`], by id.
         os_targets: &'a BTreeMap<String, String>,
     },
-    /// What each of a site's own checks reads. [`Check::site_target`] gives the fact's target.
+    /// What each of a site's own checks reads. [`Check::site_target`] gives the fact's target. One
+    /// left without a fact is told as [`Unreadable::Error`].
     Site(&'a [Check]),
 }
 

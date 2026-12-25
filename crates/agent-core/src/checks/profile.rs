@@ -23,7 +23,7 @@ use time::format_description::well_known::Iso8601;
 use super::Shared;
 use super::names::{
     Axis, Index, MAX_NAME, MAX_TEXT, NameRows, Names, Object, Spellings, clean, fits, given,
-    is_name, joined, norm, printable,
+    is_name, joined, norm, printable, rsa_bits,
 };
 
 /// Most names in one list, or in one axis of a profile's own names.
@@ -107,10 +107,9 @@ fn matching<'a>(name: &str, entries: impl Iterator<Item = &'a String> + Clone) -
     if let Some(same) = entries.clone().find(|entry| *entry == name) {
         return Some(same);
     }
-    let bits = |rsa: &str| rsa.strip_prefix("RSA-")?.parse::<u32>().ok();
-    let size = bits(name)?;
+    let size = rsa_bits(name)?;
     entries
-        .filter_map(|entry| Some((bits(entry)?, entry.as_str())))
+        .filter_map(|entry| Some((rsa_bits(entry)?, entry.as_str())))
         .filter(|(least, _)| *least <= size)
         .max_by_key(|(least, _)| *least)
         .map(|(_, entry)| entry)

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::Command;
 
 use agent_core::secret::{
-    Readers, is_file_at, read_secret_file, set_file_check, set_file_identity,
+    Distrust, Readers, is_file_at, read_secret_file, set_file_check, set_file_identity,
 };
 use agent_windows::acl::{check, check_admin_only};
 
@@ -219,8 +219,11 @@ fn the_agents_own_account_is_not_an_administrator_to_the_checks() {
     let sid = user.split_whitespace().last().unwrap();
     icacls(&file, &["/grant", &format!("*{sid}:(W)")]);
     check(&file, Readers::Anyone).unwrap();
-    let why = check_admin_only(&file).unwrap_err();
-    assert!(why.contains(sid), "{why}");
+    let failed = check_admin_only(&file).unwrap_err();
+    assert_eq!(failed.why, Distrust::Writable, "{failed:?}");
+    assert!(failed.detail.contains(sid), "{failed:?}");
+    let missing = check_admin_only(&dir.path().join("missing.yaml")).unwrap_err();
+    assert_eq!(missing.why, Distrust::Unread, "{missing:?}");
 
     let system = std::env::var_os("SystemRoot").unwrap();
     check_admin_only(&Path::new(&system).join("System32").join("kernel32.dll")).unwrap();

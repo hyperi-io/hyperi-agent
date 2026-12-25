@@ -14,6 +14,7 @@
 //! and holds the trust check that comes before.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -28,12 +29,14 @@ mod verdict;
 
 pub use names::Axis;
 pub use spec::{
-    Check, FileAspect, FileProperty, Format, Listed, Package, Read, Registry, ServiceAspect,
+    Check, FileAspect, FileProperty, Format, Listed, Package, Place, Read, Registry, ServiceAspect,
     ServiceProperty, Setting, Severity, Want,
 };
 
 use names::{Index, NameRows, clean};
 use profile::Profile;
+
+use crate::secret::Distrust;
 
 /// The built-in profiles, the names and the TLS checks, as every reporter has them.
 const SHARED: &str = include_str!("../../../../compliance/compliance.json");
@@ -72,6 +75,10 @@ pub struct Shared {
     checks: Vec<Check>,
     /// The name of each target of [`facts::Kind::Os`], by id.
     pub os_targets: BTreeMap<String, String>,
+    /// What the TLS libraries of a stock OS use, by OS, as `compliance/defaults` has it.
+    pub defaults: Value,
+    /// Where a service keeps its settings, by service, as `compliance/services` has it.
+    pub services: Value,
 }
 
 impl Shared {
@@ -96,6 +103,8 @@ impl Shared {
             titles: part(&mut doc, "/checks/sets")?,
             checks: part(&mut doc, "/checks/checks")?,
             os_targets: part(&mut doc, "/checks/targets")?,
+            defaults: part(&mut doc, "/defaults")?,
+            services: part(&mut doc, "/services")?,
         })
     }
 
@@ -226,25 +235,28 @@ impl Plan {
     }
 }
 
-impl Refusal {
-    /// The refusal to check `plan`'s set because more than an administrator can change `what`.
-    fn untrusted(plan: &Result<Plan, Box<Self>>, what: &str) -> Self {
-        let (set, title, mut reference) = match plan {
-            Ok(plan) => (plan.set, &plan.title, plan.reference.clone()),
-            Err(refused) => (refused.set, &refused.title, refused.reference.clone()),
+/// A file in use that an administrator may not control alone.
+#[derive(Debug, Clone, Copy)]
+pub struct Loose<'a> {
+    /// The file.
+    pub path: &'a Path,
+    /// What is wrong with it.
+    pub why: Distrust,
+}
+
+impl Loose<'_> {
+    /// The path and what is wrong with it, as a record says it.
+    fn says(self) -> String {
+        let why = match self.why {
+            Distrust::Writable => "can be changed by an account that is not an administrator",
+            Distrust::Link => "is a link",
+            Distrust::Unread => "could not be looked at",
+            Distrust::Mismatch => "is not the one this version came with",
         };
-        reference.hash.clear();
-        Self {
-            set,
-            title: title.clone(),
-            code: PROFILE_ERROR,
-            what: match set {
-                Set::Tls => format!("profile {}", reference.name),
-                Set::Site => "the check file".to_owned(),
-            },
-            detail: format!("an account that is not an administrator may change {what}"),
-            reference,
-        }
+        clean(
+            &format!("{} {why}", self.path.display()),
+            verdict::MAX_DETAIL,
+        )
     }
 }
 

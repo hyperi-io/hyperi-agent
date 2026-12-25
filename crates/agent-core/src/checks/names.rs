@@ -112,14 +112,12 @@ impl Names<'_> {
         if !name.is_ascii() {
             return None;
         }
-        let key = norm(name);
         if axis == Axis::Certificates
-            && let Some(bits) = key.strip_prefix("rsa_")
-            && matches!(bits.len(), 3..=5)
-            && bits.bytes().all(|b| b.is_ascii_digit())
+            && let Some(bits) = rsa_bits(name)
         {
             return Some(format!("RSA-{bits}"));
         }
+        let key = norm(name);
         self.shared
             .get(axis, &key)
             .or_else(|| self.own.get(axis, &key))
@@ -147,6 +145,16 @@ pub(super) fn norm(name: &str) -> String {
             c => c.to_ascii_lowercase(),
         })
         .collect()
+}
+
+/// The size in an RSA key's name, such as `RSA-3072`, or None for any other name.
+pub(super) fn rsa_bits(name: &str) -> Option<u32> {
+    let key = norm(name);
+    let bits = key.strip_prefix("rsa_")?;
+    let is_size = matches!(bits.len(), 3..=5)
+        && !bits.starts_with('0')
+        && bits.bytes().all(|b| b.is_ascii_digit());
+    is_size.then(|| bits.parse().ok()).flatten()
 }
 
 /// Whether `text` is 1 to `max` characters, the first passing `first` and the others `rest`.
@@ -178,7 +186,7 @@ pub(super) fn is_name(text: &str) -> bool {
         text,
         MAX_NAME,
         |b| b.is_ascii_alphanumeric(),
-        |b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b),
+        |b| b.is_ascii_alphanumeric() || b" ._+/-".contains(&b),
     )
 }
 

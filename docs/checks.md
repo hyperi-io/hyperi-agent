@@ -104,13 +104,13 @@ Every field is in [the record schema](../compliance/schema/record.schema.json).
 One summary goes out as `Unknown` at high severity, and log collection carries on.
 
 - `profile_error` or `checks_error` with a mistake: a key, value or name that isn't one stops the whole set. `hyperi-agent validate` prints the same mistake as a warning, and the config still loads.
-- `profile_error` naming the config file or the program: an account that isn't an administrator may change it. The agent looks before each scan.
+- `untrusted` with a path: an account that isn't an administrator can change the config or the program. The agent looks before each scan. The record leaves out the profile and the program's hash, as neither can be relied on.
 
 The second rule is stricter than [the one the config loads by](security.md#files-that-steer-the-agent), which also trusts the agent's own account. For the checks:
 
 - On Linux and macOS, root owns the config, the program and every folder above them, and nobody else can write them. A config that root owns with mode 0600 works with the packaged service.
 - On Windows, only SYSTEM, Administrators and TrustedInstaller can change them, as the MSI sets them up.
-- After a config that wouldn't load, the agent runs on its last good one. That copy is in a folder the agent's account can write, so the checks report `profile_error` until the config is fixed.
+- After a config that wouldn't load, the agent runs on its last good one. That copy is in a folder the agent's account can write, so the checks report `untrusted` until the config is fixed.
 
 ## What the checks never do
 

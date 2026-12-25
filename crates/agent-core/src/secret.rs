@@ -126,13 +126,8 @@ pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
 pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), SecretFileError> {
     #[cfg(unix)]
     {
-        let mistrust = fs_mistrust::Mistrust::builder()
-            .ignore_environment()
-            .trust_user(owner)
-            .trust_no_group_id()
-            .build()
-            .map_err(|e| SecretFileError(format!("account `{owner}`: {e}")))?;
-        mistrust
+        trusting(owner)
+            .map_err(|e| SecretFileError(format!("account `{owner}`: {e}")))?
             .verifier()
             .permit_readable()
             .check(path)
@@ -142,6 +137,74 @@ pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), Secre
     {
         let _ = owner;
         check_trusted_path(path)
+    }
+}
+
+/// Root and the account `owner` trusted, and no group.
+#[cfg(unix)]
+fn trusting(owner: &str) -> Result<fs_mistrust::Mistrust, fs_mistrust::Error> {
+    fs_mistrust::Mistrust::builder()
+        .ignore_environment()
+        .trust_user(owner)
+        .trust_no_group_id()
+        .build()
+}
+
+/// Why a file an administrator alone should control can't be relied on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Distrust {
+    /// Another account can change it or a folder above it.
+    Writable,
+    /// It is a link.
+    Link,
+    /// Who can change it could not be told.
+    Unread,
+    /// It is not the one this version came with.
+    Mismatch,
+}
+
+/// A file that more than an administrator may control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untrusted {
+    /// The reason.
+    pub why: Distrust,
+    /// What failed, for the log.
+    pub detail: String,
+}
+
+/// A look that failed.
+impl From<String> for Untrusted {
+    fn from(detail: String) -> Self {
+        Self {
+            why: Distrust::Unread,
+            detail,
+        }
+    }
+}
+
+/// Whether root alone can change `path`, a folder above it or a link on the way to it. Other
+/// systems apply the check [`set_file_check`] set.
+///
+/// # Errors
+///
+/// Returns why not, and the part of the path that failed.
+pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
+    #[cfg(unix)]
+    {
+        use fs_mistrust::Error::{BadOwner, BadPermission};
+        trusting("root")
+            .and_then(|root| root.verifier().permit_readable().check(path))
+            .map_err(|e| Untrusted {
+                why: match e {
+                    BadOwner(..) | BadPermission(..) => Distrust::Writable,
+                    _ => Distrust::Unread,
+                },
+                detail: e.to_string(),
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        check_trusted_path(path).map_err(|e| e.to_string().into())
     }
 }
 

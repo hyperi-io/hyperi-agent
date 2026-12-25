@@ -16,12 +16,12 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, UtcOffset};
 
-use super::facts::{Fact, Method, Target, TargetId};
+use super::facts::{Fact, Method, Target, TargetId, Unreadable};
 use super::names::{Index, MAX_TEXT, MAX_VALUE, clean};
 use super::spec::{Check, Severity, Want};
 use super::state::{Outcome, State, stamp};
 use super::verdict::{Grade, MAX_DETAIL, Verdict, judge_axis, judge_value};
-use super::{Plan, Reference, Refusal, Set, Shared};
+use super::{Loose, Plan, Reference, Refusal, Set, Shared};
 use crate::product;
 
 /// How long until every record is sent again.
@@ -112,7 +112,6 @@ impl Scan<'_> {
         let (mut records, mut results) = (Vec::new(), BTreeMap::new());
         let mut tally = Tally::default();
         for (fact, check, mut verdict) in self.worst(&shared.names, plan, facts) {
-            tally.add(verdict.grade);
             let row = format!("{}/{}", fact.target.id.as_str(), check.id);
             let outcome = Outcome {
                 status_id: verdict.grade.status().0,
@@ -122,6 +121,9 @@ impl Scan<'_> {
                 kind: fact.target.kind,
             };
             let was = old.get(&row);
+            let lost = was.is_some_and(|was| was.status_id != 0);
+            verdict.severity = severity(&verdict, check.severity, lost);
+            tally.add(&verdict);
             let reason = if start {
                 Some("start")
             } else if !was.is_some_and(|was| was.is_same(&outcome)) {
@@ -130,8 +132,6 @@ impl Scan<'_> {
                 daily.then_some("daily")
             };
             if let Some(reason) = reason {
-                let lost = was.is_some_and(|was| was.status_id != 0);
-                verdict.severity = severity(verdict.grade, check.severity, lost);
                 let titled = (check.id.as_str(), check.title.as_str());
                 let method = fact.method.as_str();
                 let record = self.checked(plan, &fact.target, titled, method, reason, &verdict);
@@ -160,7 +160,7 @@ impl Scan<'_> {
         let closing = Verdict {
             grade: tally.worst,
             code: tally.code(),
-            severity: severity(tally.worst, Severity::High, false),
+            severity: tally.severity.max(1),
             ..Verdict::default()
         };
         let (title, reference) = ((plan.set, plan.title.as_str()), &plan.reference);
@@ -202,6 +202,35 @@ impl Scan<'_> {
         let start = self.is_start(before);
         let (title, tally) = ((*set, title.as_str()), Tally::default());
         self.summary(title, reference, start, &verdict, message, &tally)
+    }
+
+    /// The one record of a scan that would not run with `loose`. It repeats no profile and no
+    /// hash of the program, as neither can be relied on. The state stays as it was.
+    #[must_use]
+    pub fn untrusted(&self, shared: &Shared, set: Set, loose: Loose<'_>) -> Value {
+        let title = shared.title(set);
+        let detail = loose.says();
+        let message = format!("{title}: nothing was checked, as {detail}");
+        let verdict = Verdict {
+            grade: Grade::Unknown,
+            code: "untrusted",
+            detail,
+            severity: 4,
+            ..Verdict::default()
+        };
+        let scan = Scan {
+            checker_hash: "",
+            ..*self
+        };
+        let (titled, reference) = ((set, title.as_str()), Reference::default());
+        scan.summary(
+            titled,
+            &reference,
+            false,
+            &verdict,
+            message,
+            &Tally::default(),
+        )
     }
 
     fn is_start(&self, before: Option<&State>) -> bool {
@@ -387,23 +416,24 @@ impl Scan<'_> {
 }
 
 /// OCSF's `severity_id` for a check of `severity`, where `lost` says the last scan could still
-/// tell, which makes an unknown matter as much as a failure.
-const fn severity(grade: Grade, severity: Severity, lost: bool) -> u8 {
+/// tell, which makes an unknown matter as much as a failure. A value that is not set doesn't, as
+/// an OS update to a version with no known default gives it on every host at once.
+fn severity(verdict: &Verdict, severity: Severity, lost: bool) -> u8 {
     let failed = match severity {
         Severity::Low => 2,
         Severity::Medium => 3,
         Severity::High => 4,
         Severity::Critical => 5,
     };
-    match grade {
+    match verdict.grade {
         Grade::Fail => failed,
-        Grade::Unknown if lost => failed,
+        Grade::Unknown if lost && verdict.code != Unreadable::NotSet.code() => failed,
         Grade::Unknown | Grade::Warn => 2,
         Grade::Pass | Grade::Other => 1,
     }
 }
 
-/// How many checks came out each way, and the worst.
+/// How many checks came out each way, the worst and the highest severity.
 #[derive(Default)]
 struct Tally {
     passed: u64,
@@ -412,18 +442,20 @@ struct Tally {
     unreadable: u64,
     not_in_use: u64,
     worst: Grade,
+    severity: u8,
 }
 
 impl Tally {
-    fn add(&mut self, grade: Grade) {
-        *match grade {
+    fn add(&mut self, verdict: &Verdict) {
+        *match verdict.grade {
             Grade::Pass => &mut self.passed,
             Grade::Warn => &mut self.warned,
             Grade::Fail => &mut self.failed,
             Grade::Unknown => &mut self.unreadable,
             Grade::Other => &mut self.not_in_use,
         } += 1;
-        self.worst = self.worst.max(grade);
+        self.worst = self.worst.max(verdict.grade);
+        self.severity = self.severity.max(verdict.severity);
     }
 
     const fn checks(&self) -> u64 {
