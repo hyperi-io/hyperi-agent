@@ -1,0 +1,198 @@
+{
+  "about": "And a false is not one of them.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-boolean-fail",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.tls-required",
+      "title": "TLS required",
+      "target": "cache",
+      "read": {
+        "setting": {
+          "file": "/etc/cache.conf",
+          "format": "yaml",
+          "key": "tls"
+        }
+      },
+      "want": {
+        "one_of": [
+          true,
+          1
+        ]
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "tls-required",
+        "name": "cache",
+        "kind": "site",
+        "path": "/etc/cache.conf"
+      },
+      "check": "site.tls-required",
+      "method": "config",
+      "values": [
+        "false"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "cache, TLS required: does not meet Site checks (found false, wanted true, 1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/tls-required/site.tls-required",
+        "title": "TLS required"
+      },
+      "compliance": {
+        "control": "site.tls-required",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found false, wanted true, 1"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-boolean-fail",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "tls-required",
+        "name": "cache",
+        "kind": "site",
+        "version": "",
+        "path": "/etc/cache.conf",
+        "role": ""
+      },
+      "check": {
+        "found": "false",
+        "wanted": "true, 1",
+        "outside": "false",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Site checks: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-boolean-fail",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "tls-required/site.tls-required": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "name": "cache",
+        "kind": "site"
+      }
+    }
+  }
+}

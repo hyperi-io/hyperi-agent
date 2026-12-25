@@ -7,7 +7,8 @@
 #
 # Names and codes are IANA's TLS registries, and the short suite names OpenSSL's. Names match with
 # case ignored and `-`, `_`, `.` and a space the same. A profile's own `names` adds to these.
-# An RSA certificate key is written RSA-<bits> and has no row.
+# An RSA certificate key is written RSA-<bits> and has no row. IANA reserves the DSA and SHA-224
+# signature codes, so those names follow the pattern of the rest.
 
 schema: 1
 versions:
@@ -438,16 +439,23 @@ groups:
   X25519Kyber768Draft00: { code: "0x6399" }
   SecP256r1Kyber768Draft00: { code: "0x639A" }
 signatures:
-  rsa_pkcs1_sha1: { code: "0x0201", also: [RSA+SHA1] }
-  ecdsa_sha1: { code: "0x0203", also: [ECDSA+SHA1] }
-  rsa_pkcs1_sha256: { code: "0x0401", also: [RSA+SHA256] }
-  ecdsa_secp256r1_sha256: { code: "0x0403", also: [ECDSA+SHA256] }
+  rsa_pkcs1_sha1: { code: "0x0201", also: [RSA+SHA1, RSA/SHA1] }
+  dsa_sha1: { code: "0x0202", also: [DSA+SHA1, DSA/SHA1] }
+  ecdsa_sha1: { code: "0x0203", also: [ECDSA+SHA1, ECDSA/SHA1] }
+  rsa_pkcs1_sha224: { code: "0x0301", also: [RSA+SHA224] }
+  dsa_sha224: { code: "0x0302", also: [DSA+SHA224] }
+  ecdsa_sha224: { code: "0x0303", also: [ECDSA+SHA224] }
+  rsa_pkcs1_sha256: { code: "0x0401", also: [RSA+SHA256, RSA/SHA256] }
+  dsa_sha256: { code: "0x0402", also: [DSA+SHA256] }
+  ecdsa_secp256r1_sha256: { code: "0x0403", also: [ECDSA+SHA256, ECDSA/SHA256] }
   rsa_pkcs1_sha256_legacy: { code: "0x0420" }
-  rsa_pkcs1_sha384: { code: "0x0501", also: [RSA+SHA384] }
-  ecdsa_secp384r1_sha384: { code: "0x0503", also: [ECDSA+SHA384] }
+  rsa_pkcs1_sha384: { code: "0x0501", also: [RSA+SHA384, RSA/SHA384] }
+  dsa_sha384: { code: "0x0502", also: [DSA+SHA384] }
+  ecdsa_secp384r1_sha384: { code: "0x0503", also: [ECDSA+SHA384, ECDSA/SHA384] }
   rsa_pkcs1_sha384_legacy: { code: "0x0520" }
-  rsa_pkcs1_sha512: { code: "0x0601", also: [RSA+SHA512] }
-  ecdsa_secp521r1_sha512: { code: "0x0603", also: [ECDSA+SHA512] }
+  rsa_pkcs1_sha512: { code: "0x0601", also: [RSA+SHA512, RSA/SHA512] }
+  dsa_sha512: { code: "0x0602", also: [DSA+SHA512] }
+  ecdsa_secp521r1_sha512: { code: "0x0603", also: [ECDSA+SHA512, ECDSA/SHA512] }
   rsa_pkcs1_sha512_legacy: { code: "0x0620" }
   eccsi_sha256: { code: "0x0704" }
   iso_ibs1: { code: "0x0705" }
@@ -464,9 +472,9 @@ signatures:
   bign-with-hbelt: { code: "0x0710" }
   bign-with-bash384: { code: "0x0711" }
   bign-with-bash512: { code: "0x0712" }
-  rsa_pss_rsae_sha256: { code: "0x0804", also: [RSA-PSS+SHA256] }
-  rsa_pss_rsae_sha384: { code: "0x0805", also: [RSA-PSS+SHA384] }
-  rsa_pss_rsae_sha512: { code: "0x0806", also: [RSA-PSS+SHA512] }
+  rsa_pss_rsae_sha256: { code: "0x0804", also: [RSA-PSS+SHA256, RSAE-PSS/SHA256] }
+  rsa_pss_rsae_sha384: { code: "0x0805", also: [RSA-PSS+SHA384, RSAE-PSS/SHA384] }
+  rsa_pss_rsae_sha512: { code: "0x0806", also: [RSA-PSS+SHA512, RSAE-PSS/SHA512] }
   ed25519: { code: "0x0807" }
   ed448: { code: "0x0808" }
   rsa_pss_pss_sha256: { code: "0x0809" }

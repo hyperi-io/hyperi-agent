@@ -1,0 +1,93 @@
+{
+  "about": "And one that couldn't be looked at, whatever the state holds.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-untrusted-unread",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-macos",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "studio1.example",
+    "uid": "33333333333333333333333333333333",
+    "os": {
+      "name": "macOS 26.7",
+      "type": "macos"
+    }
+  },
+  "profile": "cnsa2",
+  "untrusted": {
+    "path": "/Library/HyperI/caf\u00e9.json",
+    "why": "unread"
+  },
+  "state": {
+    "schema": 2
+  },
+  "facts": [],
+  "records": [
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance: nothing was checked, as /Library/HyperI/caf?.json could not be looked at",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-macos",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "studio1.example",
+        "uid": "33333333333333333333333333333333",
+        "os": {
+          "name": "macOS 26.7",
+          "type": "macos"
+        }
+      },
+      "finding_info": {
+        "uid": "studio1.example/33333333333333333333333333333333/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          ""
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "untrusted",
+        "status_detail": "/Library/HyperI/caf?.json could not be looked at"
+      },
+      "profile": {
+        "name": "",
+        "version": "",
+        "hash": ""
+      },
+      "report": {
+        "schema": 1,
+        "reason": "interval",
+        "scan_uid": "scan-untrusted-unread",
+        "checker_hash": "",
+        "interval_secs": 3600,
+        "checks": 0,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 2
+  }
+}

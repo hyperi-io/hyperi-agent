@@ -18,6 +18,13 @@
     "profile": { "description": "A built-in's name, or a whole profile.", "type": ["string", "object"] },
     "checks": { "description": "A site's own checks, which have no profile.", "type": "array" },
     "checks_hash": { "description": "SHA-256 of the file they are in.", "type": "string" },
+    "untrusted": {
+      "description": "The first thing the reporter will not run with: its program, its lists, its job or a folder above them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "why"],
+      "properties": { "path": { "type": "string" }, "why": { "enum": ["writable", "link", "unread"] } }
+    },
     "state": { "description": "What the last scan left, which can be damaged." },
     "facts": {
       "type": "array",

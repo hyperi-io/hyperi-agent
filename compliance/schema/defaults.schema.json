@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Measured defaults",
+  "description": "What the TLS stacks of one OS use with nothing configured, by the exact version it was measured on. A version with no row is not_set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "targets"],
+  "properties": {
+    "schema": { "const": 1 },
+    "targets": {
+      "description": "By the target id in checks.yaml, then by OS version.",
+      "type": "object",
+      "propertyNames": { "pattern": "^os-[a-z0-9][a-z0-9-]{0,60}$" },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": { "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+        "additionalProperties": { "$ref": "#/$defs/row" }
+      }
+    }
+  },
+  "$defs": {
+    "values": {
+      "description": "In the order offered. A name in names.yaml, or a code point that has none.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/-]{0,63}$" }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["build", "measured", "where", "how", "versions", "ciphers", "groups", "signatures"],
+      "properties": {
+        "build": { "description": "The OS build it was measured on.", "type": "string", "pattern": "^[A-Za-z0-9.]{1,32}$" },
+        "library": { "description": "Where the library has its own version, it has to be this one too.", "type": "string", "pattern": "^[ -~]{1,64}$" },
+        "measured": { "type": "string", "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$" },
+        "where": { "type": "string", "pattern": "^[ -~]{1,200}$" },
+        "how": { "description": "The command that was run.", "type": "string", "pattern": "^[ -~]{1,200}$" },
+        "versions": { "$ref": "#/$defs/values" },
+        "ciphers": { "$ref": "#/$defs/values" },
+        "groups": { "$ref": "#/$defs/values" },
+        "signatures": { "$ref": "#/$defs/values" }
+      }
+    }
+  }
+}
