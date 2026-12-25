@@ -86,12 +86,14 @@ pub fn local_host_name(name: &str) -> String {
 
 #[cfg(target_os = "macos")]
 #[link(name = "SystemConfiguration", kind = "framework")]
+#[allow(unsafe_code, reason = "declares Apple framework functions")]
 unsafe extern "C" {
     fn SCDynamicStoreCopyLocalHostName(store: *const c_void) -> *const c_void;
 }
 
 #[cfg(target_os = "macos")]
 #[link(name = "CoreFoundation", kind = "framework")]
+#[allow(unsafe_code, reason = "declares Apple framework functions")]
 unsafe extern "C" {
     fn CFStringGetCString(
         text: *const c_void,

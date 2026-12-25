@@ -110,6 +110,7 @@ fn list(path: &Path) -> Result<List, Unreadable> {
 type Object = *const c_void;
 
 #[link(name = "CoreFoundation", kind = "framework")]
+#[allow(unsafe_code, reason = "declares Apple framework functions")]
 unsafe extern "C" {
     fn CFDataCreate(allocator: Object, bytes: *const u8, length: isize) -> Object;
     fn CFPropertyListCreateWithData(
