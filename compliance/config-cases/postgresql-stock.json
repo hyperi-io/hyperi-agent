@@ -2,7 +2,7 @@
   "about": "PostgreSQL 16 with TLS on and nothing else, its config its own account's. Its certificate is in the data folder.",
   "service": "postgresql",
   "version": "16",
-  "package": "postgresql",
+  "package": "postgresql-16",
   "config": "/etc/postgresql/16/main/postgresql.conf",
   "files": {
     "/etc/postgresql/16/main/postgresql.conf": {

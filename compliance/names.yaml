@@ -394,9 +394,9 @@ groups:
   secp160r1: { code: "0x0010" }
   secp160r2: { code: "0x0011" }
   secp192k1: { code: "0x0012" }
-  secp192r1: { code: "0x0013", also: [P-192, prime192v1] }
+  secp192r1: { code: "0x0013", also: [P-192, prime192v1, nistP192] }
   secp224k1: { code: "0x0014" }
-  secp224r1: { code: "0x0015", also: [P-224] }
+  secp224r1: { code: "0x0015", also: [P-224, nistP224] }
   secp256k1: { code: "0x0016" }
   secp256r1: { code: "0x0017", also: [P-256, prime256v1, CurveP256, nistP256] }
   secp384r1: { code: "0x0018", also: [P-384, CurveP384, nistP384] }

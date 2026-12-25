@@ -10,6 +10,9 @@
 # code. os-apple is URLSession with its defaults, which nscurl uses. os-libressl is Apple's own
 # LibreSSL. /usr/bin/curl sends what openssl does on each release, and on 27.2.1 it doesn't read
 # OPENSSL_CONF.
+#
+# os-apple is the most the OS offers by default. App Transport Security cuts it for an app to TLS 1.2 and
+# 1.3 with forward secrecy when the server has a public name.
 
 schema: 1
 targets:
