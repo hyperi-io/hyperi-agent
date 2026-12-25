@@ -40,6 +40,12 @@ const RETRY: Duration = Duration::from_secs(60);
 /// Events taken per `EvtNext`, at most. Above 31 the call can fail with error 1734, and large
 /// events can make it fail below that, so a stream halves its batch on 1734.
 const BATCH: usize = 31;
+/// Providers whose message tables are kept open, more than a host reads events of. An event
+/// names its own provider, so any account that can write one can name another.
+const MAX_PUBLISHERS: usize = 512;
+/// How long a provider with no message tables is left before they are looked for again, as one
+/// can be installed or repaired while the agent runs.
+const PUBLISHER_RETRY: Duration = Duration::from_secs(600);
 
 /// The `Name` of the `Provider` element in an event's XML.
 fn provider_name(xml: &str) -> Option<&str> {
@@ -237,6 +243,20 @@ struct Publisher {
     /// Opened the first time the en-US tables give no text.
     local: Option<EvtHandle>,
     local_tried: bool,
+    opened: Instant,
+}
+
+/// Drops `provider`'s entry when it found no tables long enough ago to look again, and every
+/// entry when there is no room for a new one.
+fn make_room(publishers: &mut HashMap<String, Publisher>, provider: &str, now: Instant) {
+    if let Some(known) = publishers.get(provider) {
+        let missing = known.english.is_none() && known.local.is_none();
+        if missing && now.saturating_duration_since(known.opened) >= PUBLISHER_RETRY {
+            publishers.remove(provider);
+        }
+    } else if publishers.len() >= MAX_PUBLISHERS {
+        publishers.clear();
+    }
 }
 
 fn open_publisher(provider: &str, locale: u32) -> Option<EvtHandle> {
@@ -477,8 +497,8 @@ impl Reader {
         Ok(true)
     }
 
-    /// Halves the stream's batch and, once it has read an event, resubscribes after its
-    /// bookmark, since a failed read may leave the subscription unusable.
+    /// Halves the stream's batch and resubscribes after its bookmark, or at the oldest event
+    /// before it has read one, since a failed read moves past the events it did not return.
     fn read_fewer(&mut self, i: usize, code: Code) -> Result<(), Stop> {
         let Some(stream) = self.streams.get_mut(i) else {
             return Ok(());
@@ -486,20 +506,19 @@ impl Reader {
         stream.batch = next_batch(stream.batch, true);
         let positioned = ffi::render_bookmark(&stream.bookmark, &mut self.buffer)
             .is_ok_and(|xml| xml.contains("RecordId"));
-        if positioned {
-            stream.subscription = ffi::subscribe(
-                &stream.signal,
-                &stream.query.xml,
-                StartAt::After(&stream.bookmark),
-            )
-            .map_err(|c| {
+        let start = if positioned {
+            StartAt::After(&stream.bookmark)
+        } else {
+            StartAt::Oldest
+        };
+        stream.subscription =
+            ffi::subscribe(&stream.signal, &stream.query.xml, start).map_err(|c| {
                 Stop::Failed(error(
                     &self.config.name,
                     &format!("channel {}: resubscribe: {c}", stream.query.channel),
                 ))
             })?;
-            stream.drained = false;
-        }
+        stream.drained = false;
         tracing::warn!(
             source = %self.config.name,
             channel = %stream.query.channel,
@@ -549,6 +568,8 @@ impl Reader {
         let Some(provider) = provider_name(&xml) else {
             return xml;
         };
+        let now = Instant::now();
+        make_room(&mut self.publishers, provider, now);
         let publisher = self
             .publishers
             .entry(provider.to_owned())
@@ -556,6 +577,7 @@ impl Reader {
                 english: open_publisher(provider, ffi::EN_US),
                 local: None,
                 local_tried: false,
+                opened: now,
             });
         if let Some(english) = &publisher.english
             && let Ok(text) = ffi::render_event_text(english, event, &mut self.buffer)
@@ -713,5 +735,84 @@ mod tests {
         for (batch, too_many, want) in cases {
             assert_eq!(next_batch(batch, too_many), want, "{batch} {too_many}");
         }
+    }
+
+    fn no_tables(opened: Instant) -> Publisher {
+        Publisher {
+            english: None,
+            local: None,
+            local_tried: true,
+            opened,
+        }
+    }
+
+    #[test]
+    fn a_missing_provider_is_looked_for_again_and_unknown_ones_do_not_pile_up() {
+        let start = Instant::now();
+        let mut known = HashMap::from([("Later".to_owned(), no_tables(start))]);
+        make_room(&mut known, "Later", start + PUBLISHER_RETRY / 2);
+        assert!(known.contains_key("Later"), "tried again too soon");
+        make_room(&mut known, "Later", start + PUBLISHER_RETRY);
+        assert!(!known.contains_key("Later"), "never tried again");
+
+        for n in 0..MAX_PUBLISHERS * 3 {
+            let name = format!("unknown-{n}");
+            make_room(&mut known, &name, start);
+            known.insert(name, no_tables(start));
+            assert!(known.len() <= MAX_PUBLISHERS);
+        }
+    }
+
+    /// Takes an event off the subscription without keeping it, as a failed read does, then asks
+    /// for fewer. The System log always holds events, and no test clears it.
+    #[test]
+    fn a_1734_before_the_first_event_or_after_one_passes_nothing_over() {
+        let (out, _received) = tokio::sync::mpsc::channel(16);
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "windows".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "0".into(),
+            id: "a".into(),
+        };
+        let config = EventLogConfig {
+            name: "test".into(),
+            stamp: event::stamp("test", &host, &agent),
+            channels: Vec::new(),
+            optional: Vec::new(),
+            start: StartSection::Oldest,
+        };
+        let ctx = SourceCtx {
+            cursors: agent_core::cursor::Cursors::new(),
+            stored: agent_core::cursor::StoredCursors::default(),
+            out,
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            start_no: 1,
+            registry: Arc::default(),
+        };
+        let mut reader = Reader::new(Arc::new(config), "test:".into(), ctx);
+        let opened = reader.open(query::from_xpath("System", None), None);
+        assert!(opened.is_ok(), "the System log did not open");
+        let take = |reader: &mut Reader| {
+            let events = ffi::next(&reader.streams[0].subscription, 1).unwrap();
+            let event = events.into_iter().next().expect("the System log is empty");
+            let xml = ffi::render_event(&event, &mut reader.buffer).unwrap();
+            (event, xml)
+        };
+
+        let (_, first) = take(&mut reader);
+        assert!(reader.read_fewer(0, Code(1734)).is_ok());
+        let (event, again) = take(&mut reader);
+        assert_eq!(again, first, "the first event was passed over");
+
+        ffi::update_bookmark(&reader.streams[0].bookmark, &event).unwrap();
+        let (_, second) = take(&mut reader);
+        assert!(reader.read_fewer(0, Code(1734)).is_ok());
+        let (_, again) = take(&mut reader);
+        assert_eq!(again, second, "the second event was passed over");
+        assert_eq!(reader.streams[0].batch, 7);
     }
 }

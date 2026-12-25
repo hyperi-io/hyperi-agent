@@ -15,7 +15,6 @@
 
 use std::fs::OpenOptions;
 use std::mem::MaybeUninit;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
@@ -35,6 +34,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+use crate::links::wide_path;
 use crate::service::SERVICE_NAME;
 
 const FILE_READ_DATA: u32 = 0x1;
@@ -204,7 +204,7 @@ struct Descriptor {
 impl Descriptor {
     /// What `path` leads to, a link on the way followed.
     fn of(path: &Path) -> Result<Self, String> {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let wide = wide_path(path);
         let mut owner: PSID = ptr::null_mut();
         let mut dacl: *mut ACL = ptr::null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();

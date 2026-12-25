@@ -132,8 +132,11 @@ async fn a_log_rotated_between_add_content_writes_loses_and_repeats_nothing() {
 #[test]
 fn a_leased_file_goes_to_the_next_program_and_is_shared_with_one_that_has_it_already() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("app.log");
-    let moved = dir.path().join("app.log.1");
+    // Past the 260 characters a Win32 call takes with no prefix.
+    let folder = dir.path().join("d".repeat(150)).join("e".repeat(150));
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("app.log");
+    let moved = folder.join("app.log.1");
     fs::write(&path, "one\n").unwrap();
     let append = || fs::OpenOptions::new().append(true).open(&path).unwrap();
     let alone = || fs::OpenOptions::new().write(true).share_mode(0).open(&path);

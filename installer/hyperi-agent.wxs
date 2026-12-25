@@ -9,7 +9,8 @@
   Copyright: (c) 2026 HYPERI PTY LIMITED
 
   Build: wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext
-         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe> -d FeedUrl=<feed URL>
+         -d Version=<x.y.z> -d BinDir=<folder with hyperi-agent.exe and THIRD-PARTY-NOTICES>
+         -d FeedUrl=<feed URL>
          -d UpdateKey=<base64 public keys, or none> -d Channel=<release channel>
          -o hyperi-agent.msi installer\hyperi-agent.wxs
 -->
@@ -25,6 +26,7 @@
        each at most, and 200 MB leaves room for all three. InstallValidate refuses a drive with
        less, and its message names the volume, the figure and the space available. -->
   <?define StateHeadroomBytes = "209715200" ?>
+  <?define FirstInstall = "NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT NEWERAGENTFOUND" ?>
 
   <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
            UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
@@ -40,6 +42,9 @@
     <Property Id="ALLOWDOWNGRADE" Secure="yes" />
     <Launch Condition="Installed OR NOT NEWERAGENTFOUND OR ALLOWDOWNGRADE = &quot;1&quot;"
             Message="A newer HyperI Agent is already installed. ALLOWDOWNGRADE=1 replaces it with this older one." />
+    <!-- Forces every file in, whatever version is on disk. Without it Windows Installer keeps the
+         newer exe when an older MSI goes over it, and the downgrade changes the version alone. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" />
     <!-- Without it a silent install, upgrade or uninstall restarts Windows by itself when a file
          is held by something Windows Installer can't close. It exits 3010 instead. -->
@@ -87,6 +92,13 @@
     </StandardDirectory>
 
     <Feature Id="Agent">
+      <Component Id="LicenceFile" Directory="INSTALLFOLDER">
+        <File Id="LicenceFile" Source="LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="NoticesFile" Directory="INSTALLFOLDER">
+        <File Id="NoticesFile" Source="$(BinDir)\THIRD-PARTY-NOTICES" Name="THIRD-PARTY-NOTICES.txt" KeyPath="yes" />
+      </Component>
+
       <Component Id="Binary" Directory="INSTALLFOLDER">
         <File Id="AgentExe" Source="$(BinDir)\hyperi-agent.exe" KeyPath="yes" />
         <ServiceInstall Name="$(ServiceName)" DisplayName="HyperI Agent"
@@ -108,6 +120,10 @@
                        Name="Environment" Type="multiString" KeyPath="yes">
           <MultiStringValue Value="APP_ENV=production" />
         </RegistryValue>
+        <!-- How long Windows waits for the agent's stop before a shutdown, 10 s by default and up
+             to 20 s needed. Windows reads it at boot. -->
+        <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(ServiceName)"
+                       Name="PreshutdownTimeout" Type="integer" Value="30000" />
       </Component>
 
       <!-- The agent and the update task write to the Application log under this source. The
@@ -188,6 +204,29 @@
     <!-- 0 to 99, the host's place in a staged rollout: 0 installs first. -->
     <Property Id="UPDATERING" Secure="yes" />
 
+    <!-- A standard user can start a repair of an installed product, which runs elevated and takes
+         the Secure properties from them. So a repair takes no site value, and any other change to
+         an installed product takes one only from an administrator or SYSTEM. AdminUser and
+         Privileged are 1 for every caller there. NoValue is never set, so the braces give an empty
+         string, and its lower case keeps it off the command line. -->
+    <?foreach SiteValue in ENDPOINT;TOKENFILE;UPDATEFEED;UPDATEKEY;UPDATERING ?>
+    <SetProperty Id="$(SiteValue)" Action="Ignore$(SiteValue)" Sequence="execute"
+                 Before="CostInitialize" Value="{[NoValue]}"
+                 Condition="Installed AND (REINSTALL OR NOT (MsiTrueAdminUser OR UserSID = &quot;S-1-5-18&quot;))" />
+    <?endforeach ?>
+
+    <!-- Any user can make these folders before the first install, and keeps the right to change
+         what is inside them. So the first install refuses a link in their place, and sets aside
+         what an untrusted account left in the state folder. -->
+    <SetProperty Id="CheckDataFolders" Sequence="execute" Before="CheckDataFolders"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$folders = '[DataHyperI]', '[DATAFOLDER]', '[STATEFOLDER]'; foreach ($folder in $folders) { $item = Get-Item -LiteralPath $folder.TrimEnd('\') -Force -ErrorAction SilentlyContinue; if ($item -and $item.LinkType) { Write-Host ($folder + ' is a link or junction, so the agent is not installed through it.'); exit 1 } }; exit 0&quot;" />
+    <CustomAction Id="CheckDataFolders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
+    <SetProperty Id="SetAsideState" Sequence="execute" Before="SetAsideState"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $state = '[STATEFOLDER]'; try { foreach ($item in @(Get-ChildItem -LiteralPath $state -Force)) { if ($item.LinkType -or (Get-Acl -LiteralPath $item.FullName).Sddl -notmatch '^O:(SY|BA|$(ServiceSid))G') { $name = $item.Name + '.' + (Get-Random) + '.untrusted'; Rename-Item -LiteralPath $item.FullName -NewName $name; Write-Host ('set aside as ' + $name + ', as an untrusted account owns it') } } } catch { Write-Host $_.Exception.Message; exit 1 }; exit 0&quot;" />
+    <CustomAction Id="SetAsideState" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
+
     <!-- The recovery actions run on an error stop as well as a crash, as the agent stops with an
          error on a fault a restart may clear. util:ServiceConfig has no setting for this. -->
     <SetProperty Id="RestartOnErrorStop" Sequence="execute" Before="RestartOnErrorStop"
@@ -232,10 +271,11 @@
 
     <!-- The script registers and removes its own task and its settings file. Every install and
          upgrade rewrites the settings, so a key this package ships reaches a task that is
-         running the upgrade. The old product's removal in an upgrade keeps both. STATEFOLDER
-         ends in a backslash, which would escape the closing quote, so it goes with a dot. -->
+         running the upgrade. The old product's removal in an upgrade keeps both. A backslash at
+         the end of a value would escape the closing quote, so STATEFOLDER goes with a dot and
+         UPDATEFEED with a space, which the script trims. -->
     <SetProperty Id="RegisterUpdateTask" Sequence="execute" Before="RegisterUpdateTask"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED]&quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot; -Ring &quot;[UPDATERING]&quot; -StateFolder &quot;[STATEFOLDER].&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED] &quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot; -Ring &quot;[UPDATERING]&quot; -StateFolder &quot;[STATEFOLDER].&quot;" />
     <CustomAction Id="RegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="UnregisterUpdateTask" Sequence="execute" Before="UnregisterUpdateTask"
@@ -243,7 +283,27 @@
     <CustomAction Id="UnregisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
+    <!-- What a failed first install puts back. In an upgrade the old product still needs them. -->
+    <SetProperty Id="UndoJoinEventLogReaders" Sequence="execute" Before="UndoJoinEventLogReaders"
+                 Value="[LeaveEventLogReaders]" />
+    <CustomAction Id="UndoJoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
+    <SetProperty Id="UndoGrantChannelAccess" Sequence="execute" Before="UndoGrantChannelAccess"
+                 Value="[RevokeChannelAccess]" />
+    <CustomAction Id="UndoGrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
+    <SetProperty Id="UndoRegisterUpdateTask" Sequence="execute" Before="UndoRegisterUpdateTask"
+                 Value="[UnregisterUpdateTask]" />
+    <CustomAction Id="UndoRegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
+
     <InstallExecuteSequence>
+      <Custom Action="CheckDataFolders" Before="CreateFolders" Condition="$(FirstInstall)" />
+      <Custom Action="SetAsideState" After="CreateFolders" Condition="$(FirstInstall)" />
+      <Custom Action="UndoJoinEventLogReaders" Before="JoinEventLogReaders" Condition="$(FirstInstall)" />
+      <Custom Action="UndoGrantChannelAccess" Before="GrantChannelAccess" Condition="$(FirstInstall)" />
+      <Custom Action="UndoRegisterUpdateTask" Before="RegisterUpdateTask"
+              Condition="$(FirstInstall) AND &amp;UpdateTask=3" />
       <Custom Action="RestartOnErrorStop" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"

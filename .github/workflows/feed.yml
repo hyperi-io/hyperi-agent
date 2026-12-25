@@ -75,7 +75,8 @@ jobs:
             }
           }
           if (-not $verified) { throw "$base/feed.json is not signed by a committed update key." }
-          $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
+          # Dates stay the text the update task reads, where the default makes each a DateTime.
+          $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -DateKind String
           if ($feed.channel -ne $channel) { throw "$base/feed.json is for $($feed.channel), not $channel." }
 
           if ($env:HOLD -eq 'none') { $feed.Remove('hold') } elseif ($env:HOLD) { $feed.hold = $env:HOLD }
@@ -90,7 +91,7 @@ jobs:
           if ($env:ROLLOUT -eq 'none') {
             $feed.Remove('rollout')
           } elseif ($env:ROLLOUT) {
-            $stages = @($env:ROLLOUT | ConvertFrom-Json -AsHashtable)
+            $stages = @($env:ROLLOUT | ConvertFrom-Json -AsHashtable -DateKind String)
             foreach ($stage in $stages) {
               $from = [DateTimeOffset]::MinValue
               if (-not [DateTimeOffset]::TryParseExact([string]$stage.from, $utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $from)) {

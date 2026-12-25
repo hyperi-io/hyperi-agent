@@ -27,11 +27,12 @@ percent of the latest `rollout` stage reached. A host below the feed's `minimum_
 ring wait. Before installing, the script fetches the installed release from the feed's
 v<installed> folder and checks it the same way, and copies the cursors and the last good config.
 For healthWindowSeconds after the install it watches for a crash, a refused config, or a sink that
-starts failing. An unhealthy release is replaced by the previous one with ALLOWDOWNGRADE=1, and
-skipped until the feed names another.
+starts failing, and passes over what was already wrong before it. An unhealthy release is replaced
+by the previous one with ALLOWDOWNGRADE=1, and skipped until the feed names another.
 
-Each run writes update-status.json beside this script, which the agent's heartbeat reports. A
-refusal or failure exits non-zero after writing the reason to the Application log.
+A run that accepts the feed writes update-status.json beside this script, which the agent's
+heartbeat reports. A refusal or failure exits non-zero after writing the reason to the Application
+log. A refused feed leaves the status as it was, so its `checked` time falls behind.
 
 -Register writes the settings and adds the daily scheduled task that runs this script as
 SYSTEM. -Unregister removes both. Every install and upgrade runs -Register, so the settings
@@ -60,7 +61,8 @@ Register: this host's ring bucket, 0 to 99, where 0 installs first. Empty keeps 
 earlier bucket, else the one derived from the MachineGuid.
 
 .PARAMETER StateFolder
-Register: the agent's state folder, whose cursors and last good config a rollback restores.
+Register: the agent's state folder, whose cursors and last good config a rollback restores. The
+files of a config that sets its own state_dir stay as the newer release left them.
 #>
 [CmdletBinding()]
 param(
@@ -83,6 +85,7 @@ $TaskPath = '\HyperI\'
 $TaskName = 'Agent update'
 $ProductName = 'HyperI Agent'
 $ServiceName = 'HyperIAgent'
+$AgentExe = Join-Path $PSScriptRoot 'hyperi-agent.exe'
 $SettingsFile = Join-Path $PSScriptRoot 'update-settings.json'
 # What the task last found, for the agent's heartbeat.
 $StatusFile = Join-Path $PSScriptRoot 'update-status.json'
@@ -114,7 +117,8 @@ function Save-UpdateSettings {
     if (Test-Path -LiteralPath $SettingsFile) {
         $previous = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
     }
-    $siteFeed = $Feed
+    # The MSI puts a space after the feed.
+    $siteFeed = $Feed.Trim()
     if (-not $siteFeed -and $previous) { $siteFeed = [string]$previous.feed }
     $siteKeys = ConvertTo-KeyList $UpdateKey
     if (-not $siteKeys -and $previous) { $siteKeys = @($previous.keys) }
@@ -163,17 +167,31 @@ function Get-UpdateSettings {
     }
 }
 
+# Lets the task start and carry on without mains power, which Windows denies a task by default. A
+# laptop unplugged in the health window would keep an unhealthy release.
+function Enable-TaskOnBattery($Task) {
+    if ($Task.Settings.DisallowStartIfOnBatteries -or $Task.Settings.StopIfGoingOnBatteries) {
+        $Task.Settings.DisallowStartIfOnBatteries = $false
+        $Task.Settings.StopIfGoingOnBatteries = $false
+        Set-ScheduledTask -InputObject $Task | Out-Null
+    }
+}
+
 function Register-UpdateTask {
     Save-UpdateSettings
     # The task carries nothing a site or a release sets, so a running one, which is an update
     # installing this package, is left as it is.
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
     $existing = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($existing -and ($existing.State -eq 'Running' -or $existing.Actions[0].Arguments -eq $arguments)) { return }
+    if ($existing -and $existing.State -eq 'Running') { return }
+    if ($existing -and $existing.Actions[0].Arguments -eq $arguments) {
+        Enable-TaskOnBattery $existing
+        return
+    }
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Daily -At '03:00' -RandomDelay (New-TimeSpan -Hours 2)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 }
 
@@ -212,12 +230,25 @@ function Get-FeedFile([string] $Base, [string] $Name, [string] $Target) {
     }
 }
 
+# Reads the two values it needs and no others, as Get-ItemProperty throws on another product's
+# malformed one.
 function Get-InstalledVersion {
-    $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq $ProductName } |
-        Select-Object -First 1
-    if ($entry) { return [version]$entry.DisplayVersion }
+    foreach ($key in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall') {
+        try {
+            $name = $key.GetValue('DisplayName')
+        } catch {
+            continue
+        }
+        if ($name -eq $ProductName) { return [version]$key.GetValue('DisplayVersion') }
+    }
     return $null
+}
+
+# The version of the exe on disk, which Windows Installer can leave in place under another
+# product version.
+function Get-ExeVersion {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($AgentExe)
+    return New-Object version($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart)
 }
 
 function Lock-File([string] $Path) {
@@ -391,24 +422,63 @@ function Test-AgentEventSince([string] $StateFolder, [int] $Id, [datetime] $Sinc
     return [bool]($at -and $at -ge $Since.ToUniversalTime().AddSeconds(-1))
 }
 
+# Why the service failed at or after `$Since`: a crash or an error stop. $null when it did not.
+function Get-ServiceFailure([datetime] $Since, [string] $StateFolder) {
+    $crash = Get-AgentEvents 'System' 'Service Control Manager' @(7031, 7034) $Since |
+        Where-Object { $_.Properties.Count -gt 0 -and $_.Properties[0].Value -eq $ProductName }
+    if ($crash) { return "the service terminated unexpectedly (event $(@($crash)[0].Id))" }
+    if (Test-AgentEventSince $StateFolder 3 $Since) { return 'the agent wrote event 3' }
+    return $null
+}
+
+function Test-ServiceRunning {
+    $service = Get-Service $ServiceName -ErrorAction SilentlyContinue
+    return [bool]($service -and $service.Status -eq 'Running')
+}
+
+# When the running service's process started, or $null.
+function Get-ServiceStart {
+    $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+    if (-not $service -or -not $service.ProcessId) { return $null }
+    $process = Get-Process -Id $service.ProcessId -ErrorAction SilentlyContinue
+    if ($process) { return $process.StartTime }
+    return $null
+}
+
+# What is wrong with the agent now, over the last `$Seconds` for a failing service, so a release
+# installed next is judged on what got worse. An agent on its last good config writes event 30 at
+# every start.
+function Get-Trouble([int] $Seconds, [string] $StateFolder) {
+    $started = Get-ServiceStart
+    return @{
+        Stopped = -not (Test-ServiceRunning)
+        Failing = [bool](Get-ServiceFailure (Get-Date).AddSeconds(-$Seconds) $StateFolder)
+        ConfigRefused = [bool]($started -and (Test-AgentEventSince $StateFolder 30 $started))
+        SinkFailing = Test-AgentEventSince $StateFolder 10 (Get-Date).AddHours(-24)
+    }
+}
+
 # Why the release installed at `$Since` is unhealthy, or $null once it has run for `$Seconds`
 # without a crash, an error stop or a refused config, has the service running, and has not
-# started failing its sink when it wasn't failing before.
-function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [bool] $SinkFailedBefore, [string] $StateFolder) {
+# started failing its sink. Trouble in `$Before` is not held against it, and an agent that was
+# stopped has nothing to lose.
+function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Before, [string] $StateFolder) {
+    if ($Before.Stopped) { return $null }
     $until = (Get-Date).AddSeconds($Seconds)
     do {
-        $crash = Get-AgentEvents 'System' 'Service Control Manager' @(7031, 7034) $Since |
-            Where-Object { $_.Properties.Count -gt 0 -and $_.Properties[0].Value -eq $ProductName }
-        if ($crash) { return "the service terminated unexpectedly (event $(@($crash)[0].Id))" }
-        foreach ($id in 3, 30) {
-            if (Test-AgentEventSince $StateFolder $id $Since) { return "the agent wrote event $id" }
+        if (-not $Before.Failing) {
+            $failure = Get-ServiceFailure $Since $StateFolder
+            if ($failure) { return $failure }
+        }
+        if (-not $Before.ConfigRefused -and (Test-AgentEventSince $StateFolder 30 $Since)) {
+            return 'the agent wrote event 30'
         }
         Start-Sleep -Seconds 10
     } while ((Get-Date) -lt $until)
-    if ((Get-Service $ServiceName -ErrorAction SilentlyContinue).Status -ne 'Running') {
+    if (-not $Before.Failing -and -not (Test-ServiceRunning)) {
         return "the service is not running $Seconds s after the install"
     }
-    if (-not $SinkFailedBefore -and (Test-AgentEventSince $StateFolder 10 $Since)) {
+    if (-not $Before.SinkFailing -and (Test-AgentEventSince $StateFolder 10 $Since)) {
         $failing = Get-AgentEventTime $StateFolder 10
         $recovered = Get-AgentEventTime $StateFolder 11
         if (-not $recovered -or $recovered -lt $failing) {
@@ -443,9 +513,9 @@ function Get-StateFiles($Settings) {
     ) | Where-Object { Test-Path -LiteralPath $_ }
 }
 
-# Throws when `$File`, or a folder between the state folder and it, is a link or junction. The
-# agent's account can change the state folder, and this task copies and writes those files as
-# SYSTEM, so a link there would point a SYSTEM write anywhere.
+# Throws when `$File`, or a folder between the state folder and it, is a link, or the file has a
+# second name. The agent's account can change the state folder, and this task copies those files
+# as SYSTEM, so a link there would hand it any file on the host.
 function Assert-NoLink([string] $StateFolder, [string] $File) {
     $top = [IO.Path]::GetFullPath($StateFolder).TrimEnd('\')
     $path = [IO.Path]::GetFullPath($File)
@@ -454,10 +524,40 @@ function Assert-NoLink([string] $StateFolder, [string] $File) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "$path is a link or junction, so the task does not read or write through it."
         }
+        if ($item.LinkType -eq 'HardLink') {
+            throw "$path is a hard link, so the task does not read it."
+        }
         if ($path.TrimEnd('\') -eq $top) { return }
         $path = Split-Path -Parent $path
     }
     throw "$File is not inside the state folder $StateFolder."
+}
+
+# Puts `$Copy` back as `$File`, as a new file that takes its access from the folder, so a link the
+# agent's account left under either name is removed and never written through.
+function Restore-StateFile([string] $Copy, [string] $File, [string] $StateFolder) {
+    Assert-NoLink $StateFolder (Split-Path -Parent $File)
+    $pending = "$File.rollback"
+    [IO.File]::Delete($pending)
+    $bytes = [IO.File]::ReadAllBytes($Copy)
+    $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally {
+        $stream.Dispose()
+    }
+    [IO.File]::Delete($File)
+    [IO.File]::Move($pending, $File)
+}
+
+# Waits up to `$Seconds` for the service to run, as the MSI starts it without waiting.
+function Wait-ServiceRunning([int] $Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while (-not (Test-ServiceRunning)) {
+        if ((Get-Date) -ge $until) { return $false }
+        Start-Sleep -Seconds 1
+    }
+    return $true
 }
 
 if ($Unregister) {
@@ -552,11 +652,11 @@ try {
         Assert-NoLink $settings.StateFolder $file
         $saved[$file] = $copy
     }
-    $sinkFailedBefore = Test-AgentEventSince $settings.StateFolder 10 (Get-Date).AddHours(-24)
+    $before = Get-Trouble $settings.HealthWindowSeconds $settings.StateFolder
 
     $since = Get-Date
     Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
-    $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $sinkFailedBefore $settings.StateFolder
+    $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $before $settings.StateFolder
     if (-not $unhealthy) {
         Write-UpdateStatus 'current' $wanted $minimumSafe ([bool]($minimumSafe -and $wanted -lt $minimumSafe)) $null
         Write-AgentEvent 41 'Information' "Installed $wanted over $installed.$previousNote"
@@ -567,20 +667,23 @@ try {
         Write-UpdateStatus 'current' $wanted $minimumSafe $false $null
         throw "$wanted is unhealthy: $unhealthy.$previousNote"
     }
-    Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
-    # Written into the file in place, so it keeps the access the agent's account has to it. The
-    # service is stopped, so nothing running as its account can swap a folder for a link after
-    # the check.
-    foreach ($file in $saved.Keys) {
-        Assert-NoLink $settings.StateFolder $file
-        [IO.File]::WriteAllBytes($file, [IO.File]::ReadAllBytes($saved[$file]))
-    }
-    Assert-MsiHash $previous.Msi $previous.Release
     try {
-        Invoke-Msiexec $previous.Msi (Join-Path $staging 'rollback.log') @('ALLOWDOWNGRADE=1')
+        # The service is stopped, so nothing running as its account can swap a folder for a link
+        # after the check.
+        Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
+        foreach ($file in $saved.Keys) { Restore-StateFile $saved[$file] $file $settings.StateFolder }
+        Assert-MsiHash $previous.Msi $previous.Release
+        # REINSTALLMODE replaces the newer exe, for an MSI that does not set it itself.
+        Invoke-Msiexec $previous.Msi (Join-Path $staging 'rollback.log') @('ALLOWDOWNGRADE=1', 'REINSTALLMODE=amus')
+        $exe = Get-ExeVersion
+        if ($exe -ne $installed) { throw "Windows Installer finished and left the program at $exe" }
+        if (-not (Wait-ServiceRunning 60)) { throw "$installed is back and its service does not run" }
     } catch {
+        $failure = $_.Exception.Message
+        # The stop above leaves the service down for good when nothing after it starts it.
+        Start-Service $ServiceName -ErrorAction SilentlyContinue
         Write-UpdateStatus 'current' $wanted $minimumSafe $false $null
-        throw "$wanted is unhealthy ($unhealthy), and putting $installed back failed, so $wanted stays: $($_.Exception.Message)"
+        throw "$wanted is unhealthy ($unhealthy), and putting $installed back failed: $failure"
     }
     Write-UpdateStatus 'rolled_back' $wanted $minimumSafe $below $wanted
     Write-AgentEvent 44 'Warning' "Rolled $wanted back to $installed, because $unhealthy. $wanted is skipped until the feed names another release."
@@ -593,4 +696,12 @@ try {
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }
     if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+    # Registration leaves a running task alone, so one an older release registered is changed here,
+    # last, where being ended by the change loses nothing.
+    try {
+        $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($task) { Enable-TaskOnBattery $task }
+    } catch {
+        Write-Output "The task still needs mains power: $($_.Exception.Message)"
+    }
 }

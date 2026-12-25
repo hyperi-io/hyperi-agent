@@ -224,10 +224,9 @@ mod tests {
             )
         };
         assert_ne!(ok, 0, "{}", io::Error::last_os_error());
-        eprintln!(
-            "MEASURED io_priority={io} memory_priority={}",
-            memory.MemoryPriority
-        );
+        // IoPriorityVeryLow, which background mode sets.
+        assert_eq!(io, 0);
+        assert_eq!(memory.MemoryPriority, MEMORY_PRIORITY_NORMAL);
 
         let job = std::ptr::without_provenance_mut::<std::ffi::c_void>(
             *JOB.get().expect("the job was kept"),
@@ -250,11 +249,5 @@ mod tests {
         );
         // SAFETY: the rate was written as the CpuRate arm.
         assert_eq!(unsafe { info.Anonymous.CpuRate }, 2500);
-        eprintln!(
-            "MEASURED class={class:#x} flags={:#x} rate={}",
-            info.ControlFlags,
-            // SAFETY: as above.
-            unsafe { info.Anonymous.CpuRate }
-        );
     }
 }

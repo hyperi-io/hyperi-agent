@@ -115,9 +115,10 @@ if ($Revoke) {
         }
         Remove-Item -Path $Saved -Recurse -Force
     }
-    $enabled = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
-    if ($enabled) {
-        foreach ($property in $enabled.PSObject.Properties) {
+    # Variable names ignore case, so this one must differ from the key's.
+    $turnedOn = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
+    if ($turnedOn) {
+        foreach ($property in $turnedOn.PSObject.Properties) {
             if ($property.Name -like 'PS*') { continue }
             $log = Log $property.Name
             if ($log -and $log.IsEnabled) {

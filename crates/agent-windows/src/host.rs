@@ -113,7 +113,9 @@ pub fn interface_drops() -> Vec<InterfaceDrops> {
     #[allow(unsafe_code)]
     // SAFETY: on success table holds NumEntries consecutive rows, valid until FreeMibTable.
     let rows: Vec<Row> = unsafe {
-        std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+        // Not a reference to the declared array, which has one row and gives no access past it.
+        let first = (&raw const (*table).Table).cast::<MIB_IF_ROW2>();
+        std::slice::from_raw_parts(first, (*table).NumEntries as usize)
             .iter()
             .map(Row::of)
             .collect()
