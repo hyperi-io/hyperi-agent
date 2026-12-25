@@ -18,6 +18,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+pub mod defaults;
 pub mod facts;
 pub mod judge;
 mod names;
@@ -33,6 +34,7 @@ pub use spec::{
     ServiceProperty, Setting, Severity, Want,
 };
 
+use defaults::Defaults;
 use names::{Index, NameRows, clean};
 use profile::Profile;
 
@@ -76,7 +78,7 @@ pub struct Shared {
     /// The name of each target of [`facts::Kind::Os`], by id.
     pub os_targets: BTreeMap<String, String>,
     /// What the TLS libraries of a stock OS use, by OS, as `compliance/defaults` has it.
-    pub defaults: Value,
+    pub defaults: Defaults,
     /// Where a service keeps its settings, by service, as `compliance/services` has it.
     pub services: Value,
 }

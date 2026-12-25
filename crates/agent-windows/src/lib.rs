@@ -38,6 +38,8 @@ pub mod net;
 #[cfg(windows)]
 pub mod priority;
 pub mod query;
+#[cfg(any(windows, test))]
+mod schannel;
 #[cfg(windows)]
 pub mod service;
 pub mod services;
@@ -165,6 +167,18 @@ impl Platform for WindowsPlatform {
     #[cfg(windows)]
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
+    }
+
+    #[cfg(windows)]
+    fn check_facts(
+        &self,
+        request: &agent_core::checks::facts::FactRequest<'_>,
+    ) -> Vec<agent_core::checks::facts::Fact> {
+        use agent_core::checks::facts::FactRequest;
+        match *request {
+            FactRequest::Tls { os_targets, .. } => schannel::os_facts(os_targets),
+            FactRequest::Site(_) => Vec::new(),
+        }
     }
 
     #[cfg(windows)]

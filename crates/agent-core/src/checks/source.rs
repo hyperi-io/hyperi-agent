@@ -177,7 +177,7 @@ impl Source for ChecksSource {
                 };
                 let (ready, after, sent) = scanned
                     .map_err(|e| failed(format!("a scan ended abnormally: {e}")))?
-                    .map_err(&failed)?;
+                    .map_err(failed)?;
                 (runner, cursors) = (Some(ready), after);
                 for (stream, record, cursor) in sent {
                     let envelope = Envelope {
@@ -228,7 +228,12 @@ impl Runner {
         let host = &source.stamp.host;
         let id = host.id.as_deref().unwrap_or(&host.name);
         Ok(Self {
-            device: Device::new(&host.name, id, &os_name(), &host.os),
+            device: Device::new(
+                &source.platform.device_name(&host.name),
+                id,
+                &os_name(),
+                &host.os,
+            ),
             source,
             shared,
             plans,
@@ -290,6 +295,7 @@ impl Runner {
             Set::Tls => FactRequest::Tls {
                 live: self.source.settings.section.tls.live,
                 os_targets: &self.shared.os_targets,
+                defaults: &self.shared.defaults,
             },
             Set::Site => FactRequest::Site(&plan.written),
         };

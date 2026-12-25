@@ -18,6 +18,7 @@ pub mod net;
 #[cfg(target_os = "linux")]
 pub mod notify;
 pub mod services;
+mod tls;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use agent_core::catalogue::Catalogue;
+use agent_core::checks::facts::{Fact, FactRequest};
 use agent_core::config::{
     CollectionSection, ConfigError, FileSection, FilterSection, JournaldSection, Level,
     SourceSection, StartSection,
@@ -141,6 +143,17 @@ impl Platform for LinuxPlatform {
                 Ok(Arc::new(JournaldSource::try_new(config)?))
             }
             _ => Err(UnsupportedSource::new(section).into()),
+        }
+    }
+
+    fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
+        match *request {
+            FactRequest::Tls {
+                os_targets,
+                defaults,
+                ..
+            } => tls::os_facts(os_targets, defaults, tls::Versions::default()),
+            FactRequest::Site(_) => Vec::new(),
         }
     }
 

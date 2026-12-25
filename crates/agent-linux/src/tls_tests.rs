@@ -1,0 +1,301 @@
+// Project:   hyperi-agent
+// File:      crates/agent-linux/src/tls_tests.rs
+// Purpose:   Tests of the OpenSSL and GnuTLS config readers
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+use std::fs;
+
+use agent_core::checks::Shared;
+use serde_json::{Value, json};
+
+use super::*;
+
+const CHAIN: &str = "openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = sys\n";
+
+fn rows(defaults: &Defaults) -> Rows<'_> {
+    Rows {
+        defaults,
+        os: "rocky".to_owned(),
+        version: "9.9".to_owned(),
+    }
+}
+
+/// One row for each of `configs`, whose values are the number of the row.
+fn table(target: &str, configs: &[&[&str]]) -> Defaults {
+    let row = |(at, config): (usize, &&[&str])| {
+        let name = [format!("row {at}")];
+        json!({
+            "os": ["rocky"], "version": "9", "library": "3.5", "config": config,
+            "versions": name, "ciphers": name, "groups": name, "signatures": name,
+        })
+    };
+    let rows: Vec<Value> = configs.iter().enumerate().map(row).collect();
+    let table = json!({"linux": {"targets": {target: {"by": "host", "rows": rows}}}});
+    serde_json::from_value(table).unwrap()
+}
+
+/// A target whose library fits the rows of [`table`].
+fn target(id: &str) -> Target {
+    let mut target = os_target(id, &Shared::built_in().unwrap().os_targets).unwrap();
+    target.version = "3.5.10".to_owned();
+    target
+}
+
+/// The facts by the rows of `table` on a config whose text is `main`, with `DIR` for the folder
+/// of `others`.
+fn facts_by(table: &Defaults, main: &str, others: &[(&str, &str)]) -> Vec<(String, Found)> {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    for (name, text) in others.iter().chain(&[("openssl.cnf", main)]) {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text.replace("DIR", base)).unwrap();
+    }
+    let read = |path: &Path| {
+        if path.ends_with("loose.cnf") {
+            return Err(Unreadable::Untrusted);
+        }
+        fs::read(path).map_err(|_| Unreadable::NotFound)
+    };
+    let main = dir.path().join("openssl.cnf");
+    openssl(&target("os-openssl"), main.to_str(), &rows(table), &read)
+        .into_iter()
+        .map(|fact| (fact.check, fact.found))
+        .collect()
+}
+
+fn facts(main: &str, others: &[(&str, &str)]) -> Vec<(String, Found)> {
+    facts_by(&Defaults::default(), main, others)
+}
+
+/// A value as a test writes it, `-` standing for one that is not set.
+fn said(found: &Found) -> String {
+    match found {
+        Found::Values(values) => values.join(" "),
+        Found::Unreadable(Unreadable::NotSet) => "-".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// What each fact on `check` says.
+fn on(facts: &[(String, Found)], check: &str) -> Vec<String> {
+    let of_check = facts.iter().filter(|(id, _)| id == check);
+    of_check.map(|(_, found)| said(found)).collect()
+}
+
+#[test]
+fn a_red_hat_policy_is_read_through_its_includes() {
+    let main = "openssl_conf = init\n[ CA ]\ndir = ./demoCA # made up\ncerts = $dir/certs\n\
+        [init]\nssl_conf = ssl_module\n.include DIR/none.d\n.include DIR/openssl.d\n\
+        [ ssl_module ]\nsystem_default = crypto_policy\n[ crypto_policy ]\n\
+        .include = DIR/policy.config\n";
+    let policy = "CipherString = @SECLEVEL=2:kEECDH:kRSA:-aDSS:!DES\n\
+        Ciphersuites = TLS_AES_256_GCM_SHA384:TLS_AES_128_CCM_SHA256\n\
+        TLS.MinProtocol = TLSv1.2\nTLS.MaxProtocol = TLSv1.3\n\
+        DTLS.MinProtocol = DTLSv1.2\nDTLS.MaxProtocol = DTLSv1.2\n\
+        SignatureAlgorithms = ECDSA+SHA256:?mldsa87\n\
+        Groups = *?X25519MLKEM768:?SecP384r1MLKEM1024/*?X25519:secp256r1\n";
+    let others = [
+        ("policy.config", policy),
+        ("openssl.d/a.cnf", "[other]\nx = 1\n"),
+    ];
+    let facts = facts(main, &others);
+    assert_eq!(on(&facts, "tls.versions"), ["TLSv1.3 TLSv1.2"]);
+    assert_eq!(
+        on(&facts, "tls.ciphers"),
+        ["TLS_AES_256_GCM_SHA384 TLS_AES_128_CCM_SHA256 kEECDH kRSA"]
+    );
+    assert_eq!(
+        on(&facts, "tls.groups"),
+        ["X25519MLKEM768 SecP384r1MLKEM1024 X25519 secp256r1", "-"]
+    );
+    assert_eq!(on(&facts, "tls.signatures"), ["ECDSA+SHA256 mldsa87", "-"]);
+}
+
+#[test]
+fn a_setting_is_the_last_one_openssl_would_take() {
+    const UNKNOWN: &[&str] = &["Unreadable(Error)"];
+    let (versions, ciphers, groups) = ("tls.versions", "tls.ciphers", "tls.groups");
+    // (what follows `[sys]`, check, facts).
+    for (lines, check, expected) in [
+        ("MinProtocol = TLSv1.2", versions, &["TLSv1.3 TLSv1.2"][..]),
+        ("MinProtocol = TLSv1.3", ciphers, &["-"]),
+        (
+            "MinProtocol = TLSv1.3\nCipherSuites = TLS_AES_256_GCM_SHA384\nCipherString = ALL",
+            ciphers,
+            &["TLS_AES_256_GCM_SHA384"],
+        ),
+        (
+            "MinProtocol = TLSv1\nMaxProtocol = TLSv1.2\nCipherString = AES128-SHA",
+            ciphers,
+            &["AES128-SHA"],
+        ),
+        ("CipherString = DEFAULT@SECLEVEL=2", ciphers, &["-"]),
+        ("CipherString = DEFAULT:@SECLEVEL=2", ciphers, &["-"]),
+        ("CipherString = AES128-SHA", ciphers, &["AES128-SHA", "-"]),
+        ("MaxProtocol = TLSv1.2", versions, &["-"]),
+        ("MinProtocol = None", versions, &["-"]),
+        (
+            "MinProtocol = TLSv1.2\nTLS.MinProtocol = TLSv1.3",
+            versions,
+            &["TLSv1.3"],
+        ),
+        (
+            "TLS.MinProtocol = TLSv1.3\nMinProtocol = TLSv1.2",
+            versions,
+            &["TLSv1.3 TLSv1.2"],
+        ),
+        (
+            "MinProtocol = TLSv1\nMinProtocol = \\\nTLSv1.3",
+            versions,
+            &["TLSv1.3"],
+        ),
+        (
+            "x=1\n[z]\nsys::minprotocol = TLSv1.3",
+            versions,
+            &["TLSv1.3"],
+        ),
+        (
+            "Groups = P-521\nCurves = P-256:P-384 # ours",
+            groups,
+            &["P-256 P-384"],
+        ),
+        ("Groups = DEFAULT:-X25519:P-384", groups, &["P-384", "-"]),
+        ("Options = ServerPreference", groups, &["-"]),
+        // A value that could mean something else is told as unknown.
+        ("MinProtocol = TLSv9", versions, UNKNOWN),
+        (
+            "MinProtocol = TLSv1.3\nMaxProtocol = TLSv1",
+            versions,
+            UNKNOWN,
+        ),
+        ("Protocol = -ALL, TLSv1.2", versions, UNKNOWN),
+        ("Groups = $mine", groups, UNKNOWN),
+        ("Groups = \"P-384\"", groups, UNKNOWN),
+    ] {
+        let facts = facts(&format!("{CHAIN}[sys]\n{lines}\n"), &[]);
+        assert_eq!(on(&facts, check), expected, "{lines}");
+    }
+}
+
+#[test]
+fn a_config_not_read_whole_gives_no_value() {
+    let policy = |text: &str| format!("{CHAIN}[sys]\nMinProtocol = TLSv1.3\n{text}\n");
+    // (config, what each check says).
+    for (main, expected) in [
+        (policy(".include DIR/loose.cnf"), "Unreadable(Untrusted)"),
+        (policy(".include DIR/again.cnf"), "Unreadable(Error)"),
+        (policy(".include relative.cnf"), "Unreadable(Error)"),
+        (policy(".include DIR/../x.cnf"), "Unreadable(Error)"),
+        (policy("no value"), "Unreadable(Error)"),
+        (policy("[open"), "Unreadable(Error)"),
+        (CHAIN.to_owned(), "Unreadable(Error)"),
+        ("[sys]\nMinProtocol = TLSv1.3".to_owned(), "-"),
+        (String::new(), "-"),
+    ] {
+        let facts = facts(&main, &[("again.cnf", ".include DIR/again.cnf\n")]);
+        for (_, check) in OS_CHECKS {
+            assert_eq!(on(&facts, check), [expected], "{main}");
+        }
+    }
+}
+
+#[test]
+fn a_row_stands_for_the_commands_it_was_measured_with() {
+    let policy = [
+        "CipherString = kEECDH:kRSA",
+        "TLS.MinProtocol = TLSv1.2",
+        "Curves = X25519",
+    ];
+    let table = table("os-openssl", &[&policy, &[]]);
+    // (what follows `[sys]`, then versions, ciphers, groups and signatures).
+    for (lines, expected) in [
+        (
+            "CipherString=kEECDH:kRSA\nminprotocol = TLSv1.2\nGroups = X25519\n\
+             DTLS.MinProtocol = DTLSv1.2",
+            ["row 0"; 4],
+        ),
+        ("Options = ServerPreference", ["row 1"; 4]),
+        // A changed command costs the axes it counts for their row, and no other.
+        (
+            "CipherString = kEECDH:kRSA\nMinProtocol = TLSv1.2\nGroups = P-384",
+            ["row 0", "row 0", "P-384", "row 0"],
+        ),
+        (
+            "CipherString = kEECDH\nMinProtocol = TLSv1.2\nGroups = X25519",
+            ["row 0", "kEECDH,-", "X25519", "-"],
+        ),
+        ("Protocol = ALL", ["Unreadable(Error)", "-", "-", "-"]),
+    ] {
+        let facts = facts_by(&table, &format!("{CHAIN}[sys]\n{lines}\n"), &[]);
+        let found = OS_CHECKS.map(|(_, check)| on(&facts, check).join(","));
+        assert_eq!(found, expected, "{lines}");
+    }
+    assert_eq!(on(&facts_by(&table, "", &[]), "tls.groups"), ["row 1"]);
+}
+
+#[test]
+fn a_stock_red_hat_host_has_the_values_measured_on_one() {
+    let shared = Shared::built_in().unwrap();
+    // As the package has them, with the DTLS lines the row leaves out.
+    let lines = "CipherString = @SECLEVEL=2:kEECDH:kRSA:kEDH:kPSK:kDHEPSK:kECDHEPSK:kRSAPSK:-aDSS:\
+        -3DES:!DES:!RC4:!RC2:!IDEA:-SEED:!eNULL:!aNULL:!MD5:-SHA384:-CAMELLIA:-ARIA:-AESCCM8\n\
+        Ciphersuites = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:\
+        TLS_AES_128_GCM_SHA256:TLS_AES_128_CCM_SHA256\n\
+        TLS.MinProtocol = TLSv1.2\nTLS.MaxProtocol = TLSv1.3\n\
+        DTLS.MinProtocol = DTLSv1.2\nDTLS.MaxProtocol = DTLSv1.2\n";
+    let main = format!("{CHAIN}[sys]\n{lines}");
+    let facts = facts_by(&shared.defaults, &main, &[]);
+    assert_eq!(on(&facts, "tls.versions"), ["TLSv1.3 TLSv1.2"]);
+    let ciphers = on(&facts, "tls.ciphers");
+    assert!(
+        ciphers.len() == 1 && ciphers[0].contains("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"),
+        "{ciphers:?}"
+    );
+}
+
+#[test]
+fn a_gnutls_config_is_known_whole_or_not_at_all() {
+    let ubuntu = ["disabled-version = tls1.0", "disabled-version = tls1.1"];
+    let table = table("os-gnutls", &[&ubuntu, &[]]);
+    let stock = "[overrides]\n# ours\ndisabled-version=tls1.0\ndisabled-version = tls1.1\n";
+    let one = "disabled-version = tls1.0\n";
+    // (config, method, what each check says).
+    for (config, method, expected) in [
+        (Some(Ok(stock)), Method::Config, "row 0"),
+        (Some(Ok("[overrides]\n")), Method::Default, "row 1"),
+        (None, Method::Default, "row 1"),
+        (Some(Ok(one)), Method::Config, "Unreadable(Error)"),
+        (
+            Some(Err(Unreadable::Untrusted)),
+            Method::Config,
+            "Unreadable(Untrusted)",
+        ),
+    ] {
+        let read = |_: &Path| config.unwrap().map(|text| text.as_bytes().to_vec());
+        let path = config.map(|_| "/x");
+        let facts = gnutls(&target("os-gnutls"), path, &rows(&table), &read);
+        assert_eq!(facts.len(), 4);
+        for fact in facts {
+            assert_eq!(
+                (fact.method, said(&fact.found).as_str()),
+                (method, expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn this_host_answers_every_check_it_has_a_library_for() {
+    let shared = Shared::built_in().unwrap();
+    let facts = os_facts(&shared.os_targets, &shared.defaults, Versions::default());
+    for id in ["os-openssl", "os-gnutls"] {
+        let of_target = facts.iter().filter(|fact| fact.target.id.as_str() == id);
+        let checks: std::collections::BTreeSet<&str> =
+            of_target.map(|fact| fact.check.as_str()).collect();
+        assert!(matches!(checks.len(), 0 | 4), "{id}: {checks:?}");
+    }
+}

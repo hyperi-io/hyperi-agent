@@ -24,7 +24,7 @@ use agent_core::secret::{Distrust, Readers, Untrusted};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
-    SE_KERNEL_OBJECT,
+    SE_KERNEL_OBJECT, SE_OBJECT_TYPE, SE_REGISTRY_KEY,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
@@ -58,6 +58,9 @@ const CHANGES_FILE: u32 = FILE_WRITE_DATA
     | WRITE_OWNER
     | GENERIC_ALL
     | GENERIC_WRITE;
+/// Rights that change a registry key: its values, the keys in it, or its ACL. The first two are
+/// the bits of [`FILE_WRITE_DATA`] and [`FILE_APPEND_DATA`], and 0x20 makes a link.
+const CHANGES_KEY: u32 = CHANGES_FILE | 0x20;
 /// Rights on a folder that let what is in it be deleted or renamed away.
 const EMPTIES_FOLDER: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
 const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
@@ -107,6 +110,18 @@ pub fn check(path: &Path, readers: Readers) -> Result<(), String> {
 /// As [`check`].
 pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
     check_trusting(path, Readers::Anyone, &|sid| is_trusted(sid, SYSTEM, None))
+}
+
+/// Whether an administrator alone can change the open registry key `key`, at `path`, or the
+/// account `also` as well.
+///
+/// # Errors
+///
+/// Names the account and the right that fail the check, or the call that could not be made.
+pub(crate) fn check_key(key: HANDLE, path: &str, also: Option<&str>) -> Result<(), String> {
+    Descriptor::of_handle(key, SE_REGISTRY_KEY, Path::new(path))?
+        .refuse(CHANGES_KEY, &|sid| is_trusted(sid, SYSTEM, also), "change")
+        .map_err(|e| format!("{path}: {e}"))
 }
 
 fn check_trusting(
@@ -260,16 +275,21 @@ impl Descriptor {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)
             .map_err(|e| format!("{}: the link cannot be opened: {e}", path.display()))?;
+        Self::of_handle(link.as_raw_handle(), SE_FILE_OBJECT, path)
+    }
+
+    /// The object `handle` has open for `READ_CONTROL`, which `path` names in an error.
+    fn of_handle(handle: HANDLE, kind: SE_OBJECT_TYPE, path: &Path) -> Result<Self, String> {
         let mut owner: PSID = ptr::null_mut();
         let mut dacl: *mut ACL = ptr::null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
         #[allow(unsafe_code)]
-        // SAFETY: the handle is open for READ_CONTROL, and every out pointer is a local the
-        // call fills.
+        // SAFETY: the caller has the handle open, and every out pointer is a local the call
+        // fills.
         let status = unsafe {
             GetSecurityInfo(
-                link.as_raw_handle(),
-                SE_FILE_OBJECT,
+                handle,
+                kind,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 &raw mut owner,
                 ptr::null_mut(),

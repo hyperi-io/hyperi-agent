@@ -16,6 +16,7 @@ mod host;
 mod net;
 #[cfg(target_os = "macos")]
 pub mod service_log;
+mod tls;
 pub mod unified_log;
 
 use std::collections::BTreeSet;
@@ -23,6 +24,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agent_core::checks::facts::{Fact, FactRequest};
 use agent_core::config::{
     CollectionSection, HyperiAuditSection, HyperiAuditStream, SourceSection, StartSection,
     UnifiedLogSection,
@@ -83,6 +85,21 @@ impl Platform for MacosPlatform {
     #[cfg(target_os = "macos")]
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
+    }
+
+    fn device_name(&self, name: &str) -> String {
+        tls::local_host_name(name)
+    }
+
+    fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
+        match *request {
+            FactRequest::Tls {
+                os_targets,
+                defaults,
+                ..
+            } => tls::os_facts(os_targets, defaults),
+            FactRequest::Site(_) => Vec::new(),
+        }
     }
 
     fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {

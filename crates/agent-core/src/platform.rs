@@ -281,6 +281,12 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
+    /// The name set on the host, which a finding's id starts with. `name` is the one the agent
+    /// goes by, and here it is that name.
+    fn device_name(&self, name: &str) -> String {
+        name.to_owned()
+    }
+
     /// What `request`'s checks find on this host. It runs on a blocking thread, starts no
     /// process, and keeps to `compliance/README.md`, "What a reader may open".
     fn check_facts(&self, _request: &FactRequest<'_>) -> Vec<Fact> {
@@ -302,6 +308,19 @@ pub trait Platform: Send + Sync {
 #[must_use]
 pub fn host_name() -> String {
     system_host_name().unwrap_or_else(|| "unknown".into())
+}
+
+/// A Linux distribution's `ID`, such as `ubuntu`.
+#[must_use]
+pub fn os_id() -> String {
+    sysinfo::System::distribution_id()
+}
+
+/// The OS's version, such as `27.2.1`, or a distribution's `VERSION_ID`. `None` when the OS will
+/// not say.
+#[must_use]
+pub fn os_version() -> Option<String> {
+    sysinfo::System::os_version().ok()
 }
 
 /// The host's name as `gethostname` gives it, or `None` when the call fails.
