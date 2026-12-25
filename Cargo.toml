@@ -59,7 +59,6 @@ syslog_rfc5424 = { version = ">=0.11.1, <0.12" }
 sysinfo = { version = ">=0.40.5, <0.41", default-features = false, features = ["disk", "network", "system"] }
 regex = { version = ">=1.13.2, <2" }
 roxmltree = { version = ">=0.21.3, <0.22" }
-rustls-platform-verifier = { version = ">=0.7.1, <0.8" }
 rustix = { version = ">=1.1.6, <2", default-features = false, features = ["std", "time"] }
 schemars = { version = ">=1.2.3, <2", default-features = false, features = ["derive", "std"] }
 serde = { version = ">=1.0.229, <2", features = ["derive", "rc"] }
@@ -124,7 +123,6 @@ bench-internals = ["agent-core/bench-internals"]
 agent-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-hostname.workspace = true
 scalo = { workspace = true, features = ["config-reload", "logger", "shutdown"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 time.workspace = true

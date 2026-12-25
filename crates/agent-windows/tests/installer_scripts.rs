@@ -1,0 +1,335 @@
+// Project:   hyperi-agent
+// File:      crates/agent-windows/tests/installer_scripts.rs
+// Purpose:   The installer's scripts under the Windows PowerShell every host has
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! The installer's scripts under Windows PowerShell 5.1, without installing anything. The MSI
+//! test covers the same scripts in a real install.
+
+#![cfg(windows)]
+#![expect(clippy::unwrap_used, reason = "a failed unwrap is the test failing")]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn installer() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer")
+}
+
+/// Runs `script` in Windows PowerShell with `$installer` and an empty folder `$dir` set, and
+/// fails the test with what it said when it throws.
+fn powershell(script: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("test.ps1");
+    let work = dir.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let head = format!(
+        "$ErrorActionPreference = 'Stop'\nSet-StrictMode -Version Latest\n\
+         $installer = '{}'\n$dir = '{}'\n",
+        installer().display(),
+        work.display()
+    );
+    fs::write(&file, head + script).unwrap();
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Defines the update script's functions without running it.
+const UPDATE_FUNCTIONS: &str = r#"
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $installer 'Update-HyperIAgent.ps1'), [ref] $null, [ref] $errors)
+foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+    . ([scriptblock]::Create($function.Extent.Text))
+}
+$ProductName = 'HyperI Agent'
+$ServiceName = 'HyperINoSuchService'
+function Check([bool] $ok, [string] $what) { if (-not $ok) { throw $what } }
+function Set-EventTime([string] $folder, [int] $id, [double] $hoursAgo) {
+    $events = Join-Path $folder 'events'
+    if (-not (Test-Path $events)) { New-Item -ItemType Directory $events | Out-Null }
+    $seconds = [DateTimeOffset]::UtcNow.AddHours(-$hoursAgo).ToUnixTimeSeconds()
+    [IO.File]::WriteAllText((Join-Path $events "$id.last"), [string]$seconds)
+}
+"#;
+
+/// A whole run of the update task, from 1.0.0 to a feed offering 1.0.1, with Windows Installer,
+/// the service, the feed and the event log replaced by `$world`. `$world.after` has the listed
+/// version, the version on disk and whether the service runs after each call of msiexec.
+const UPDATE_RUN: &str = r#"
+$main = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[-1]
+$run = [scriptblock]::Create($main.Extent.Text.Replace('exit 0', 'return'))
+$UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+$TaskPath = '\'; $TaskName = 'none'
+function New-World([hashtable] $change) {
+    $folder = Join-Path $dir ([guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $folder | Out-Null
+    $new = @{ folder = $folder; listed = [version]'1.0.0'; disk = [version]'1.0.0'; running = $true
+        codes = @(0, 0); after = @(); calls = 0; events = @(); minimum = $null }
+    foreach ($key in $change.Keys) { $new[$key] = $change[$key] }
+    return $new
+}
+function Get-UpdateSettings { @{ Feed = 'C:\none\latest'; Keys = @(); Channel = 'c'; Ring = 0; StateFolder = $world.folder; HealthWindowSeconds = 0 } }
+function New-StagingDirectory {
+    $path = Join-Path $world.folder 'staging'
+    New-Item -ItemType Directory $path | Out-Null
+    $path
+}
+function Read-SignedFeed([string] $Base) {
+    $version = if ($Base -like '*latest') { '1.0.1' } else { '1.0.0' }
+    [pscustomobject]@{ version = $version; expires = '2999-01-01T00:00:00Z'; minimum_safe = $world.minimum }
+}
+function Get-ReleaseMsi { 'C:\none\release.msi' }
+function Assert-MsiHash { }
+function Get-InstalledVersion { $world.listed }
+function Get-ExeVersion { $world.disk }
+function Test-ServiceRunning { $world.running }
+function Wait-ServiceRunning { $world.running }
+function Stop-Service { }
+function Start-Service { }
+function Start-Sleep { }
+function Get-ScheduledTask { }
+function Get-AgentEvents { }
+function Start-Process {
+    $code = $world.codes[$world.calls]
+    if ($world.after.Count -gt $world.calls) {
+        $listed, $disk, $running = $world.after[$world.calls]
+        $world.listed = [version]$listed; $world.disk = [version]$disk; $world.running = $running
+    }
+    $world.calls++
+    [pscustomobject]@{ ExitCode = $code }
+}
+function Write-AgentEvent([int] $Id, [string] $Type, [string] $Message) { $world.events += "${Id}: $Message" }
+# Runs the task once and returns what it threw, or ''.
+function Invoke-Run {
+    $StatusFile = Join-Path $world.folder 'update-status.json'
+    $staging = $null; $locks = New-Object Collections.ArrayList
+    try { & $run | Out-Null } catch { return $_.Exception.Message }
+    return ''
+}
+function Get-Status { [IO.File]::ReadAllText((Join-Path $world.folder 'update-status.json')) | ConvertFrom-Json }
+"#;
+
+#[test]
+fn every_script_parses() {
+    powershell(
+        r#"
+$scripts = @(Get-ChildItem $installer -Filter *.ps1)
+if ($scripts.Count -lt 5) { throw "found $($scripts.Count) scripts" }
+foreach ($script in $scripts) {
+    $errors = $null
+    [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref] $null, [ref] $errors)
+    if ($errors) { throw "$($script.Name): $($errors -join '; ')" }
+}
+"#,
+    );
+}
+
+#[test]
+fn a_new_release_is_judged_on_what_got_worse() {
+    let script = r#"
+function Start-Sleep { }
+function Get-AgentEvents { if ($case.crash) { [pscustomobject]@{ Id = 7034; Properties = @([pscustomobject]@{ Value = $ProductName }) } } }
+function Test-ServiceRunning { -not $case.down }
+$calm = @{ Stopped = $false; Failing = $false; ConfigRefused = $false; SinkFailing = $false }
+$cases = @(
+    @{ want = '' },
+    @{ crash = 1; want = 'terminated unexpectedly' },
+    @{ crash = 1; before = 'Failing'; want = '' },
+    @{ event = 3; want = 'event 3' },
+    @{ event = 3; before = 'Failing'; want = '' },
+    @{ event = 30; want = 'event 30' },
+    @{ event = 30; before = 'ConfigRefused'; want = '' },
+    @{ event = 30; before = 'SinkFailing'; want = 'event 30' },
+    @{ event = 10; want = 'event 10' },
+    @{ event = 10; before = 'SinkFailing'; want = '' },
+    @{ down = 1; want = 'is not running' },
+    @{ down = 1; before = 'Failing'; want = 'is not running' },
+    @{ down = 1; before = 'ConfigRefused'; want = 'is not running' },
+    @{ down = 1; before = 'Stopped'; want = '' }
+)
+$number = 0
+foreach ($row in $cases) {
+    $case = @{ crash = 0; event = 0; down = 0; before = '' }
+    foreach ($key in $row.Keys) { $case[$key] = $row[$key] }
+    $state = Join-Path $dir (++$number)
+    New-Item -ItemType Directory (Join-Path $state 'events') | Out-Null
+    $since = Get-Date
+    if ($case.event) {
+        [IO.File]::WriteAllText((Join-Path $state "events\$($case.event).last"), [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    }
+    $before = $calm.Clone()
+    if ($case.before) { $before[$case.before] = $true }
+    $said = [string](Test-ReleaseHealth $since 0 $before $state)
+    $ok = if ($case.want) { $said -like "*$($case.want)*" } else { -not $said }
+    Check $ok "case ${number}: wanted '$($case.want)', and it said '$said'"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn an_agent_that_is_not_installed_is_stopped_and_has_no_version() {
+    let script = r#"
+$ProductName = 'HyperI No Such Product'
+Check ($null -eq (Get-InstalledVersion)) 'a product that is not installed has a version'
+$trouble = Get-Trouble -StateFolder $dir
+Check $trouble.Stopped 'a missing service counts as stopped'
+Check (-not ($trouble.Failing -or $trouble.ConfigRefused -or $trouble.SinkFailing)) 'nothing else is wrong with it'
+Check (-not (Wait-ServiceRunning 0)) 'a missing service runs'
+$AgentExe = (Get-Process -Id $PID).Path
+Check ((Get-ExeVersion).Major -ge 6) "powershell.exe has version $(Get-ExeVersion)"
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn a_rollback_never_reads_or_writes_through_a_link_in_the_state_folder() {
+    let script = r#"
+$cursors = Join-Path $dir 'cursors'
+New-Item -ItemType Directory $cursors | Out-Null
+$file = Join-Path $cursors 'cursors.json'
+$copy = Join-Path $dir 'copy'
+$other = Join-Path $dir 'other'
+[IO.File]::WriteAllText($copy, 'saved')
+[IO.File]::WriteAllText($other, 'not ours')
+
+[IO.File]::WriteAllText($file, 'newer')
+Assert-NoLink $dir $file
+Restore-StateFile $copy $file $dir
+Check ([IO.File]::ReadAllText($file) -eq 'saved') 'the file was not put back'
+
+foreach ($name in $file, "$file.rollback") {
+    [IO.File]::Delete($name)
+    New-Item -ItemType HardLink -Path $name -Value $other | Out-Null
+}
+$refused = ''
+try { Assert-NoLink $dir $file } catch { $refused = $_.Exception.Message }
+Check ($refused -like '*hard link*') "a hard link was read: '$refused'"
+Restore-StateFile $copy $file $dir
+Check ([IO.File]::ReadAllText($file) -eq 'saved') 'the file was not put back over a hard link'
+Check ([IO.File]::ReadAllText($other) -eq 'not ours') 'the restore wrote through a hard link'
+Check (-not (Test-Path "$file.rollback")) 'the pending file was left behind'
+
+[IO.File]::Delete($file)
+Restore-StateFile $copy $file $dir
+Check ([IO.File]::ReadAllText($file) -eq 'saved') 'a file the newer release removed was not put back'
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn a_registration_keeps_the_sites_feed_and_drops_the_space_the_msi_adds() {
+    let script = r#"
+$SettingsFile = Join-Path $dir 'update-settings.json'
+$DefaultHealthWindowSeconds = 900
+$Channel = 'release'; $Ring = ''; $StateFolder = 'C:\state\.'
+$DefaultFeed = 'https://example.invalid/latest'; $DefaultUpdateKey = @('AAAA')
+foreach ($case in @(@{ feed = ' '; key = ''; want = '' }, @{ feed = 'D:\feed\ '; key = 'BBBB'; want = 'D:\feed\' }, @{ feed = ' '; key = ''; want = 'D:\feed\' })) {
+    $Feed = $case.feed; $UpdateKey = @($case.key)
+    Save-UpdateSettings
+    $settings = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
+    Check ($settings.feed -eq $case.want) "'$($case.feed)' was saved as '$($settings.feed)'"
+}
+Check (@($settings.keys) -contains 'BBBB') 'the key of the site was lost'
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn trouble_before_an_install_is_a_failure_in_the_last_day_or_an_outage_still_open() {
+    let script = r#"
+function Get-AgentEvents { }
+# (event id, hours ago) pairs, then whether the service and the sink count as failing.
+$cases = @(
+    @{ events = @(); failing = $false; sink = $false },
+    @{ events = @(, @(3, 20)); failing = $true; sink = $false },
+    @{ events = @(, @(3, 30)); failing = $false; sink = $false },
+    @{ events = @(, @(10, 1)); failing = $false; sink = $true },
+    @{ events = @(@(10, 1), @(11, 2)); failing = $false; sink = $true },
+    @{ events = @(@(10, 12), @(11, 11)); failing = $false; sink = $false },
+    @{ events = @(, @(10, 30)); failing = $false; sink = $false }
+)
+$number = 0
+foreach ($case in $cases) {
+    $state = Join-Path $dir (++$number)
+    foreach ($event in $case.events) { Set-EventTime $state $event[0] $event[1] }
+    $trouble = Get-Trouble -StateFolder $state
+    Check ($trouble.Failing -eq $case.failing) "case ${number}: failing is $($trouble.Failing)"
+    Check ($trouble.SinkFailing -eq $case.sink) "case ${number}: the sink failing is $($trouble.SinkFailing)"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn a_release_whose_rollback_was_tried_is_not_installed_again() {
+    let script = r#"
+# The new release's service stops, so each case is rolled back. `second` is what the rollback leaves.
+$cases = @(
+    @{ what = 'a rollback that works'; code = 0; second = @('1.0.0', '1.0.0', $true); state = 'rolled_back'; below = $true; said = '44: Rolled 1.0.1 back' },
+    @{ what = 'one that ends at the next restart'; code = 3010; second = @('1.0.0', '1.0.1', $true); state = 'current'; below = $false; said = '44: *next restart' },
+    @{ what = 'one whose service does not start'; code = 0; second = @('1.0.0', '1.0.0', $false); state = 'rolled_back'; below = $true; said = '40: *service does not run' },
+    @{ what = 'one that ends at a restart with no service'; code = 3010; second = @('1.0.0', '1.0.0', $false); state = 'rolled_back'; below = $true; said = '40: *service does not run' },
+    @{ what = 'one that leaves the new program'; code = 0; second = @('1.0.0', '1.0.1', $true); state = 'current'; below = $false; said = '40: *left the program at 1.0.1' },
+    @{ what = 'one Windows Installer refuses'; code = 1603; second = @('1.0.1', '1.0.1', $true); state = 'current'; below = $false; said = '40: *exited 1603' }
+)
+foreach ($case in $cases) {
+    $world = New-World @{ codes = @(0, $case.code); after = @(@('1.0.1', '1.0.1', $false), $case.second); minimum = '1.0.1' }
+    $threw = Invoke-Run
+    $what = "$($case.what): '$threw' $($world.events -join ' | ')"
+    Check ([bool]$threw -eq ($case.said -like '40*')) "$what threw or not"
+    Check (@($world.events | Where-Object { $_ -like "$($case.said)*" }).Count -eq 1) "$what lacks $($case.said)"
+    foreach ($time in 'then', 'at the next run') {
+        $status = Get-Status
+        Check ($status.state -eq $case.state) "$what has state $($status.state) $time"
+        Check ($status.below_minimum_safe -eq $case.below) "$what has below $($status.below_minimum_safe) $time"
+        if ($world.listed -eq '1.0.1') { break }
+        Check ($status.rolled_back_from -eq '1.0.1') "$what was not recorded as rolled back $time"
+        Check ((Invoke-Run) -eq '' -and $world.calls -eq 2) "$what installed the release again"
+    }
+    if ($world.listed -eq '1.0.1') { Check ($status.rolled_back_from -eq '1.0.1') "$what was not recorded as rolled back" }
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{UPDATE_RUN}{script}"));
+}
+
+#[test]
+fn event_41_names_what_was_not_checked() {
+    let script = r#"
+$cases = @(
+    @{ what = 'a calm agent'; want = '41: Installed 1.0.1 over 1.0.0.' },
+    @{ what = 'a stopped agent'; running = $false; want = '41: *was not watched.' },
+    @{ what = 'a crash and an outage'; events = 3, 10; want = '41: *Not checked*a crash or error stop, a failing sink.' },
+    @{ what = 'an install that ends at a restart'; code = 3010; want = '41: *at the next restart*' }
+)
+foreach ($row in $cases) {
+    $case = @{ running = $true; events = @(); code = 0 }
+    foreach ($key in $row.Keys) { $case[$key] = $row[$key] }
+    $world = New-World @{ running = $case.running; codes = @(, $case.code); after = @(, @('1.0.1', '1.0.1', $case.running)) }
+    foreach ($id in $case.events) { Set-EventTime $world.folder $id 1 }
+    $threw = Invoke-Run
+    $said = $world.events -join ' | '
+    Check (-not $threw -and $said -like $case.want) "$($case.what): '$threw' $said"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{UPDATE_RUN}{script}"));
+}

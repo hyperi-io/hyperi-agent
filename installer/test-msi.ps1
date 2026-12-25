@@ -59,14 +59,14 @@ function WaitFor([scriptblock] $done, [int] $seconds, [string] $what) {
     throw "FAILED: $what within $seconds s"
 }
 
+$UninstallKeys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 function Get-AgentVersion {
     # An install or rollback still finishing can delete an Uninstall key mid-read, so that read is retried.
     for ($try = 1; ; $try++) {
         try {
-            $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-                Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'HyperI Agent' } |
-                Select-Object -First 1
-            if ($entry) { return $entry.DisplayVersion }
+            foreach ($key in Get-ChildItem $UninstallKeys) {
+                if ($key.GetValue('DisplayName') -eq 'HyperI Agent') { return $key.GetValue('DisplayVersion') }
+            }
             return ''
         } catch {
             if ($try -ge 10) { throw }
@@ -74,6 +74,14 @@ function Get-AgentVersion {
         }
     }
 }
+
+# The version in the exe on disk, which Windows Installer compares when it decides what to replace.
+function Get-ExeVersion {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Bin)
+    '{0}.{1}.{2}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart
+}
+$FirstVersion = [regex]::Match((Split-Path $First -Leaf), '\d+\.\d+\.\d+').Value
+$SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
 
 function RuleFor([string] $path, [string] $sid) {
     (Get-Acl $path).Access | Where-Object {
@@ -106,8 +114,19 @@ foreach ($name in $ShippedOff) { $OriginalOn[$name] = ChannelOn $name }
 # install or a site's own grant. The install and every upgrade after it find it a member.
 Add-LocalGroupMember -SID $EventLogReaders -Member $ServiceSid -ErrorAction Stop
 
+# What a user could leave where the state goes, before the install makes the folder its own.
+$planted = Join-Path $Data 'state\cursors'
+New-Item -ItemType Directory -Force $planted | Out-Null
+& icacls.exe $planted /setowner '*S-1-5-32-545' | Out-Null
+
 $BeforeInstall = Get-Date
 Msiexec 'i' $First 'install.log'
+$aside = @(Get-ChildItem (Join-Path $Data 'state') -Filter 'cursors.*.untrusted')
+Check ($aside.Count -eq 1) "the install set aside the folder a user owned (found $($aside.Count))"
+Check ((Get-ExeVersion) -eq $FirstVersion) "the exe is $FirstVersion (found $(Get-ExeVersion))"
+foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
+    Check ((Get-Item (Join-Path (Split-Path $Bin) $name)).Length -gt 1000) "the install placed $name"
+}
 $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
 Check ($selection -eq 6) "the install placed the three levels and the three overlays (found $selection)"
 foreach ($name in $Channels) {
@@ -202,6 +221,7 @@ $gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
 
 Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the account is already in Event Log Readers before the upgrade'
 Msiexec 'i' $Second 'upgrade.log'
+Check ((Get-ExeVersion) -eq $SecondVersion) "the upgrade put in the $SecondVersion exe (found $(Get-ExeVersion))"
 Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the upgrade kept the account in Event Log Readers'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
@@ -226,13 +246,13 @@ $p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'downgrade-
 Check ($p.ExitCode -eq 1603) "an older MSI over a newer agent fails (exit $($p.ExitCode))"
 Check (Select-String -Path 'downgrade-refused.log' -SimpleMatch -Pattern 'A newer HyperI Agent is already installed' -Quiet) 'the log says a newer agent is installed'
 Msiexec 'i' $First 'downgrade.log' @('ALLOWDOWNGRADE=1')
+Check ((Get-ExeVersion) -eq $FirstVersion) "the downgrade put back the $FirstVersion exe (found $(Get-ExeVersion))"
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a downgrade with ALLOWDOWNGRADE=1'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the downgrade kept the config'
 
 # An upgrade that fails after the new files and service are in leaves the installed agent as it
 # was. With the config gone, ENDPOINT makes the install write one, and a plain http endpoint
 # fails that write.
-$FirstVersion = [regex]::Match((Split-Path $First -Leaf), '\d+\.\d+\.\d+').Value
 $ConfigKeep = Join-Path $env:SystemDrive 'hyperi-agent-config.keep'
 Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $ConfigKeep
 Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
@@ -278,6 +298,7 @@ foreach ($name in $ShippedOff) {
     $on = ChannelOn $name
     Check ($on -eq $OriginalOn[$name]) "the uninstall left $name as it was (was $($OriginalOn[$name]), now $on)"
 }
+Check (-not (Test-Path 'HKLM:\SOFTWARE\HyperI')) 'the uninstall removed its record of the channels it changed'
 
 # A drive with less than the 200 MB of headroom the state folder needs refuses the install and
 # says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.
@@ -309,9 +330,10 @@ try {
 # the Application log. It leaves a held release and one this host's ring isn't offered yet, puts
 # the previous release back when the new one stops in its health window, then skips that version.
 # Below minimum_safe it installs past the ring wait. The keys are throwaway.
-$SecondVersion = [regex]::Match((Split-Path $Second -Leaf), '\d+\.\d+\.\d+').Value
 $feedRoot = Join-Path $env:SystemDrive 'hyperi-agent-feed'
 $feedDir = Join-Path $feedRoot 'latest'
+# A site can end its feed folder in a backslash, which must not swallow the arguments after it.
+$siteFeed = "$feedDir\"
 New-Item -ItemType Directory -Force $feedDir | Out-Null
 $updateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $otherKey = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
@@ -380,7 +402,7 @@ function Get-AgentEventText([datetime] $since) {
 }
 
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
-Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=`"$feedDir`"", "UPDATEKEY=$modulus", 'UPDATERING=50')
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
@@ -388,7 +410,7 @@ Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as
 Check ($task.Actions[0].Arguments -notmatch 'Feed|UpdateKey') 'the task carries neither the feed nor the keys'
 $settings = Get-Content -Raw $SettingsFile | ConvertFrom-Json
 $channel = $settings.channel
-Check ($channel -and (@($settings.keys) -contains $modulus) -and $settings.feed -eq $feedDir) 'the settings hold the site''s feed and key and the build''s channel'
+Check ($channel -and (@($settings.keys) -contains $modulus) -and $settings.feed -eq $siteFeed) 'the settings hold the site''s feed and key and the build''s channel'
 Check ($settings.ring -eq 50) "the settings hold UPDATERING (found $($settings.ring))"
 Check ((Resolve-Path $settings.stateFolder).Path.TrimEnd('\') -eq (Join-Path $Data 'state')) "the settings name the state folder (found $($settings.stateFolder))"
 Check ($settings.healthWindowSeconds -eq 900) "the health window is 15 minutes (found $($settings.healthWindowSeconds))"
@@ -410,10 +432,36 @@ $defaultKeys = if (@($settings.defaultKeys).Count) { @($settings.defaultKeys) -j
 & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UpdateScript -Register -DefaultFeed 'https://example.invalid/latest' -DefaultUpdateKey 'AAAA' -Channel $channel
 Check ($LASTEXITCODE -eq 0) 'a registration with new defaults succeeds'
 $after = Get-Content -Raw $SettingsFile | ConvertFrom-Json
-Check ((@($after.keys) -contains $modulus) -and $after.feed -eq $feedDir) 'a registration given no feed or key keeps the site''s'
+Check ((@($after.keys) -contains $modulus) -and $after.feed -eq $siteFeed) 'a registration given no feed or key keeps the site''s'
 Check ((@($after.defaultKeys) -contains 'AAAA') -and $after.defaultFeed -eq 'https://example.invalid/latest') 'it takes the package''s new defaults'
 & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UpdateScript -Register -DefaultFeed $settings.defaultFeed -DefaultUpdateKey $defaultKeys -Channel $channel
 Check ($LASTEXITCODE -eq 0) 'the original defaults are restored'
+
+# A repair, which a standard user can start, takes none of the site's values from its command line.
+$settingsBefore = Get-Content -Raw $SettingsFile
+Msiexec 'fa' $First 'repair.log' @('UPDATEFEED=C:\elsewhere', 'UPDATEKEY=AAAA', 'UPDATERING=0')
+Check ((Get-Content -Raw $SettingsFile) -eq $settingsBefore) 'a repair with another feed, key and ring left the settings alone'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a repair'
+
+# Releases before this one registered the task with Windows' default of mains power alone.
+function Get-BatteryLimits {
+    $s = (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').Settings
+    $s.DisallowStartIfOnBatteries -or $s.StopIfGoingOnBatteries
+}
+Check (-not (Get-BatteryLimits)) 'the task runs on battery'
+$limited = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+$limited.Settings.DisallowStartIfOnBatteries = $true
+$limited.Settings.StopIfGoingOnBatteries = $true
+Set-ScheduledTask -InputObject $limited | Out-Null
+Check (Get-BatteryLimits) 'the task is limited to mains power, as an older release left it'
+
+# Another product's malformed entry: a DWORD of one byte, which Get-ItemProperty throws on.
+$malformed = 'hyperi-agent-test-malformed'
+$regFile = Join-Path $env:TEMP 'hyperi-agent-malformed.reg'
+@('Windows Registry Editor Version 5.00', '', "[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$malformed]", '"NoModify"=hex(4):01') |
+    Set-Content -Encoding unicode $regFile
+Invoke-Bounded reg.exe @('import', "`"$regFile`"") 60 'reg import' | Out-Null
+Check (Test-Path (Join-Path $UninstallKeys $malformed)) 'another product has a malformed Uninstall entry'
 
 foreach ($case in @(
         @{ change = @{ sha384 = ('0' * 96) }; signer = $updateKey; reason = 'has SHA-384'; what = 'a wrong hash' },
@@ -441,6 +489,7 @@ $result = Invoke-UpdateTask
 Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a held release is not installed (task result $result)"
 Check ((Get-UpdateStatus).state -eq 'held' -and (Get-UpdateStatus).latest -eq $SecondVersion) 'the status says held, with the feed''s version'
 Check ((Get-AgentEventText $started) -like '*a bad release under test*') 'the hold''s reason is in the Application log'
+Check (-not (Get-BatteryLimits)) 'a run of the task lifted the mains power limit'
 
 # Bucket 50 waits while the stage reached offers 50 percent, whatever a later stage offers.
 $stages = @(@{ from = (UtcIn -2); percent = 10 }, @{ from = (UtcIn -1); percent = 50 }, @{ from = (UtcIn 1); percent = 100 })
@@ -466,6 +515,7 @@ try {
 }
 Stop-Service $Service
 $result = Wait-UpdateTask $before
+Check ((Get-ExeVersion) -eq $firstVersion) "the rollback put back the $firstVersion exe (found $(Get-ExeVersion))"
 if ((Get-AgentVersion) -ne $firstVersion) { Write-Host "the update task said: $(Get-AgentEventText $started)" }
 Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a release that stops in its health window is rolled back to $firstVersion (task result $result, found $(Get-AgentVersion))"
 WaitFor { (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 60 'the service runs after the rollback'
@@ -477,7 +527,14 @@ $result = Invoke-UpdateTask
 Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion -and (Get-UpdateStatus).state -eq 'rolled_back') "the rolled-back release is skipped (task result $result)"
 
 # Below minimum_safe the release goes in past the ring wait. The status file stands in for a feed
-# that names a later release, which ends the skip.
+# that names a later release, which ends the skip. The agent already refuses its config and runs
+# on the last good one, which it reports at every start and is no fault of the new release.
+$goodConfig = Get-Content -Raw (Join-Path $Data 'agent.yaml')
+Add-Content -Encoding ascii (Join-Path $Data 'agent.yaml') 'not_a_setting: true'
+$refusedAt = Join-Path $Data 'state\events\30.last'
+$refusedBefore = if (Test-Path $refusedAt) { Get-Content -Raw $refusedAt } else { '' }
+Restart-Service $Service
+WaitFor { (Test-Path $refusedAt) -and (Get-Content -Raw $refusedAt) -ne $refusedBefore } 60 'the agent refuses its config before the update'
 Remove-Item -LiteralPath $StatusFile
 Set-UpdateSetting 'ring' 99
 Write-Feed $updateKey @{ rollout = $stages; minimum_safe = $SecondVersion }
@@ -487,9 +544,36 @@ if ($result -ne 0) { Write-Host "the update task said: $(Get-AgentEventText $sta
 Check ($result -eq 0) "a host below minimum_safe takes the release past its ring (task result $result)"
 Check ((Get-AgentVersion) -eq $SecondVersion) "the update installed $SecondVersion (found $(Get-AgentVersion))"
 Check ((Get-AgentEventText $started) -like "*below the minimum safe version $SecondVersion*") 'being below minimum_safe is in the Application log'
+Check ((Get-AgentEventText $started) -like '*Not checked*a refused config*') 'the config refused before the update is named as not checked'
 $status = Get-UpdateStatus
 Check ($status.state -eq 'current' -and $status.latest -eq $SecondVersion -and -not $status.below_minimum_safe) 'the status says current, with the feed''s version, for the heartbeat'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the update'
+[IO.File]::WriteAllText((Join-Path $Data 'agent.yaml'), $goodConfig)
+Restart-Service $Service
+
+# A rollback Windows Installer refuses leaves the newer release installed and running. The first
+# release stands in for the installed one, published with a file that is not an MSI.
+Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs before the second update'
+Set-UpdateSetting 'ring' 0
+$notAnMsi = Join-Path $previousDir 'hyperi-agent-broken.msi'
+Set-Content -Encoding ascii $notAnMsi 'not an MSI'
+Write-SignedJson (Join-Path $previousDir 'feed.json') @{
+    version = $firstVersion; msi = 'hyperi-agent-broken.msi'; channel = $channel; expires = UtcIn 1
+    sha384 = (Get-FileHash -LiteralPath $notAnMsi -Algorithm SHA384).Hash
+} $updateKey
+Write-Feed $updateKey
+$started = Get-Date
+$before = Start-UpdateTask
+WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion again"
+Stop-Service $Service
+$result = Wait-UpdateTask $before
+Check ($result -ne 0 -and (Get-AgentVersion) -eq $SecondVersion) "a rollback that fails leaves $SecondVersion installed (task result $result)"
+Check ((Get-AgentEventText $started) -like "*putting $firstVersion back failed*") 'the failed rollback is in the Application log'
+$status = Get-UpdateStatus
+Check ($status.state -eq 'current' -and $status.rolled_back_from -eq $SecondVersion) "the status has $SecondVersion installed and its rollback (found $($status.state), $($status.rolled_back_from))"
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a failed rollback'
+Remove-Item -LiteralPath (Join-Path $UninstallKeys $malformed)
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the update kept the config'
 Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kept the cursors'
 Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the update kept its task'
@@ -562,15 +646,22 @@ $listener.Stop()
 
 # An endpoint the agent would refuse fails the install and leaves no config behind.
 Remove-Item -LiteralPath $Config
-$p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (install-bad-endpoint.log)'
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ADDLOCAL=Agent,UpdateTask', "UPDATEKEY=$modulus", 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (install-bad-endpoint.log)'
 Check ($p.ExitCode -eq 1603) "a plain http ENDPOINT fails the install (exit $($p.ExitCode))"
 Check (-not (Test-Path $Config)) 'the failed install wrote no config'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the failed install left no service'
+Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the failed install left no update task'
+$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
+Check (-not ($members -contains $ServiceSid)) 'the failed install left Event Log Readers'
+foreach ($name in $Channels) { Check ((ChannelAccess $name) -eq $OriginalAccess[$name]) "the failed install restored the access on $name" }
+foreach ($name in $ShippedOff) { Check ((ChannelOn $name) -eq $OriginalOn[$name]) "the failed install left $name as it was" }
 
 # With neither a config nor ENDPOINT, the install succeeds and the service waits for a config.
 Msiexec 'i' $First 'install-no-config.log'
 Check (-not (Test-Path $Config)) 'an install without ENDPOINT writes no config'
 Check ((Get-Service $Service).Status -eq 'Stopped') 'the service waits for a config'
+Msiexec 'fa' $First 'repair-endpoint.log' @('ENDPOINT=https://elsewhere.example/ingest')
+Check (-not (Test-Path $Config)) 'a repair with ENDPOINT writes no config'
 
 # A handle through a share belongs to the kernel, which Windows Installer can't close, so this
 # uninstall needs a restart. It must say so with 3010, and 1641 means Windows is going down.

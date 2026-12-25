@@ -20,7 +20,7 @@ Opening the MSI shows the licence, an accept box and an Install button, and `/qn
 
 Opened from a browser download, the unsigned MSI gets a SmartScreen warning: More info, then Run anyway. Check it first with `Get-FileHash hyperi-agent-<version>.msi` against the SHA-256 the release page shows.
 
-With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file:
+With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. A repair ignores both:
 
 ```powershell
 msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
@@ -34,16 +34,20 @@ msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.exa
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`.
+A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`. An MSI up to 0.3.11 needs `REINSTALLMODE=amus` too, or Windows lists the old version and keeps the newer program. <!-- prose-disable-line DOC-AGE-1 -->
 
-`ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release from HyperI's feed, with the key the MSI was built with. `UPDATEFEED` and `UPDATEKEY=<base64 RSA modulus>` point it at a site's own feed. It installs a release only when:
+## Windows updates
+
+`ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release from HyperI's feed, with the key the MSI was built with. `UPDATEFEED` and `UPDATEKEY=<base64 RSA modulus>` point it at a site's own feed. Set them on an install or upgrade, or as an administrator, as a repair ignores them. It installs a release only when:
 
 - `feed.json` carries a valid signature from a pinned key
 - `feed.json` names the MSI's channel
 - `feed.json` has not expired
 - the MSI matches the SHA-384 in `feed.json`, or the SHA-256 where a feed has that alone
 
-The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes.
+The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`. It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. To go back it fetches the installed release from a `v<version>` folder beside the feed's own, with that release's `feed.json`, signature and MSI. A site feed without that folder has no rollback, and event 41 says so.
+
+`msiexec /x hyperi-agent-<version>.msi /qn /norestart`, or Add or Remove Programs, uninstalls it. The config stays in `C:\ProgramData\HyperI\Agent`, and so does the state.
 
 ## Linux
 
@@ -57,6 +61,7 @@ sudo sh install.sh
 The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries.
 
 - Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
+- Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state.
 - Removing the package keeps the config, the state and the user.
 - A first deb or rpm install, and any tarball install, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
@@ -71,7 +76,7 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/macos/latest/install.sh
 sudo sh install.sh
 ```
 
-It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
+It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The daemon starts once a config or managed profile is there. Running a newer `install.sh` upgrades it. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
 
 Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 

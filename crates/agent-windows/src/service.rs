@@ -342,8 +342,9 @@ fn serve() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Answers one control from the service control manager: a stop or shutdown cancels `stop`, a
-/// parameter change asks for a config reload, and the rest are not taken.
+/// Answers one control from the service control manager: a stop, or the notice before the host
+/// shuts down, cancels `stop`, a parameter change asks for a config reload, and the rest are not
+/// taken.
 fn handle_control(
     control: ServiceControl,
     registered: &OnceLock<ServiceStatusHandle>,
@@ -351,7 +352,7 @@ fn handle_control(
     reload: &ReloadRequest,
 ) -> ServiceControlHandlerResult {
     match control {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
+        ServiceControl::Stop | ServiceControl::Preshutdown => {
             if let Some(handle) = registered.get() {
                 let _ = handle.set_service_status(status(ServiceState::StopPending, 0));
             }
@@ -369,9 +370,10 @@ fn handle_control(
 
 fn status(state: ServiceState, exit: u32) -> ServiceStatus {
     let (controls_accepted, checkpoint, wait_hint) = match state {
+        // Windows ends a service about 5 s into a plain shutdown, whatever its wait hint.
         ServiceState::Running => (
             ServiceControlAccept::STOP
-                | ServiceControlAccept::SHUTDOWN
+                | ServiceControlAccept::PRESHUTDOWN
                 | ServiceControlAccept::PARAM_CHANGE,
             0,
             Duration::ZERO,
@@ -438,20 +440,24 @@ mod tests {
         );
         assert!(!stop.is_cancelled());
 
-        assert_matches!(
-            handle(ServiceControl::Stop),
-            ServiceControlHandlerResult::NoError
-        );
-        assert!(stop.is_cancelled(), "a stop cancels the token");
+        for control in [ServiceControl::Stop, ServiceControl::Preshutdown] {
+            let stop = CancellationToken::new();
+            assert_matches!(
+                handle_control(control, &registered, &stop, &reload),
+                ServiceControlHandlerResult::NoError
+            );
+            assert!(stop.is_cancelled(), "{control:?} cancels the token");
+        }
     }
 
     #[test]
-    fn a_running_service_accepts_a_parameter_change_and_a_stopping_one_takes_nothing() {
+    fn a_running_service_is_told_before_a_shutdown_and_a_stopping_one_takes_nothing() {
         let running = status(ServiceState::Running, 0);
-        assert!(
-            running
-                .controls_accepted
-                .contains(ServiceControlAccept::PARAM_CHANGE)
+        assert_eq!(
+            running.controls_accepted,
+            ServiceControlAccept::STOP
+                | ServiceControlAccept::PRESHUTDOWN
+                | ServiceControlAccept::PARAM_CHANGE
         );
         let stopping = status(ServiceState::StopPending, 0);
         assert!(stopping.controls_accepted.is_empty());

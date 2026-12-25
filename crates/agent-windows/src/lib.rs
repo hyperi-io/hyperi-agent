@@ -9,8 +9,9 @@
 //! Windows host facts, default paths and the Event Log source.
 //!
 //! The parsing modules build on every OS so their tests run anywhere. The handles and the
-//! reader are Windows-only, and `ffi` holds every `unsafe` call. The service catalogue reads
-//! the host through a trait, so only its registry reader is Windows-only.
+//! reader are Windows-only, and `ffi` holds the Event Log's `unsafe` calls, as each of the other
+//! Windows modules holds its own. The service catalogue reads the host through a trait, so only
+//! its registry reader is Windows-only.
 
 #![deny(unsafe_code)]
 

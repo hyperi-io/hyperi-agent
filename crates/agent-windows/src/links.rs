@@ -12,10 +12,10 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::ffi::OsStringExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
 
 use agent_core::file_tail::LinkCheck;
@@ -113,6 +113,34 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
     }
 }
 
+/// `path` for a Win32 call, NUL-terminated. A long one gets the `\\?\` prefix that lifts the
+/// call's limit of 260 characters, as the standard library gives the paths it opens.
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
+    // A new folder's limit, the shortest Windows has.
+    const LONG: usize = 248;
+    let full = if path.as_os_str().len() < LONG {
+        None
+    } else {
+        std::path::absolute(path).ok()
+    };
+    let kind = match full.as_ref().and_then(|p| p.components().next()) {
+        Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+        _ => None,
+    };
+    // The prefix takes the place of a share's two leading backslashes.
+    let (prefix, replaced) = match kind {
+        Some(Prefix::Disk(_)) => (r"\\?\", 0),
+        Some(Prefix::UNC(..)) => (r"\\?\UNC\", 2),
+        _ => ("", 0),
+    };
+    let path = full.as_deref().unwrap_or(path).as_os_str();
+    prefix
+        .encode_utf16()
+        .chain(path.encode_wide().skip(replaced))
+        .chain(Some(0))
+        .collect()
+}
+
 /// How many hard links the open file has.
 ///
 /// # Errors
@@ -120,4 +148,43 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
 /// Returns the error from `GetFileInformationByHandle`.
 pub fn hard_links(file: &File) -> io::Result<u32> {
     Ok(crate::file_identity::handle_info(file)?.nNumberOfLinks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_long_path_gets_the_prefix_that_lifts_the_limit() {
+        let long = "d".repeat(250);
+        let short = r"C:\logs\app.log";
+        // (path, prefix, what follows it).
+        let cases = [
+            (short.to_owned(), "", short.to_owned()),
+            (
+                format!(r"C:\{long}\app.log"),
+                r"\\?\",
+                format!(r"C:\{long}\app.log"),
+            ),
+            (
+                format!("C:/{long}/app.log"),
+                r"\\?\",
+                format!(r"C:\{long}\app.log"),
+            ),
+            (
+                format!(r"\\srv\share\{long}\app.log"),
+                r"\\?\UNC\",
+                format!(r"srv\share\{long}\app.log"),
+            ),
+            (
+                format!(r"\\?\C:\{long}\app.log"),
+                r"\\?\",
+                format!(r"C:\{long}\app.log"),
+            ),
+        ];
+        for (path, prefix, rest) in cases {
+            let text = String::from_utf16(&wide_path(Path::new(&path))).unwrap();
+            assert_eq!(text, format!("{prefix}{rest}\0"), "{path}");
+        }
+    }
 }

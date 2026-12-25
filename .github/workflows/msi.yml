@@ -66,7 +66,6 @@ jobs:
           exit 1
 
       - name: Install uv
-        if: inputs.release-version != ''
         # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
@@ -78,11 +77,16 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release-version }}
         run: |
-          uvx --python 3.15 hyperi-ci stamp-version "$env:RELEASE_VERSION" --no-stamp-cmd
+          # hyperi-ci's dependencies are a week old at least, as its own workflows ask.
+          uvx --python 3.15 --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci stamp-version "$env:RELEASE_VERSION" --no-stamp-cmd
           cargo update --workspace
 
       - name: Build the agent
         run: cargo build --release --locked --features mimalloc
+
+      # The licences of the crates in the binary, which the MSI carries beside it.
+      - name: Write THIRD-PARTY-NOTICES
+        run: uvx --python 3.15 --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci licenses notices --output target/release/THIRD-PARTY-NOTICES
 
       # The runner has the Visual C++ runtime, and a clean server does not. -products * finds Build
       # Tools as well as Visual Studio, as a self-hosted runner may carry only Build Tools.
@@ -116,8 +120,10 @@ jobs:
           wix extension add -acceptEula wix7 --global WixToolset.UI.wixext/7.0.1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # The same binary twice, the second a patch version on, to test a major upgrade. The feed
-      # the update task defaults to follows the release channel, as hyperi-ci's R2 paths do.
+      # The second MSI is a patch version on, to test an upgrade and a downgrade. Windows Installer
+      # compares the exe's own version, so the second holds a copy with that version written into
+      # its version resource. The feed the update task defaults to follows the release channel, as
+      # hyperi-ci's R2 paths do.
       - name: Build the MSIs
         id: build
         shell: powershell
@@ -130,9 +136,23 @@ jobs:
           $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
           # The public key the update task checks feed.json against. `none` until one is committed.
           $updateKey = if (Test-Path installer\update-key.txt) { (Get-Content -Raw installer\update-key.txt).Trim() } else { 'none' }
-          foreach ($version in $v, $next) {
+          New-Item -ItemType Directory -Force target\next | Out-Null
+          Copy-Item target\release\THIRD-PARTY-NOTICES target\next
+          $exe = [IO.File]::ReadAllBytes("$PWD\target\release\hyperi-agent.exe")
+          # VS_FIXEDFILEINFO starts with its signature and struct version, and holds the patch
+          # version as two bytes from byte 14.
+          $mark = -join [char[]](0xBD, 0x04, 0xEF, 0xFE, 0, 0, 1, 0)
+          $at = [Text.Encoding]::GetEncoding(28591).GetString($exe).IndexOf($mark, [StringComparison]::Ordinal)
+          if ($at -lt 0) { throw 'hyperi-agent.exe has no version resource' }
+          [BitConverter]::GetBytes([uint16]([int]$parts[2] + 1)).CopyTo($exe, $at + 14)
+          [IO.File]::WriteAllBytes("$PWD\target\next\hyperi-agent.exe", $exe)
+          foreach ($build in @($v, 'release'), @($next, 'next')) {
+            $version, $folder = $build
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo("$PWD\target\$folder\hyperi-agent.exe")
+            $found = '{0}.{1}.{2}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart
+            if ($found -ne $version) { throw "target\$folder\hyperi-agent.exe is version $found, not $version" }
             wix build -acceptEula wix7 -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext `
-              -d Version=$version -d BinDir=target\release `
+              -d Version=$version -d BinDir="target\$folder" `
               -d FeedUrl="https://downloads.hyperi.io/$prefix/latest" -d UpdateKey="$updateKey" -d Channel="$channel" `
               -o "hyperi-agent-$version.msi" installer\hyperi-agent.wxs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -163,10 +183,10 @@ jobs:
 
       - name: Install, upgrade and uninstall
         shell: powershell
-        # The test takes about 4 minutes. The watcher ends one that hangs, which this limit doesn't.
+        # The test takes about 7 minutes. The watcher ends one that hangs, which this limit doesn't.
         timeout-minutes: 25
         run: |
-          Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 12'
+          Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
           .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
 
       - name: Keep the MSI and the installer logs
@@ -287,9 +307,9 @@ jobs:
           echo "$RUNNER_TEMP/pwsh" >> "$GITHUB_PATH"
           echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
 
-      # Signs the exact bytes the publish job uploads. Without the key the feed goes out
-      # unsigned, and the update task refuses it. The feed names its channel, and expires so a
-      # captured feed cannot hold a host on an old release for good.
+      # Signs the exact bytes the publish job uploads. The feed names its channel, and expires so a
+      # captured feed cannot hold a host on an old release for good. It keeps the live feed's
+      # minimum_safe, which only the Feed workflow changes, once this key verifies that feed.
       - name: Write and sign the feed
         shell: pwsh
         env:
@@ -298,25 +318,41 @@ jobs:
           VERSION: ${{ needs.msi.outputs.version }}
           FIRST: ${{ needs.msi.outputs.first }}
           CHANNEL: ${{ needs.msi.outputs.channel }}
+          PREFIX: ${{ needs.msi.outputs.prefix }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:VERSION -ne $env:RELEASE_VERSION) {
             throw "The tag builds $env:VERSION, not the released $env:RELEASE_VERSION."
           }
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            throw 'UPDATE_SIGNING_KEY is not set, and every host refuses a feed whose signature is not its own.'
+          }
+          $rsa = [Security.Cryptography.RSA]::Create()
+          $rsa.ImportFromPem($env:UPDATE_SIGNING_KEY)
+          $sha384Name = [Security.Cryptography.HashAlgorithmName]::SHA384
+          $padding = [Security.Cryptography.RSASignaturePadding]::Pkcs1
+          $base = "https://downloads.hyperi.io/$env:PREFIX/latest"
+          $minimumSafe = $null
+          $live = Invoke-WebRequest -Uri "$base/feed.json" -OutFile live.json -PassThru -SkipHttpErrorCheck
+          if ($live.StatusCode -eq 200) {
+            Invoke-WebRequest -Uri "$base/feed.json.sig" -OutFile live.json.sig
+            $liveBytes = [IO.File]::ReadAllBytes("$PWD/live.json")
+            $liveSignature = [Convert]::FromBase64String((Get-Content -Raw live.json.sig).Trim())
+            if (-not $rsa.VerifyData($liveBytes, $liveSignature, $sha384Name, $padding)) {
+              throw "$base/feed.json is not signed by this key. Run the Feed workflow, which signs it again, then run this job again."
+            }
+            $minimumSafe = ([Text.Encoding]::UTF8.GetString($liveBytes) | ConvertFrom-Json -AsHashtable).minimum_safe
+          } elseif ($live.StatusCode -ne 404) {
+            throw "$base/feed.json answered $($live.StatusCode), so its minimum_safe could not be kept."
+          }
           $sha384 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash
           # v0.3.8's update task reads sha256 alone.
           $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
           $expires = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-          @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires } |
-            ConvertTo-Json | Set-Content -Encoding ascii feed.json
-          if (-not $env:UPDATE_SIGNING_KEY) {
-            Write-Host '::warning::UPDATE_SIGNING_KEY is not set, so feed.json goes out unsigned and the update task refuses it.'
-            exit 0
-          }
-          $rsa = [Security.Cryptography.RSA]::Create()
-          $rsa.ImportFromPem($env:UPDATE_SIGNING_KEY)
-          $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"),
-            [Security.Cryptography.HashAlgorithmName]::SHA384, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          $feed = @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires }
+          if ($minimumSafe) { $feed.minimum_safe = $minimumSafe }
+          $feed | ConvertTo-Json | Set-Content -Encoding ascii feed.json
+          $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"), $sha384Name, $padding)
           [Convert]::ToBase64String($signature) | Set-Content -Encoding ascii -NoNewline feed.json.sig
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -332,6 +368,10 @@ jobs:
   publish:
     needs: [msi, sign, admx]
     if: "!cancelled() && inputs.release-version != '' && needs.sign.result == 'success' && needs.admx.result == 'success'"
+    # The Feed workflow's group, so it never uploads the feed it read before this one went out.
+    concurrency:
+      group: feed
+      cancel-in-progress: false
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:
@@ -395,8 +435,20 @@ jobs:
           if ($feed.msi -ne $env:FIRST -or $feed.sha384 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash) {
             throw "feed.json does not describe $env:FIRST."
           }
+          # A Feed run since the sign job read the live feed can have changed its minimum_safe.
+          $live = "$env:PREFIX/latest/feed.json"
+          $count = aws s3api list-objects-v2 --bucket bin-repo --prefix $live --query KeyCount --output text --endpoint-url $env:R2_ENDPOINT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ([int]$count -gt 0) {
+            aws s3 cp "s3://bin-repo/$live" live.json --endpoint-url $env:R2_ENDPOINT --only-show-errors
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $minimumSafe = (Get-Content -Raw live.json | ConvertFrom-Json).minimum_safe
+            if ("$minimumSafe" -ne "$($feed.minimum_safe)") {
+              throw "The live feed's minimum_safe is '$minimumSafe' and the signed one has '$($feed.minimum_safe)'. Run the sign job again, which runs this one after it."
+            }
+          }
           $sbom = "hyperi-agent-$env:VERSION.cdx.json"
-          $files = @($env:FIRST, $sbom, 'feed.json') + @(Get-Item feed.json.sig -ErrorAction SilentlyContinue | ForEach-Object Name)
+          $files = @($env:FIRST, $sbom, 'feed.json', 'feed.json.sig')
           foreach ($dir in "v$env:VERSION", 'latest') {
             foreach ($file in $files) {
               aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors

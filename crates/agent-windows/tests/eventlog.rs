@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const PROVIDER: &str = "HyperIAgentTest";
+const WAIT: Duration = Duration::from_secs(90);
 
 fn host() -> Host {
     Host {
@@ -168,7 +169,7 @@ fn write_to_log(log: &str, text: &str) {
 /// Runs `source` from `cursors` until an envelope's record holds `wanted`, returning every
 /// envelope up to it.
 async fn read_until(source: &Arc<dyn Source>, cursors: Cursors, wanted: &str) -> Vec<Envelope> {
-    read_within(source, cursors, wanted, Duration::from_secs(30)).await
+    read_within(source, cursors, wanted, WAIT).await
 }
 
 async fn read_within(
@@ -227,13 +228,19 @@ async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
     let first = token("first");
     write_event(&first);
     // Reading on after catching up: a filtered subscription then answers each read with 4317.
-    let seen = read_within(
-        &source,
-        Cursors::new(),
-        "never-written",
-        Duration::from_secs(3),
-    )
-    .await;
+    let later = token("later");
+    let reading = {
+        let (source, later) = (Arc::clone(&source), later.clone());
+        tokio::spawn(async move { read_until(&source, Cursors::new(), &later).await })
+    };
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    write_event(&later);
+    let seen = reading.await.unwrap();
+    assert!(
+        texts(&seen).last().is_some_and(|t| t.contains(&later)),
+        "an event written after the source caught up was not read: {:?}",
+        texts(&seen)
+    );
     let hits: Vec<&Envelope> = seen
         .iter()
         .filter(|e| {

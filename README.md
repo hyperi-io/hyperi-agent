@@ -87,12 +87,12 @@ sink:
   type: http
   endpoints:
     - url: https://intake.example/ingest
-      auth: { type: bearer, token: '...' }
+      auth: { type: bearer, token_file: /etc/hyperi-agent/token }
 ```
 
 A receiver on a public site, with an RSA or P-256 certificate, also needs `tls: { profile: public-web }` under `sink` ([delivery](docs/delivery.md)).
 
-Put it at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then install. The script adds HyperI's signed apt, dnf, zypper or apk repo and installs from it, and the service starts:
+Put it at `/etc/hyperi-agent/agent.yaml`, writable by root alone. Put the token in `/etc/hyperi-agent/token`, owned by root with mode 0600. Then install. The script adds HyperI's signed apt, dnf, zypper or apk repo and installs from it, and the service starts:
 
 ```bash
 curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
@@ -110,7 +110,7 @@ Windows takes the MSI from the [latest release](https://github.com/hyperi-io/hyp
 
 ## Configuration
 
-One YAML file, as in the quick start. A key the agent does not know is an error naming the file and the key.
+One YAML file, as in the quick start. A key the agent doesn't know is an error naming the file and the key.
 
 Leave `sources` out and the agent picks a default for the OS. On Linux that's the auth and audit logs, the system log and the package logs. On Windows it's the Event Log selection for the host's roles, and on macOS the unified log. Config files and credentials must be writable by root or the agent's account alone.
 
