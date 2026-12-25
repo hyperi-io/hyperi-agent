@@ -215,6 +215,32 @@ async fn a_file_the_source_rejects_shows_as_an_error_with_its_text() {
     running.stop().await;
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_that_cannot_be_listed_is_reported_once() {
+    use agent_core::file_tail::Links;
+
+    let fixture = Fixture::new();
+    // A link to itself refuses a listing for any account, root included.
+    std::os::unix::fs::symlink("loop", fixture.log("loop")).unwrap();
+    let mut tail = fixture.tail_config("loop/*.log");
+    tail.links = Links::Follow;
+    let (running, _stats) = start(&fixture, tail);
+    let failed = || listed(&fixture, "logs").is_some_and(|s| s["errors"] == 1);
+    assert!(
+        eventually(crate::common::WAIT, failed).await,
+        "{:?}",
+        listed(&fixture, "logs")
+    );
+    // Many listings pass at 20 ms each.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let counts = listed(&fixture, "logs").unwrap();
+    let text = counts["last_error"].as_str().unwrap();
+    assert!(text.starts_with("cannot list path: "), "{text}");
+    assert_eq!(counts["errors"], 1, "{counts}");
+    running.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bytes_held_in_a_deleted_file_are_reported_until_the_source_lets_go() {
     let fixture = Fixture::new();

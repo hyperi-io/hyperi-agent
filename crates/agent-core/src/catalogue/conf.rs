@@ -18,13 +18,13 @@ use std::path::{Component, Path, PathBuf};
 use super::probe::{Probe, Unread};
 
 /// Most files one config may pull in through includes.
-const MAX_FILES: usize = 300;
+const MAX_FILES: usize = 2000;
 /// Most text one config and its includes may total.
 const MAX_TOTAL_BYTES: usize = 16 << 20;
 /// Deepest include nesting followed.
 const MAX_DEPTH: usize = 16;
 /// Most files one include pattern may name.
-const MAX_MATCHES: usize = 500;
+const MAX_MATCHES: usize = 2000;
 /// Deepest block nesting parsed.
 pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
 /// Lines of a `TAG:` block searched for its `Default:`.
@@ -98,7 +98,7 @@ impl<'a> Reader<'a> {
         classify: &mut dyn FnMut(&Path, &str) -> Item,
     ) -> Vec<Setting> {
         let mut out = Vec::new();
-        self.file(root, comments, classify, 0, &mut out);
+        self.file(root, comments, classify, (0, ""), &mut out);
         out
     }
 
@@ -107,7 +107,7 @@ impl<'a> Reader<'a> {
         path: &Path,
         comments: &str,
         classify: &mut dyn FnMut(&Path, &str) -> Item,
-        depth: usize,
+        (depth, section): (usize, &str),
         out: &mut Vec<Setting>,
     ) {
         if depth > MAX_DEPTH {
@@ -120,7 +120,8 @@ impl<'a> Reader<'a> {
         let Some(text) = self.read_once(path) else {
             return;
         };
-        let mut section = String::new();
+        // An included file starts in the section its include sits in.
+        let mut section = section.to_owned();
         for line in logical_lines(&text, comments) {
             match classify(path, &line) {
                 Item::Skip => {}
@@ -140,7 +141,7 @@ impl<'a> Reader<'a> {
                         ));
                     }
                     for file in files {
-                        self.file(&file, comments, classify, depth + 1, out);
+                        self.file(&file, comments, classify, (depth + 1, &section), out);
                     }
                 }
             }
@@ -148,12 +149,20 @@ impl<'a> Reader<'a> {
     }
 
     /// The first of `patterns` that names files.
-    pub fn expand_all(&self, patterns: &[PathBuf]) -> Vec<PathBuf> {
-        patterns
-            .iter()
-            .map(|pattern| expand(self.host, pattern))
-            .find(|files| !files.is_empty())
-            .unwrap_or_default()
+    pub fn expand_all(&mut self, patterns: &[PathBuf]) -> Vec<PathBuf> {
+        for pattern in patterns {
+            let (files, cut) = expand_counted(self.host, pattern);
+            if cut {
+                self.passed.notes.push(format!(
+                    "{} names more than {MAX_MATCHES} files: the rest are not read",
+                    pattern.display()
+                ));
+            }
+            if !files.is_empty() {
+                return files;
+            }
+        }
+        Vec::new()
     }
 
     /// The text of `path`, once: a file already read, over the cap, unreadable or failing the
@@ -163,10 +172,13 @@ impl<'a> Reader<'a> {
             return None;
         }
         if self.seen.len() > MAX_FILES {
-            self.passed.notes.push(format!(
-                "more than {MAX_FILES} files included: {} not read",
-                path.display()
-            ));
+            // One note for them all: each is logged.
+            if self.seen.len() == MAX_FILES + 1 {
+                self.passed.notes.push(format!(
+                    "more than {MAX_FILES} files included: {} and those after it not read",
+                    path.display()
+                ));
+            }
             return None;
         }
         match self.host.read_text(path) {
@@ -305,9 +317,15 @@ fn has_wildcard(segment: &str) -> bool {
 /// wildcard may sit in any segment.
 #[must_use]
 pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
+    expand_counted(host, pattern).0
+}
+
+/// What [`expand`] gives, and whether the cap on one pattern cut it.
+fn expand_counted(host: &dyn Probe, pattern: &Path) -> (Vec<PathBuf>, bool) {
     if !pattern.is_absolute() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
+    let mut cut = false;
     let mut current = vec![PathBuf::from("/")];
     for part in pattern.components() {
         let Component::Normal(segment) = part else {
@@ -329,12 +347,13 @@ pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
                 Some(Err(_)) => {}
             }
         }
+        cut |= next.len() > MAX_MATCHES;
         next.truncate(MAX_MATCHES);
         current = next;
     }
     current.retain(|path| host.exists(path));
     current.sort();
-    current
+    (current, cut)
 }
 
 /// What [`substitute`] does with a variable the lookup does not know.
@@ -1058,6 +1077,14 @@ mod tests {
             many = many.with(&format!("/m/f{i:04}"), "");
         }
         assert_eq!(expand(&many, Path::new("/m/*")).len(), MAX_MATCHES);
+        let mut reader = Reader::new(&many);
+        assert_eq!(reader.expand_all(&["/m/*".into()]).len(), MAX_MATCHES);
+        assert_eq!(
+            reader.passed.notes,
+            [format!(
+                "/m/* names more than {MAX_MATCHES} files: the rest are not read"
+            )]
+        );
     }
 
     #[cfg(unix)]
@@ -1097,13 +1124,12 @@ mod tests {
         });
         let (values, passed) = read(&wide.with("/w/root", &root), "/w/root");
         assert_eq!(values.len(), MAX_FILES - 1, "the root takes one of the cap");
-        assert!(
-            passed
-                .notes
-                .iter()
-                .any(|n| n.contains("more than 300 files")),
-            "{:?}",
-            passed.notes
+        assert_eq!(
+            passed.notes,
+            [format!(
+                "more than {MAX_FILES} files included: /w/f{:04} and those after it not read",
+                MAX_FILES - 1
+            )]
         );
 
         let big = "a".repeat(MAX_TOTAL_BYTES / 2 + 1);

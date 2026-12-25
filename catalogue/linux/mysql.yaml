@@ -9,7 +9,8 @@
 # counts as installed only when its unit is present, because mysql-common ships my.cnf to client
 # hosts. A systemd-run mysqld or mariadbd with no log_error is read from the journal. A relative
 # file name is read against datadir, /var/lib/mysql by default. Unnamed logs take MariaDB's
-# log_basename, else the short host name, as mysqld does.
+# log_basename, else the short host name, as mysqld does. A log moved with MySQL's SET PERSIST is
+# not followed: mysqld-auto.cnf in datadir is not read.
 
 id: mysql
 name: MySQL and MariaDB
@@ -28,9 +29,12 @@ values:
   host: { host: short }
   base: { setting: log_basename, section: *groups, default: "{host}", relative_to: "{datadir}" }
   error_default: { setting: log_basename, section: *groups, default: stderr }
+  log_error: { setting: log_error, section: *groups, default: "{error_default}" }
+  general_log_file: { setting: general_log_file, section: *groups, default: "" }
+  slow_query_log_file: { setting: slow_query_log_file, section: *groups, default: "" }
 logs:
   - part: error
-    each: { setting: log_error, section: *groups, default: "{error_default}" }
+    each: { value: log_error }
     rules:
       - { match: stderr, journal: true }
       - { match: "", file: "{base}.err" }
@@ -39,7 +43,7 @@ logs:
     when:
       - { setting: general_log, section: *groups, is: enabled }
       - { setting: log_output, section: *groups, default: FILE, contains: FILE }
-    each: { setting: general_log_file, section: *groups, default: "" }
+    each: { value: general_log_file }
     rules:
       - { match: "", file: "{base}.log" }
       - { file: "{value}", relative_to: "{datadir}" }
@@ -47,7 +51,7 @@ logs:
     when:
       - { setting: slow_query_log, section: *groups, is: enabled }
       - { setting: log_output, section: *groups, default: FILE, contains: FILE }
-    each: { setting: slow_query_log_file, section: *groups, default: "" }
+    each: { value: slow_query_log_file }
     rules:
       - { match: "", file: "{base}-slow.log" }
       - { file: "{value}", relative_to: "{datadir}" }

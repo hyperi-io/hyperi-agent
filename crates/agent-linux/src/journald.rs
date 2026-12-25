@@ -12,8 +12,9 @@
 //! handed to the pipeline, so a restart resumes after it. A stored cursor the journal no longer
 //! holds sends a gap record and reads from the oldest entry.
 //!
-//! `journalctl -o json -f` runs as a child process on a blocking thread, which needs no
-//! libsystemd. Its stdout pipe is the only buffer: a stopped sink fills the channel, the thread
+//! `journalctl -o json` runs as a child process on a blocking thread, which needs no libsystemd:
+//! once for everything the journal holds, then with `-f` for what comes after, because `-f`
+//! alone reads only the current boot on systemd 252 and later. Its stdout pipe is the only buffer: a stopped sink fills the channel, the thread
 //! blocks in `blocking_send`, and `journalctl` blocks on the full pipe. One entry is held at a
 //! time, and an entry over [`MAX_ENTRY_BYTES`] is dropped with a gap record.
 //!
@@ -183,6 +184,9 @@ impl Source for JournaldSource {
             ),
             ctx,
             position: Position::Oldest,
+            resumed_at: None,
+            oversize_sent: 0,
+            oversize_seen: 0,
             audit_lost: None,
         };
         let handle = Handle::current();
@@ -226,12 +230,27 @@ impl Position {
     }
 }
 
+/// Which entries one run of `journalctl` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Those the journal holds, of every boot.
+    Held,
+    /// Those of the current boot, and each new one as it comes.
+    Follow,
+}
+
 struct Run {
     config: Arc<JournaldConfig>,
     emit: Emitter,
     ctx: SourceCtx,
     /// After the last entry sent.
     position: Position,
+    /// The entry a run of `journalctl` was started at, until its first entry is read.
+    resumed_at: Option<String>,
+    /// Oversize entries reported since `position`, and those this run of `journalctl` has
+    /// printed since it, which it may print again.
+    oversize_sent: u64,
+    oversize_seen: u64,
     /// The kernel's `audit_lost` total in the boot last seen, to tell how much more was lost.
     audit_lost: Option<(String, u64)>,
 }
@@ -244,19 +263,28 @@ impl Run {
 
     fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
         self.position = self.starting_position()?;
-
-        let mut command = self.journalctl();
-        command.args(["-o", "json", "--all", "-f", "-n", "all"]);
-        if let Position::After(cursor) = &self.position {
-            command.arg(format!("--after-cursor={cursor}"));
+        self.read(Reach::Held, handle)?;
+        if self.ctx.shutdown.is_cancelled() {
+            return Ok(());
         }
-        command.args(match_arguments(&self.config.matches));
+        self.read(Reach::Follow, handle)
+    }
+
+    /// Sends the entries after `position` that `reach` takes in.
+    fn read(&mut self, reach: Reach, handle: &Handle) -> Result<(), Halt> {
+        let mut command = self.journalctl();
+        command.args(read_arguments(reach, &self.position, &self.config.matches));
+        self.resumed_at = match &self.position {
+            Position::Oldest => None,
+            Position::After(cursor) => Some(cursor.clone()),
+        };
+        self.oversize_seen = 0;
         let mut running = Running::spawn(&mut command, &self.ctx.shutdown, handle)
             .map_err(|e| self.cannot_run(&e))?;
         let outcome = self.forward(&mut running.stdout);
         let ended = running.finish();
         outcome?;
-        if self.ctx.shutdown.is_cancelled() {
+        if self.ctx.shutdown.is_cancelled() || (reach == Reach::Held && ended.success) {
             return Ok(());
         }
         Err(Halt::Failed(format!(
@@ -373,14 +401,19 @@ impl Run {
                 return Ok(());
             }
         };
+        if self.resumed_at.take().as_ref() == Some(&entry.cursor) {
+            return Ok(());
+        }
         self.emit.stats.note_read();
-        let record = self.record(&entry);
         if let Some(gap) = self.upstream_gap(&entry) {
             // Sent at the position before the entry, so a crash between the two replays both and
             // the gap, which keeps its id, is not lost.
             self.send(Some(gap), &self.position)?;
         }
+        let id = self.emit.id(&[entry.cursor.as_bytes()]);
+        let record = self.emit.record(id, entry.time, entry.event);
         self.position = Position::After(entry.cursor);
+        (self.oversize_sent, self.oversize_seen) = (0, 0);
         self.send(Some(record), &self.position)
     }
 
@@ -449,25 +482,27 @@ impl Run {
         count
     }
 
-    fn oversize(&self) -> Result<(), Halt> {
+    fn oversize(&mut self) -> Result<(), Halt> {
+        self.oversize_seen += 1;
+        if self.oversize_seen <= self.oversize_sent {
+            return Ok(());
+        }
+        self.oversize_sent = self.oversize_seen;
         self.emit.stats.note_read();
         self.emit.stats.note_dropped();
         let after = self.position.text();
+        // Each loss after one position needs an id of its own, or a receiver counts them as one.
+        let lost = match self.oversize_seen {
+            1 => after.to_owned(),
+            n => format!("{after}#{n}"),
+        };
         let gap = self.emit.gap(
             "entry_too_long",
             &format!("a journal entry over {MAX_ENTRY_BYTES} bytes was dropped after {after}"),
-            after,
+            &lost,
             serde_json::json!({ "lost_after_cursor": after }),
         );
         self.send(Some(gap), &self.position)
-    }
-
-    fn record(&self, entry: &Entry) -> Record {
-        self.emit.record(
-            self.emit.id(&[entry.cursor.as_bytes()]),
-            entry.time,
-            entry.event.clone(),
-        )
     }
 
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
@@ -481,6 +516,25 @@ fn failed(output: &Output) -> Halt {
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     ))
+}
+
+/// `journalctl` arguments for the entries `reach` takes in from `position` on.
+///
+/// `--cursor` prints the entry it names, or the next one that fits the matches. `--after-cursor`
+/// skips one entry more than that on systemd before 256, so an entry named by a cursor the
+/// matches leave out would cost the first entry they take in.
+fn read_arguments(reach: Reach, position: &Position, matches: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = ["-o", "json", "--all", "-n", "all"]
+        .map(str::to_owned)
+        .into();
+    if reach == Reach::Follow {
+        args.push("-f".to_owned());
+    }
+    if let Position::After(cursor) = position {
+        args.push(format!("--cursor={cursor}"));
+    }
+    args.extend(match_arguments(matches));
+    args
 }
 
 /// `journalctl` arguments for `matches`, joined with `+` so an entry fits any of them.
@@ -585,7 +639,7 @@ struct Entry {
 
 /// The entry on one line of `journalctl -o json`.
 fn parse_entry(line: &[u8]) -> Result<Entry, String> {
-    let Value::Object(fields) =
+    let Value::Object(mut fields) =
         serde_json::from_slice(line).map_err(|e| format!("not JSON: {e}"))?
     else {
         return Err("not a JSON object".into());
@@ -603,16 +657,15 @@ fn parse_entry(line: &[u8]) -> Result<Entry, String> {
         .and_then(|micros| {
             OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000).ok()
         });
-    let event = Value::Object(
-        fields
-            .into_iter()
-            .map(|(name, value)| (name, readable(value)))
-            .collect(),
-    );
+    for value in fields.values_mut() {
+        if value.is_array() {
+            *value = readable(value.take());
+        }
+    }
     Ok(Entry {
         cursor,
         time,
-        event,
+        event: Value::Object(fields),
     })
 }
 
@@ -723,6 +776,68 @@ mod tests {
                 "OBJECT_SYSTEMD_UNIT=nginx.service",
             ],
             "the unit has an OBJECT_ twin and the facility has none"
+        );
+    }
+
+    #[test]
+    fn everything_held_is_read_without_following_and_both_runs_start_at_the_cursor() {
+        let matches = ["A=1".to_owned()];
+        let after = Position::After("s=a;i=1".into());
+        let head = ["-o", "json", "--all", "-n", "all"];
+        for (reach, position, tail) in [
+            (Reach::Held, &Position::Oldest, vec!["A=1"]),
+            (Reach::Held, &after, vec!["--cursor=s=a;i=1", "A=1"]),
+            (Reach::Follow, &Position::Oldest, vec!["-f", "A=1"]),
+            (Reach::Follow, &after, vec!["-f", "--cursor=s=a;i=1", "A=1"]),
+        ] {
+            assert_eq!(
+                read_arguments(reach, position, &matches),
+                [head.to_vec(), tail].concat(),
+                "{reach:?} {position:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_entry_resumed_at_is_dropped_only_when_it_comes_first() {
+        let first = r#"{"__CURSOR":"s=a;i=1"}"#;
+        let other = r#"{"__CURSOR":"s=a;i=2"}"#;
+        for (lines, kept) in [
+            (vec![first, other], vec!["s=a;i=2"]),
+            (vec![other, first], vec!["s=a;i=2", "s=a;i=1"]),
+        ] {
+            let (mut run, mut receiver) = run(Position::After("s=a;i=1".into()));
+            run.resumed_at = Some("s=a;i=1".into());
+            for line in lines {
+                run.entry(line.as_bytes()).unwrap();
+            }
+            let cursors: Vec<Bytes> = sent(&mut receiver)
+                .into_iter()
+                .map(|e| e.cursor.0)
+                .collect();
+            assert_eq!(cursors, kept);
+        }
+    }
+
+    #[test]
+    fn each_oversize_entry_is_one_gap_with_an_id_of_its_own_however_often_it_is_printed() {
+        let (mut run, mut receiver) = run(Position::After("s=a;i=1".into()));
+        let mut read_twice = || {
+            run.oversize_seen = 0;
+            run.oversize().unwrap();
+            run.oversize().unwrap();
+            sent(&mut receiver)
+                .into_iter()
+                .map(|e| e.record.unwrap().id)
+                .collect::<Vec<_>>()
+        };
+        let ids = read_twice();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1], "two losses are not one");
+        assert_eq!(
+            read_twice(),
+            Vec::<String>::new(),
+            "the second run of journalctl prints them again"
         );
     }
 
@@ -856,6 +971,9 @@ mod tests {
             ),
             ctx,
             position,
+            resumed_at: None,
+            oversize_sent: 0,
+            oversize_seen: 0,
             audit_lost: None,
         };
         (run, receiver)
