@@ -62,6 +62,7 @@ foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automati
 }
 $ProductName = 'HyperI Agent'
 $ServiceName = 'HyperINoSuchService'
+$LoopFailures = 3
 function Check([bool] $ok, [string] $what) { if (-not $ok) { throw $what } }
 function Set-EventTime([string] $folder, [int] $id, [double] $hoursAgo) {
     $events = Join-Path $folder 'events'
@@ -147,7 +148,7 @@ foreach ($script in $scripts) {
 fn a_new_release_is_judged_on_what_got_worse() {
     let script = r#"
 function Start-Sleep { }
-function Get-AgentEvents { if ($case.crash) { [pscustomobject]@{ Id = 7034; Properties = @([pscustomobject]@{ Value = $ProductName }) } } }
+function Get-AgentEvents { if ($case.crash) { [pscustomobject]@{ Id = 7034; TimeCreated = Get-Date; Properties = @([pscustomobject]@{ Value = $ProductName }) } } }
 function Test-ServiceRunning { -not $case.down }
 $calm = @{ Stopped = $false; Failing = $false; ConfigRefused = $false; SinkFailing = $false }
 $cases = @(
@@ -159,6 +160,7 @@ $cases = @(
     @{ event = 30; want = 'event 30' },
     @{ event = 30; before = 'ConfigRefused'; want = '' },
     @{ event = 30; before = 'SinkFailing'; want = 'event 30' },
+    @{ event = 31; want = '' },
     @{ event = 10; want = 'event 10' },
     @{ event = 10; before = 'SinkFailing'; want = '' },
     @{ down = 1; want = 'is not running' },
@@ -181,6 +183,42 @@ foreach ($row in $cases) {
     $said = [string](Test-ReleaseHealth $since 0 $before $state)
     $ok = if ($case.want) { $said -like "*$($case.want)*" } else { -not $said }
     Check $ok "case ${number}: wanted '$($case.want)', and it said '$said'"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn an_earlier_crash_excuses_a_crash_and_never_a_loop() {
+    let script = r#"
+# A clock that moves 10 s a sleep, with a failure every 60 s until `$sim.left` runs out.
+function Get-Date { $sim.now }
+function Start-Sleep {
+    $sim.now = $sim.now.AddSeconds(10)
+    if ($sim.left -eq 0 -or ($sim.now - $sim.start).TotalSeconds % 60) { return }
+    $sim.left--
+    if ($sim.crash) { $sim.crashes += [pscustomobject]@{ Id = 7031; TimeCreated = $sim.now.AddSeconds(3); Properties = @([pscustomobject]@{ Value = $ProductName }) } }
+    if ($sim.stop) { [IO.File]::WriteAllText((Join-Path $state 'events\3.last'), [string]([DateTimeOffset]$sim.now).ToUnixTimeSeconds()) }
+}
+function Get-AgentEvents { $sim.crashes }
+function Test-ServiceRunning { $true }
+$before = @{ Stopped = $false; Failing = $true; ConfigRefused = $false; SinkFailing = $false }
+$cases = @(
+    @{ crash = $true; left = 2; want = '' },
+    @{ crash = $true; left = 3; want = '*terminated unexpectedly*3 times*' },
+    @{ stop = $true; left = 2; want = '' },
+    @{ stop = $true; left = 3; want = '*event 3*3 times*' },
+    @{ crash = $true; stop = $true; left = 2; want = '' },
+    @{ crash = $true; stop = $true; left = 3; want = '*3 times*' }
+)
+$number = 0
+foreach ($case in $cases) {
+    $state = Join-Path $dir (++$number)
+    New-Item -ItemType Directory (Join-Path $state 'events') | Out-Null
+    $start = [datetime]::Now
+    $sim = @{ start = $start; now = $start; left = $case.left; crash = $case['crash']; stop = $case['stop']; crashes = @() }
+    $said = [string](Test-ReleaseHealth $start 900 $before $state)
+    Check ($said -like $case.want) "case ${number}: wanted '$($case.want)', and it said '$said'"
 }
 "#;
     powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
@@ -232,6 +270,10 @@ Check (-not (Test-Path "$file.rollback")) 'the pending file was left behind'
 [IO.File]::Delete($file)
 Restore-StateFile $copy $file $dir
 Check ([IO.File]::ReadAllText($file) -eq 'saved') 'a file the newer release removed was not put back'
+
+foreach ($name in 'last-good-config.yaml', 'last-good-policy.json') { [IO.File]::WriteAllText((Join-Path $dir $name), 'kept') }
+$names = @(Get-StateFiles @{ StateFolder = $dir } | Split-Path -Leaf) -join ' '
+Check ($names -eq 'cursors.json last-good-config.yaml last-good-policy.json') "a rollback keeps only $names"
 "#;
     powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
 }
@@ -318,7 +360,7 @@ fn event_41_names_what_was_not_checked() {
 $cases = @(
     @{ what = 'a calm agent'; want = '41: Installed 1.0.1 over 1.0.0.' },
     @{ what = 'a stopped agent'; running = $false; want = '41: *was not watched.' },
-    @{ what = 'a crash and an outage'; events = 3, 10; want = '41: *Not checked*a crash or error stop, a failing sink.' },
+    @{ what = 'a crash and an outage'; events = 3, 10; want = '41: *crash check was loosened*3 or more*Not checked*: a failing sink.' },
     @{ what = 'an install that ends at a restart'; code = 3010; want = '41: *at the next restart*' }
 )
 foreach ($row in $cases) {

@@ -29,7 +29,7 @@ The service writes under the source `HyperIAgent`, which the MSI registers with 
 - 20 is looked at again every 60 seconds, and warns again only if the cause changes.
 - 21 is a Warning for a channel that was cleared or wrapped, and an Error for a cursor file it couldn't read.
 - 30's text says whether the agent runs the last config that started, or has none to run.
-- 40 to 44 are written by `Update-HyperIAgent.ps1`. 41 means the release installed and nothing new went wrong for 15 minutes. Its text names any check left out because the agent already had that trouble, or says the release wasn't watched because the agent was stopped.
+- 40 to 44 are written by `Update-HyperIAgent.ps1`. 41 means the release installed and passed its checks for 15 minutes. If the agent had crashed or stopped on an error in the day before, 41 says it took 3 or more such failures to roll the release back. It names any check left out because the agent already had that trouble, or says the release wasn't watched because the agent was stopped.
 - 42's text gives the hold's reason, and 43 is written at each run until it no longer applies.
 - 44 means a release crashed, refused its config, failed its sink or stopped within 15 minutes, and the previous one was put back, at the next restart if the text says so. That release is skipped until the feed names another. A rollback that fails is a 40.
 
