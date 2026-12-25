@@ -45,7 +45,7 @@ A row in `defaults/linux.yaml` gives a check its values when the host's config h
 | `tls.groups` | `Groups`, `MaxProtocol`, `CipherString` |
 | `tls.signatures` | `SignatureAlgorithms`, `MinProtocol`, `CipherString` |
 
-The fact's method is `default` when none of them is set. With no row that fits, the names the config gives go to the judge, and what it leaves to the library is `not_set`. For GnuTLS every line counts for every check.
+The fact's method is `default` when none of them is set. With no row that fits, the names the config gives go to the judge, and what it leaves to the library is `not_set`. For GnuTLS every line counts for every check, less comments and `[section]` lines. A GnuTLS config no row has is `error`, as its settings add to and take from lists only the library holds.
 
 ## In a site's own check
 

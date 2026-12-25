@@ -44,7 +44,7 @@
         "os": { "description": "ID in /etc/os-release.", "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" } },
         "version": { "description": "VERSION_ID, number by number from the left, so 9 fits 9.9 and not 90.", "$ref": "#/$defs/version" },
         "library": { "description": "The installed library's version, matched the same way. Letters at its end are cut, so 1.1.1 fits 1.1.1k.", "$ref": "#/$defs/version" },
-        "config": { "description": "The lines of the library's config it was measured with, and none when it has none.", "type": "array", "maxItems": 64, "items": { "type": "string", "pattern": "^[A-Za-z0-9][ -~]{1,1100}$" } },
+        "config": { "description": "The lines of the library's config it was measured with, and none when it has none.", "type": "array", "maxItems": 256, "items": { "type": "string", "pattern": "^[A-Za-z0-9][ -~]{1,1100}$" } },
         "package": { "description": "The package it was measured in.", "type": "string", "pattern": "^[ -~]{1,128}$" },
         "measured": { "$ref": "#/$defs/row/properties/measured" },
         "where": { "$ref": "#/$defs/row/properties/where" },
