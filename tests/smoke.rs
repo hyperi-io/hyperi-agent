@@ -31,6 +31,18 @@ fn agent(args: &[&str]) -> Output {
         .expect("the binary runs")
 }
 
+/// `run` on `config`, logging to `agent.stderr` in `dir`. On Windows an agent whose config is
+/// refused runs the copy an earlier one kept under `ProgramData`, so each test has its own.
+fn start_agent(dir: &Path, config: &str) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        .args(["run", "--config", config])
+        .env("ProgramData", dir)
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(dir.join("agent.stderr")).unwrap())
+        .spawn()
+        .unwrap()
+}
+
 fn write_config(dir: &Path, sources: &str) -> String {
     let config = dir.join("agent.yaml");
     let text = format!(
@@ -651,12 +663,7 @@ fn run_ships_a_tailed_line_to_the_sink() {
     .unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let log = dir.path().join("agent.stderr");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .args(["run", "--config", &config])
-        .stdout(Stdio::null())
-        .stderr(fs::File::create(&log).unwrap())
-        .spawn()
-        .unwrap();
+    let mut child = start_agent(dir.path(), &config);
 
     let out = dir.path().join("out.ndjson");
     let until = Instant::now() + Duration::from_secs(WAIT);
@@ -734,13 +741,7 @@ fn shipped_numbers(dir: &Path) -> Vec<usize> {
 /// Runs the agent until `done` holds, then kills it as a crash would, and says whether `done`
 /// held within [`WAIT`]. What the agent logged goes to `agent.stderr` in `dir`.
 fn run_until(dir: &Path, config: &str, mut done: impl FnMut() -> bool) -> bool {
-    let log = fs::File::create(dir.join("agent.stderr")).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .args(["run", "--config", config])
-        .stdout(Stdio::null())
-        .stderr(log)
-        .spawn()
-        .unwrap();
+    let mut child = start_agent(dir, config);
     let until = Instant::now() + Duration::from_secs(WAIT);
     let mut reached = false;
     while Instant::now() < until && !reached {
@@ -845,12 +846,7 @@ fn an_agent_refuses_a_cursor_file_from_a_newer_agent_and_leaves_it_alone() {
     fs::write(cursors.join("cursors.json"), &newer).unwrap();
     let config = write_config(dir.path(), &source_with_identity(dir.path(), "fingerprint"));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .args(["run", "--config", &config])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = start_agent(dir.path(), &config);
     let until = Instant::now() + Duration::from_secs(WAIT);
     let mut status = None;
     while Instant::now() < until && status.is_none() {
@@ -860,10 +856,12 @@ fn an_agent_refuses_a_cursor_file_from_a_newer_agent_and_leaves_it_alone() {
     let Some(status) = status else {
         child.kill().unwrap();
         child.wait().unwrap();
-        panic!("the agent kept running over a cursor file it cannot read");
+        panic!(
+            "the agent kept running over a cursor file it cannot read\n{}",
+            state_of(dir.path())
+        );
     };
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    let stderr = fs::read_to_string(dir.path().join("agent.stderr")).unwrap();
 
     assert!(!status.success(), "exited {status}: {stderr}");
     assert!(

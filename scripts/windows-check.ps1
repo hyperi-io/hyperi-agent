@@ -54,10 +54,10 @@ function Step([string] $Name, [string] $Arguments) {
 }
 Step 'clippy' 'clippy --workspace --lib --bins --features jemalloc,mimalloc -- -D warnings'
 Step 'clippy --tests' 'clippy --workspace --tests --features jemalloc,mimalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic'
-Step 'nextest agent-windows' 'nextest run -p agent-windows'
+Step 'nextest' 'nextest run --workspace --features jemalloc,mimalloc,bench-internals'
 
 if ($failed) {
     "FAILED on ${env:COMPUTERNAME}: $($failed -join ', ')"
     exit 1
 }
-"ok on ${env:COMPUTERNAME}: clippy, clippy --tests, nextest agent-windows ($src)"
+"ok on ${env:COMPUTERNAME}: clippy, clippy --tests, nextest ($src)"

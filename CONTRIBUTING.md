@@ -76,7 +76,7 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked` and `mkdir -p fuzz/corpus/<target>`. `RUSTC_BOOTSTRAP=1` lets the stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
 - `cargo bench --bench instr --features bench-internals,jemalloc -- --default-tool=perf` counts the instructions the hot paths take, on Linux, once its runner is installed ([performance.md](docs/performance.md)). A change to a file that page lists needs a before and after. CI never runs it.
 - `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
-- A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and the agent-windows tests on a Windows host over ssh before you push.
+- A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and every test on a Windows host over ssh before you push.
 - `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on any Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.
 
 ### What tends to bite
