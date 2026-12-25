@@ -1,0 +1,211 @@
+{
+  "about": "A change in the fact that doesn't count is a change too.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-other-role-changed",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-windows",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "files1.example",
+    "uid": "22222222222222222222222222222222",
+    "os": {
+      "name": "Windows Server 2022",
+      "type": "windows"
+    }
+  },
+  "profile": "cnsa2",
+  "state": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T01:00:00Z",
+    "results": {
+      "os-schannel/tls.versions": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "a741daafb4cbbe3f1be657ce0064e134b8cdd37ad28e5a368f576088615b6434",
+        "name": "Windows default",
+        "kind": "os"
+      }
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "values": [
+        "SSLv3",
+        "TLSv1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "client"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "values": [
+        "TLSv1.1",
+        "TLSv1.2"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Windows default, TLS versions: does not meet cnsa2 (not allowed: SSLv3)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/os-schannel/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "not allowed: SSLv3"
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "change",
+        "scan_uid": "scan-other-role-changed",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": {
+        "found": "SSLv3, TLSv1.3",
+        "wanted": "TLSv1.3",
+        "outside": "SSLv3",
+        "until": "",
+        "method": "registry",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 2,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200302,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, cnsa2: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-windows",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "files1.example",
+        "uid": "22222222222222222222222222222222",
+        "os": {
+          "name": "Windows Server 2022",
+          "type": "windows"
+        }
+      },
+      "finding_info": {
+        "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "cnsa2"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "cnsa2",
+        "version": "2026-12-25",
+        "hash": "8878926410623c3be25279e7e19dd77b3181324c0f24a63813b328193823a90d"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "interval",
+        "scan_uid": "scan-other-role-changed",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T01:00:00Z",
+    "results": {
+      "os-schannel/tls.versions": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "be8461b919613044bf54ec96cb0f30d8453839be8d3fa02a2a5c557a4b7d8f1d",
+        "name": "Windows default",
+        "kind": "os"
+      }
+    }
+  }
+}
