@@ -50,13 +50,16 @@ pub(crate) use agent_core::catalogue::found::{
     Found, glob_pattern, percent_variable, whole_segment,
 };
 
-/// The folders systemd reads unit files from, highest precedence first.
+/// The folders systemd reads unit files from, highest precedence first. It writes units of its
+/// own to the generator folders, such as one for a service that ships only an init script.
 const UNIT_DIRS: &[&str] = &[
     "/etc/systemd/system",
     "/run/systemd/system",
+    "/run/systemd/generator",
     "/usr/local/lib/systemd/system",
     "/usr/lib/systemd/system",
     "/lib/systemd/system",
+    "/run/systemd/generator.late",
 ];
 
 /// Largest config file read.

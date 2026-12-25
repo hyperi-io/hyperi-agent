@@ -14,8 +14,9 @@ use std::sync::Arc;
 
 use super::Handler;
 use super::conf::{
-    Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, json_settings,
-    name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings, yaml_settings,
+    Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, has_extension,
+    json_settings, name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings,
+    yaml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, Definition, EventLog, HostName, InstallCheck, Is, Log,
@@ -523,6 +524,48 @@ fn entry_of(setting: Setting) -> Entry {
     }
 }
 
+/// `entries` of the YAML config at `config`, with the drop-ins of `<config>.d` read over them in
+/// name order as k3s and RKE2 do: a key replaces what an earlier file gave it, and one written
+/// `key+` adds to it.
+fn drop_ins(
+    probe: &dyn Probe,
+    reader: &mut Reader<'_>,
+    config: &Path,
+    mut entries: Vec<Entry>,
+) -> Vec<Entry> {
+    for entry in &mut entries {
+        if entry.name.ends_with('+') {
+            entry.name.pop();
+        }
+    }
+    let mut folder = config.as_os_str().to_owned();
+    folder.push(".d");
+    let folder = PathBuf::from(folder);
+    for name in probe.list_dir(&folder).unwrap_or_default() {
+        if !(has_extension(&name, "yaml") || has_extension(&name, "yml")) {
+            continue;
+        }
+        let path = folder.join(&name);
+        let Some(text) = reader.read_once(&path) else {
+            continue;
+        };
+        let shown = path.display().to_string();
+        match yaml_settings(&text, &shown) {
+            Ok(settings) => {
+                entries.retain(|e| !settings.iter().any(|s| s.name == e.name));
+                entries.extend(settings.into_iter().map(|mut setting| {
+                    if setting.name.ends_with('+') {
+                        setting.name.pop();
+                    }
+                    entry_of(setting)
+                }));
+            }
+            Err(why) => reader.passed.notes.push(format!("{shown} {why}")),
+        }
+    }
+    entries
+}
+
 /// One statement or setting of a parsed config.
 struct Entry {
     name: String,
@@ -590,7 +633,10 @@ impl Scope<'_> {
             }
             format @ (ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Yaml) => {
                 if !probe.exists(self.config) {
-                    return Passed::default();
+                    if format == ConfigFormat::Yaml {
+                        self.entries = drop_ins(probe, &mut reader, self.config, Vec::new());
+                    }
+                    return reader.passed;
                 }
                 let Some(text) = reader.read_once(self.config) else {
                     self.broken = reader
@@ -608,6 +654,11 @@ impl Scope<'_> {
                     _ => yaml_settings(&text, &self.config.display().to_string()),
                 };
                 match parsed {
+                    Ok(found) if format == ConfigFormat::Yaml => {
+                        let own = found.into_iter().map(entry_of).collect();
+                        self.entries = drop_ins(probe, &mut reader, self.config, own);
+                        return reader.passed;
+                    }
                     Ok(found) => found,
                     Err(why) => {
                         self.broken = Some(format!("{} {why}", self.config.display()));
@@ -1205,6 +1256,13 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
                 patterns: vec![resolve(dir, rest.trim()).join("*.cnf")],
                 required: false,
             };
+        }
+        // Samba's own form, and no option of MySQL's.
+        if let Some((name, file)) = name_value(line)
+            && name == "include"
+            && !file.is_empty()
+        {
+            return include(&file, true);
         }
     } else if line.ends_with('{') {
         *depth += 1;

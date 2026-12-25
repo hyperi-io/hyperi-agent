@@ -16,7 +16,7 @@
 //! names, units and attributes: [`describe_all`] hands it to the recorder and [`manifest`]
 //! writes it as `docs/metrics-manifest.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -319,7 +319,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: CERT_EXPIRY,
         instrument: Instrument::Gauge,
         unit: Some(Unit::Seconds),
-        description: "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
+        description: "Unix time the sink's client certificate stops being valid, as loaded. Absent when the sink has none, and 0 once a reload removes it",
         labels: &[],
         group: "app",
     },
@@ -858,11 +858,43 @@ impl HostCollector {
     }
 }
 
+/// The counts whose series carry the sink's type.
+#[derive(Debug, Clone, Copy, Default)]
+struct SinkCounts {
+    delivered: u64,
+    rejected: u64,
+    filtered: u64,
+}
+
+impl SinkCounts {
+    fn of(stats: &PipelineStats) -> Self {
+        let counts = stats.snapshot();
+        Self {
+            delivered: counts.delivered,
+            rejected: counts.rejected,
+            filtered: counts.filtered,
+        }
+    }
+
+    const fn less(self, other: Self) -> Self {
+        Self {
+            delivered: self.delivered.saturating_sub(other.delivered),
+            rejected: self.rejected.saturating_sub(other.rejected),
+            filtered: self.filtered.saturating_sub(other.filtered),
+        }
+    }
+}
+
 /// Records the agent's counts, as the heartbeat reads them.
 ///
 /// `transport` is the sink's `type`. Counters are set to the agent's running totals, so a series
 /// is the agent's count and never a second one.
 pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
+    record_agent_since(stats, transport, SinkCounts::default());
+}
+
+/// [`record_agent`], with the sink's counts taken from `since` on.
+fn record_agent_since(stats: &PipelineStats, transport: &'static str, since: SinkCounts) {
     for source in stats.sources.running() {
         metrics::counter!(RECORDS_RECEIVED, "source" => source.name.clone()).absolute(source.read);
         metrics::counter!(RECORDS_FILTERED, "source" => source.name.clone())
@@ -875,9 +907,10 @@ pub fn record_agent(stats: &PipelineStats, transport: &'static str) {
     }
     metrics::gauge!(HELD_DELETED).set(as_value(stats.sources.held_deleted_bytes()));
     let counts = stats.snapshot();
-    metrics::counter!(RECORDS_DELIVERED, "transport" => transport).absolute(counts.delivered);
-    metrics::counter!(RECORDS_DLQ, "transport" => transport).absolute(counts.rejected);
-    metrics::counter!(SINK_FILTERED, "transport" => transport).absolute(counts.filtered);
+    let sink = SinkCounts::of(stats).less(since);
+    metrics::counter!(RECORDS_DELIVERED, "transport" => transport).absolute(sink.delivered);
+    metrics::counter!(RECORDS_DLQ, "transport" => transport).absolute(sink.rejected);
+    metrics::counter!(SINK_FILTERED, "transport" => transport).absolute(sink.filtered);
     metrics::counter!(PIPELINE_RETRIES, "stage" => "sink").absolute(counts.retries);
     metrics::counter!(PIPELINE_RETRIES, "stage" => "source").absolute(counts.restarts);
     metrics::counter!(MEMORY_PAUSES).absolute(counts.memory_pauses);
@@ -905,6 +938,12 @@ pub fn record_cert(window: &CertWindow) {
     if let Ok(at) = u64::try_from(window.not_after.unix_timestamp()) {
         metrics::gauge!(CERT_EXPIRY).set(as_value(at));
     }
+}
+
+/// Sets the certificate series to 0 once a reload leaves the sink with no client certificate,
+/// as the recorder can't drop a series and never exports a NaN.
+fn clear_cert() {
+    metrics::gauge!(CERT_EXPIRY).set(0.0);
 }
 
 /// Records how long one delivery attempt to the sink took.
@@ -946,9 +985,29 @@ pub struct Export {
     ended: bool,
     /// The last run's sink `type`, which labels the final counts.
     transport: &'static str,
+    /// The agent's counts that went to sinks of another type than the last run's.
+    elsewhere: SinkCounts,
+    /// What each type a run has left had counted by then.
+    left: HashMap<&'static str, SinkCounts>,
+    /// The sampling interval the push was installed with.
+    interval_secs: u64,
+    /// The last run reported a client certificate.
+    had_cert: bool,
 }
 
 impl Export {
+    /// Moves the sink's counts to the series of `transport`, each type's carrying on from where
+    /// it stood, so the series add up to the agent's totals.
+    fn change_transport(&mut self, transport: &'static str, stats: &PipelineStats) {
+        if self.transport != transport && !self.transport.is_empty() {
+            let total = SinkCounts::of(stats);
+            record_agent_since(stats, self.transport, self.elsewhere);
+            self.left.insert(self.transport, total.less(self.elsewhere));
+            self.elsewhere = total.less(self.left.remove(transport).unwrap_or_default());
+        }
+        self.transport = transport;
+    }
+
     /// Starts sampling for one pipeline run, until `stop` is cancelled, and installs the push
     /// first when this is the first run with an OTLP destination. A run with none samples
     /// nothing, as nothing would send it. `None` when nothing is sampled.
@@ -958,7 +1017,10 @@ impl Export {
         stats: &Arc<PipelineStats>,
         stop: CancellationToken,
     ) -> Option<JoinHandle<()>> {
-        self.transport = run.transport;
+        self.change_transport(run.transport, stats);
+        if std::mem::replace(&mut self.had_cert, run.cert.is_some()) && run.cert.is_none() {
+            clear_cert();
+        }
         let Some(otlp) = run.otlp else {
             if self.manager.is_some() {
                 tracing::info!(
@@ -976,11 +1038,19 @@ impl Export {
                 return None;
             }
             self.manager = Some(install(run.config, otlp));
+            self.interval_secs = run.config.interval_secs;
             self.destination = run.destination.cloned();
             describe_all();
         } else if self.destination.as_ref() != run.destination {
             tracing::warn!(
                 "the metrics destination changed, and the push keeps the connection the agent started with until it restarts"
+            );
+        }
+        if self.interval_secs != run.config.interval_secs {
+            tracing::warn!(
+                running = self.interval_secs,
+                configured = run.config.interval_secs,
+                "metrics.interval_secs changed: readings follow it now, and the push keeps the interval the agent started with until it restarts"
             );
         }
         let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
@@ -995,7 +1065,7 @@ impl Export {
         }
         Some(tokio::spawn(sample_agent(
             period,
-            run.transport,
+            (run.transport, self.elsewhere),
             Arc::clone(stats),
             run.cert.map(Arc::clone),
             stop,
@@ -1006,7 +1076,7 @@ impl Export {
     /// stopped, before the process exits.
     pub async fn finish(&mut self, stats: &PipelineStats) {
         if self.manager.is_some() {
-            record_agent(stats, self.transport);
+            record_agent_since(stats, self.transport, self.elsewhere);
         }
         self.end().await;
     }
@@ -1053,11 +1123,12 @@ fn metrics_config(interval_secs: u64, resource: &BTreeMap<String, String>) -> Me
     }
 }
 
-/// Records the agent's counts every `period`. It never waits on the host's passes, so a disk or
+/// Records the agent's counts every `period`, the sink's under its type and less what went to
+/// other types. It never waits on the host's passes, so a disk or
 /// share that doesn't answer leaves the agent's series as they are.
 async fn sample_agent(
     period: Duration,
-    transport: &'static str,
+    (transport, elsewhere): (&'static str, SinkCounts),
     stats: Arc<PipelineStats>,
     cert: Option<Arc<CertWatch>>,
     shutdown: CancellationToken,
@@ -1070,7 +1141,7 @@ async fn sample_agent(
             () = shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
-        record_agent(&stats, transport);
+        record_agent_since(&stats, transport, elsewhere);
         if let Some(window) = cert.as_ref().and_then(|watch| watch.window()) {
             record_cert(&window);
         }
@@ -1556,6 +1627,14 @@ mod tests {
                 not_after: at(not_after),
             };
             assert_eq!(recorded(|| record_cert(&window)), want, "{not_after}");
+            let cleared = recorded(|| {
+                record_cert(&window);
+                clear_cert();
+            });
+            assert_eq!(
+                cleared,
+                ["agent_tls_client_cert_expiry_timestamp_seconds{} seconds 0"]
+            );
         }
     }
 
@@ -1653,6 +1732,41 @@ mod tests {
                 "records_received_total{source=idle}  0",
             ]
         );
+    }
+
+    /// The sink type a run has, the records it delivers, and what each type then stands at.
+    type TransportRun = (&'static str, u64, &'static [(&'static str, u64)]);
+
+    #[test]
+    fn a_reload_to_another_sink_type_never_counts_a_record_twice() {
+        let stats = PipelineStats::default();
+        let mut export = Export::default();
+        let runs: [TransportRun; 4] = [
+            ("http", 5, &[("http", 5)]),
+            ("otlp", 3, &[("http", 5), ("otlp", 3)]),
+            ("otlp", 1, &[("http", 5), ("otlp", 4)]),
+            ("http", 2, &[("http", 7), ("otlp", 4)]),
+        ];
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let mut stands: BTreeMap<String, u64> = BTreeMap::new();
+        metrics::with_local_recorder(&recorder, || {
+            for (transport, delivered, want) in runs {
+                export.change_transport(transport, &stats);
+                stats.record_delivery(delivered);
+                record_agent_since(&stats, export.transport, export.elsewhere);
+                for (key, _, _, value) in snapshotter.snapshot().into_vec() {
+                    let (_, key) = key.into_parts();
+                    if let (RECORDS_DELIVERED, DebugValue::Counter(n)) = (key.name(), value) {
+                        let label = key.labels().next().unwrap().value().to_owned();
+                        let stand = stands.entry(label).or_default();
+                        *stand = (*stand).max(n);
+                    }
+                }
+                let got: Vec<(&str, u64)> = stands.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+                assert_eq!(got, want, "after {delivered} over {transport}");
+            }
+        });
     }
 
     #[test]

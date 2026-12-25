@@ -6,7 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # The kubelet, the control plane and Flannel run inside the k3s process, so the journal holds
-# them. The containerd log is under config.yaml's data-dir, /var/lib/rancher/k3s by default. The
+# them. The drop-ins of config.yaml.d are read over config.yaml, as k3s does. The containerd log is
+# under config.yaml's data-dir, /var/lib/rancher/k3s by default. The
 # API server writes an audit log only where config.yaml's kube-apiserver-arg sets audit-log-path.
 
 id: k3s

@@ -230,6 +230,11 @@ pub struct SourceInfo {
 /// Each part is length-prefixed before hashing, so `["ab", "c"]` and `["a", "bc"]` differ.
 #[must_use]
 pub fn derive_id(parts: &[&[u8]]) -> String {
+    derive_id_from(parts.iter().copied())
+}
+
+/// [`derive_id`] of parts that are not held in one slice.
+pub(crate) fn derive_id_from<'a>(parts: impl Iterator<Item = &'a [u8]>) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
         hasher.update((part.len() as u64).to_le_bytes());

@@ -66,7 +66,7 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - `crates/agent-core/tests/integration.rs`: the integration test binary. Its modules sit in `crates/agent-core/tests/integration/` and `crates/agent-core/tests/common/`.
 - `crates/agent-core/tests/own_events.rs`: a separate test binary, because the log layer it installs is the process's global subscriber.
 - `tests/smoke.rs`: runs the built binary for version, `validate`, a tailed line reaching a sink, and a config reload.
-- `fuzz/`: one cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point.
+- `fuzz/`: one cargo-fuzz target per parser of untrusted input, in a workspace of its own. `fuzz/seeds/<target>/` holds the seed inputs, which a normal test run replays through the same entry point. CI also runs every target nightly.
 
 ### Commands that test a change
 

@@ -6,11 +6,11 @@ With no `sources` in the config, the agent picks what to read from the host. Ser
 - Windows: the Event Log selection for the `collection` level, plus an overlay per detected role.
 - macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing.
 
-A journal read turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
+A journal read takes every boot the journal holds, so entries from before a restart are sent. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
-- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. Where nothing has written the auth log for 24 hours when the sources start, `auth-journal` reads the journal beside it from then on, and a record can arrive twice if the log comes back to life. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
 - `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
 - `high`: the `system` source reads the journal down to info.
 
@@ -39,7 +39,7 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 Without the integration, the `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or the receiver blocks it for 5 seconds, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
@@ -61,7 +61,7 @@ The heartbeat's `collection` field has the level, whether it's pinned, the budge
 
 ## Windows log files
 
-File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that. On Linux the same goes for a file on a network mount such as NFS or CIFS.
+File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes, not counting padding, isn't read until it grows past that. On Linux the same goes for a file on a network mount such as NFS or CIFS.
 
 On a local disk the agent lets go of a file when another program opens it, as Windows PowerShell 5.1's `Add-Content` does, and reads on from the same place. While another program keeps the file open for writing, an `Add-Content` straight after one of its writes can still fail. On a network share Windows can't ask the agent to let go, so `Add-Content` fails there until 5 minutes pass with no new line. In both cases append with `Out-File -Append -Encoding utf8`.
 

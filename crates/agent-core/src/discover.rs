@@ -12,11 +12,15 @@
 //! its config, and which logs does that config name. An override replaces step 2 or step 3.
 
 use std::collections::{HashMap, HashSet};
+use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalogue::{Catalogue, Origin};
@@ -24,6 +28,9 @@ use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride
 use crate::cursor::{Cursors, StreamId};
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
+
+/// What follows a service's id in the line that says the host does not have it.
+const NOT_INSTALLED: &str = ": not installed";
 
 /// One installed copy of a service: the host's only one, or a named instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,11 +180,11 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
     let copies = match service.installed() {
         Ok(copies) if !copies.is_empty() => copies,
         Ok(_) => {
-            report.skipped.push(format!("{id}: not installed"));
+            report.skipped.push(format!("{id}{NOT_INSTALLED}"));
             return;
         }
         Err(why) => {
-            report.skipped.push(format!("{id}: not installed: {why}"));
+            report.skipped.push(format!("{id}{NOT_INSTALLED}: {why}"));
             return;
         }
     };
@@ -271,6 +278,8 @@ pub struct ServicesSource {
     /// Source names the config already uses: an explicit source wins.
     taken: Arc<HashSet<String>>,
     prefixes: Vec<String>,
+    /// The lines of the last report that name a log not read, so each is said once.
+    said: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ServicesSource {
@@ -295,6 +304,7 @@ impl ServicesSource {
             build,
             taken: Arc::new(taken),
             prefixes,
+            said: Arc::default(),
         }
     }
 }
@@ -304,6 +314,36 @@ struct Child {
     task: JoinHandle<Result<(), SourceError>>,
     section: serde_json::Value,
     stop: CancellationToken,
+}
+
+/// The first child to stop, by name, with how it ended.
+async fn first_stopped(
+    children: &mut HashMap<String, Child>,
+) -> (String, Result<Result<(), SourceError>, JoinError>) {
+    poll_fn(|cx| {
+        for (name, child) in &mut *children {
+            if let Poll::Ready(ended) = Pin::new(&mut child.task).poll(cx) {
+                return Poll::Ready((name.clone(), ended));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// Warns of each line of `skipped` that is not in `said`, the lines of the pass before, other
+/// than of a service the host does not have.
+fn say_skipped(skipped: Vec<String>, said: &Mutex<HashSet<String>>, ctx: &SourceCtx) {
+    let now: HashSet<String> = skipped
+        .into_iter()
+        .filter(|line| !line.contains(NOT_INSTALLED))
+        .collect();
+    let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
+    for line in now.difference(&said) {
+        tracing::warn!("a discovered service has a log that is not read: {line}");
+        ctx.registry.source("discover").note_error(line);
+    }
+    *said = now;
 }
 
 /// A section as data, compared to tell whether a service's logs changed between scans.
@@ -329,59 +369,46 @@ impl Source for ServicesSource {
         let section = Arc::clone(&self.section);
         let build = Arc::clone(&self.build);
         let taken = Arc::clone(&self.taken);
+        let said = Arc::clone(&self.said);
         let rescan = self.rescan;
         tokio::spawn(async move {
+            let healthy_at = Instant::now() + rescan;
             let mut children: HashMap<String, Child> = HashMap::new();
             // The children's own stop, so one that fails takes the others down with it.
             let stop = ctx.shutdown.child_token();
             loop {
-                // A stopped child fails the whole source: the supervisor restarts it from the
-                // positions acknowledged since, which this source's own start cannot know.
-                let stopped = children
-                    .iter()
-                    .find(|(_, child)| child.task.is_finished())
-                    .map(|(name, _)| name.clone());
-                if let Some(name) = stopped {
-                    let why = match children.remove(&name) {
-                        Some(child) => match child.task.await {
-                            Ok(Ok(())) => "stopped without being asked to".to_owned(),
-                            Ok(Err(e)) => e.message,
-                            Err(e) => format!("ended abnormally: {e}"),
-                        },
-                        None => String::new(),
-                    };
-                    ctx.registry.source(&name).note_error(&why);
-                    stop.cancel();
-                    for (_, child) in children {
-                        let _ = child.task.await;
-                    }
-                    return Err(SourceError {
-                        source_name: name,
-                        message: why,
-                    });
-                }
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
-                let report = tokio::task::spawn_blocking(move || find_all(&services, &section))
-                    .await
-                    .unwrap_or_default();
-                let wanted: HashMap<String, Detected> = report
-                    .found
-                    .into_iter()
-                    .map(|found| (found.section.name().to_owned(), found))
-                    .filter(|(name, _)| !taken.contains(name))
-                    .collect();
+                let report =
+                    tokio::task::spawn_blocking(move || find_all(&services, &section)).await;
+                // `None` when looking failed, which says nothing of the services found before.
+                let wanted: Option<HashMap<String, Detected>> = match report {
+                    Ok(report) => {
+                        say_skipped(report.skipped, &said, &ctx);
+                        let named = report.found.into_iter();
+                        let named = named.map(|found| (found.section.name().to_owned(), found));
+                        Some(named.filter(|(name, _)| !taken.contains(name)).collect())
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "looking for services failed; reading on from those already found");
+                        let why = format!("looking for services failed: {e}");
+                        ctx.registry.source("discover").note_error(&why);
+                        None
+                    }
+                };
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
-                        wanted
-                            .get(*name)
-                            .is_none_or(|found| shape(&found.section) != child.section)
+                        wanted.as_ref().is_some_and(|wanted| {
+                            wanted
+                                .get(*name)
+                                .is_none_or(|found| shape(&found.section) != child.section)
+                        })
                     })
                     .map(|(name, _)| name.clone())
                     .collect();
                 for name in ended {
                     if let Some(child) = children.remove(&name) {
-                        let why = if wanted.contains_key(&name) {
+                        let why = if wanted.as_ref().is_some_and(|w| w.contains_key(&name)) {
                             "its logs changed"
                         } else {
                             "its service is gone"
@@ -391,7 +418,7 @@ impl Source for ServicesSource {
                         let _ = child.task.await;
                     }
                 }
-                for (name, found) in wanted {
+                for (name, found) in wanted.into_iter().flatten() {
                     if children.contains_key(&name) {
                         continue;
                     }
@@ -426,10 +453,38 @@ impl Source for ServicesSource {
                         }
                     }
                 }
-                tokio::select! {
+                // Shutdown first, as it stops the children too.
+                let (name, ended) = tokio::select! {
+                    biased;
                     () = ctx.shutdown.cancelled() => break,
-                    () = tokio::time::sleep(rescan) => {}
+                    stopped = first_stopped(&mut children) => stopped,
+                    () = tokio::time::sleep(rescan) => continue,
+                };
+                children.remove(&name);
+                let why = match ended {
+                    Ok(Ok(())) => "stopped without being asked to".to_owned(),
+                    Ok(Err(e)) => e.message,
+                    Err(e) => format!("ended abnormally: {e}"),
+                };
+                tracing::warn!(source = %name, %why, "a discovered source stopped");
+                ctx.registry.source(&name).note_error(&why);
+                // The others read on until this run has lasted a rescan, so a child that fails at
+                // every start does not keep them stopped through the supervisor's backoff.
+                tokio::select! {
+                    biased;
+                    () = ctx.shutdown.cancelled() => break,
+                    () = tokio::time::sleep_until(healthy_at) => {}
                 }
+                // A stopped child fails the whole source: the supervisor restarts it from the
+                // positions acknowledged since, which this source's own start cannot know.
+                stop.cancel();
+                for (_, child) in children {
+                    let _ = child.task.await;
+                }
+                return Err(SourceError {
+                    source_name: name,
+                    message: why,
+                });
             }
             for (_, child) in children {
                 let _ = child.task.await;

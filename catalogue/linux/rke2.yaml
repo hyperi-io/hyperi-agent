@@ -5,6 +5,7 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
+# The drop-ins of config.yaml.d are read over config.yaml, as RKE2 does.
 # RKE2 sets the kubelet's log-file under the data-dir config.yaml sets, /var/lib/rancher/rke2
 # by default, and its containerd writes a file of its own there.
 # A server writes the API server's audit log to server/logs/audit.log by default.

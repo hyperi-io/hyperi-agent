@@ -375,6 +375,72 @@ async fn metrics_go_to_their_own_collector(protocol: OtlpProtocol) {
     assert_eq!(intake.stored().len(), 1);
 }
 
+/// The value of a gauge's one data point.
+fn gauge_of(metric: &Metric) -> Option<f64> {
+    let Some(metric::Data::Gauge(gauge)) = &metric.data else {
+        return None;
+    };
+    match gauge.data_points.first()?.value? {
+        number_data_point::Value::AsDouble(n) => Some(n),
+        #[allow(clippy::cast_precision_loss, reason = "a date in seconds")]
+        number_data_point::Value::AsInt(n) => Some(n as f64),
+    }
+}
+
+/// A reload from an HTTP sink with a client certificate to an OTLP sink with none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reload_splits_the_counts_by_sink_and_ends_the_certificate_series() {
+    let (url, seen) = collector(OtlpProtocol::Grpc).await;
+    let connection = connect(&otlp_config(url, OtlpProtocol::Grpc), &host(), &agent()).unwrap();
+    let stats = Arc::new(PipelineStats::default());
+    let config = MetricsSection {
+        host: HostMetricsSection {
+            enabled: false,
+            ..HostMetricsSection::default()
+        },
+        ..MetricsSection::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pem = dir.path().join("id.pem");
+    std::fs::write(
+        &pem,
+        crate::common::self_signed(vec!["a".into()]).cert.pem(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pem, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let cert = Arc::new(agent_core::cert_health::CertWatch::new(pem));
+    assert!(cert.window().is_some());
+
+    let mut export = Export::default();
+    for (transport, cert, delivered) in [("http", Some(&cert), 3), ("otlp", None, 2)] {
+        let run = Run {
+            config: &config,
+            transport,
+            otlp: Some(&connection),
+            destination: None,
+            cert,
+            platform: None,
+        };
+        let stop = CancellationToken::new();
+        let sampling = export.run(&run, &stats, stop.clone()).await.unwrap();
+        stats.record_delivery(delivered);
+        stop.cancel();
+        sampling.await.unwrap();
+    }
+    export.finish(&stats).await;
+    assert!(eventually(crate::common::WAIT, || !seen.metrics().is_empty()).await);
+    let delivered = metric_named(&seen, "records_delivered_total").expect("records delivered");
+    assert_eq!(sum_of(&delivered, ("transport", "http")), Some(3));
+    assert_eq!(sum_of(&delivered, ("transport", "otlp")), Some(2));
+    let expiry = metric_named(&seen, "agent_tls_client_cert_expiry_timestamp_seconds")
+        .expect("the certificate series");
+    assert_eq!(gauge_of(&expiry), Some(0.0), "{expiry:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn metrics_arrive_on_a_grpc_sinks_connection() {
     metrics_arrive_on_the_sinks_connection(OtlpProtocol::Grpc).await;

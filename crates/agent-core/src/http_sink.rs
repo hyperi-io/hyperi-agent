@@ -18,9 +18,7 @@ use std::future::Future as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
 
-use reqwest::header::{HeaderMap, RETRY_AFTER};
 use scalo::compression::{Codec, Compression};
 use scalo::framing::FramingConfig;
 use scalo::sensitive::SensitiveString;
@@ -451,21 +449,8 @@ impl Sink for HttpSink {
     }
 }
 
-pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let seconds: u64 = headers
-        .get(RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Duration::from_secs(seconds))
-}
-
 #[cfg(test)]
 mod tests {
-    use reqwest::header::HeaderValue;
-
     use super::*;
 
     #[test]
@@ -487,18 +472,6 @@ mod tests {
             let got = certificates(file.as_bytes());
             assert_eq!(String::from_utf8(got).unwrap(), want, "case {case}");
         }
-    }
-
-    #[test]
-    fn retry_after_reads_seconds_and_ignores_dates() {
-        let mut headers = HeaderMap::new();
-        headers.insert(RETRY_AFTER, HeaderValue::from_static(" 5 "));
-        assert_eq!(retry_after(&headers), Some(Duration::from_secs(5)));
-        headers.insert(
-            RETRY_AFTER,
-            HeaderValue::from_static("Wed, 21 Oct 2026 07:28:00 GMT"),
-        );
-        assert_eq!(retry_after(&headers), None);
     }
 
     #[tokio::test]

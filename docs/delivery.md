@@ -42,9 +42,11 @@ A line from a file source arrives as:
 
 A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. Every wait a receiver asks for gets up to a quarter more, so a fleet doesn't return together. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+
+A log renamed in its folder is read to its end, and with `start: now` even across a stop. One rewritten in place repeatedly is read less often, so lines can be missed.
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
@@ -54,9 +56,10 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 
 - A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed, and a batch read again after one may be sent twice.
 - Batches leave the queue in the order they entered it, and new ones wait behind it, so each stream stays in order.
-- At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped.
+- At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped. It also stops taking batches once its volume is 98% full.
+- Turned off with records in it, the queue is still sent, beside what the sources read now, so those records can arrive after newer ones.
 - A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
-- A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes first after every start, before anything from the queue.
+- A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes before anything from the queue.
 - A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 

@@ -268,7 +268,7 @@
     {
       "name": "agent_tls_client_cert_expiry_timestamp_seconds",
       "type": "gauge",
-      "description": "Unix time the sink's client certificate stops being valid, as last read. Absent when the sink has none",
+      "description": "Unix time the sink's client certificate stops being valid, as loaded. Absent when the sink has none, and 0 once a reload removes it",
       "unit": "seconds",
       "labels": [],
       "group": "app"

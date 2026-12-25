@@ -10,7 +10,7 @@
 # log.smbd, log.nmbd and log.winbindd. A logging target of syslog or systemd, or syslog only, is
 # read from the journal by the unit, and so is a config that names no log file. The server
 # counts as installed only when one of its units is present, because samba-common ships smb.conf
-# to client hosts. The log directory a daemon is given with -l on its command line is not read.
+# to client hosts. An include is followed, unless its path has a % substitution. The log directory a daemon is given with -l on its command line is not read.
 
 id: samba
 name: Samba
@@ -29,9 +29,11 @@ config:
       flag: [-s, --configfile]
   - file: /etc/samba/smb.conf
 format: ini
+values:
+  log_file: { setting: log file, section: global, variables: percent }
 logs:
   - part: log
-    each: { setting: log file, section: global, variables: percent }
+    each: { value: log_file }
     rules:
       - { match: "", skip: true }
       - { match: "/*", file: "{value}" }

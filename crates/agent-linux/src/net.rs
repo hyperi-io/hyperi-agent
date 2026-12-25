@@ -87,16 +87,23 @@ impl Net for LinuxNet {
     }
 }
 
+/// Wakes `changed` when a message leaves the routes or the default gateway other than they were.
+/// A container host sends messages for every pod, and most move neither.
 async fn wake_on_changes(socket: TokioSocket, changed: Arc<Notify>) {
+    let mut last = None;
     loop {
-        match socket.recv_from_full().await {
-            Ok(_) => changed.notify_one(),
-            // The kernel drops messages once the socket's buffer fills, so something changed.
-            Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => changed.notify_one(),
-            Err(e) => {
-                tracing::warn!(error = %e, "the rtnetlink change signal stopped: routes are proven again on their timer");
-                return;
-            }
+        // The kernel drops messages once the socket's buffer fills, so something changed.
+        if let Err(e) = socket.recv_from_full().await
+            && e.raw_os_error() != Some(libc::ENOBUFS)
+        {
+            tracing::warn!(error = %e, "the rtnetlink change signal stopped: routes are proven again on their timer");
+            return;
+        }
+        let now = tokio::task::spawn_blocking(|| LinuxNet.fingerprint()).await;
+        let now = now.ok();
+        if now.is_none() || now != last {
+            last = now;
+            changed.notify_one();
         }
     }
 }
@@ -124,7 +131,7 @@ fn network_manager(text: &str) -> Link {
 /// The lowest-metric default route's gateway, with its MAC from the neighbour table.
 fn gateway(routes: &str, neighbours: &str) -> Option<Gateway> {
     // Iface Destination Gateway Flags RefCnt Use Metric Mask: addresses in host byte order.
-    let (_, address) = routes
+    let (_, address, interface) = routes
         .lines()
         .skip(1)
         .filter_map(|line| {
@@ -136,13 +143,14 @@ fn gateway(routes: &str, neighbours: &str) -> Option<Gateway> {
                 return None;
             }
             let address = Ipv4Addr::from(u32::from_str_radix(f.get(2)?, 16).ok()?.to_ne_bytes());
-            Some((f.get(6)?.parse::<u32>().ok()?, address))
+            Some((f.get(6)?.parse::<u32>().ok()?, address, *f.first()?))
         })
         .min()?;
+    // IP address, HW type, Flags, HW address, Mask, Device.
     let mac = neighbours.lines().skip(1).find_map(|line| {
         let f: Vec<&str> = line.split_whitespace().collect();
         let ip: Ipv4Addr = f.first()?.parse().ok()?;
-        (ip == address).then(|| parse_mac(f.get(3)?))?
+        (ip == address && f.get(5) == Some(&interface)).then(|| parse_mac(f.get(3)?))?
     })?;
     (mac != [0; 6]).then_some(Gateway {
         address: IpAddr::V4(address),
@@ -262,6 +270,7 @@ eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
 ";
     const ARP: &str = "\
 IP address       HW type     Flags       HW address            Mask     Device
+192.168.1.1      0x1         0x2         66:66:66:66:66:66     *        virbr0
 10.1.2.1         0x1         0x2         54:07:7d:dc:a7:94     *        wlan0
 192.168.1.1      0x1         0x2         00:11:22:33:44:55     *        eth0
 ";
@@ -367,11 +376,17 @@ IP address       HW type     Flags       HW address            Mask     Device
         ip("link add d0 type dummy");
         let woke = tokio::time::timeout(Duration::from_secs(5), changed.notified()).await;
         assert!(woke.is_ok(), "no wake within 5 s of a new link");
+        ip("link add d1 type dummy");
+        let woke = tokio::time::timeout(Duration::from_secs(1), changed.notified()).await;
+        assert!(woke.is_err(), "a link that moves no route woke the watch");
 
         ip("link set d0 up");
         ip("-6 addr add 2001:db8::2/64 dev d0 nodad");
         ip("-6 route add default via fe80::1 dev d0 metric 100");
         ip("-6 neigh add fe80::1 lladdr 00:11:22:33:44:55 dev d0");
+        ip("-6 addr add 2001:db8::3/64 dev d0 nodad");
+        let woke = tokio::time::timeout(Duration::from_secs(5), changed.notified()).await;
+        assert!(woke.is_ok(), "no wake within 5 s of a new gateway");
         let gateway = LinuxNet.gateway();
         assert_eq!(
             gateway,

@@ -5,7 +5,7 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-# VERSION and ARCH (amd64 or arm64) come from the environment. pack.sh puts the binary in place.
+# VERSION and ARCH (amd64 or arm64) come from the environment. pack.sh puts the binary and licences in place.
 name: hyperi-agent
 version: ${VERSION}
 arch: ${ARCH}
@@ -14,7 +14,9 @@ maintainer: HYPERI PTY LIMITED <support@hyperi.io>
 vendor: HYPERI PTY LIMITED
 homepage: https://github.com/hyperi-io/hyperi-agent
 license: Apache-2.0
-description: Collects a host's logs and ships them over HTTPS
+description: |
+  Open source log and metrics agent
+  It ships a host's logs and metrics over open protocols such as syslog and OTLP to a receiver you choose.
 
 contents:
   - src: target/package/hyperi-agent
@@ -32,6 +34,26 @@ contents:
     packager: apk
     file_info:
       mode: 0755
+  - src: target/package/LICENSE
+    dst: /usr/share/doc/hyperi-agent/LICENSE
+    packager: deb
+  - src: target/package/THIRD-PARTY-NOTICES
+    dst: /usr/share/doc/hyperi-agent/THIRD-PARTY-NOTICES
+    packager: deb
+  - src: target/package/LICENSE
+    dst: /usr/share/licenses/hyperi-agent/LICENSE
+    packager: rpm
+    type: license
+  - src: target/package/THIRD-PARTY-NOTICES
+    dst: /usr/share/licenses/hyperi-agent/THIRD-PARTY-NOTICES
+    packager: rpm
+    type: license
+  - src: target/package/LICENSE
+    dst: /usr/share/licenses/hyperi-agent/LICENSE
+    packager: apk
+  - src: target/package/THIRD-PARTY-NOTICES
+    dst: /usr/share/licenses/hyperi-agent/THIRD-PARTY-NOTICES
+    packager: apk
   # The site's config goes here. Only root writes it, which the agent's trust check needs.
   - dst: /etc/hyperi-agent
     type: dir

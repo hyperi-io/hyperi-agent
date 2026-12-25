@@ -79,15 +79,17 @@ pub enum Kind {
     ChannelDenied,
     /// Events were lost, or may have been, between two reads of a source.
     Gap,
-    /// The config was refused.
+    /// The config was refused at start.
     ConfigRefused,
+    /// A reload was refused, so the agent runs on its current config.
+    ReloadRefused,
     /// The update task stopped. Written by its script, not by the agent.
     UpdateFailed,
 }
 
 impl Kind {
     /// Every kind, in id order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ServiceStarted,
         Self::ServiceStopped,
         Self::ServiceFailed,
@@ -97,6 +99,7 @@ impl Kind {
         Self::ChannelDenied,
         Self::Gap,
         Self::ConfigRefused,
+        Self::ReloadRefused,
         Self::UpdateFailed,
     ];
 
@@ -113,6 +116,7 @@ impl Kind {
             Self::ChannelDenied => 20,
             Self::Gap => 21,
             Self::ConfigRefused => 30,
+            Self::ReloadRefused => 31,
             Self::UpdateFailed => 40,
         }
     }
@@ -130,6 +134,7 @@ impl Kind {
             Self::ChannelDenied => "channel_denied",
             Self::Gap => "gap",
             Self::ConfigRefused => "config_refused",
+            Self::ReloadRefused => "reload_refused",
             Self::UpdateFailed => "update_failed",
         }
     }

@@ -31,6 +31,6 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 
 `pipeline.cpu_cap_percent` is the share of the host's CPU the Windows service may use. It defaults to 25, 0 turns the cap off, and a change takes effect at the next restart. The service also runs at below-normal priority with low I/O priority. On Linux the service runs at nice 10 with the lowest best-effort I/O priority, and systemd caps it at one core.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. At start it falls back to the last config that started.
+A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has, and the log says why. At start it falls back to the last config that started. A start, and `validate`, warn of a setting that loads but can't work: a relative path, a misspelt section, a file sink inside its own source, a retired `tls` section, a proxy that isn't a URL and a route filter that doesn't compile.
 
 `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart, and `LOG_LEVEL` or `RUST_LOG` in the environment overrides it.

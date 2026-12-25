@@ -22,6 +22,7 @@ pub mod services;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
@@ -64,9 +65,18 @@ const AUTH_FACILITIES: &[&str] = &["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"];
 /// The agent's own unit, so its logs never feed back into what it sends.
 const OWN_UNIT: &str = "hyperi-agent.service";
 
-/// cron's PAM session lines for root, one pair a job a minute on most hosts.
-const CRON_ROOT_SESSION: &str =
-    r"pam_unix\(cron:session\): session (opened|closed) for user root(\(uid=0\)|\s|$)";
+/// How long an auth log goes unwritten before nothing is taken to write it. A host's own cron
+/// jobs and logins write a live one well inside that.
+const AUTH_LOG_DEAD_AFTER: Duration = Duration::from_hours(24);
+
+/// cron's PAM session lines for root, one pair a job a minute on most hosts. The program field is
+/// matched where a syslog daemon writes it, after a traditional or ISO time and the host, because
+/// a user can choose text further along the line.
+const CRON_ROOT_SESSION: &str = r"^(?:[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+) \S+ (?:CRON|crond?)\[\d+\]: pam_unix\(cron:session\): session (opened|closed) for user root(\(uid=0\)|\s|$)";
+
+/// The agent's own lines in a syslog file, matched as [`CRON_ROOT_SESSION`] is.
+const OWN_LINES: &str =
+    r"^(?:[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+) \S+ hyperi-agent\[\d+\]:";
 
 /// Where the default sources are looked for, so a test can point them at a scratch directory.
 struct Layout<'a> {
@@ -178,10 +188,7 @@ fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected
         });
     } else if let Some(path) = layout.syslog.iter().find(|p| Path::new(p).exists()) {
         let mut file = FileSection::new("system", vec![(*path).to_owned()]);
-        file.exclude = vec![format!(
-            r"\b{}\[\d+\]:",
-            OWN_UNIT.trim_end_matches(".service")
-        )];
+        file.exclude = vec![OWN_LINES.to_owned()];
         found.push(Detected {
             section: SourceSection::File(file),
             reason: format!("{at}, and {path} exists"),
@@ -227,22 +234,28 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
 }
 
 /// The first of `candidates` that exists, as the `auth` source, else the journal's auth
-/// facilities while `journald` exists. Rotated copies are left out: an open file is read to
-/// its end after rotation, and `auth.log.2.gz` is not text. Either way cron's root sessions are
-/// dropped.
+/// facilities while `journald` exists. Rotated copies are left out, as `auth.log.2.gz` is not
+/// text. Either way cron's root sessions are dropped.
+///
+/// A syslog daemon that was removed leaves its file behind, so one nothing writes is read beside
+/// the journal, as `auth-journal`, and a quiet host sends a record twice rather than not at all.
 fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
-    let file = candidates.iter().find(|p| Path::new(p).exists()).map(|p| {
+    let path = candidates.iter().find(|p| Path::new(p).exists());
+    let mut found = Vec::new();
+    if let Some(p) = path {
         let mut file = FileSection::new("auth", vec![(*p).to_owned()]);
         file.exclude = vec![CRON_ROOT_SESSION.to_owned()];
-        Detected {
+        found.push(Detected {
             section: SourceSection::File(file),
             reason: format!("{p} exists"),
-        }
-    });
-    file.or_else(|| {
-        journald.exists().then(|| Detected {
+        });
+    }
+    let dead = path.filter(|p| unwritten_for(Path::new(p), AUTH_LOG_DEAD_AFTER));
+    if (path.is_none() || dead.is_some()) && journald.exists() {
+        let hours = AUTH_LOG_DEAD_AFTER.as_secs() / 3600;
+        found.push(Detected {
             section: SourceSection::Journald(JournaldSection {
-                name: "auth".into(),
+                name: dead.map_or("auth", |_| "auth-journal").into(),
                 matches: AUTH_FACILITIES.iter().map(|m| (*m).to_owned()).collect(),
                 units: Vec::new(),
                 start: StartSection::default(),
@@ -250,15 +263,33 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
                     r#"event.SYSLOG_IDENTIFIER == "CRON" && event.MESSAGE.startsWith("pam_unix(cron:session): session ") && (event.MESSAGE.endsWith("for user root") || event.MESSAGE.contains("for user root("))"#,
                 )],
             }),
-            reason: format!(
-                "no {} but {} exists",
-                candidates.join(" or "),
-                journald.display()
+            reason: dead.map_or_else(
+                || {
+                    format!(
+                        "no {} but {} exists",
+                        candidates.join(" or "),
+                        journald.display()
+                    )
+                },
+                |p| {
+                    format!(
+                        "nothing has written {p} for {hours} h and {} exists",
+                        journald.display()
+                    )
+                },
             ),
-        })
-    })
-    .into_iter()
-    .collect()
+        });
+    }
+    found
+}
+
+/// Whether the file at `path` was last modified more than `limit` ago.
+fn unwritten_for(path: &Path, limit: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| SystemTime::now().duration_since(at).ok())
+        .is_some_and(|age| age > limit)
 }
 
 #[cfg(test)]
@@ -279,7 +310,22 @@ mod tests {
         let SourceSection::File(file) = &found[0].section else {
             panic!("a file beats the journal")
         };
-        assert_eq!(file.paths, vec![secure], "no glob, no rotated copies");
+        assert_eq!(
+            file.paths,
+            vec![secure.clone()],
+            "no glob, no rotated copies"
+        );
+
+        // A file a removed syslog daemon left behind, with journald and without.
+        let old = SystemTime::now() - AUTH_LOG_DEAD_AFTER - Duration::from_mins(1);
+        let left = std::fs::File::options().write(true).open(&secure).unwrap();
+        left.set_modified(old).unwrap();
+        let names = |journald: &Path| -> Vec<String> {
+            let found = detect_auth(&[&secure], journald);
+            found.iter().map(|d| d.section.name().to_owned()).collect()
+        };
+        assert_eq!(names(&dir), ["auth", "auth-journal"]);
+        assert_eq!(names(Path::new("/no/such/journal")), ["auth"]);
 
         let none = ["/no/such/auth.log", "/no/such/secure"];
         let found = detect_auth(&none, &dir);
@@ -470,12 +516,64 @@ mod tests {
             assert_eq!(filter.apply(&mut r), kept, "{event}");
         }
 
-        let re = regex::Regex::new(CRON_ROOT_SESSION).unwrap();
-        assert!(re.is_match("Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)"));
-        assert!(re.is_match(
-            "Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session closed for user root"
-        ));
-        assert!(!re.is_match("Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user rootkit(uid=0)"));
-        assert!(!re.is_match("Nov 29 10:00:01 h sshd[42]: pam_unix(sshd:session): session opened for user root(uid=0)"));
+        let cron = regex::Regex::new(CRON_ROOT_SESSION).unwrap();
+        let own = regex::Regex::new(OWN_LINES).unwrap();
+        // (pattern, line, dropped)
+        let lines = [
+            (
+                &cron,
+                "Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)",
+                true,
+            ),
+            (
+                &cron,
+                "Nov  9 10:00:01 h CRON[42]: pam_unix(cron:session): session closed for user root",
+                true,
+            ),
+            (
+                &cron,
+                "2026-11-29T10:00:01.123456+11:00 h CRON[42]: pam_unix(cron:session): session closed for user root",
+                true,
+            ),
+            (
+                &cron,
+                "Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user rootkit(uid=0)",
+                false,
+            ),
+            (
+                &cron,
+                "Nov 29 10:00:01 h sshd[42]: pam_unix(sshd:session): session opened for user root(uid=0)",
+                false,
+            ),
+            (
+                &cron,
+                "Nov 29 10:00:01 h sudo:      eve : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/sh pam_unix(cron:session): session opened for user root",
+                false,
+            ),
+            (
+                &cron,
+                "Nov 29 10:00:01 h sudo:      eve : COMMAND=/bin/sh Nov 29 10:00:01 h CRON[1]: pam_unix(cron:session): session opened for user root",
+                false,
+            ),
+            (
+                &cron,
+                "Nov 29 10:00:01 h sshd[42]: Invalid user CRON[1]: pam_unix(cron:session): session opened for user root from 192.0.2.7 port 4022",
+                false,
+            ),
+            (&own, "Nov 29 10:00:01 h hyperi-agent[42]: batch sent", true),
+            (
+                &own,
+                "2026-11-29T10:00:01+11:00 h hyperi-agent[42]: batch sent",
+                true,
+            ),
+            (
+                &own,
+                "Nov 29 10:00:01 h sudo: eve : COMMAND=/bin/sh hyperi-agent[1]: x",
+                false,
+            ),
+        ];
+        for (pattern, line, dropped) in lines {
+            assert_eq!(pattern.is_match(line), dropped, "{line}");
+        }
     }
 }

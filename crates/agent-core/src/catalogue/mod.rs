@@ -10,8 +10,8 @@
 //!
 //! Built-in definitions are compiled in from `catalogue/<os>/<id>.yaml`. A site's own are read
 //! from `services.d/*.yaml` beside the config and from `discover.definitions`, each held to
-//! the config's trust check, since a definition decides which files the agent reads as root
-//! or SYSTEM. A site definition with a built-in's id replaces it.
+//! the config's trust check, since a definition decides which files the agent reads as its own
+//! account, or as root on macOS. A site definition with a built-in's id replaces it.
 
 pub mod conf;
 pub mod definition;

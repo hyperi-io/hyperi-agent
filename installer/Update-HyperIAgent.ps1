@@ -27,9 +27,10 @@ percent of the latest `rollout` stage reached. A host below the feed's `minimum_
 ring wait. Before installing, the script fetches the installed release from the feed's
 v<installed> folder and checks it the same way, and copies the cursors and the last good config.
 For healthWindowSeconds after the install it watches for a crash, a refused config, or a sink that
-starts failing. A check the agent already failed before the install is left out, and event 41 names
-it. An unhealthy release is replaced by the previous one with ALLOWDOWNGRADE=1, and skipped until
-the feed names another, whether or not putting the previous one back worked.
+starts failing. A check the agent already failed before the install is left out, except that 3
+crashes or error stops always fail a release, and event 41 says so. An unhealthy release is
+replaced by the previous one with ALLOWDOWNGRADE=1, and skipped until the feed names another,
+whether or not putting the previous one back worked.
 
 A run that accepts the feed writes update-status.json beside this script, which the agent's
 heartbeat reports. A refusal or failure exits non-zero after writing the reason to the Application
@@ -91,6 +92,8 @@ $SettingsFile = Join-Path $PSScriptRoot 'update-settings.json'
 # What the task last found, for the agent's heartbeat.
 $StatusFile = Join-Path $PSScriptRoot 'update-status.json'
 $DefaultHealthWindowSeconds = 900
+# How many crashes or error stops fail a release on an agent that had one in the day before.
+$LoopFailures = 3
 $UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
 
 function ConvertTo-KeyList([string[]] $Keys) {
@@ -423,13 +426,35 @@ function Test-AgentEventSince([string] $StateFolder, [int] $Id, [datetime] $Sinc
     return [bool]($at -and $at -ge $Since.ToUniversalTime().AddSeconds(-1))
 }
 
+# The service's crashes at or after `$Since`, from the System log, which a signed-in user can only read.
+function Get-Crashes([datetime] $Since) {
+    return @(Get-AgentEvents 'System' 'Service Control Manager' @(7031, 7034) $Since |
+        Where-Object { $_.Properties.Count -gt 0 -and $_.Properties[0].Value -eq $ProductName })
+}
+
 # Why the service failed at or after `$Since`: a crash or an error stop. $null when it did not.
 function Get-ServiceFailure([datetime] $Since, [string] $StateFolder) {
-    $crash = Get-AgentEvents 'System' 'Service Control Manager' @(7031, 7034) $Since |
-        Where-Object { $_.Properties.Count -gt 0 -and $_.Properties[0].Value -eq $ProductName }
-    if ($crash) { return "the service terminated unexpectedly (event $(@($crash)[0].Id))" }
+    $crashes = @(Get-Crashes $Since)
+    if ($crashes) { return "the service terminated unexpectedly (event $($crashes[0].Id))" }
     if (Test-AgentEventSince $StateFolder 3 $Since) { return 'the agent wrote event 3' }
     return $null
+}
+
+# When the service crashed or last stopped on an error, at or after `$Since`, as UTC.
+function Get-FailureTimes([datetime] $Since, [string] $StateFolder) {
+    foreach ($crash in Get-Crashes $Since) { $crash.TimeCreated.ToUniversalTime() }
+    if (Test-AgentEventSince $StateFolder 3 $Since) { Get-AgentEventTime $StateFolder 3 }
+}
+
+# How many failures `$Times` holds. The service restarts 60 s after one, so times within 30 s are
+# the same failure, seen in the System log and in event 3.
+function Measure-Failures([datetime[]] $Times) {
+    $count = 0
+    $last = [datetime]::MinValue
+    foreach ($time in $Times | Sort-Object) {
+        if (($time - $last).TotalSeconds -gt 30) { $count++; $last = $time }
+    }
+    return $count
 }
 
 function Test-ServiceRunning {
@@ -466,29 +491,38 @@ function Get-Trouble([string] $StateFolder) {
     }
 }
 
-# What Test-ReleaseHealth leaves out because of `$Before`, as a sentence for event 41, or ''.
-function Get-SkippedChecks([hashtable] $Before) {
+# What Test-ReleaseHealth loosens or leaves out because of `$Before`, for event 41, or ''.
+function Get-CheckNote([hashtable] $Before) {
     if ($Before.Stopped) { return ' The agent was stopped before the install, so the release was not watched.' }
+    $note = ''
+    if ($Before.Failing) {
+        $note = " The crash check was loosened to $LoopFailures or more crashes or error stops, as the agent had one in the day before the install."
+    }
     $skipped = @(
-        if ($Before.Failing) { 'a crash or error stop' }
         if ($Before.ConfigRefused) { 'a refused config' }
         if ($Before.SinkFailing) { 'a failing sink' }
     )
-    if (-not $skipped) { return '' }
-    return " Not checked, as the agent had it before the install: $($skipped -join ', ')."
+    if (-not $skipped) { return $note }
+    return "$note Not checked, as the agent had it before the install: $($skipped -join ', ')."
 }
 
 # Why the release installed at `$Since` is unhealthy, or $null once it has run for `$Seconds`
 # without a crash, an error stop or a refused config, has the service running, and has not
 # started failing its sink. Trouble in `$Before` is not held against it, except that a service that
-# ran before the install must run at the end. An agent that was stopped has nothing to lose.
+# ran before the install must run at the end and fail fewer than `$LoopFailures` times. An agent
+# that was stopped has nothing to lose.
 function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Before, [string] $StateFolder) {
     if ($Before.Stopped) { return $null }
     $until = (Get-Date).AddSeconds($Seconds)
+    $times = @()
     do {
-        if (-not $Before.Failing) {
-            $failure = Get-ServiceFailure $Since $StateFolder
-            if ($failure) { return $failure }
+        $failure = Get-ServiceFailure $Since $StateFolder
+        if ($failure -and -not $Before.Failing) { return $failure }
+        if ($failure) {
+            # Kept from look to look, as event 3 holds only its last time.
+            $times = @(@($times) + @(Get-FailureTimes $Since $StateFolder) | Sort-Object -Unique)
+            $count = Measure-Failures $times
+            if ($count -ge $LoopFailures) { return "$failure, $count times since the install" }
         }
         if (-not $Before.ConfigRefused -and (Test-AgentEventSince $StateFolder 30 $Since)) {
             return 'the agent wrote event 30'
@@ -537,7 +571,8 @@ function Get-StateFiles($Settings) {
     if (-not $Settings.StateFolder) { return @() }
     return @(
         (Join-Path $Settings.StateFolder 'cursors\cursors.json'),
-        (Join-Path $Settings.StateFolder 'last-good-config.yaml')
+        (Join-Path $Settings.StateFolder 'last-good-config.yaml'),
+        (Join-Path $Settings.StateFolder 'last-good-policy.json')
     ) | Where-Object { Test-Path -LiteralPath $_ }
 }
 
@@ -688,7 +723,7 @@ try {
     $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $before $settings.StateFolder
     if (-not $unhealthy) {
         Write-UpdateStatus 'current' $wanted $minimumSafe ([bool]($minimumSafe -and $wanted -lt $minimumSafe)) $null
-        $note = Get-SkippedChecks $before
+        $note = Get-CheckNote $before
         if ($atRestart) { $note += ' Windows finishes the install at the next restart, and nothing watches the release after it.' }
         Write-AgentEvent 41 'Information' "Installed $wanted over $installed.$note$previousNote"
         Write-Output "Installed $wanted over $installed."

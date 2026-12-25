@@ -22,12 +22,14 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
-use agent_core::config::{AgentConfig, LogLevel, MetricsSection, SinkSection, SourceSection};
+use agent_core::config::{
+    AgentConfig, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
+};
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
-use agent_core::filter::{FilteredSource, RecordFilter, Scrubbing};
+use agent_core::filter::{FilteredSink, FilteredSource, RecordFilter, Scrubbing};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::hashes::{self, Hashes};
 use agent_core::heartbeat::HeartbeatSource;
@@ -213,6 +215,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 None,
                 &setup.host,
                 &setup.agent,
+                &filtering,
             )?;
             metrics_destination(&setup)?;
             let mut found: Vec<Detected> = Vec::new();
@@ -300,7 +303,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
         } => {
             let reload = ReloadRequest::default();
             reload_on_sighup(&reload);
-            run(&platform, config, signal_handler(), false, reload).await
+            Box::pin(run(&platform, config, signal_handler(), false, reload)).await
         }
         Command::Run {
             config,
@@ -371,6 +374,15 @@ fn build_source(
     )
 }
 
+/// Where a config is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read<'a> {
+    /// This file, under the policy now in force.
+    File(&'a Path),
+    /// The file and the policy layer the agent last started on, whatever policy now says.
+    Kept { copy: &'a Path, policy: &'a Path },
+}
+
 /// A loaded config with everything the platform fills in.
 struct Setup {
     path: PathBuf,
@@ -386,14 +398,20 @@ impl Setup {
     fn load(platform: &dyn Platform, path: Option<PathBuf>) -> Result<Self> {
         let path = path.unwrap_or_else(|| platform.paths().config);
         let read = path.clone();
-        Self::load_reading(platform, path, &read)
+        Self::load_reading(platform, path, Read::File(&read))
     }
 
     /// Loads the config held in `read` as the config at `path`, so `services.d` and the
     /// logs name `path` whichever file was read.
-    fn load_reading(platform: &dyn Platform, path: PathBuf, read: &Path) -> Result<Self> {
+    fn load_reading(platform: &dyn Platform, path: PathBuf, read: Read<'_>) -> Result<Self> {
         let defaults = platform.paths();
-        let config = AgentConfig::load_as(read, &path)?;
+        let config = match read {
+            Read::File(file) => AgentConfig::load_as(file, &path)?,
+            Read::Kept { copy, policy } => AgentConfig::load_kept(copy, policy, &path)?,
+        };
+        for warning in &config.warnings {
+            tracing::warn!(config = %path.display(), "{warning}");
+        }
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -670,7 +688,7 @@ async fn run_launchd(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Resu
         .ok();
     let reload = ReloadRequest::default();
     reload_on_sighup(&reload);
-    let result = run(&platform, path, signal_handler(), true, reload).await;
+    let result = Box::pin(run(&platform, path, signal_handler(), true, reload)).await;
     if let Err(e) = &result {
         tracing::error!(error = %format!("{e:#}"), "the agent stopped with an error");
     }
@@ -730,6 +748,7 @@ struct Built {
     metrics_otlp: Option<OtlpConnection>,
     /// What the sources and the sink's scrub rules scrub with.
     scrubbers: Arc<Scrubbers>,
+    store: CursorStore,
 }
 
 /// Reads the config in `read` as the config at `path`, and builds its sources and sink. Filter
@@ -737,7 +756,7 @@ struct Built {
 fn build(
     platform: &Arc<dyn Platform>,
     path: &Path,
-    read: &Path,
+    read: Read<'_>,
     stats: &Arc<PipelineStats>,
 ) -> Result<Built> {
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
@@ -755,6 +774,7 @@ fn build(
         None,
         &setup.host,
         &setup.agent,
+        &filtering,
     )?;
     let cert = setup
         .config
@@ -762,7 +782,11 @@ fn build(
         .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
     let metrics_otlp = metrics_destination(&setup)?;
+    // Opened here, so a state folder that can't be written refuses the config that names it.
+    let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
+        .context("opening the cursor store")?;
     Ok(Built {
+        store,
         setup,
         sources,
         sink,
@@ -909,6 +933,7 @@ fn assemble(
         cert,
         level,
         scrubbers,
+        store,
         ..
     } = built;
     let hashes = Hashes::of(&setup.config);
@@ -944,11 +969,12 @@ fn assemble(
         setup.host.clone(),
         setup.agent.clone(),
     )));
-    let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
-        .context("opening the cursor store")?;
     let mut pipeline_config = setup.config.pipeline_config();
     pipeline_config.tap.clone_from(&shared.tap);
     pipeline_config.spool = setup.config.spool_config(&setup.state_dir);
+    if pipeline_config.spool.is_none() {
+        pipeline_config.left_over_spool = Some(setup.state_dir.join("spool"));
+    }
     let sink_stats = Arc::clone(shared.stats);
     pipeline_config.sink_filter = RecordFilter::with_scrubbing(
         setup.config.sink.filters(),
@@ -1003,15 +1029,14 @@ fn reload_config(
     shared: &Shared<'_>,
 ) -> Option<(Assembled, Current)> {
     let refused = |why: &anyhow::Error| {
-        tracing::error!(
+        tracing::warn!(
+            agent_event = Kind::ReloadRefused.name(),
             config = %path.display(),
             error = %format!("{why:#}"),
             "config reload refused; still running the current config"
         );
     };
-    let built = match build_once(state, path, |read| {
-        build(platform, path, read, shared.stats)
-    }) {
+    let built = match build(platform, path, Read::File(path), shared.stats) {
         Ok(built) => built,
         Err(why) => {
             refused(&why);
@@ -1026,15 +1051,18 @@ fn reload_config(
         );
     }
     let next = Current::of_built(&built);
+    let origin = built.setup.config.origin.clone();
     if running.only_the_log_differs(&next) {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
         logging::apply(next.log);
         running.log = next.log;
+        keep_origin(state, &origin);
         return None;
     }
     match assemble(built, shared, Start::Reload, None) {
         Ok(pipeline) => {
             logging::apply(next.log);
+            keep_origin(state, &origin);
             Some((pipeline, next))
         }
         Err(why) => {
@@ -1109,7 +1137,11 @@ async fn run_pipelines(
     let mut running = Current::of_built(&built);
     logging::apply(running.log);
     let config = built.setup.path.display().to_string();
+    let origin = built.setup.config.origin.clone();
     let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
+    if refused.is_none() {
+        keep_origin(&state_dir, &origin);
+    }
 
     tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
     #[cfg(target_os = "linux")]
@@ -1198,13 +1230,15 @@ const fn limit_resources(_cpu_cap_percent: u8) -> Option<String> {
 }
 
 /// The sink for `sink`. Given `proven`, it connects only to the address a route proved. `host`
-/// and `agent` are what an OTLP sink names on its resource.
+/// and `agent` are what an OTLP sink names on its resource. A route's sink gets its own filter
+/// rules here, as the pipeline runs only the rules of the sink around the routes.
 fn build_sink(
     sink: &SinkSection,
     net: &Arc<dyn Net>,
     proven: Option<Proven>,
     host: &Host,
     agent: &AgentInfo,
+    filtering: &Filtering,
 ) -> Result<Arc<dyn Sink>> {
     Ok(match sink {
         SinkSection::Http(http) => {
@@ -1243,7 +1277,17 @@ fn build_sink(
         }
         SinkSection::Routes(routes) => {
             let build = |s: &SinkSection, proven: Option<Proven>| {
-                build_sink(s, net, proven, host, agent).map_err(|e| format!("{e:#}"))
+                let sink = build_sink(s, net, proven, host, agent, filtering)
+                    .map_err(|e| format!("{e:#}"))?;
+                let (rules, _) = RecordFilter::usable(s.filters(), filtering.allow_complex);
+                let stats = Arc::clone(&filtering.stats);
+                FilteredSink::wrap(
+                    sink,
+                    &rules,
+                    filtering.allow_complex,
+                    Arc::new(move || stats.note_filtered()),
+                    Arc::clone(&filtering.scrubbers),
+                )
             };
             let sink = RoutedSink::new(routes, &build, Arc::clone(net), Timing::default());
             Arc::new(
@@ -1257,6 +1301,9 @@ fn build_sink(
 /// The config the agent last started with, kept in the platform's state folder because a
 /// broken config can't say where its own `state_dir` is.
 const LAST_GOOD: &str = "last-good-config.yaml";
+
+/// The policy layer that config started under, kept beside it on an OS with a policy store.
+const LAST_GOOD_POLICY: &str = "last-good-policy.json";
 
 /// This install's id, with the host id and name it was minted on.
 const INSTANCE: &str = "instance-id";
@@ -1307,61 +1354,96 @@ fn new_id() -> String {
     format!("{:016x}{:016x}", half(), half())
 }
 
-/// Builds from the config at `path`, and keeps a copy of it once it builds. With no file,
-/// policy and the environment alone, there is nothing to copy.
-fn build_once<T>(state: &Path, path: &Path, make: impl Fn(&Path) -> Result<T>) -> Result<T> {
-    let built = make(path)?;
-    if !path.exists() {
-        return Ok(built);
-    }
-    if let Err(e) = keep_copy(state, path, &state.join(LAST_GOOD)) {
-        tracing::warn!(error = %e, "the config builds, but no copy of it was kept");
-    }
-    Ok(built)
-}
-
-/// Builds from the config at `path`, keeping a copy of it once it builds. When it fails and a
-/// copy is kept, builds from the copy and returns why the config was refused.
+/// Builds from the config at `path`. When that fails, builds from the copy kept of the last one
+/// the agent started on, under the policy now in force, then under the policy kept with it, and
+/// returns why the config was refused.
 fn with_last_good<T>(
     state: &Path,
     path: &Path,
-    make: impl Fn(&Path) -> Result<T>,
+    make: impl Fn(Read<'_>) -> Result<T>,
 ) -> Result<(T, Option<String>)> {
-    let copy = state.join(LAST_GOOD);
-    match build_once(state, path, &make) {
-        Ok(built) => Ok((built, None)),
-        Err(refused) if copy.exists() => {
-            let reason = format!("{refused:#}");
-            let built = make(&copy).map_err(|e| {
+    let refused = match make(Read::File(path)) {
+        Ok(built) => return Ok((built, None)),
+        Err(refused) => refused,
+    };
+    let (copy, policy) = (state.join(LAST_GOOD), state.join(LAST_GOOD_POLICY));
+    let kept = [
+        (
+            copy.exists(),
+            Read::File(&copy),
+            "config refused; running the last config that started",
+        ),
+        (
+            policy.exists(),
+            Read::Kept {
+                copy: &copy,
+                policy: &policy,
+            },
+            "config refused; running the last config that started, under the policy it started with and not the policy now set",
+        ),
+    ];
+    for (_, read, running) in kept.into_iter().filter(|(exists, ..)| *exists) {
+        match make(read) {
+            Ok(built) => {
+                let mut reason = format!("{refused:#}");
+                tracing::error!(
+                    agent_event = Kind::ConfigRefused.name(),
+                    config = %path.display(),
+                    error = %reason,
+                    "{running}"
+                );
+                if matches!(read, Read::Kept { .. }) {
+                    reason.push_str(" (running under the last policy accepted)");
+                }
+                return Ok((built, Some(reason)));
+            }
+            Err(e) => {
                 tracing::error!(error = %format!("{e:#}"), "the last config that started is refused too");
-                refused
-            })?;
-            tracing::error!(
-                agent_event = Kind::ConfigRefused.name(),
-                config = %path.display(),
-                error = %reason,
-                "config refused; running the last config that started"
-            );
-            Ok((built, Some(reason)))
+            }
         }
-        Err(refused) => {
-            tracing::error!(
-                agent_event = Kind::ConfigRefused.name(),
-                config = %path.display(),
-                error = %format!("{refused:#}"),
-                "config refused, and no earlier config is kept to run"
-            );
-            Err(refused)
-        }
+    }
+    tracing::error!(
+        agent_event = Kind::ConfigRefused.name(),
+        config = %path.display(),
+        error = %format!("{refused:#}"),
+        "config refused, and no earlier config is kept to run"
+    );
+    Err(refused)
+}
+
+/// Keeps what the config was read from, now the agent has started on it, so a later one that is
+/// refused can fall back to it.
+fn keep_origin(state: &Path, origin: &Origin) {
+    if let Err(e) = try_keep_origin(state, origin) {
+        tracing::warn!(error = %e, "no copy of the config the agent started on was kept");
     }
 }
 
-fn keep_copy(state: &Path, path: &Path, copy: &Path) -> std::io::Result<()> {
-    let body = std::fs::read(path)?;
-    if std::fs::read(copy).is_ok_and(|kept| kept == body) {
-        return Ok(());
+fn try_keep_origin(state: &Path, origin: &Origin) -> io::Result<()> {
+    let keep = |name: &str, body: &[u8]| {
+        if std::fs::read(state.join(name)).is_ok_and(|kept| kept == body) {
+            return Ok(());
+        }
+        replace_private_file(state, name, body)
+    };
+    if let Some(file) = &origin.file {
+        keep(LAST_GOOD, file)?;
     }
-    replace_private_file(state, LAST_GOOD, &body)
+    let Some(policy) = &origin.policy else {
+        return Ok(());
+    };
+    if origin.file.is_none() {
+        if policy.as_object().is_some_and(serde_json::Map::is_empty) {
+            // The environment is the whole config, and it is there at the next start.
+            return Ok(());
+        }
+        // The policy was the whole config, so an older file's copy is no part of it.
+        match std::fs::remove_file(state.join(LAST_GOOD)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    keep(LAST_GOOD_POLICY, policy.to_string().as_bytes())
 }
 
 fn start_record(
@@ -1423,6 +1505,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use agent_core::config::FileSection;
+    use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
 
@@ -1574,48 +1657,134 @@ mod tests {
         );
     }
 
+    /// The file at `read` and the policy it is read under, as `file|policy`. Refuses a file or a
+    /// policy that starts with `bad`.
+    fn make_from(read: Read<'_>, live_policy: &str) -> Result<String> {
+        let text = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+        let (file, policy) = match read {
+            Read::File(file) => (text(file), live_policy.to_owned()),
+            Read::Kept { copy, policy } => {
+                let kept: serde_json::Value = serde_json::from_str(&text(policy))?;
+                (
+                    text(copy),
+                    kept["p"].as_str().unwrap_or_default().to_owned(),
+                )
+            }
+        };
+        if file.starts_with("bad") || policy.starts_with("bad") {
+            bail!("bad config: {file}|{policy}");
+        }
+        Ok(format!("{file}|{policy}"))
+    }
+
     #[test]
-    fn a_refused_config_runs_the_last_one_that_built_and_says_why() {
+    fn a_refused_config_runs_the_last_one_that_started_with_its_policy_and_says_why() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         let config = dir.path().join("agent.yaml");
-        let make = |p: &Path| -> Result<String> {
-            let text = std::fs::read_to_string(p)?;
-            if text.starts_with("good") {
-                Ok(text)
-            } else {
-                bail!("bad config: {text}")
-            }
-        };
+        // (name, the file or none, the policy now in force, what runs and why the config didn't)
         let cases = [
-            ("bad with no copy kept", "bad 0", Err("bad config: bad 0")),
-            ("good is kept", "good 1", Ok(("good 1", None))),
             (
-                "bad runs the copy",
-                "bad 2",
-                Ok(("good 1", Some("bad config: bad 2"))),
+                "bad with nothing kept",
+                Some("bad 0"),
+                "p0",
+                Err("bad config: bad 0|p0"),
             ),
-            ("good replaces the copy", "good 3", Ok(("good 3", None))),
+            (
+                "good is kept",
+                Some("good 1"),
+                "p1",
+                Ok(("good 1|p1", None)),
+            ),
+            (
+                "a bad file runs the copy under the policy in force",
+                Some("bad 2"),
+                "p2",
+                Ok(("good 1|p2", Some("bad config: bad 2|p2"))),
+            ),
+            (
+                "a bad policy runs the copy under the policy kept with it",
+                Some("good 3"),
+                "bad",
+                Ok((
+                    "good 1|p1",
+                    Some("bad config: good 3|bad (running under the last policy accepted)"),
+                )),
+            ),
+            (
+                "good replaces both",
+                Some("good 4"),
+                "p4",
+                Ok(("good 4|p4", None)),
+            ),
+            (
+                "and both come back",
+                Some("bad 5"),
+                "bad",
+                Ok((
+                    "good 4|p4",
+                    Some("bad config: bad 5|bad (running under the last policy accepted)"),
+                )),
+            ),
+            ("policy is the whole config", None, "p6", Ok(("|p6", None))),
+            (
+                "a bad policy with no file runs the kept one, and no older file",
+                None,
+                "bad",
+                Ok((
+                    "|p6",
+                    Some("bad config: |bad (running under the last policy accepted)"),
+                )),
+            ),
         ];
-        for (name, text, want) in cases {
-            std::fs::write(&config, text).unwrap();
-            let got = with_last_good(&state, &config, make);
+        for (name, file, policy, want) in cases {
+            match file {
+                Some(text) => std::fs::write(&config, text).unwrap(),
+                None => drop(std::fs::remove_file(&config)),
+            }
+            let got = with_last_good(&state, &config, |read| make_from(read, policy));
             match (got, want) {
                 (Ok((built, refused)), Ok((built_want, refused_want))) => {
                     assert_eq!(built, built_want, "{name}");
                     assert_eq!(refused.as_deref(), refused_want, "{name}");
+                    if refused.is_none() {
+                        let origin = Origin {
+                            file: file.map(|text| text.as_bytes().to_vec()),
+                            policy: Some(serde_json::json!({ "p": policy })),
+                        };
+                        keep_origin(&state, &origin);
+                    }
                 }
                 (Err(e), Err(want)) => assert_eq!(e.to_string(), want, "{name}"),
                 (got, _) => panic!("{name}: {:?}", got.map(|(b, _)| b)),
             }
         }
-        std::fs::write(state.join(LAST_GOOD), "broken copy").unwrap();
-        std::fs::write(&config, "bad 4").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let kept = std::fs::metadata(state.join(LAST_GOOD_POLICY)).unwrap();
+            assert_eq!(kept.permissions().mode() & 0o777, 0o600);
+        }
+
+        // A release that kept no policy left a copy alone, and an OS with no policy store does.
+        std::fs::remove_file(state.join(LAST_GOOD_POLICY)).unwrap();
+        std::fs::write(&config, "good 7").unwrap();
+        let no_store = Origin {
+            file: Some(b"good 7".to_vec()),
+            policy: None,
+        };
+        keep_origin(&state, &no_store);
+        assert!(!state.join(LAST_GOOD_POLICY).exists());
+        let refused = with_last_good(&state, &config, |read| make_from(read, "bad")).unwrap_err();
+        assert_eq!(refused.to_string(), "bad config: good 7|bad");
+
+        std::fs::write(state.join(LAST_GOOD), "bad copy").unwrap();
+        std::fs::write(&config, "bad 8").unwrap();
         assert_eq!(
-            with_last_good(&state, &config, make)
+            with_last_good(&state, &config, |read| make_from(read, "p"))
                 .unwrap_err()
                 .to_string(),
-            "bad config: bad 4",
+            "bad config: bad 8|p",
             "a copy that fails too gives the config's own error"
         );
     }
@@ -1646,6 +1815,7 @@ mod tests {
             build(&platform, &config, read, &counts)
         })
         .unwrap();
+        keep_origin(&state_dir, &built.setup.config.origin);
         let mut running = Current::of(&built.setup);
         let shared = Shared {
             platform: &platform,
@@ -1692,7 +1862,23 @@ mod tests {
                 Reloaded::KeepsRunning,
                 LogLevel::Warn,
             ),
+            (
+                "a refused value",
+                "agent: { tags: S3cretValue }\n",
+                Reloaded::KeepsRunning,
+                LogLevel::Warn,
+            ),
         ];
+        // What reaches the host's own log, the Application log on Windows.
+        let events: Arc<std::sync::Mutex<Vec<(Kind, String)>>> = Arc::default();
+        let outbox = Arc::new(own_events::Outbox::new());
+        let written = Arc::clone(&events);
+        outbox.set_local(Box::new(move |kind, _, text| {
+            written.lock().unwrap().push((kind, text.to_owned()));
+        }));
+        let subscriber =
+            tracing_subscriber::registry().with(own_events::OwnEventsLayer::new(outbox));
+        let _logging = tracing::subscriber::set_default(subscriber);
         let mut good = std::fs::read(state_dir.join(LAST_GOOD)).unwrap();
         for (name, extra, want, level) in cases {
             write(extra);
@@ -1706,7 +1892,13 @@ mod tests {
             assert_eq!(outcome, want, "{name}");
             assert_eq!(running.log, level, "{name}");
             let kept = std::fs::read(state_dir.join(LAST_GOOD)).unwrap();
-            if name.contains("refused") || name.contains("bad") {
+            let refused = name.contains("refused") || name.contains("bad");
+            let logged = std::mem::take(&mut *events.lock().unwrap());
+            let kinds: Vec<Kind> = logged.iter().map(|(kind, _)| *kind).collect();
+            let wanted: &[Kind] = if refused { &[Kind::ReloadRefused] } else { &[] };
+            assert_eq!(kinds, wanted, "{name}: {logged:?}");
+            assert!(!format!("{logged:?}").contains("S3cret"), "{logged:?}");
+            if refused {
                 assert_eq!(kept, good, "{name}: a refused config is not kept");
             } else {
                 assert_eq!(
@@ -1717,6 +1909,126 @@ mod tests {
                 good = kept;
             }
         }
+
+        // A config that builds and can't start, as its state folder can't be made, is not kept,
+        // so the next start has one to fall back to.
+        let blocked = dir.path().join("a-file");
+        std::fs::write(&blocked, "").unwrap();
+        let text = reload_config_text(dir.path(), "").replace(
+            &format!("{}/state'", dir.path().display()),
+            &format!("{}/state'", blocked.display()),
+        );
+        std::fs::write(&config, text).unwrap();
+        assert!(
+            reload_config(&platform, &config, &state_dir, &mut running, &shared).is_none(),
+            "a config with nowhere to keep cursors replaced the pipeline"
+        );
+        assert_eq!(std::fs::read(state_dir.join(LAST_GOOD)).unwrap(), good);
+        let (built, refused) = with_last_good(&state_dir, &config, |read| {
+            build(&platform, &config, read, &counts)
+        })
+        .unwrap();
+        assert_eq!(built.setup.state_dir, state_dir);
+        let refused = refused.expect("the config was refused");
+        assert!(refused.contains("cursor store"), "{refused}");
+
+        // The reason ships in the start record, so it holds no value from the config.
+        std::fs::write(&config, "sink: S3cretValue\n").unwrap();
+        let (built, refused) = with_last_good(&state_dir, &config, |read| {
+            build(&platform, &config, read, &counts)
+        })
+        .unwrap();
+        let start = start_record(
+            &built.setup.host,
+            &built.setup.agent,
+            Start::Boot,
+            refused.as_deref(),
+            None,
+            &Hashes::default(),
+        );
+        let reason = start.event["config_refused"].as_str().unwrap();
+        assert!(
+            reason.contains("found string") && !reason.contains("S3cret"),
+            "{reason}"
+        );
+    }
+
+    /// Takes one HTTP request and answers 200, giving its body.
+    fn one_request(listener: &std::net::TcpListener) -> String {
+        use std::io::{BufRead as _, BufReader, Read as _};
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let mut stream = reader.into_inner();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .unwrap();
+        String::from_utf8(body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_filters_of_a_sink_inside_routes_run_and_a_broken_one_is_left_out() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = std::thread::spawn(move || one_request(&listener));
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("agent.yaml");
+        let text = reload_config_text(dir.path(), "");
+        let head = text.split("sink:").next().unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "{head}sink:\n  type: routes\n  routes:\n    - name: lan\n      proof: static\n      sink:\n        \
+                 type: http\n        gzip: false\n        endpoints: [{{ url: 'http://127.0.0.1:{port}/x' }}]\n        \
+                 filters:\n          - {{ expression: 'event.n ==' }}\n          \
+                 - {{ expression: 'true', action: mask, field: event.message, pattern: hunter2 }}\n          \
+                 - {{ expression: 'event.n == 2' }}\n"
+            ),
+        )
+        .unwrap();
+        let counts = Arc::new(PipelineStats::default());
+        let built = build(&platform(), &config, Read::File(&config), &counts).unwrap();
+        assert_eq!(built.setup.config.warnings.len(), 1);
+        let record = |n: u8| {
+            let mut record = start_record(
+                &built.setup.host,
+                &built.setup.agent,
+                Start::Boot,
+                None,
+                None,
+                &Hashes::default(),
+            );
+            record.stamp = record.stamp.with(|s| s.source.kind = "file".into());
+            record.event = serde_json::json!({ "n": n, "message": format!("line {n} hunter2") });
+            record
+        };
+        let answer = built
+            .sink
+            .deliver(
+                &[record(1), record(2), record(3)],
+                Instant::now() + Duration::from_secs(30),
+            )
+            .await;
+        assert_eq!(answer, agent_core::sink::Delivery::Delivered);
+        let body = served.join().unwrap();
+        assert!(!body.contains("hunter2"), "sent unmasked: {body}");
+        assert!(
+            body.contains("line 1 ***") && body.contains("line 3 ***") && !body.contains("line 2"),
+            "{body}"
+        );
+        assert_eq!(counts.snapshot().filtered, 1);
     }
 
     /// Log lines written while a test holds the subscriber, as text.
@@ -1827,7 +2139,7 @@ mod tests {
                 d = dir.path().display()
             );
             std::fs::write(&config, text).unwrap();
-            let built = match build(&platform, &config, &config, &counts) {
+            let built = match build(&platform, &config, Read::File(&config), &counts) {
                 Ok(built) => built,
                 Err(e) => {
                     assert_eq!(want, Over::Refused, "{name}: {e:#}");

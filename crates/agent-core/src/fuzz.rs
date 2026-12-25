@@ -12,8 +12,6 @@
 
 use std::path::{Component, Path};
 
-use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
-
 pub use crate::file_tail::fuzz::{container, dns, fields, lines, position};
 
 use crate::catalogue::conf::{
@@ -22,7 +20,6 @@ use crate::catalogue::conf::{
 };
 use crate::config::AgentConfig;
 use crate::cursor::{from_hex, parse_file, to_hex};
-use crate::http_sink::retry_after as parse_retry_after;
 
 /// The bytes of the cursor store's file.
 pub fn cursor_file(data: &[u8]) {
@@ -99,18 +96,4 @@ fn depth(nodes: &[Node]) -> usize {
         .map(|node| 1 + depth(&node.children))
         .max()
         .unwrap_or(0)
-}
-
-/// The value of a `Retry-After` header.
-pub fn retry_after(data: &[u8]) {
-    let Ok(value) = HeaderValue::from_bytes(data) else {
-        return;
-    };
-    let mut headers = HeaderMap::new();
-    headers.insert(RETRY_AFTER, value);
-    if let Some(wait) = parse_retry_after(&headers) {
-        let text = String::from_utf8_lossy(data);
-        assert_eq!(text.trim().parse::<u64>().ok(), Some(wait.as_secs()));
-        assert_eq!(wait.subsec_nanos(), 0);
-    }
 }
