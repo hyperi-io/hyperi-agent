@@ -77,8 +77,10 @@
           "description": "Every value one key of a config file is given. The file has to pass the reporter's trust check, and be one that every local user can read or one the reporter names.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["file", "format", "key"],
+          "required": ["key"],
+          "oneOf": [{ "required": ["file", "format"] }, { "required": ["service"], "not": { "anyOf": [{ "required": ["file"] }, { "required": ["format"] }] } }],
           "properties": {
+            "service": { "description": "An id in services/, for its files and format.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
             "file": { "$ref": "#/$defs/path" },
             "format": { "enum": ["ini", "key-value", "words", "json", "yaml"] },
             "section": { "type": "string", "pattern": "^[ -~]{1,128}$" },

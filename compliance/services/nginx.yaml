@@ -1,0 +1,59 @@
+# Project:   hyperi-agent
+# File:      compliance/services/nginx.yaml
+# Purpose:   nginx's TLS settings, by check
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# https://nginx.org/en/docs/http/ngx_http_ssl_module.html, and https://nginx.org/en/CHANGES for the
+# versions. nginx sets the version range itself, so OpenSSL's own MinProtocol doesn't count. Before
+# 1.29.2 a server that shares a listener used the versions of that listener's default server.
+
+schema: 1
+id: nginx
+name: nginx
+packages: [nginx, nginx-core, nginx-full, nginx-light, nginx-extras]
+config:
+  - path: /etc/nginx/nginx.conf
+  - path: /usr/local/nginx/conf/nginx.conf
+  - path: /usr/local/etc/nginx/nginx.conf
+format: nginx
+each: server
+when:
+  - { key: listen, word: [ssl, quic] }
+  - { key: ssl, is: ["on"] }
+checks:
+  tls.versions:
+    - key: ssl_protocols
+      default:
+        - { from: "1.27.3", values: [TLSv1.2, TLSv1.3] }
+        - { from: "1.23.4", values: [TLSv1, TLSv1.1, TLSv1.2, TLSv1.3] }
+        - { from: "1.9.1", values: [TLSv1, TLSv1.1, TLSv1.2] }
+  tls.ciphers:
+    - key: ssl_ciphers
+      split: ":, "
+      skip: ["!", "+", "-", "@"]
+      suites: tls12
+      default:
+        - { from: "1.0.5", values: [HIGH] }
+    - key: ssl_conf_command Ciphersuites
+      split: ":"
+      suites: tls13
+      default:
+        - { library: true }
+  tls.groups:
+    - key: ssl_ecdh_curve
+      split: ":"
+      library: [auto]
+      default:
+        - { from: "1.11.0", library: true }
+        - { values: [prime256v1] }
+  tls.signatures:
+    - key: ssl_conf_command SignatureAlgorithms
+      split: ":"
+      default:
+        - { library: true }
+  tls.certificate:
+    - key: ssl_certificate
+      kind: certificate
+      repeat: true

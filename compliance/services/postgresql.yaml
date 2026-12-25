@@ -1,0 +1,61 @@
+# Project:   hyperi-agent
+# File:      compliance/services/postgresql.yaml
+# Purpose:   PostgreSQL's TLS settings, by check
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# https://www.postgresql.org/docs/18/runtime-config-connection.html, and the pages of 14 and 17 for
+# what changed. postgresql.auto.conf in the data folder is read last. An empty value is the same as
+# none.
+
+schema: 1
+id: postgresql
+name: PostgreSQL
+packages: [postgresql-server, postgresql]
+config:
+  - { path: /etc/postgresql/*/*/postgresql.conf, version: 1 }
+  - { path: /var/lib/pgsql/*/data/postgresql.conf, version: 1 }
+  - { path: /var/lib/pgsql/data/postgresql.conf, version: PG_VERSION }
+format: key-value
+when:
+  - { key: ssl, is: ["on", "true", "yes", "1"] }
+checks:
+  tls.versions:
+    - kind: range
+      min:
+        key: ssl_min_protocol_version
+        default:
+          - { from: "13", values: [TLSv1.2] }
+          - { from: "12", values: [TLSv1] }
+      max:
+        key: ssl_max_protocol_version
+        default:
+          - { from: "12", values: [TLSv1.3] }
+  tls.ciphers:
+    - key: ssl_ciphers
+      split: ":, "
+      skip: ["!", "+", "-", "@"]
+      suites: tls12
+      default:
+        - { values: [HIGH, MEDIUM] }
+    - key: ssl_tls13_ciphers
+      split: ":"
+      suites: tls13
+      default:
+        - { library: true }
+  tls.groups:
+    - key: [ssl_groups, ssl_ecdh_curve]
+      split: ":"
+      default:
+        - { from: "18", values: [X25519, prime256v1] }
+        - { values: [prime256v1] }
+  tls.signatures:
+    - default:
+        - { library: true }
+  tls.certificate:
+    - key: ssl_cert_file
+      kind: certificate
+      relative_to: data_directory
+      default:
+        - { values: [server.crt] }

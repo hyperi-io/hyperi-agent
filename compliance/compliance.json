@@ -2182,406 +2182,676 @@
       "schema": 1,
       "targets": {
         "os-apple": {
-          "15.8.3": {
-            "build": "24H241",
-            "measured": "2026-12-25",
-            "where": "GitHub-hosted macos-15 runner",
-            "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
-            "versions": [
-              "TLSv1.3",
-              "TLSv1.2",
-              "TLSv1.1",
-              "TLSv1.0"
-            ],
-            "ciphers": [
-              "TLS_AES_128_GCM_SHA256",
-              "TLS_AES_256_GCM_SHA384",
-              "TLS_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
-            ],
-            "groups": [
-              "x25519",
-              "secp256r1",
-              "secp384r1",
-              "secp521r1"
-            ],
-            "signatures": [
-              "ecdsa_secp256r1_sha256",
-              "rsa_pss_rsae_sha256",
-              "rsa_pkcs1_sha256",
-              "ecdsa_secp384r1_sha384",
-              "rsa_pss_rsae_sha384",
-              "rsa_pkcs1_sha384",
-              "rsa_pss_rsae_sha512",
-              "rsa_pkcs1_sha512",
-              "rsa_pkcs1_sha1"
-            ]
-          },
-          "26.7.3": {
-            "build": "25G342",
-            "measured": "2026-12-25",
-            "where": "GitHub-hosted macos-26 runner",
-            "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
-            "versions": [
-              "TLSv1.3",
-              "TLSv1.2"
-            ],
-            "ciphers": [
-              "TLS_AES_256_GCM_SHA384",
-              "TLS_CHACHA20_POLY1305_SHA256",
-              "TLS_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
-            ],
-            "groups": [
-              "X25519MLKEM768",
-              "x25519",
-              "secp256r1",
-              "secp384r1",
-              "secp521r1"
-            ],
-            "signatures": [
-              "ecdsa_secp256r1_sha256",
-              "rsa_pss_rsae_sha256",
-              "rsa_pkcs1_sha256",
-              "ecdsa_secp384r1_sha384",
-              "rsa_pss_rsae_sha384",
-              "rsa_pkcs1_sha384",
-              "rsa_pss_rsae_sha512",
-              "rsa_pkcs1_sha512",
-              "rsa_pkcs1_sha1"
-            ]
-          },
-          "27.2.1": {
-            "build": "26B131",
-            "measured": "2026-12-25",
-            "where": "an Apple silicon Mac",
-            "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
-            "versions": [
-              "TLSv1.3",
-              "TLSv1.2"
-            ],
-            "ciphers": [
-              "TLS_AES_256_GCM_SHA384",
-              "TLS_CHACHA20_POLY1305_SHA256",
-              "TLS_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
-            ],
-            "groups": [
-              "X25519MLKEM768",
-              "x25519",
-              "secp256r1",
-              "secp384r1",
-              "secp521r1"
-            ],
-            "signatures": [
-              "ecdsa_secp256r1_sha256",
-              "rsa_pss_rsae_sha256",
-              "rsa_pkcs1_sha256",
-              "ecdsa_secp384r1_sha384",
-              "rsa_pss_rsae_sha384",
-              "rsa_pkcs1_sha384",
-              "rsa_pss_rsae_sha512",
-              "rsa_pkcs1_sha512",
-              "rsa_pkcs1_sha1"
-            ]
+          "by": "os",
+          "rows": {
+            "15.8.3": {
+              "build": "24H241",
+              "measured": "2026-12-25",
+              "where": "GitHub-hosted macos-15 runner",
+              "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2",
+                "TLSv1.1",
+                "TLSv1.0"
+              ],
+              "ciphers": [
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "ecdsa_secp256r1_sha256",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp384r1_sha384",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "rsa_pkcs1_sha1"
+              ]
+            },
+            "26.7.3": {
+              "build": "25G342",
+              "measured": "2026-12-25",
+              "where": "GitHub-hosted macos-26 runner",
+              "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2"
+              ],
+              "ciphers": [
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "X25519MLKEM768",
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "ecdsa_secp256r1_sha256",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp384r1_sha384",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "rsa_pkcs1_sha1"
+              ]
+            },
+            "27.2.1": {
+              "build": "26B131",
+              "measured": "2026-12-25",
+              "where": "an Apple silicon Mac",
+              "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2"
+              ],
+              "ciphers": [
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "X25519MLKEM768",
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "ecdsa_secp256r1_sha256",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp384r1_sha384",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "rsa_pkcs1_sha1"
+              ]
+            }
           }
         },
         "os-libressl": {
-          "15.8.3": {
-            "build": "24H241",
-            "measured": "2026-12-25",
-            "where": "GitHub-hosted macos-15 runner",
-            "how": "/usr/bin/openssl s_client -connect 127.0.0.1:PORT -servername localhost",
-            "library": "LibreSSL 3.3.6",
-            "versions": [
-              "TLSv1.3",
-              "TLSv1.2",
-              "TLSv1.1",
-              "TLSv1.0"
-            ],
-            "ciphers": [
-              "TLS_CHACHA20_POLY1305_SHA256",
-              "TLS_AES_256_GCM_SHA384",
-              "TLS_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-              "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_AES_256_CBC_SHA",
-              "0xFF85",
-              "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA",
-              "0x0081",
-              "TLS_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_RSA_WITH_AES_256_CBC_SHA256",
-              "TLS_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256",
-              "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-              "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA",
-              "TLS_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256",
-              "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
-              "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
-              "TLS_RSA_WITH_RC4_128_SHA",
-              "TLS_RSA_WITH_RC4_128_MD5",
-              "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
-            ],
-            "groups": [
-              "x25519",
-              "secp256r1",
-              "secp384r1",
-              "secp521r1"
-            ],
-            "signatures": [
-              "rsa_pss_rsae_sha512",
-              "rsa_pkcs1_sha512",
-              "ecdsa_secp521r1_sha512",
-              "rsa_pss_rsae_sha384",
-              "rsa_pkcs1_sha384",
-              "ecdsa_secp384r1_sha384",
-              "rsa_pss_rsae_sha256",
-              "rsa_pkcs1_sha256",
-              "ecdsa_secp256r1_sha256",
-              "rsa_pkcs1_sha1",
-              "ecdsa_sha1"
-            ]
-          },
-          "26.7.3": {
-            "build": "25G342",
-            "measured": "2026-12-25",
-            "where": "GitHub-hosted macos-26 runner",
-            "how": "/usr/bin/openssl s_client -connect 127.0.0.1:PORT -servername localhost",
-            "library": "LibreSSL 3.3.6",
-            "versions": [
-              "TLSv1.3",
-              "TLSv1.2",
-              "TLSv1.1",
-              "TLSv1.0"
-            ],
-            "ciphers": [
-              "TLS_CHACHA20_POLY1305_SHA256",
-              "TLS_AES_256_GCM_SHA384",
-              "TLS_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-              "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_AES_256_CBC_SHA",
-              "0xFF85",
-              "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA",
-              "0x0081",
-              "TLS_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_RSA_WITH_AES_256_CBC_SHA256",
-              "TLS_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256",
-              "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-              "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA",
-              "TLS_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256",
-              "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
-              "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
-              "TLS_RSA_WITH_RC4_128_SHA",
-              "TLS_RSA_WITH_RC4_128_MD5",
-              "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
-            ],
-            "groups": [
-              "x25519",
-              "secp256r1",
-              "secp384r1",
-              "secp521r1"
-            ],
-            "signatures": [
-              "rsa_pss_rsae_sha512",
-              "rsa_pkcs1_sha512",
-              "ecdsa_secp521r1_sha512",
-              "rsa_pss_rsae_sha384",
-              "rsa_pkcs1_sha384",
-              "ecdsa_secp384r1_sha384",
-              "rsa_pss_rsae_sha256",
-              "rsa_pkcs1_sha256",
-              "ecdsa_secp256r1_sha256",
-              "rsa_pkcs1_sha1",
-              "ecdsa_sha1"
-            ]
-          },
-          "27.2.1": {
-            "build": "26B131",
-            "measured": "2026-12-25",
-            "where": "an Apple silicon Mac",
-            "how": "/usr/bin/openssl s_client -connect 127.0.0.1:PORT -servername localhost",
-            "library": "LibreSSL 3.3.6",
-            "versions": [
-              "TLSv1.3",
-              "TLSv1.2",
-              "TLSv1.1",
-              "TLSv1.0"
-            ],
-            "ciphers": [
-              "TLS_CHACHA20_POLY1305_SHA256",
-              "TLS_AES_256_GCM_SHA384",
-              "TLS_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
-              "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-              "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_AES_256_CBC_SHA",
-              "0xFF85",
-              "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA",
-              "0x0081",
-              "TLS_RSA_WITH_AES_256_GCM_SHA384",
-              "TLS_RSA_WITH_AES_256_CBC_SHA256",
-              "TLS_RSA_WITH_AES_256_CBC_SHA",
-              "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256",
-              "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
-              "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-              "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
-              "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA",
-              "TLS_RSA_WITH_AES_128_GCM_SHA256",
-              "TLS_RSA_WITH_AES_128_CBC_SHA256",
-              "TLS_RSA_WITH_AES_128_CBC_SHA",
-              "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256",
-              "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA",
-              "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
-              "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
-              "TLS_RSA_WITH_RC4_128_SHA",
-              "TLS_RSA_WITH_RC4_128_MD5",
-              "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA",
-              "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
-            ],
-            "groups": [
-              "x25519",
-              "secp256r1",
-              "secp384r1",
-              "secp521r1"
-            ],
-            "signatures": [
-              "rsa_pss_rsae_sha512",
-              "rsa_pkcs1_sha512",
-              "ecdsa_secp521r1_sha512",
-              "rsa_pss_rsae_sha384",
-              "rsa_pkcs1_sha384",
-              "ecdsa_secp384r1_sha384",
-              "rsa_pss_rsae_sha256",
-              "rsa_pkcs1_sha256",
-              "ecdsa_secp256r1_sha256",
-              "rsa_pkcs1_sha1",
-              "ecdsa_sha1"
-            ]
+          "by": "library",
+          "rows": {
+            "3.3.6": {
+              "build": "24H241, 25G342 and 26B131",
+              "measured": "2026-12-25",
+              "where": "macOS 15.8.3 and 26.7.3 on GitHub's runners, 27.2.1 on an Apple silicon Mac",
+              "how": "/usr/bin/openssl s_client -connect 127.0.0.1:PORT -servername localhost",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2",
+                "TLSv1.1",
+                "TLSv1.0"
+              ],
+              "ciphers": [
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",
+                "TLS_DHE_RSA_WITH_AES_256_CBC_SHA",
+                "0xFF85",
+                "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256",
+                "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA",
+                "0x0081",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_256_CBC_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256",
+                "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
+                "TLS_DHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+                "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_128_CBC_SHA256",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+                "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
+                "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
+                "TLS_RSA_WITH_RC4_128_SHA",
+                "TLS_RSA_WITH_RC4_128_MD5",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "ecdsa_secp521r1_sha512",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "ecdsa_secp384r1_sha384",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp256r1_sha256",
+                "rsa_pkcs1_sha1",
+                "ecdsa_sha1"
+              ]
+            }
           }
         }
+      }
+    }
+  },
+  "services": {
+    "httpd": {
+      "schema": 1,
+      "id": "httpd",
+      "name": "Apache httpd",
+      "packages": [
+        "httpd",
+        "httpd-core",
+        "apache2",
+        "apache2-bin"
+      ],
+      "config": [
+        {
+          "path": "/etc/httpd/conf/httpd.conf"
+        },
+        {
+          "path": "/etc/apache2/apache2.conf"
+        },
+        {
+          "path": "/etc/apache2/httpd.conf"
+        }
+      ],
+      "format": "apache",
+      "each": "VirtualHost",
+      "when": [
+        {
+          "key": "SSLEngine",
+          "is": [
+            "on"
+          ]
+        }
+      ],
+      "checks": {
+        "tls.versions": [
+          {
+            "key": "SSLProtocol",
+            "kind": "toggles",
+            "all": [
+              {
+                "from": "2.4.37",
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2",
+                  "TLSv1.3"
+                ]
+              }
+            ],
+            "default": [
+              {
+                "package": [
+                  "httpd",
+                  "httpd-core"
+                ],
+                "library": true
+              },
+              {
+                "from": "2.4.37",
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2",
+                  "TLSv1.3"
+                ]
+              }
+            ]
+          }
+        ],
+        "tls.ciphers": [
+          {
+            "key": "SSLCipherSuite",
+            "unless": "TLSv1.3",
+            "split": ":, ",
+            "skip": [
+              "!",
+              "+",
+              "-",
+              "@"
+            ],
+            "drop": [
+              "SSL"
+            ],
+            "suites": "tls12",
+            "library": [
+              "DEFAULT",
+              "PROFILE=SYSTEM"
+            ],
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          },
+          {
+            "key": "SSLCipherSuite TLSv1.3",
+            "split": ":",
+            "suites": "tls13",
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.groups": [
+          {
+            "key": [
+              "SSLOpenSSLConfCmd Groups",
+              "SSLOpenSSLConfCmd Curves"
+            ],
+            "split": ":",
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.signatures": [
+          {
+            "key": "SSLOpenSSLConfCmd SignatureAlgorithms",
+            "split": ":",
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.certificate": [
+          {
+            "key": "SSLCertificateFile",
+            "kind": "certificate",
+            "repeat": true,
+            "relative_to": "ServerRoot"
+          }
+        ]
+      }
+    },
+    "nginx": {
+      "schema": 1,
+      "id": "nginx",
+      "name": "nginx",
+      "packages": [
+        "nginx",
+        "nginx-core",
+        "nginx-full",
+        "nginx-light",
+        "nginx-extras"
+      ],
+      "config": [
+        {
+          "path": "/etc/nginx/nginx.conf"
+        },
+        {
+          "path": "/usr/local/nginx/conf/nginx.conf"
+        },
+        {
+          "path": "/usr/local/etc/nginx/nginx.conf"
+        }
+      ],
+      "format": "nginx",
+      "each": "server",
+      "when": [
+        {
+          "key": "listen",
+          "word": [
+            "ssl",
+            "quic"
+          ]
+        },
+        {
+          "key": "ssl",
+          "is": [
+            "on"
+          ]
+        }
+      ],
+      "checks": {
+        "tls.versions": [
+          {
+            "key": "ssl_protocols",
+            "default": [
+              {
+                "from": "1.27.3",
+                "values": [
+                  "TLSv1.2",
+                  "TLSv1.3"
+                ]
+              },
+              {
+                "from": "1.23.4",
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2",
+                  "TLSv1.3"
+                ]
+              },
+              {
+                "from": "1.9.1",
+                "values": [
+                  "TLSv1",
+                  "TLSv1.1",
+                  "TLSv1.2"
+                ]
+              }
+            ]
+          }
+        ],
+        "tls.ciphers": [
+          {
+            "key": "ssl_ciphers",
+            "split": ":, ",
+            "skip": [
+              "!",
+              "+",
+              "-",
+              "@"
+            ],
+            "suites": "tls12",
+            "default": [
+              {
+                "from": "1.0.5",
+                "values": [
+                  "HIGH"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "ssl_conf_command Ciphersuites",
+            "split": ":",
+            "suites": "tls13",
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.groups": [
+          {
+            "key": "ssl_ecdh_curve",
+            "split": ":",
+            "library": [
+              "auto"
+            ],
+            "default": [
+              {
+                "from": "1.11.0",
+                "library": true
+              },
+              {
+                "values": [
+                  "prime256v1"
+                ]
+              }
+            ]
+          }
+        ],
+        "tls.signatures": [
+          {
+            "key": "ssl_conf_command SignatureAlgorithms",
+            "split": ":",
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.certificate": [
+          {
+            "key": "ssl_certificate",
+            "kind": "certificate",
+            "repeat": true
+          }
+        ]
+      }
+    },
+    "postgresql": {
+      "schema": 1,
+      "id": "postgresql",
+      "name": "PostgreSQL",
+      "packages": [
+        "postgresql-server",
+        "postgresql"
+      ],
+      "config": [
+        {
+          "path": "/etc/postgresql/*/*/postgresql.conf",
+          "version": 1
+        },
+        {
+          "path": "/var/lib/pgsql/*/data/postgresql.conf",
+          "version": 1
+        },
+        {
+          "path": "/var/lib/pgsql/data/postgresql.conf",
+          "version": "PG_VERSION"
+        }
+      ],
+      "format": "key-value",
+      "when": [
+        {
+          "key": "ssl",
+          "is": [
+            "on",
+            "true",
+            "yes",
+            "1"
+          ]
+        }
+      ],
+      "checks": {
+        "tls.versions": [
+          {
+            "kind": "range",
+            "min": {
+              "key": "ssl_min_protocol_version",
+              "default": [
+                {
+                  "from": "13",
+                  "values": [
+                    "TLSv1.2"
+                  ]
+                },
+                {
+                  "from": "12",
+                  "values": [
+                    "TLSv1"
+                  ]
+                }
+              ]
+            },
+            "max": {
+              "key": "ssl_max_protocol_version",
+              "default": [
+                {
+                  "from": "12",
+                  "values": [
+                    "TLSv1.3"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "tls.ciphers": [
+          {
+            "key": "ssl_ciphers",
+            "split": ":, ",
+            "skip": [
+              "!",
+              "+",
+              "-",
+              "@"
+            ],
+            "suites": "tls12",
+            "default": [
+              {
+                "values": [
+                  "HIGH",
+                  "MEDIUM"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "ssl_tls13_ciphers",
+            "split": ":",
+            "suites": "tls13",
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.groups": [
+          {
+            "key": [
+              "ssl_groups",
+              "ssl_ecdh_curve"
+            ],
+            "split": ":",
+            "default": [
+              {
+                "from": "18",
+                "values": [
+                  "X25519",
+                  "prime256v1"
+                ]
+              },
+              {
+                "values": [
+                  "prime256v1"
+                ]
+              }
+            ]
+          }
+        ],
+        "tls.signatures": [
+          {
+            "default": [
+              {
+                "library": true
+              }
+            ]
+          }
+        ],
+        "tls.certificate": [
+          {
+            "key": "ssl_cert_file",
+            "kind": "certificate",
+            "relative_to": "data_directory",
+            "default": [
+              {
+                "values": [
+                  "server.crt"
+                ]
+              }
+            ]
+          }
+        ]
       }
     }
   }

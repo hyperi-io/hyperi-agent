@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service settings",
+  "description": "Where a service keeps its settings and what each check's setting means. Data for a reader, and nothing in it is ever run.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "name", "packages", "config", "format", "checks"],
+  "properties": {
+    "schema": { "const": 1 },
+    "id": { "description": "The target id, the same as its catalogue file's.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][ -~]{0,79}$" },
+    "packages": {
+      "description": "The packages that hold the program. The first one installed gives the version.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$" }
+    },
+    "config": {
+      "description": "Where the config is. Each one there is read, and each copy is a service of its own.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": { "description": "A * is one folder or a part of its name.", "type": "string", "pattern": "^/[A-Za-z0-9._*/-]{1,254}$" },
+          "version": {
+            "description": "Where the version is, when the package can't say: the number of the * that is it, or a file beside the config that holds it.",
+            "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 4 }, { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" }]
+          }
+        }
+      }
+    },
+    "format": { "enum": ["nginx", "apache", "ini", "key-value", "words", "json", "yaml"] },
+    "each": { "description": "The block that is one listener. It has a setting of its own or takes the one round it, and gives its own facts.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+    "when": {
+      "description": "The service, or the block, is checked when any of these holds. Otherwise each of its checks is off. Left out, it always is.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key"],
+        "oneOf": [{ "required": ["word"] }, { "required": ["is"] }],
+        "properties": {
+          "key": { "$ref": "#/$defs/key" },
+          "word": { "description": "One of these is a word of the value.", "$ref": "#/$defs/words" },
+          "is": { "description": "The value is one of these.", "$ref": "#/$defs/words" }
+        }
+      }
+    },
+    "checks": {
+      "description": "By check id. Several parts are one list.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}\\.[a-z0-9][a-z0-9-]{0,63}$" },
+      "additionalProperties": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/part" } }
+    }
+  },
+  "$defs": {
+    "key": { "description": "A setting's name, with the words its value has to start with after a space. Case is ignored.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}( [A-Za-z0-9._-]{1,64}){0,2}$" },
+    "keys": {
+      "description": "One name, or each name the setting has had.",
+      "oneOf": [{ "$ref": "#/$defs/key" }, { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/$defs/key" } }]
+    },
+    "words": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string", "pattern": "^[ -~]{0,64}$" } },
+    "default": {
+      "description": "What the service uses when nothing sets it. The first row the installed version and package fit. No row that fits is not_set.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "oneOf": [{ "required": ["values"] }, { "required": ["library"] }],
+        "properties": {
+          "from": { "description": "The lowest version it is for.", "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+          "package": { "description": "For these packages alone.", "$ref": "#/$defs/words" },
+          "values": { "$ref": "#/$defs/words" },
+          "library": { "description": "What the host's TLS library uses.", "const": true }
+        }
+      }
+    },
+    "bound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "default"],
+      "properties": { "key": { "$ref": "#/$defs/keys" }, "default": { "$ref": "#/$defs/default" } }
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": { "description": "Left out, the service has no such setting and the default is all there is.", "$ref": "#/$defs/keys" },
+        "kind": {
+          "description": "list: names. toggles: names with + or -, a bare one starting again. range: every version from min to max. certificate: files, each read for the key of its first certificate.",
+          "enum": ["list", "toggles", "range", "certificate"],
+          "default": "list"
+        },
+        "split": { "description": "The characters between two names, a space by default.", "type": "string", "pattern": "^[ :,;]{1,4}$" },
+        "skip": { "description": "A name that starts with one of these adds nothing.", "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^[!+@-]$" } },
+        "drop": { "description": "A word that is one of these is not a name.", "$ref": "#/$defs/words" },
+        "unless": { "description": "A value whose first word is this is for another setting.", "type": "string", "pattern": "^[ -~]{1,64}$" },
+        "suites": { "description": "Which cipher suites it sets. It counts when such a version is on, and a library default is cut to them.", "enum": ["tls12", "tls13"] },
+        "repeat": { "description": "Every time it is given counts. Otherwise the last one does.", "const": true },
+        "all": { "description": "What `all` means to a toggle.", "$ref": "#/$defs/default" },
+        "min": { "$ref": "#/$defs/bound" },
+        "max": { "$ref": "#/$defs/bound" },
+        "library": { "description": "A value that is one of these means the library's own.", "$ref": "#/$defs/words" },
+        "relative_to": { "description": "The setting that names the folder of a relative path. With none, or none set, it is the config's own.", "$ref": "#/$defs/key" },
+        "default": { "$ref": "#/$defs/default" }
+      }
+    }
+  }
+}

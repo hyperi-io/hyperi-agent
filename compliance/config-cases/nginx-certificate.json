@@ -1,0 +1,79 @@
+{
+  "about": "A certificate named by a variable, one that isn't there and one with none in it.",
+  "service": "nginx",
+  "version": "1.24.0",
+  "package": "nginx",
+  "config": "/etc/nginx/nginx.conf",
+  "files": {
+    "/etc/nginx/nginx.conf": "http {\n    ssl_protocols TLSv1.3;\n    server { listen 443 ssl; ssl_certificate /etc/ssl/$ssl_server_name.pem; }\n    server { listen 444 ssl; ssl_certificate /etc/ssl/gone.pem; }\n    server { listen 445 ssl; ssl_certificate /etc/ssl/empty.pem; }\n}\n",
+    "/etc/ssl/empty.pem": "hunter2\n"
+  },
+  "library": {
+    "tls.versions": [
+      "TLSv1.2",
+      "TLSv1.3"
+    ],
+    "tls.ciphers": [
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "TLS_AES_128_GCM_SHA256",
+      "ECDHE-RSA-AES256-GCM-SHA384"
+    ],
+    "tls.groups": [
+      "X25519MLKEM768",
+      "X25519",
+      "P-256"
+    ],
+    "tls.signatures": [
+      "mldsa87",
+      "ecdsa_secp384r1_sha384",
+      "rsa_pss_rsae_sha256"
+    ]
+  },
+  "facts": [
+    {
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.3"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "check": "tls.groups",
+      "method": "default",
+      "values": [
+        "X25519MLKEM768",
+        "X25519",
+        "P-256"
+      ]
+    },
+    {
+      "check": "tls.signatures",
+      "method": "default",
+      "values": [
+        "mldsa87",
+        "ecdsa_secp384r1_sha384",
+        "rsa_pss_rsae_sha256"
+      ]
+    },
+    {
+      "check": "tls.certificate",
+      "method": "config",
+      "unreadable": "not_found"
+    },
+    {
+      "check": "tls.certificate",
+      "method": "config",
+      "unreadable": "error"
+    }
+  ]
+}
