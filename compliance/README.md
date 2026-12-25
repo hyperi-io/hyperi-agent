@@ -9,13 +9,13 @@ What hyperi-agent and the edge integrations share, so one report reads them all.
 | `checks.yaml` | The checks, by stable id |
 | `defaults/` | What a stock OS uses, by the version measured |
 | `services/` | Where a service keeps its settings |
-| `compliance.json` | The five above as one JSON file |
+| `compliance.json` | The five above, for a reporter with no YAML reader |
 | `schema/` | JSON Schemas for the files, records and state |
 | `cases/` | What a reader found, and the records it has to give |
 | `config-cases/` | A service's files, and the facts a reader has to give |
 | `examples/` | The product record, at start and daily |
 
-`compliance.json` is for a reporter with no YAML reader. In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks the JSON file. Of `config-cases/` it checks the form, and a reader's tests the facts. An integration copies this folder from a release tag and never edits its copy.
+In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. Of `config-cases/` it checks the form, and a reader's tests the facts. An integration copies this folder from a release tag and never edits its copy.
 
 ## Two halves
 
@@ -76,9 +76,11 @@ The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `m
 
 `expired` is a failure that passed until its date, and `live_differs` one that only the live test saw. `version_limit` is a failure no setting of the installed version can fix. An unknown is never counted as a pass, and one that the last scan could still tell has the severity of a failure. A `not_set` hasn't, as an OS update can give it on every host at once. The summary has the highest severity of its checks. `schema/record.schema.json` lists every code.
 
-Each finding's id starts with `device.hostname`, so that is the name set on the host, never one the network gave. On a Mac it's LocalHostName, with no `.local`.
+Each finding's id starts with `device.hostname`, which is the name set on the host, never the network's. On a Mac it's LocalHostName without `.local`.
 
-The live test is the belt to the config's braces: it asks the running service on loopback, and `check.live` says whether it `agrees` with the config or `differs`. It's off until a site turns it on, and hyperi-agent alone has it. One that can't run says `failed` and changes no result. It has one deadline and a limit on what it reads, and drops nothing from the service's log.
+The live test is the belt to the config's braces: it asks the running service on loopback. `check.live` says `differs` when the service takes something the config leaves out or rejects a TLS version it lists, `only` with no config to read, else `agrees`.
+
+It's off by default, and hyperi-agent alone has it. A rejected version changes no result, nor does a test that can't run (`failed`). It has a deadline and a read limit and drops nothing from the service's log.
 
 ## When records go
 
