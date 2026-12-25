@@ -179,6 +179,8 @@ if [ -d /run/systemd/system ]; then
 else
 	broken=/etc/conf.d/hyperi-agent
 	echo 'rc_need="no-such-service"' >"${broken}"
+	# OpenRC passes over a file changed in the second its dependency cache was made.
+	rc-update -u
 fi
 upgrade=$(mktemp)
 if ! replace_with "${next}" >"${upgrade}" 2>&1; then
