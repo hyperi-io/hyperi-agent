@@ -45,7 +45,7 @@ checks:
       split: ":, "
       skip: ["!", "+", "-", "@"]
       suites: tls12
-      library: [DEFAULT, PROFILE=SYSTEM]
+      library: [PROFILE=SYSTEM]
       default:
         - { from: "1.0.5", values: [HIGH] }
     - key: ssl_conf_command Ciphersuites

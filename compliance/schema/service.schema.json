@@ -29,10 +29,10 @@
         "properties": {
           "path": { "description": "A * is one folder or a part of its name.", "type": "string", "pattern": "^/[A-Za-z0-9._*/-]{1,254}$" },
           "version": {
-            "description": "Where the config's own version is, which counts ahead of a package's: the number of the * that is it, or a file beside the config that holds it.",
+            "description": "Where the config's own version is, which counts ahead of a package's: the number of the * that is it, or the file that holds it, in `folder` or else beside the config.",
             "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 4 }, { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" }]
           },
-          "folder": { "description": "The service's data folder when the config names none. Where the * fits several, the highest version.", "type": "string", "pattern": "^/[A-Za-z0-9._*/-]{1,254}$" }
+          "folder": { "description": "The service's data folder when the config names none. Its * is what the one in `path` stands for. Where that is empty and several fit, the highest version.", "type": "string", "pattern": "^/[A-Za-z0-9._*/-]{1,254}$" }
         }
       }
     },

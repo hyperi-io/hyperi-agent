@@ -315,6 +315,7 @@ fn own_names_hold(rows: &BTreeMap<String, Object<Spellings>>) -> bool {
     rows.len() <= MAX_NAMES
         && rows.iter().all(|(name, Object(row))| {
             is_name(name)
+                && row.tls12.is_none()
                 && row.also.len() <= MAX_FEW
                 && row.also.iter().all(|other| is_name(other))
                 && row.code.as_deref().is_none_or(|code| {

@@ -37,7 +37,7 @@ config:
   - { path: /var/lib/pgsql/*/data/postgresql.conf, version: 1 }
   - { path: /var/lib/pgsql/data/postgresql.conf, version: PG_VERSION }
   - { path: /var/lib/postgresql/*/data/postgresql.conf, version: 1 }
-  - { path: /etc/postgresql/postgresql.conf, folder: /var/lib/postgresql/*/data }
+  - { path: /etc/postgresql*/postgresql.conf, folder: /var/lib/postgresql/*/data, version: PG_VERSION }
 format: key-value
 when:
   - { key: ssl, is: ["on", t, tr, tru, "true", "y", ye, "yes", "1"] }
@@ -59,7 +59,7 @@ checks:
       split: ":, "
       skip: ["!", "+", "-", "@"]
       suites: tls12
-      library: [DEFAULT, PROFILE=SYSTEM]
+      library: [PROFILE=SYSTEM]
       default:
         - { values: [HIGH, MEDIUM] }
     - key: ssl_tls13_ciphers

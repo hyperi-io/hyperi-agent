@@ -38,6 +38,7 @@
       "type": "object",
       "additionalProperties": { "type": "array", "items": { "type": "string" } }
     },
+    "library_version": { "description": "The library's own version. One left out isn't known.", "type": "string" },
     "settings": {
       "description": "What a site's own check of a key has to get.",
       "type": "array",

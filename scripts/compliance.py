@@ -87,7 +87,7 @@ PLAIN_WORDS = frozenset(
 )
 NOT_SHOWN = "a value not shown"
 # What a service's own default can say that is a list of suites and not one.
-KEYWORDS = frozenset(("HIGH", "MEDIUM"))
+KEYWORDS = frozenset(("DEFAULT", "HIGH", "MEDIUM"))
 # Why a reporter would not run with something it uses.
 UNTRUSTED = {
     "writable": "can be changed by an account that is not an administrator",
@@ -919,6 +919,16 @@ def check_examples() -> list[str]:
     ]
 
 
+def check_names(shared: Doc) -> list[str]:
+    """Return each group whose first OpenSSL for TLS 1.2 is no version."""
+    since = {n: str(r.get("tls12", "never")) for n, r in shared["names"]["groups"].items()}
+    return [
+        f"names.yaml: {name} has tls12 {value}"
+        for name, value in since.items()
+        if not re.fullmatch(r"never|[0-9]+(\.[0-9]+)*", value)
+    ]
+
+
 def check_defaults(shared: Doc) -> list[str]:
     """Return what is wrong with the measured defaults."""
     names, problems = Names.load(shared["names"]), []
@@ -1003,7 +1013,7 @@ def main() -> int:
         if doc["name"] != name:
             problems.append(f"profiles/{name}.yaml is named {doc['name']}")
     rule("checks").validate(shared["checks"])
-    problems += check_defaults(shared) + check_services(shared)
+    problems += check_names(shared) + check_defaults(shared) + check_services(shared)
     if write:
         TWIN.write_text(pretty(shared), encoding="utf-8", newline="\n")
     elif not TWIN.is_file() or TWIN.read_text(encoding="utf-8") != pretty(shared):

@@ -10,7 +10,9 @@
 //!
 //! A Debian host keeps one config per cluster under `/etc/postgresql/<version>/<cluster>`, and
 //! each is its own source. A RHEL host has a `postgresql*.service` unit per version, whose
-//! `PGDATA` holds the config. With `logging_collector` on, `log_directory` and `log_filename`
+//! `PGDATA` holds the config. Alpine has a data folder per version under `/var/lib/postgresql`,
+//! with the config in `/etc/postgresql<version>` or `/etc/postgresql`.
+//! With `logging_collector` on, `log_directory` and `log_filename`
 //! name the files, one set per `stderr`, `csvlog` and `jsonlog` destination. With it off, a
 //! `stderr` or `syslog` destination is the unit's journal, and on Debian `pg_ctlcluster` also
 //! sends stderr to `/var/log/postgresql/postgresql-<version>-<cluster>.log`, which no setting
@@ -32,6 +34,8 @@ use super::{
 };
 
 const CLUSTERS: &str = "/etc/postgresql";
+/// Where Alpine keeps `<version>/data`.
+const DATA: &str = "/var/lib/postgresql";
 /// Where Debian's `pg_ctlcluster` writes a cluster's stderr when `logging_collector` is off.
 const DEBIAN_LOGS: &str = "/var/log/postgresql";
 const TEMPLATE_UNIT: &str = "postgresql@.service";
@@ -84,6 +88,43 @@ fn unit_copies(host: &dyn Host) -> Vec<Installed> {
         .collect()
 }
 
+/// Each data folder of a host with no unit, one per version.
+fn data_folders(host: &dyn Host) -> Vec<Installed> {
+    let versions = host.list_dir(Path::new(DATA)).unwrap_or_default();
+    let copies = versions.into_iter().filter_map(|version| {
+        let folder = data_folder(&version);
+        host.exists(&folder.join("PG_VERSION")).then(|| Installed {
+            instance: Some(format!("postgresql-{version}")),
+            detail: format!("data folder {} is present", folder.display()),
+        })
+    });
+    copies.collect()
+}
+
+fn data_folder(version: &str) -> PathBuf {
+    Path::new(DATA).join(version).join("data")
+}
+
+/// The version of a copy that was found by its data folder.
+fn alpine_version<'a>(host: &dyn Host, installed: &'a Installed) -> Option<&'a str> {
+    let version = installed.instance.as_deref()?.strip_prefix("postgresql-")?;
+    let is_here = host.exists(&data_folder(version).join("PG_VERSION"));
+    (is_here && Unit::read(host, &unit_name(installed)).is_none()).then_some(version)
+}
+
+/// The config of such a copy. Its data folder has a link to it, which goes last, as an include
+/// starts at the config's own folder.
+fn alpine_config(host: &dyn Host, version: &str) -> Result<PathBuf, String> {
+    // With several data folders nothing says which one the folder with no version is for.
+    let shared = (data_folders(host).len() == 1).then(|| PathBuf::from(CLUSTERS));
+    let mut folders = std::iter::once(PathBuf::from(format!("{CLUSTERS}{version}")))
+        .chain(shared)
+        .chain([data_folder(version)]);
+    folders
+        .find_map(|folder| Some(folder.join("postgresql.conf")).filter(|conf| host.exists(conf)))
+        .ok_or_else(|| format!("no postgresql.conf for version {version}"))
+}
+
 /// The units whose journal holds this copy's output.
 fn units_of(host: &dyn Host, installed: &Installed) -> Vec<String> {
     if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
@@ -116,9 +157,12 @@ impl Handler for PostgreSql {
         if copies.is_empty() {
             copies = unit_copies(host);
         }
+        if copies.is_empty() {
+            copies = data_folders(host);
+        }
         Some(if copies.is_empty() {
             Err(format!(
-                "no cluster under {CLUSTERS} and no postgresql*.service unit"
+                "no cluster under {CLUSTERS}, no postgresql*.service unit and no data folder in {DATA}"
             ))
         } else {
             Ok(copies)
@@ -135,7 +179,9 @@ impl Handler for PostgreSql {
         }
         let unit_name = unit_name(installed);
         let Some(unit) = Unit::read(host, &unit_name) else {
-            return Some(Err(format!("unit {unit_name} is gone")));
+            let version = alpine_version(host, installed);
+            let gone = || Err(format!("unit {unit_name} is gone"));
+            return Some(version.map_or_else(gone, |version| alpine_config(host, version)));
         };
         let Some(data) = unit
             .var("PGDATA")
@@ -168,6 +214,10 @@ impl Handler for PostgreSql {
         let mut values: BTreeMap<String, String> = BTreeMap::new();
         for setting in settings {
             values.insert(setting.name.to_ascii_lowercase(), setting.value);
+        }
+        if let Some(version) = alpine_version(host, installed) {
+            let folder = data_folder(version).display().to_string();
+            values.entry("data_directory".to_owned()).or_insert(folder);
         }
         // `ALTER SYSTEM` writes this one, and the server reads it last.
         let data = values.get("data_directory").map(PathBuf::from);

@@ -1767,13 +1767,16 @@
         "code": "0x001E"
       },
       "brainpoolP256r1tls13": {
-        "code": "0x001F"
+        "code": "0x001F",
+        "tls12": "never"
       },
       "brainpoolP384r1tls13": {
-        "code": "0x0020"
+        "code": "0x0020",
+        "tls12": "never"
       },
       "brainpoolP512r1tls13": {
-        "code": "0x0021"
+        "code": "0x0021",
+        "tls12": "never"
       },
       "GC256A": {
         "code": "0x0022"
@@ -1797,7 +1800,8 @@
         "code": "0x0028"
       },
       "curveSM2": {
-        "code": "0x0029"
+        "code": "0x0029",
+        "tls12": "never"
       },
       "bign-curve256v1": {
         "code": "0x002A"
@@ -1809,67 +1813,85 @@
         "code": "0x002C"
       },
       "ffdhe2048": {
-        "code": "0x0100"
+        "code": "0x0100",
+        "tls12": "4.0"
       },
       "ffdhe3072": {
-        "code": "0x0101"
+        "code": "0x0101",
+        "tls12": "4.0"
       },
       "ffdhe4096": {
-        "code": "0x0102"
+        "code": "0x0102",
+        "tls12": "4.0"
       },
       "ffdhe6144": {
-        "code": "0x0103"
+        "code": "0x0103",
+        "tls12": "4.0"
       },
       "ffdhe8192": {
-        "code": "0x0104"
+        "code": "0x0104",
+        "tls12": "4.0"
       },
       "MLKEM512": {
-        "code": "0x0200"
+        "code": "0x0200",
+        "tls12": "never"
       },
       "MLKEM768": {
-        "code": "0x0201"
+        "code": "0x0201",
+        "tls12": "never"
       },
       "MLKEM1024": {
-        "code": "0x0202"
+        "code": "0x0202",
+        "tls12": "never"
       },
       "SecP256r1MLKEM512": {
-        "code": "0x11E9"
+        "code": "0x11E9",
+        "tls12": "never"
       },
       "MLKEM512X25519": {
-        "code": "0x11EA"
+        "code": "0x11EA",
+        "tls12": "never"
       },
       "SecP256r1MLKEM768": {
         "code": "0x11EB",
         "also": [
           "secp256r1_mlkem768"
-        ]
+        ],
+        "tls12": "never"
       },
       "X25519MLKEM768": {
         "code": "0x11EC",
         "also": [
           "x25519_mlkem768"
-        ]
+        ],
+        "tls12": "never"
       },
       "SecP384r1MLKEM1024": {
         "code": "0x11ED",
         "also": [
           "secp384r1_mlkem1024"
-        ]
+        ],
+        "tls12": "never"
       },
       "curveSM2MLKEM768": {
-        "code": "0x11EE"
+        "code": "0x11EE",
+        "tls12": "never"
       },
       "MLKEM1024X448": {
-        "code": "0x11EF"
+        "code": "0x11EF",
+        "tls12": "never"
       },
       "SecP384r1MLKEM768": {
-        "code": "0x11F0"
+        "code": "0x11F0",
+        "tls12": "never"
       },
       "X25519Kyber768Draft00": {
-        "code": "0x6399"
+        "code": "0x6399",
+        "tls12": "never"
       },
       "SecP256r1Kyber768Draft00": {
-        "code": "0x639A"
+        "code": "0x639A",
+        "tls12": "never"
       }
     },
     "signatures": {
@@ -5886,12 +5908,20 @@
             ],
             "suites": "tls12",
             "library": [
-              "DEFAULT",
               "PROFILE=SYSTEM"
             ],
             "default": [
               {
+                "package": [
+                  "apache2",
+                  "apache2-bin"
+                ],
                 "library": true
+              },
+              {
+                "values": [
+                  "DEFAULT"
+                ]
               }
             ]
           },
@@ -6096,7 +6126,6 @@
             ],
             "suites": "tls12",
             "library": [
-              "DEFAULT",
               "PROFILE=SYSTEM"
             ],
             "default": [
@@ -6207,8 +6236,9 @@
           "version": 1
         },
         {
-          "path": "/etc/postgresql/postgresql.conf",
-          "folder": "/var/lib/postgresql/*/data"
+          "path": "/etc/postgresql*/postgresql.conf",
+          "folder": "/var/lib/postgresql/*/data",
+          "version": "PG_VERSION"
         }
       ],
       "format": "key-value",
@@ -6280,7 +6310,6 @@
             ],
             "suites": "tls12",
             "library": [
-              "DEFAULT",
               "PROFILE=SYSTEM"
             ],
             "default": [
