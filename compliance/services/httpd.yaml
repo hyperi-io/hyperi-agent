@@ -21,6 +21,8 @@ config:
   - path: /etc/apache2/httpd.conf
 format: apache
 each: VirtualHost
+# openSUSE's TLS settings are all in an IfDefine, and its start script defines what this file names.
+flags: { file: /etc/sysconfig/apache2, key: APACHE_SERVER_FLAGS, always: [SYSCONFIG, SYSTEMD, FOREGROUND] }
 when:
   - { key: SSLEngine, is: ["on", optional] }
   - { key: SSLCertificateFile, without: SSLEngine }

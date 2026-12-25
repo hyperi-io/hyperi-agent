@@ -22,8 +22,9 @@ the registry the first time. -Revoke puts the original back when the string is s
 -Grant wrote, and otherwise removes only the agent's entry, keeping a site's later change. A
 channel the host does not have is passed over.
 
--Grant also enables CAPI2, DriverFrameworks-UserMode and LSA Operational, which Windows ships off
-and the edge-integration-windows WEF client GPO turns on, so a host without that GPO has them too.
+-Grant also enables CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which
+Windows ships off and the edge-integration-windows WEF client GPO turns on, so a host without that
+GPO has them too.
 -Revoke disables only the ones -Grant enabled.
 
 .PARAMETER Sid
@@ -40,7 +41,7 @@ $ErrorActionPreference = 'Stop'
 $Saved = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess'
 $Entry = "(A;;0x1;;;$Sid)"
 $Enabled = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled'
-$ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational')
+$ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
 
 function Channels {
     $names = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-IIS-Configuration/Operational')

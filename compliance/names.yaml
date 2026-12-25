@@ -432,9 +432,9 @@ groups:
   MLKEM1024: { code: "0x0202", tls12: never }
   SecP256r1MLKEM512: { code: "0x11E9", tls12: never }
   MLKEM512X25519: { code: "0x11EA", tls12: never }
-  SecP256r1MLKEM768: { code: "0x11EB", also: [secp256r1_mlkem768], tls12: never }
+  SecP256r1MLKEM768: { code: "0x11EB", also: [secp256r1_mlkem768, p256_mlkem768], tls12: never }
   X25519MLKEM768: { code: "0x11EC", also: [x25519_mlkem768], tls12: never }
-  SecP384r1MLKEM1024: { code: "0x11ED", also: [secp384r1_mlkem1024], tls12: never }
+  SecP384r1MLKEM1024: { code: "0x11ED", also: [secp384r1_mlkem1024, p384_mlkem1024], tls12: never }
   curveSM2MLKEM768: { code: "0x11EE", tls12: never }
   MLKEM1024X448: { code: "0x11EF", tls12: never }
   SecP384r1MLKEM768: { code: "0x11F0", tls12: never }

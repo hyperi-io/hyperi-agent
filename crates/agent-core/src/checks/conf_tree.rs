@@ -12,7 +12,7 @@
 //! The caps are the catalogue's.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -162,6 +162,10 @@ pub(super) struct Tree {
     pub faults: Vec<Unreadable>,
     /// Where a relative path starts.
     pub folder: PathBuf,
+    /// The names Apache starts with defined, where the host says so.
+    flags: Option<BTreeSet<String>>,
+    /// The names its config defines.
+    defined: BTreeSet<String>,
 }
 
 impl Tree {
@@ -172,6 +176,7 @@ impl Tree {
         syntax: Syntax,
         owners: &[String],
         config: &Path,
+        flags: Option<BTreeSet<String>>,
         data_folder: impl FnOnce() -> Option<PathBuf>,
     ) -> Self {
         let files = Counted::new(files);
@@ -200,6 +205,8 @@ impl Tree {
             nodes,
             faults: reader.faults,
             folder: reader.root,
+            flags,
+            defined: reader.defines.into_keys().collect(),
         }
     }
 
@@ -283,10 +290,41 @@ impl Tree {
             let is_each = each.is_some_and(|each| node.name.eq_ignore_ascii_case(each));
             if is_each || self.syntax != Syntax::Apache {
                 out.1.push(node);
-            } else if let Some(own) = standing_of(node) {
+            } else if let Some(own) = self.standing_of(node) {
                 self.flatten(&node.children, each, standing.max(own), out);
             }
         }
+    }
+
+    /// How the settings in one of Apache's blocks count, or None when they never do.
+    fn standing_of(&self, node: &Node) -> Option<Standing> {
+        let test = node.args.first().map_or("", String::as_str);
+        let is_mod_ssl = |test: &str| {
+            test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
+        };
+        match node.name.to_ascii_lowercase().as_str() {
+            "ifmodule" if is_mod_ssl(test) => Some(Standing::Holds),
+            // TLS is off without the module, whatever its settings say.
+            "ifmodule" if test.strip_prefix('!').is_some_and(is_mod_ssl) => None,
+            "ifdefine" => self.if_defined(test),
+            "ifmodule" | "ifversion" | "iffile" | "ifdirective" | "ifsection" => {
+                Some(Standing::MayHold)
+            }
+            _ => Some(Standing::Beside),
+        }
+    }
+
+    /// How an `IfDefine` counts. The config may define a name after the block that asks for it.
+    fn if_defined(&self, test: &str) -> Option<Standing> {
+        let Some(flags) = &self.flags else {
+            return Some(Standing::MayHold);
+        };
+        let name = test.strip_prefix('!').unwrap_or(test);
+        let is_flag = flags.contains(name);
+        if !is_flag && self.defined.contains(name) {
+            return Some(Standing::MayHold);
+        }
+        (is_flag != test.starts_with('!')).then_some(Standing::Holds)
     }
 }
 
@@ -295,23 +333,6 @@ fn held(node: &Node) -> Given {
         name: node.name.to_ascii_lowercase(),
         words: node.args.clone(),
         standing: Standing::Holds,
-    }
-}
-
-/// How the settings in one of Apache's blocks count, or None when they never do.
-fn standing_of(node: &Node) -> Option<Standing> {
-    let test = node.args.first().map_or("", String::as_str);
-    let is_mod_ssl = |test: &str| {
-        test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
-    };
-    match node.name.to_ascii_lowercase().as_str() {
-        "ifmodule" if is_mod_ssl(test) => Some(Standing::Holds),
-        // TLS is off without the module, whatever its settings say.
-        "ifmodule" if test.strip_prefix('!').is_some_and(is_mod_ssl) => None,
-        "ifmodule" | "ifdefine" | "ifversion" | "iffile" | "ifdirective" | "ifsection" => {
-            Some(Standing::MayHold)
-        }
-        _ => Some(Standing::Beside),
     }
 }
 
@@ -598,7 +619,7 @@ mod tests {
     /// One folder of `names`, none ending in `.conf`, and a config that lists it `times` over.
     struct Folder {
         names: usize,
-        line: &'static str,
+        line: String,
         times: usize,
         listed: Cell<usize>,
     }
@@ -623,6 +644,44 @@ mod tests {
     }
 
     #[test]
+    fn an_ifdefine_block_is_settled_by_the_names_apache_starts_with() {
+        let (holds, may, never) = (Some(Standing::Holds), Some(Standing::MayHold), None);
+        // (the test, with `SSL` a start name and `LATE` the config's own, with no start names known)
+        let cases = [
+            ("SSL", holds, may),
+            ("!SSL", never, may),
+            ("OTHER", never, may),
+            ("!OTHER", holds, may),
+            ("LATE", may, may),
+            ("!LATE", may, may),
+        ];
+        for (test, known, unknown) in cases {
+            let files = Folder {
+                names: 0,
+                line: format!("Define LATE\n<IfDefine {test}>\nSSLProtocol all\n</IfDefine>\n"),
+                times: 1,
+                listed: Cell::new(0),
+            };
+            for (flags, wanted) in [
+                (Some(BTreeSet::from(["SSL".to_owned()])), known),
+                (None, unknown),
+            ] {
+                let tree = Tree::read(
+                    &files,
+                    Syntax::Apache,
+                    &[],
+                    Path::new("/etc/main"),
+                    flags,
+                    || None,
+                );
+                let level = tree.top(None);
+                let given = level.iter().find(|given| given.name == "sslprotocol");
+                assert_eq!(given.map(|given| given.standing), wanted, "{test}");
+            }
+        }
+    }
+
+    #[test]
     fn a_folder_listed_over_and_over_ends_the_read() {
         let cases = [
             (Syntax::KeyValue, "include_dir '/many'\n", 1),
@@ -633,12 +692,12 @@ mod tests {
             for (names, times, most) in [(5_000, 1_000, MAX_LISTED / 5_000), (0, 3, 3 * lists)] {
                 let files = Folder {
                     names,
-                    line,
+                    line: line.to_owned(),
                     times,
                     listed: Cell::new(0),
                 };
                 let config = Path::new("/etc/main");
-                let tree = Tree::read(&files, syntax, &[], config, || None);
+                let tree = Tree::read(&files, syntax, &[], config, None, || None);
                 let is_cut = tree.faults.contains(&Unreadable::TooLarge);
                 assert_eq!(is_cut, names > 0, "{syntax:?}, {names} names");
                 assert!(files.listed.get() <= most, "{syntax:?}: {:?}", files.listed);

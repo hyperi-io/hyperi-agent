@@ -47,7 +47,7 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
 
-The query lists are copied from each edge-integration-windows release, and a daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode and LSA Operational off, and that repo's WEF client GPO turns them on. So the MSI enables them as well, and a full uninstall disables the ones it enabled.
+The query lists are copied from each edge-integration-windows release, and a daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns them on. So the MSI enables them as well, and a full uninstall disables the ones it enabled.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once. Put those hosts in a group and give that group a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 

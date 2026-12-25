@@ -21,7 +21,7 @@ The host's own libraries are read from:
 
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
 - GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library.
-- Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build.
+- Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
 The services are nginx, Apache and PostgreSQL, each with the config [discovery](services.md) finds or the one in `discover.overrides`. What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads.

@@ -38,6 +38,17 @@
     },
     "format": { "enum": ["nginx", "apache", "ini", "key-value", "words", "json", "yaml"] },
     "each": { "description": "The block that is one listener. It has a setting of its own or takes the one round it, and gives its own facts.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+    "flags": {
+      "description": "Where a distribution keeps the names Apache starts with defined, which settle its IfDefine blocks. A host without the file, or a file without the key, leaves them open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "key"],
+      "properties": {
+        "file": { "description": "A file of shell settings that root alone can change.", "type": "string", "pattern": "^/[A-Za-z0-9._/-]{1,254}$" },
+        "key": { "description": "Its value is names split on spaces, each with or without -D.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" },
+        "always": { "description": "The names its start script adds.", "$ref": "#/$defs/words" }
+      }
+    },
     "when": {
       "description": "The service, or the block, is checked when any of these holds. Otherwise each of its checks is off. Left out, it always is.",
       "type": "array",

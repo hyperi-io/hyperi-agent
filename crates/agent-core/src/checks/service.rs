@@ -24,7 +24,7 @@ use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable}
 use super::live::{self, Door};
 use super::names::{Axis, Index, Names, norm};
 use super::{Shared, Version};
-use crate::catalogue::conf::resolve;
+use crate::catalogue::conf::{resolve, shell_setting};
 use crate::config::ServiceOverride;
 use crate::discover::Service as Discovered;
 
@@ -64,6 +64,7 @@ pub struct Service {
     #[serde(rename = "format")]
     syntax: Syntax,
     each: Option<String>,
+    flags: Option<Flags>,
     when: Option<Vec<When>>,
     listener: Option<Listener>,
     live: Option<Live>,
@@ -90,6 +91,32 @@ pub enum VersionAt {
     Star(usize),
     /// A file beside the config.
     File(String),
+}
+
+/// Where a distribution keeps the names Apache starts with defined.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Flags {
+    file: PathBuf,
+    key: String,
+    /// The names its start script adds.
+    #[serde(default)]
+    always: Vec<String>,
+}
+
+impl Flags {
+    /// The names, or None where the file doesn't say.
+    fn read(&self, files: &dyn Files) -> Option<BTreeSet<String>> {
+        let text = files.text(&self.file, &[]).ok()?;
+        let set = shell_setting(&text, &self.key)?;
+        if set.contains(['$', '`']) {
+            return None;
+        }
+        let own = (set.split_whitespace())
+            .map(|word| word.strip_prefix("-D").unwrap_or(word).to_owned())
+            .filter(|name| !name.is_empty());
+        Some(own.chain(self.always.iter().cloned()).collect())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -641,7 +668,8 @@ impl Service {
     }
 
     fn tree(&self, files: &dyn Files, config: &Path) -> Tree {
-        Tree::read(files, self.syntax, &self.owners, config, || {
+        let flags = self.flags.as_ref().and_then(|flags| flags.read(files));
+        Tree::read(files, self.syntax, &self.owners, config, flags, || {
             self.data_folder(files, config)
         })
     }

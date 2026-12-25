@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::Handler;
-use agent_core::catalogue::conf::{Item, Reader, dir_of, resolve};
+use agent_core::catalogue::conf::{Item, Reader, dir_of, resolve, shell_setting};
 use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
 use agent_core::discover::{Installed, Logs, escape_glob};
@@ -36,6 +36,10 @@ use super::{
 const CLUSTERS: &str = "/etc/postgresql";
 /// Where Alpine keeps `<version>/data`.
 const DATA: &str = "/var/lib/postgresql";
+/// What openSUSE's start script reads its data folder from.
+const SUSE_SETTINGS: &str = "/etc/sysconfig/postgresql";
+/// The `postgres` account's home there.
+const SUSE_HOME: &str = "/var/lib/pgsql";
 /// Where Debian's `pg_ctlcluster` writes a cluster's stderr when `logging_collector` is off.
 const DEBIAN_LOGS: &str = "/var/log/postgresql";
 const TEMPLATE_UNIT: &str = "postgresql@.service";
@@ -151,6 +155,25 @@ fn unit_name(installed: &Installed) -> String {
     )
 }
 
+/// The data folder openSUSE's start script uses. None for another unit, or for settings that
+/// can't be read.
+fn suse_data(host: &dyn Host, unit: &Unit) -> Option<PathBuf> {
+    if !unit.exec_start.first()?.ends_with("/postgresql-script") {
+        return None;
+    }
+    let settings = Path::new(SUSE_SETTINGS);
+    let text = if host.exists(settings) {
+        host.read_text(settings).ok()?
+    } else {
+        String::new()
+    };
+    let set = shell_setting(&text, "POSTGRES_DATADIR").filter(|set| !set.is_empty());
+    let set = set.unwrap_or_else(|| "~postgres/data".to_owned());
+    let home = Path::new(SUSE_HOME);
+    let in_home = set.strip_prefix("~postgres/").map(|rest| home.join(rest));
+    Some(in_home.unwrap_or_else(|| PathBuf::from(&set)))
+}
+
 impl Handler for PostgreSql {
     fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, String>> {
         let mut copies = debian_clusters(host);
@@ -187,6 +210,7 @@ impl Handler for PostgreSql {
             .var("PGDATA")
             .map(PathBuf::from)
             .or_else(|| unit.path_after(&["-D"]))
+            .or_else(|| suse_data(host, &unit))
         else {
             return Some(Err(format!(
                 "unit {unit_name} sets no PGDATA and starts postgres with no -D"

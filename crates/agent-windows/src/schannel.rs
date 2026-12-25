@@ -35,8 +35,9 @@ const PROTOCOLS: [(&str, &str); 5] = [
 ];
 /// The first build with TLS 1.3, Server 2022.
 const HAS_1_3: u32 = 20348;
-/// The last build whose TLS 1.0 and 1.1 are known to be on, Server 2025.
-const HAD_1_0: u32 = 26100;
+/// The last build whose TLS 1.0 and 1.1 are known to be on, by a handshake with Windows 11's
+/// Schannel on its defaults.
+const HAD_1_0: u32 = 26300;
 
 /// What a registry value holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,7 +256,7 @@ mod tests {
         for (build, set, expected) in [
             ("14393", vec![], vec![on("TLSv1.2 TLSv1.1 TLSv1.0")]),
             ("20348", vec![], vec![on("TLSv1.3 TLSv1.2 TLSv1.1 TLSv1.0")]),
-            ("26100", vec![], vec![on("TLSv1.3 TLSv1.2 TLSv1.1 TLSv1.0")]),
+            ("26300", vec![], vec![on("TLSv1.3 TLSv1.2 TLSv1.1 TLSv1.0")]),
             (
                 "29000",
                 vec![],
