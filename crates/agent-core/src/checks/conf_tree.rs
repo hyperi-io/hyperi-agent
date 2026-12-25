@@ -1,0 +1,486 @@
+// Project:   hyperi-agent
+// File:      crates/agent-core/src/checks/conf_tree.rs
+// Purpose:   A service's config as a tree of settings, with its includes in place
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! A service's config as a tree of settings, with its includes in place.
+//!
+//! A snippet that two servers include counts in both, so a file is read each time it is named.
+//! The caps are the catalogue's.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::facts::Unreadable;
+use crate::catalogue::conf::{
+    MAX_DEPTH, MAX_FILES, MAX_MATCHES, MAX_TOTAL_BYTES, Node, SEGMENT, Unset, dir_of, has_wildcard,
+    logical_lines, parse_blocks, resolve, substitute, words,
+};
+
+/// What the reader opens on a host.
+pub trait Files {
+    /// A config file of at most 4 MiB, which root or one of `owners` alone can change.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not read.
+    fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable>;
+
+    /// A certificate file, whoever owns it.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not read.
+    fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable>;
+
+    /// The names in a folder, sorted.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not listed.
+    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable>;
+}
+
+/// How a config is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Syntax {
+    /// Statements that end in `;` and blocks in braces.
+    Nginx,
+    /// A setting a line and blocks in tags.
+    Apache,
+    /// `key = value`, as PostgreSQL has it.
+    KeyValue,
+}
+
+/// How far a setting counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Standing {
+    /// It takes the place of the one before.
+    Holds,
+    /// It is in a block that may not apply, so the one before counts too.
+    MayHold,
+    /// It is for a folder, a path or a file, so its host's own counts too.
+    Beside,
+}
+
+/// One use of a setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Given {
+    /// Its name in lower case.
+    pub name: String,
+    pub words: Vec<String>,
+    pub standing: Standing,
+}
+
+/// The settings of one block, in order.
+pub(super) type Level = Vec<Given>;
+
+/// A config with everything it includes.
+pub(super) struct Tree {
+    syntax: Syntax,
+    nodes: Vec<Node>,
+    /// Each reason a part wasn't read.
+    pub faults: Vec<Unreadable>,
+    /// Where a relative path starts.
+    pub folder: PathBuf,
+}
+
+impl Tree {
+    /// Reads `config` and what it includes. `data_folder` is asked for PostgreSQL's when the
+    /// config names none.
+    pub(super) fn read(
+        files: &dyn Files,
+        syntax: Syntax,
+        owners: &[String],
+        config: &Path,
+        data_folder: impl FnOnce() -> Option<PathBuf>,
+    ) -> Self {
+        let mut reader = Reader {
+            files,
+            owners,
+            root: dir_of(config).to_path_buf(),
+            defines: BTreeMap::new(),
+            chain: Vec::new(),
+            count: 0,
+            bytes: 0,
+            faults: Vec::new(),
+        };
+        let mut nodes = reader.file(syntax, config, Missing::IsFault);
+        if syntax == Syntax::KeyValue {
+            let named = nodes.iter().rfind(|node| node.name == "data_directory");
+            let named = named.and_then(|node| node.args.first()).map(PathBuf::from);
+            if let Some(folder) = named.or_else(data_folder) {
+                reader.root = folder;
+            }
+            let auto = reader.root.join("postgresql.auto.conf");
+            nodes.extend(reader.file(syntax, &auto, Missing::IsFine));
+        }
+        Self {
+            syntax,
+            nodes,
+            faults: reader.faults,
+            folder: reader.root,
+        }
+    }
+
+    /// The settings outside every block named `each`.
+    pub(super) fn top(&self, each: Option<&str>) -> Level {
+        self.level(&self.nodes, each).0
+    }
+
+    /// Each block named `each`, as the levels round it and its own, or the whole config as one
+    /// level with no `each`.
+    pub(super) fn blocks(&self, each: Option<&str>) -> Vec<Vec<Level>> {
+        let Some(each) = each else {
+            return vec![vec![self.top(None)]];
+        };
+        let mut out = Vec::new();
+        self.walk(&self.nodes, each, &mut Vec::new(), &mut out);
+        out
+    }
+
+    fn walk(&self, nodes: &[Node], each: &str, round: &mut Vec<Level>, out: &mut Vec<Vec<Level>>) {
+        let (level, inner) = self.level(nodes, Some(each));
+        round.push(level);
+        for node in inner {
+            if node.name.eq_ignore_ascii_case(each) {
+                let mut levels = round.clone();
+                levels.push(self.level(&node.children, Some(each)).0);
+                out.push(levels);
+            } else {
+                self.walk(&node.children, each, round, out);
+            }
+        }
+        round.pop();
+    }
+
+    /// The settings of `nodes`, and each block in them that is a level of its own.
+    fn level<'a>(&self, nodes: &'a [Node], each: Option<&str>) -> (Level, Vec<&'a Node>) {
+        let mut out = (Level::new(), Vec::new());
+        self.flatten(nodes, each, Standing::Holds, &mut out);
+        out
+    }
+
+    /// Apache's blocks other than `each` only say when or where their settings apply, so those
+    /// are settings of the level round them.
+    fn flatten<'a>(
+        &self,
+        nodes: &'a [Node],
+        each: Option<&str>,
+        standing: Standing,
+        out: &mut (Level, Vec<&'a Node>),
+    ) {
+        for node in nodes {
+            if !node.block {
+                out.0.push(Given {
+                    name: node.name.to_ascii_lowercase(),
+                    words: node.args.clone(),
+                    standing,
+                });
+                continue;
+            }
+            let is_each = each.is_some_and(|each| node.name.eq_ignore_ascii_case(each));
+            if is_each || self.syntax != Syntax::Apache {
+                out.1.push(node);
+            } else if let Some(own) = standing_of(node) {
+                self.flatten(&node.children, each, standing.max(own), out);
+            }
+        }
+    }
+}
+
+/// How the settings in one of Apache's blocks count, or None when they never do.
+fn standing_of(node: &Node) -> Option<Standing> {
+    let test = node.args.first().map_or("", String::as_str);
+    let is_mod_ssl = |test: &str| {
+        test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
+    };
+    match node.name.to_ascii_lowercase().as_str() {
+        "ifmodule" if is_mod_ssl(test) => Some(Standing::Holds),
+        // TLS is off without the module, whatever its settings say.
+        "ifmodule" if test.strip_prefix('!').is_some_and(is_mod_ssl) => None,
+        "ifmodule" | "ifdefine" | "ifversion" | "iffile" | "ifdirective" | "ifsection" => {
+            Some(Standing::MayHold)
+        }
+        _ => Some(Standing::Beside),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Missing {
+    IsFault,
+    IsFine,
+}
+
+struct Reader<'a> {
+    files: &'a dyn Files,
+    owners: &'a [String],
+    /// Where a relative path starts, which is Apache's `ServerRoot` once that is set.
+    root: PathBuf,
+    /// Apache's `Define` lines.
+    defines: BTreeMap<String, String>,
+    /// The files being read, each included by the one before.
+    chain: Vec<PathBuf>,
+    count: usize,
+    bytes: usize,
+    faults: Vec<Unreadable>,
+}
+
+impl Reader<'_> {
+    fn fault(&mut self, why: Unreadable) {
+        if !self.faults.contains(&why) {
+            self.faults.push(why);
+        }
+    }
+
+    /// Notes `why` a part wasn't read, which leaves nothing of it. A parser's own words can quote
+    /// a line of the file, so they go nowhere.
+    fn nothing(&mut self, why: Unreadable) -> Vec<Node> {
+        self.fault(why);
+        Vec::new()
+    }
+
+    /// The statements of `path` and of what it includes.
+    fn file(&mut self, syntax: Syntax, path: &Path, missing: Missing) -> Vec<Node> {
+        if self.chain.iter().any(|open| open == path) {
+            return self.nothing(Unreadable::Error);
+        }
+        self.count += 1;
+        if self.chain.len() > MAX_DEPTH || self.count > MAX_FILES {
+            return self.nothing(Unreadable::TooLarge);
+        }
+        let text = match self.files.text(path, self.owners) {
+            Ok(text) => text,
+            Err(Unreadable::NotFound) if missing == Missing::IsFine => return Vec::new(),
+            Err(why) => return self.nothing(why),
+        };
+        self.bytes += text.len();
+        if self.bytes > MAX_TOTAL_BYTES {
+            return self.nothing(Unreadable::TooLarge);
+        }
+        self.chain.push(path.to_path_buf());
+        let nodes = match syntax {
+            Syntax::Nginx => match parse_blocks(&text, false) {
+                Ok(nodes) => self.nginx(nodes),
+                Err(_) => self.nothing(Unreadable::Error),
+            },
+            Syntax::Apache => self.apache(&text),
+            Syntax::KeyValue => self.key_value(&text, dir_of(path)),
+        };
+        self.chain.pop();
+        nodes
+    }
+
+    /// The statements of each file `pattern` names.
+    fn include(&mut self, syntax: Syntax, pattern: &Path, missing: Missing) -> Vec<Node> {
+        match expand(self.files, pattern) {
+            Ok(paths) => (paths.iter())
+                .flat_map(|path| self.file(syntax, path, missing))
+                .collect(),
+            Err(why) => self.nothing(why),
+        }
+    }
+
+    fn nginx(&mut self, nodes: Vec<Node>) -> Vec<Node> {
+        let mut out = Vec::new();
+        for mut node in nodes {
+            if node.block {
+                node.children = self.nginx(node.children);
+                out.push(node);
+            } else if node.name == "include" {
+                for pattern in &node.args {
+                    let pattern = resolve(&self.root, pattern);
+                    out.extend(self.include(Syntax::Nginx, &pattern, Missing::IsFault));
+                }
+            } else {
+                out.push(node);
+            }
+        }
+        out
+    }
+
+    fn apache(&mut self, text: &str) -> Vec<Node> {
+        // The blocks that are open, the innermost last.
+        let mut open: Vec<Node> = Vec::new();
+        let mut out = Vec::new();
+        for line in logical_lines(text, "#") {
+            let mut done = if let Some(tag) = line.strip_prefix("</") {
+                let name = tag.trim_end_matches('>').trim();
+                let Some(block) = open.pop().filter(|b| b.name.eq_ignore_ascii_case(name)) else {
+                    return self.nothing(Unreadable::Error);
+                };
+                vec![block]
+            } else {
+                let tag = line.strip_prefix('<');
+                let node = self.directive(
+                    tag.map_or(&line, |tag| tag.strip_suffix('>').unwrap_or(tag)),
+                    tag.is_some(),
+                );
+                if node.block {
+                    open.push(node);
+                    continue;
+                }
+                self.apache_statement(node)
+            };
+            let round = open.last_mut().map(|block| &mut block.children);
+            round.unwrap_or(&mut out).append(&mut done);
+        }
+        if !open.is_empty() {
+            return self.nothing(Unreadable::Error);
+        }
+        out
+    }
+
+    fn directive(&self, line: &str, block: bool) -> Node {
+        let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let filled = substitute(rest, &|name| self.defines.get(name).cloned(), Unset::Keep);
+        Node {
+            name: name.to_owned(),
+            args: words(&filled.unwrap_or_default()),
+            children: Vec::new(),
+            block,
+        }
+    }
+
+    /// What a statement comes to: itself, or what it includes.
+    fn apache_statement(&mut self, node: Node) -> Vec<Node> {
+        let Some(first) = node.args.first() else {
+            return vec![node];
+        };
+        match node.name.to_ascii_lowercase().as_str() {
+            "include" => return self.apache_include(first, Missing::IsFault),
+            "includeoptional" => return self.apache_include(first, Missing::IsFine),
+            "serverroot" => self.root = PathBuf::from(first),
+            "define" => {
+                let value = node.args.get(1).cloned().unwrap_or_default();
+                self.defines.insert(first.clone(), value);
+            }
+            _ => {}
+        }
+        vec![node]
+    }
+
+    /// A folder includes every file in it.
+    fn apache_include(&mut self, what: &str, missing: Missing) -> Vec<Node> {
+        if what.contains("${") {
+            return self.nothing(Unreadable::Error);
+        }
+        let mut pattern = resolve(&self.root, what);
+        if self.files.list(&pattern).is_ok() {
+            pattern.push("*");
+        }
+        self.include(Syntax::Apache, &pattern, missing)
+    }
+
+    fn key_value(&mut self, text: &str, folder: &Path) -> Vec<Node> {
+        let mut out = Vec::new();
+        for (name, value) in text.lines().filter_map(setting) {
+            let path = resolve(folder, &value);
+            match name.as_str() {
+                "include" => out.extend(self.file(Syntax::KeyValue, &path, Missing::IsFault)),
+                "include_if_exists" => {
+                    out.extend(self.file(Syntax::KeyValue, &path, Missing::IsFine));
+                }
+                "include_dir" => out.extend(self.key_value_folder(&path)),
+                _ => out.push(Node {
+                    name,
+                    args: vec![value],
+                    children: Vec::new(),
+                    block: false,
+                }),
+            }
+        }
+        out
+    }
+
+    fn key_value_folder(&mut self, folder: &Path) -> Vec<Node> {
+        let names = match self.files.list(folder) {
+            Ok(names) => names,
+            Err(why) => return self.nothing(why),
+        };
+        let is_conf = |name: &&String| {
+            let extension = Path::new(name.as_str()).extension();
+            !name.starts_with('.') && extension.is_some_and(|extension| extension == "conf")
+        };
+        (names.iter().filter(is_conf))
+            .flat_map(|name| self.file(Syntax::KeyValue, &folder.join(name), Missing::IsFault))
+            .collect()
+    }
+}
+
+/// The name in lower case and the value of a line of PostgreSQL's config. The `=` may be left
+/// out, and a quote in a quoted value is doubled or has a backslash.
+fn setting(line: &str) -> Option<(String, String)> {
+    let line = line.trim_start();
+    let end = line.find(|c: char| c == '=' || c == '#' || c.is_whitespace())?;
+    let (name, rest) = line.split_at(end);
+    if name.is_empty() {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    let Some(quoted) = rest.strip_prefix('\'') else {
+        let value = rest.split(|c: char| c == '#' || c.is_whitespace()).next()?;
+        return Some((name.to_ascii_lowercase(), value.to_owned()));
+    };
+    let mut value = String::new();
+    let mut chars = quoted.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if chars.next_if_eq(&'\'').is_none() => break,
+            '\\' => value.extend(chars.next()),
+            c => value.push(c),
+        }
+    }
+    Some((name.to_ascii_lowercase(), value))
+}
+
+/// The paths `pattern` names, sorted. One with no wildcard is itself, there or not.
+///
+/// # Errors
+///
+/// A folder that is there and can't be listed, or more matches than the cap.
+pub(super) fn expand(files: &dyn Files, pattern: &Path) -> Result<Vec<PathBuf>, Unreadable> {
+    let mut found = vec![PathBuf::from("/")];
+    let mut is_wild = false;
+    for part in pattern.components() {
+        let Component::Normal(segment) = part else {
+            continue;
+        };
+        let segment = segment.to_string_lossy();
+        if !is_wild && !has_wildcard(&segment) {
+            for path in &mut found {
+                path.push(segment.as_ref());
+            }
+            continue;
+        }
+        // Past the first wildcard a plain name has to be there too.
+        is_wild = true;
+        let wanted = glob::Pattern::new(&segment).map_err(|_| Unreadable::Error)?;
+        let mut next = Vec::new();
+        for dir in &found {
+            match files.list(dir) {
+                Ok(names) => {
+                    let names = names
+                        .iter()
+                        .filter(|name| wanted.matches_with(name, SEGMENT));
+                    next.extend(names.map(|name| dir.join(name)));
+                }
+                Err(Unreadable::NotFound) => {}
+                Err(why) => return Err(why),
+            }
+        }
+        if next.len() > MAX_MATCHES {
+            return Err(Unreadable::TooLarge);
+        }
+        found = next;
+    }
+    found.sort();
+    Ok(found)
+}
