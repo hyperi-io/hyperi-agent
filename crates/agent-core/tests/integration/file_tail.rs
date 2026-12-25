@@ -650,6 +650,7 @@ async fn a_log_padded_with_nuls_and_filled_in_place_is_read_as_it_fills() {
         (Start::Now, 64 << 10),
         (Start::Oldest, 1 << 20),
         (Start::Oldest, 3 << 20),
+        (Start::Now, 3 << 20),
     ];
     for (start, size) in cases {
         let fixture = Fixture::new();
@@ -846,14 +847,21 @@ async fn a_fingerprinted_file_waits_for_1024_bytes_and_keeps_its_position_across
     let running = fixture.start_bulk(tail);
 
     append(&log, &lines("short", 0..3));
-    let padded = [fs::read(&log).unwrap(), vec![0; 4096]].concat();
-    fs::write(fixture.log("app.log.pad"), padded).unwrap();
+    // Padded from its first line, and from the last byte of the 1024.
+    for (name, text) in [("app.log.a", 40), ("app.log.b", 1023)] {
+        let mut padded = "z".repeat(text - 1).into_bytes();
+        padded.push(b'\n');
+        padded.resize(4096, 0);
+        fs::write(fixture.log(name), padded).unwrap();
+    }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         fixture.delivered().is_empty(),
         "read before 1024 bytes of text"
     );
-    fs::remove_file(fixture.log("app.log.pad")).unwrap();
+    for name in ["app.log.a", "app.log.b"] {
+        fs::remove_file(fixture.log(name)).unwrap();
+    }
 
     append(&log, &lines("grown", 0..100));
     assert!(eventually(WAIT, || fixture.delivered().len() >= 103).await);

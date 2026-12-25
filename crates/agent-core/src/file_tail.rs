@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::iter;
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -121,6 +122,9 @@ const MAX_REWRITE_PAUSE: Duration = Duration::from_hours(1);
 
 /// How long past its pause a file goes without a rewrite before the next counts as the first.
 const REWRITE_RUN: Duration = Duration::from_mins(10);
+
+/// How many chunks are read back from the end of a file to find where its padding begins.
+const TEXT_END_READS: usize = 64;
 
 /// The longest byte order mark: a file shorter than this may still be growing into one.
 const MAX_BOM: usize = 3;
@@ -1631,7 +1635,10 @@ impl Tail {
         }
         let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
         // Padding is filled in later, which would give the file another identity.
-        if before_padding(&head, 0, 2) < FINGERPRINT_BYTES {
+        let (text, _) = Text::settle(self.config.encoding, &head);
+        if head.len() < FINGERPRINT_BYTES
+            || before_padding(&head, 0, text.unit()) < FINGERPRINT_BYTES
+        {
             tracing::trace!(path = %path.display(), "file shorter than its fingerprint; waiting for it to grow");
             return None;
         }
@@ -2769,9 +2776,10 @@ fn text_after<F: Read + Seek>(file: &mut F, from: u64, size: u64) -> io::Result<
 /// Where the text of a file of `size` bytes ends, before any NULs it is padded with.
 fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> u64 {
     // Most files end in text, so a few bytes say whether the rest is worth reading.
-    for len in [16, READ_CHUNK] {
-        let start = size.saturating_sub(len);
-        let Ok(bytes) = usize::try_from(size - start)
+    let mut end = size;
+    for len in iter::once(16).chain(iter::repeat_n(READ_CHUNK, TEXT_END_READS)) {
+        let start = end.saturating_sub(len);
+        let Ok(bytes) = usize::try_from(end - start)
             .map_err(io::Error::other)
             .and_then(|len| read_span(file, start, len))
         else {
@@ -2781,6 +2789,10 @@ fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> 
         if !written.is_empty() {
             let past = (start + written.len() as u64).saturating_sub(first);
             return (first + past.next_multiple_of(text.unit() as u64)).min(size);
+        }
+        end = start;
+        if end == 0 {
+            break;
         }
     }
     size
@@ -4380,6 +4392,8 @@ mod tests {
         padded.resize(70_000, 0);
         assert_eq!(ends(&padded, 0, Text::Utf8), 4);
         assert_eq!(ends(&[0; 40], 0, Text::Utf8), 40, "nothing but padding");
+        padded.resize(3 << 20, 0);
+        assert_eq!(ends(&padded, 0, Text::Utf8), 4, "padding of several reads");
     }
 
     #[test]
