@@ -90,7 +90,7 @@ fn read(path: &Path, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, (Unreada
     read_checked(file, path, trust)
 }
 
-fn reason(e: &std::io::Error) -> Unreadable {
+pub fn reason(e: &std::io::Error) -> Unreadable {
     match e.kind() {
         ErrorKind::NotFound => Unreadable::NotFound,
         ErrorKind::PermissionDenied => Unreadable::PermissionDenied,

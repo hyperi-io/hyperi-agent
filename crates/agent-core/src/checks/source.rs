@@ -24,9 +24,11 @@ use tokio::time::Instant;
 use super::facts::{Fact, FactRequest, Found, Method, Unreadable};
 use super::judge::{Device, Scan};
 use super::state::{STREAMS, State, head_stream, no_state, rows_prefix};
-use super::{Check, Loose, Plan, Read, Refusal, Set, Shared};
-use crate::config::ChecksSection;
+use super::{Check, HostFiles, Loose, Plan, Read, Refusal, Set, Shared, service};
+use crate::catalogue::Catalogue;
+use crate::config::{ChecksSection, ServiceOverride};
 use crate::cursor::{Cursor, Cursors, StreamId};
+use crate::discover::Service;
 use crate::platform::Platform;
 use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id, id_scope};
 use crate::secret::Untrusted;
@@ -57,6 +59,10 @@ pub struct Settings {
     pub boot: String,
     /// SHA-256 of the program.
     pub checker_hash: Option<String>,
+    /// The services discovery can find.
+    pub catalogue: Catalogue,
+    /// Where a site says a service's config is, by service.
+    pub overrides: BTreeMap<String, ServiceOverride>,
 }
 
 /// Sends what the checks find, at start and each interval.
@@ -215,6 +221,7 @@ struct Runner {
     shared: Shared,
     plans: [Result<Plan, Box<Refusal>>; 2],
     device: Device,
+    services: Vec<Arc<dyn Service>>,
 }
 
 impl Runner {
@@ -225,6 +232,7 @@ impl Runner {
             Plan::tls(&shared, &section.tls.profile),
             Plan::site(&shared, &section.site, hashes::value_hash(&section.site)),
         ];
+        let services = source.platform.services(&source.settings.catalogue);
         let host = &source.stamp.host;
         let id = host.id.as_deref().unwrap_or(&host.name);
         Ok(Self {
@@ -234,6 +242,7 @@ impl Runner {
                 &os_name(),
                 &host.os,
             ),
+            services: services.map_err(|e| e.to_string())?,
             source,
             shared,
             plans,
@@ -294,14 +303,16 @@ impl Runner {
         let request = match set {
             Set::Tls => FactRequest::Tls {
                 live: self.source.settings.section.tls.live,
-                os_targets: &self.shared.os_targets,
-                defaults: &self.shared.defaults,
+                shared: &self.shared,
             },
             Set::Site => FactRequest::Site(&plan.written),
         };
         let mut facts = Vec::new();
         if on {
             facts = self.source.platform.check_facts(&request);
+            if set == Set::Tls {
+                facts.extend(self.service_facts(&facts));
+            }
             unread(&plan.written, &mut facts);
         }
         let before = State::from_cursors(set, cursors, now);
@@ -337,6 +348,17 @@ impl Runner {
             set.as_str().as_bytes(),
             &at,
         ])
+    }
+
+    /// The facts of each detected service. `os` has those of the host's own libraries.
+    fn service_facts(&self, os: &[Fact]) -> Vec<Fact> {
+        let host = service::OnHost {
+            found: &self.services,
+            overrides: &self.source.settings.overrides,
+            files: &HostFiles,
+            packages: &|names| self.source.platform.package_versions(names),
+        };
+        host.facts(&self.shared, os)
     }
 
     fn at<'a>(&'a self, now: OffsetDateTime, scan_uid: &'a str) -> Scan<'a> {

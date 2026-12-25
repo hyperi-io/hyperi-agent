@@ -21,6 +21,7 @@ use crate::catalogue::conf::{
     MAX_DEPTH, MAX_FILES, MAX_MATCHES, MAX_TOTAL_BYTES, Node, SEGMENT, Unset, dir_of, has_wildcard,
     logical_lines, parse_blocks, resolve, substitute, words,
 };
+use crate::catalogue::{read_for_check, read_public, reason};
 
 /// What the reader opens on a host.
 pub trait Files {
@@ -44,6 +45,31 @@ pub trait Files {
     ///
     /// Why it was not listed.
     fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable>;
+}
+
+/// The files of the host this process runs on.
+#[derive(Debug, Clone, Copy)]
+pub struct HostFiles;
+
+impl Files for HostFiles {
+    fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
+        read_for_check(path, owners).map(String::from_utf8_lossy_owned)
+    }
+
+    fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
+        read_public(path)
+    }
+
+    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+        let entries = std::fs::read_dir(dir).map_err(|e| reason(&e))?;
+        let name = |entry: std::io::Result<std::fs::DirEntry>| {
+            let entry = entry.map_err(|e| reason(&e))?;
+            Ok(entry.file_name().to_string_lossy().into_owned())
+        };
+        let mut names = entries.map(name).collect::<Result<Vec<_>, _>>()?;
+        names.sort();
+        Ok(names)
+    }
 }
 
 /// How a config is laid out.
@@ -142,6 +168,27 @@ impl Tree {
         };
         let mut out = Vec::new();
         self.walk(&self.nodes, each, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// Every setting in whatever block it is, or those inside each block named `section`.
+    pub(super) fn every(&self, section: Option<&str>) -> Level {
+        fn add(nodes: &[Node], section: Option<&str>, out: &mut Level) {
+            for node in nodes {
+                if node.block {
+                    let round = section.filter(|name| !node.name.eq_ignore_ascii_case(name));
+                    add(&node.children, round, out);
+                } else if section.is_none() {
+                    out.push(Given {
+                        name: node.name.to_ascii_lowercase(),
+                        words: node.args.clone(),
+                        standing: Standing::Holds,
+                    });
+                }
+            }
+        }
+        let mut out = Level::new();
+        add(&self.nodes, section, &mut out);
         out
     }
 

@@ -110,6 +110,7 @@ A periodic job on every host is what malware looks for, so hijacking one must ga
 
 - A regular file on a local disk, checked after it is open, up to 4 MiB. A read or the whole run has a time limit. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write.
 - Two keys that stock Windows lets another account write are accepted: Cryptographic Operators (`S-1-5-32-569`) on `Cryptography\Configuration\Local\SSL`, and `NT SERVICE\sppsvc` on `Windows NT\CurrentVersion`. What is read there is compared or reported, and never opened as a path.
+- Stock Windows lets Terminal Server User (`S-1-5-13`) write its Uninstall keys. A `package` check accepts that where `TSUserEnabled` in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` is 0, and is `untrusted` elsewhere.
 - For a site's own check, a file every local user can read, or one on the reporter's own list, such as `sshd_config`.
 - Never a private key, a password store or the agent's secrets. From a file that holds a key and certificates, it takes the `CERTIFICATE` blocks.
 - A record holds a value a site's check looked for when the check lists it or compares it as a version, or it's a plain word such as `yes`. Any other from a file or the registry is `a value not shown`, as it could be a password. A package's, a service's and a file's own facts are always shown. The state holds hashes of values and never a value. No record holds a line of a file or a parser's own error text.

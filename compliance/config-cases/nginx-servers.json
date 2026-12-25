@@ -33,6 +33,34 @@
       "rsa_pss_rsae_sha256"
     ]
   },
+  "settings": [
+    {
+      "key": "SSL_protocols",
+      "values": [
+        "TLSv1.2 TLSv1.3",
+        "TLSv1.1 TLSv1.2",
+        "SSLv3"
+      ]
+    },
+    {
+      "section": "server",
+      "key": "ssl_protocols",
+      "values": [
+        "TLSv1.1 TLSv1.2",
+        "SSLv3"
+      ]
+    },
+    {
+      "key": "ssl_conf_command options",
+      "values": [
+        "PrioritizeChaCha"
+      ]
+    },
+    {
+      "key": "server_tokens",
+      "values": []
+    }
+  ],
   "facts": [
     {
       "check": "tls.versions",

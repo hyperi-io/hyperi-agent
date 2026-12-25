@@ -13,19 +13,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize;
 
 use super::conf_tree::{Files, Given, Level, Standing, Syntax, Tree, expand};
-use super::facts::{Found, Method, Unreadable};
+use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use super::names::{Axis, Index, Names, norm};
 use super::{Shared, Version};
 use crate::catalogue::conf::resolve;
+use crate::config::ServiceOverride;
+use crate::discover::Service as Discovered;
 
 /// What `range` counts between, in order.
 const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
+/// The target of the library that services use.
+const OPENSSL: &str = "os-openssl";
 /// The address of a server that names none.
 const NO_ADDRESS: &str = "*:80";
 
@@ -224,6 +229,128 @@ pub struct Installed<'a> {
     pub library: &'a BTreeMap<String, Vec<String>>,
 }
 
+/// One copy of a service on a host.
+#[derive(Debug, Clone, Copy)]
+pub struct Copied<'a> {
+    /// What tells it from the others, where there can be several.
+    pub instance: Option<&'a str>,
+    /// Its config, or why that can't be told.
+    pub config: Result<&'a Path, Unreadable>,
+}
+
+/// Where the services of a host are looked for.
+pub struct OnHost<'a> {
+    /// The services discovery can find.
+    pub found: &'a [Arc<dyn Discovered>],
+    /// Where a site says a service's config is, by service.
+    pub overrides: &'a BTreeMap<String, ServiceOverride>,
+    /// The host's files.
+    pub files: &'a dyn Files,
+    /// The versions of the packages it is asked for.
+    pub packages: &'a dyn Fn(&[&str]) -> Result<Versions, Unreadable>,
+}
+
+/// The versions of packages, by name.
+type Versions = BTreeMap<String, Vec<String>>;
+
+impl OnHost<'_> {
+    /// The facts of each copy of each service in `shared` that is installed. `os` has the facts
+    /// of the host's own TLS libraries.
+    #[must_use]
+    pub fn facts(&self, shared: &Shared, os: &[Fact]) -> Vec<Fact> {
+        let installed: Vec<_> = (shared.services.values())
+            .filter_map(|service| Some((service, self.copies(service)?)))
+            .collect();
+        if installed.is_empty() {
+            return Vec::new();
+        }
+        let names = (installed.iter()).flat_map(|(service, _)| &service.packages);
+        let names: Vec<&str> = names.map(String::as_str).collect();
+        let packages = (self.packages)(&names).unwrap_or_else(|why| {
+            tracing::debug!(?why, "the versions of the detected services are not known");
+            Versions::new()
+        });
+        let library = library_of(os);
+        let mut facts = Vec::new();
+        for (service, copies) in installed {
+            for (instance, config) in copies {
+                let copy = Copied {
+                    instance: instance.as_deref(),
+                    config: config.as_deref().map_err(|why| *why),
+                };
+                facts.extend(self::facts(
+                    service, shared, self.files, copy, &packages, &library,
+                ));
+            }
+        }
+        facts
+    }
+
+    /// Each installed copy of `service` with its config, or None where there is none.
+    fn copies(&self, service: &Service) -> Option<Vec<FoundCopy>> {
+        let one = self.found.iter().find(|one| one.id() == service.id)?;
+        let site = self.overrides.get(&service.id);
+        let given = site.and_then(|site| site.config.as_ref());
+        let copies = one.installed().ok()?.into_iter().map(|copy| {
+            let config = given.map_or_else(|| one.config_of(&copy), |path| Ok(path.clone()));
+            let config = config.map_err(|why| {
+                tracing::debug!(
+                    service = service.id,
+                    why,
+                    "a service's config was not found"
+                );
+                Unreadable::NotFound
+            });
+            (copy.instance, config)
+        });
+        Some(copies.collect())
+    }
+
+    /// Every value the config of each copy of `service` gives `key`, and why a part of one was
+    /// not read.
+    #[must_use]
+    pub fn setting(
+        &self,
+        service: &Service,
+        section: Option<&str>,
+        key: &str,
+    ) -> (Vec<String>, Option<Unreadable>) {
+        let (mut values, mut unread) = (Vec::new(), None);
+        let Some(copies) = self.copies(service) else {
+            return (values, Some(Unreadable::NotFound));
+        };
+        for (_, config) in copies {
+            match config {
+                Ok(config) => {
+                    let (given, why) = service.setting(self.files, &config, section, key);
+                    values.extend(given);
+                    unread = unread.or(why);
+                }
+                Err(why) => unread = unread.or(Some(why)),
+            }
+        }
+        (values, unread)
+    }
+}
+
+/// A copy's instance, and its config or why that can't be told.
+type FoundCopy = (Option<String>, Result<PathBuf, Unreadable>);
+
+/// What the host's OpenSSL uses, by check, where one fact alone says so. With two of them
+/// installed, nobody can say which one a service loads.
+fn library_of(os: &[Fact]) -> BTreeMap<String, Vec<String>> {
+    let mut all: BTreeMap<&str, Vec<&Found>> = BTreeMap::new();
+    for fact in os.iter().filter(|fact| fact.target.id.as_str() == OPENSSL) {
+        all.entry(&fact.check).or_default().push(&fact.found);
+    }
+    all.into_iter()
+        .filter_map(|(check, found)| match found.as_slice() {
+            [Found::Values(values)] => Some((check.to_owned(), values.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// What a service's files say of one check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
@@ -300,9 +427,7 @@ pub fn read(
     files: &dyn Files,
     at: &Installed<'_>,
 ) -> Vec<Reading> {
-    let tree = Tree::read(files, service.syntax, &service.owners, at.config, || {
-        service.data_folder(files, at.config)
-    });
+    let tree = service.tree(files, at.config);
     let reader = Reader {
         service,
         names: &shared.names,
@@ -329,7 +454,100 @@ pub fn read(
     out.0
 }
 
+/// The facts of one copy of `service`. `packages` has the versions of those that are installed,
+/// and `library` what the host's TLS library uses, by check.
+#[must_use]
+pub fn facts(
+    service: &Service,
+    shared: &Shared,
+    files: &dyn Files,
+    copy: Copied<'_>,
+    packages: &BTreeMap<String, Vec<String>>,
+    library: &BTreeMap<String, Vec<String>>,
+) -> Vec<Fact> {
+    let target =
+        |id: &str, name: String| Some(Target::new(TargetId::new(id)?, name, Kind::Service));
+    let named = copy.instance.and_then(|instance| {
+        let id = format!("{}:{}", service.id, instance.to_ascii_lowercase());
+        target(&id, format!("{} {instance}", service.name))
+    });
+    let Some(mut target) = named.or_else(|| target(&service.id, service.name.clone())) else {
+        return Vec::new();
+    };
+    target.role = Some(End::Server);
+    let installed = (service.packages.iter())
+        .find_map(|name| Some((name.as_str(), packages.get(name)?.first()?)));
+    target.version = installed.map_or_else(String::new, |(_, version)| version.clone());
+    let readings = match copy.config {
+        Err(why) => (service.checks.keys())
+            .map(|check| Reading {
+                check: check.clone(),
+                method: Method::Config,
+                found: Found::Unreadable(why),
+            })
+            .collect(),
+        Ok(config) => {
+            target.path = config.display().to_string();
+            // Its own account can write that file, so nothing but a version is taken from it.
+            let own = service.version_at(files, config);
+            if let Some(own) = own.filter(|own| Version::new(own).is_some()) {
+                target.version = own;
+            }
+            let version = Version::new(&target.version);
+            let at = Installed {
+                version: version.as_ref(),
+                package: installed.map_or("", |(name, _)| name),
+                config,
+                library,
+            };
+            read(service, shared, files, &at)
+        }
+    };
+    (readings.into_iter())
+        .map(|one| Fact::new(target.clone(), one.check, one.method, one.found))
+        .collect()
+}
+
 impl Service {
+    /// Every value the config at `config` gives `key`, wherever or in each block named
+    /// `section`, and why a part was not read.
+    #[must_use]
+    pub fn setting(
+        &self,
+        files: &dyn Files,
+        config: &Path,
+        section: Option<&str>,
+        key: &str,
+    ) -> (Vec<String>, Option<Unreadable>) {
+        let tree = self.tree(files, config);
+        let key = Key::from(key.to_owned());
+        let settings = tree.every(section);
+        let values = (settings.iter()).filter_map(|given| Some(key.value(given)?.join(" ")));
+        (values.collect(), tree.faults.first().copied())
+    }
+
+    fn tree(&self, files: &dyn Files, config: &Path) -> Tree {
+        Tree::read(files, self.syntax, &self.owners, config, || {
+            self.data_folder(files, config)
+        })
+    }
+
+    /// The version the config at `config` says it is for, by its path or a file beside it.
+    fn version_at(&self, files: &dyn Files, config: &Path) -> Option<String> {
+        let path = config.to_str()?;
+        let (stars, at) = (self.config.iter())
+            .find_map(|place| Some((stars(&place.path, path)?, place.version.as_ref()?)))?;
+        match at {
+            VersionAt::Star(number) => Some((*stars.get(number.checked_sub(1)?)?).to_owned()),
+            VersionAt::File(name) => {
+                let text = files
+                    .text(&config.with_file_name(name), &self.owners)
+                    .ok()?;
+                Some(text.trim().to_owned())
+            }
+        }
+    }
+
     /// The data folder the entry gives a config that names none, the highest version's where
     /// several are there.
     fn data_folder(&self, files: &dyn Files, config: &Path) -> Option<PathBuf> {
@@ -838,6 +1056,25 @@ impl Reader<'_> {
         let values = self.at.library.get(check)?;
         Some(values.iter().filter(is_wanted).cloned().collect())
     }
+}
+
+/// What each `*` of `pattern` stands for in `path`, or None when it doesn't fit.
+fn stars<'a>(pattern: &str, path: &'a str) -> Option<Vec<&'a str>> {
+    let (patterns, parts) = (pattern.split('/'), path.split('/'));
+    if patterns.clone().count() != parts.clone().count() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (pattern, part) in patterns.zip(parts) {
+        match pattern.split_once('*') {
+            None if pattern == part => {}
+            None => return None,
+            Some((before, after)) => {
+                out.push(part.strip_prefix(before)?.strip_suffix(after)?);
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Every value of a setting whose uses all count, from the nearest level that has any.

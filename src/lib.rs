@@ -995,6 +995,8 @@ fn assemble(
             program: shared.program.clone(),
             boot: shared.boot.clone(),
             checker_hash: hashes.binary().map(str::to_owned),
+            catalogue: setup.config.catalogue.clone(),
+            overrides: setup.config.discover.overrides.clone(),
         },
         Arc::clone(shared.platform),
         setup.host.clone(),

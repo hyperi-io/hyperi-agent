@@ -35,6 +35,23 @@
       "rsa_pss_rsae_sha256"
     ]
   },
+  "settings": [
+    {
+      "key": "ssl_ecdh_curve",
+      "values": [
+        "auto",
+        "auto"
+      ]
+    },
+    {
+      "section": "server",
+      "key": "listen",
+      "values": [
+        "443 ssl",
+        "443 ssl"
+      ]
+    }
+  ],
   "facts": [
     {
       "check": "tls.versions",

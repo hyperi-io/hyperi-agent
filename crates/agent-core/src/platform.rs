@@ -10,12 +10,12 @@
 //!
 //! Each OS crate implements [`Platform`]. The core never calls an OS API or names an OS path.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::catalogue::Catalogue;
-use crate::checks::facts::{Fact, FactRequest};
+use crate::checks::facts::{Fact, FactRequest, Unreadable};
 use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
@@ -291,6 +291,19 @@ pub trait Platform: Send + Sync {
     /// process, and keeps to `compliance/README.md`, "What a reader may open".
     fn check_facts(&self, _request: &FactRequest<'_>) -> Vec<Fact> {
         Vec::new()
+    }
+
+    /// The installed versions of each package in `names`, with no epoch and no distro revision.
+    /// One that isn't installed isn't in the map.
+    ///
+    /// # Errors
+    ///
+    /// Why the host's package database was not read.
+    fn package_versions(
+        &self,
+        _names: &[&str],
+    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+        Err(Unreadable::Error)
     }
 
     /// Whether an administrator alone can change `path` and what it hangs from, the agent's own

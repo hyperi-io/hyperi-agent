@@ -33,6 +33,23 @@
       "rsa_pss_rsae_sha256"
     ]
   },
+  "settings": [
+    {
+      "key": "SSLProtocol",
+      "values": [
+        "all -SSLv3 -TLSv1 -TLSv1.1",
+        "TLSv1.3",
+        "+SSLv3"
+      ]
+    },
+    {
+      "section": "VirtualHost",
+      "key": "SSLEngine",
+      "values": [
+        "on"
+      ]
+    }
+  ],
   "facts": [
     {
       "check": "tls.versions",

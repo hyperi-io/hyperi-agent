@@ -93,11 +93,7 @@ impl Platform for MacosPlatform {
 
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
         match *request {
-            FactRequest::Tls {
-                os_targets,
-                defaults,
-                ..
-            } => tls::os_facts(os_targets, defaults),
+            FactRequest::Tls { shared, .. } => tls::os_facts(&shared.os_targets, &shared.defaults),
             FactRequest::Site(_) => Vec::new(),
         }
     }

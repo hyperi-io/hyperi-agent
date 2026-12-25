@@ -159,6 +159,7 @@ impl Rig {
             program: Some("/usr/bin/hyperi-agent".into()),
             boot: boot.into(),
             checker_hash: Some("a".repeat(64)),
+            ..Settings::default()
         };
         let (world, fake) = (Arc::clone(&self.world), Arc::clone(&self.host));
         let clock = move || {

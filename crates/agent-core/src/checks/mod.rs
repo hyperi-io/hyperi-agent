@@ -31,7 +31,7 @@ pub mod state;
 mod verdict;
 mod version;
 
-pub use conf_tree::Files;
+pub use conf_tree::{Files, HostFiles};
 pub use names::Axis;
 pub use spec::{
     Check, FileAspect, FileProperty, Format, Listed, Package, Place, Read, Registry, ServiceAspect,

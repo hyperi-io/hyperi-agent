@@ -29,6 +29,19 @@ const GNUTLS: [&str; 2] = [
     "/etc/crypto-policies/back-ends/gnutls.config",
     "/etc/gnutls/config",
 ];
+/// The packages that hold OpenSSL's library.
+const OPENSSL_PACKAGES: [&str; 6] = [
+    "libssl3t64",
+    "libssl3",
+    "libopenssl3",
+    "openssl-libs",
+    "libssl1.1",
+    "libopenssl1_1",
+];
+/// The packages that hold `GnuTLS`'s.
+const GNUTLS_PACKAGES: [&str; 3] = ["libgnutls30t64", "libgnutls30", "gnutls"];
+/// The release a `GnuTLS` file is, on RHEL 8, whose package database isn't read.
+const GNUTLS_FILES: [(&str, &str); 1] = [("30.28.2", "3.6.16")];
 /// Most files read for one config, which a loop of includes comes to.
 const MAX_FILES: usize = 64;
 /// OpenSSL's names for the versions, newest first.
@@ -45,6 +58,55 @@ pub struct Versions {
     pub openssl_1_1: String,
     /// `GnuTLS`.
     pub gnutls: String,
+}
+
+impl Versions {
+    /// The versions of this host's libraries.
+    pub fn read() -> Self {
+        #[cfg(target_os = "linux")]
+        let packages =
+            crate::packages::versions(&[&OPENSSL_PACKAGES[..], &GNUTLS_PACKAGES].concat())
+                .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let packages = BTreeMap::new();
+        Self::from_host(&packages, linked)
+    }
+
+    /// The versions `packages` has, or the one that goes by the name of the file `linked` gives,
+    /// as Red Hat's package database may be one that isn't read.
+    fn from_host(
+        packages: &BTreeMap<String, Vec<String>>,
+        linked: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let held = |names: &[&str], fits: &dyn Fn(&str) -> bool| {
+            let mut all = names
+                .iter()
+                .filter_map(|name| packages.get(*name))
+                .flatten();
+            all.find(|version| fits(version)).cloned()
+        };
+        let is_older = |version: &str| version.starts_with("1.1.");
+        let newer = held(&OPENSSL_PACKAGES, &|version| !version.starts_with("1."));
+        let older = held(&OPENSSL_PACKAGES, &is_older);
+        Self {
+            openssl: (newer.or_else(|| linked("libssl.so.3"))).unwrap_or_default(),
+            openssl_1_1: (older.or_else(|| linked("libssl.so.1.1"))).unwrap_or_default(),
+            gnutls: held(&GNUTLS_PACKAGES, &|_| true)
+                .or_else(|| {
+                    let file = linked("libgnutls.so.30")?;
+                    let known = GNUTLS_FILES.iter().find(|(number, _)| *number == file)?;
+                    Some(known.1.to_owned())
+                })
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// The number in the name of the file `library` is a link to, as in `libssl.so.1.1.1k`.
+fn linked(library: &str) -> Option<String> {
+    let file = library_dirs().find_map(|dir| std::fs::read_link(dir.join(library)).ok())?;
+    let (_, number) = file.file_name()?.to_str()?.split_once(".so.")?;
+    (number.split('.').count() > 2).then(|| number.to_owned())
 }
 
 /// The measured rows, and the distribution to find in them.
@@ -105,10 +167,13 @@ fn first(paths: &[&'static str]) -> Option<&'static str> {
 }
 
 fn installed(library: &str) -> bool {
+    library_dirs().any(|dir| dir.join(library).exists())
+}
+
+fn library_dirs() -> impl Iterator<Item = PathBuf> {
     let multiarch = format!("/usr/lib/{}-linux-gnu", std::env::consts::ARCH);
-    ["/usr/lib64", "/usr/lib", "/lib", &multiarch]
-        .iter()
-        .any(|dir| Path::new(dir).join(library).exists())
+    let fixed = ["/usr/lib64", "/usr/lib", "/lib"].map(PathBuf::from);
+    fixed.into_iter().chain([PathBuf::from(multiarch)])
 }
 
 /// The facts on `GnuTLS`, whose config is at `path`. Its priorities are not worked out, so a

@@ -35,6 +35,22 @@
       "rsa_pss_rsae_sha256"
     ]
   },
+  "settings": [
+    {
+      "key": "ssl_min_protocol_version",
+      "values": [
+        "TLSv1.2",
+        "TLSv1",
+        "TLSv1.3"
+      ]
+    },
+    {
+      "key": "ssl_max_protocol_version",
+      "values": [
+        ""
+      ]
+    }
+  ],
   "facts": [
     {
       "check": "tls.versions",

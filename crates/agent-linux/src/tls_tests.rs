@@ -299,3 +299,35 @@ fn this_host_answers_every_check_it_has_a_library_for() {
         assert!(matches!(checks.len(), 0 | 4), "{id}: {checks:?}");
     }
 }
+
+#[test]
+fn a_library_has_its_packages_version_or_its_files() {
+    let read = |packages: &[(&str, &[&str])], linked: Option<(&str, &str)>| {
+        let packages = (packages.iter())
+            .map(|(name, versions)| {
+                let versions = versions.iter().map(|version| (*version).to_owned());
+                ((*name).to_owned(), versions.collect())
+            })
+            .collect();
+        let found = Versions::from_host(&packages, |library| {
+            let (name, number) = linked?;
+            (name == library).then(|| number.to_owned())
+        });
+        [found.openssl, found.openssl_1_1, found.gnutls]
+    };
+    let debian: &[(&str, &[&str])] = &[("libssl3t64", &["3.5.5"]), ("libgnutls30t64", &["3.8.9"])];
+    assert_eq!(read(debian, None), ["3.5.5", "", "3.8.9"]);
+    let suse: &[(&str, &[&str])] = &[("libopenssl1_1", &["1.1.1w"]), ("libopenssl3", &["3.1.4"])];
+    assert_eq!(read(suse, None), ["3.1.4", "1.1.1w", ""]);
+    // Red Hat has one name for both.
+    let red_hat: &[(&str, &[&str])] = &[("openssl-libs", &["1.1.1k"]), ("gnutls", &["3.6.16"])];
+    assert_eq!(read(red_hat, None), ["", "1.1.1k", "3.6.16"]);
+    assert_eq!(
+        read(&[], Some(("libssl.so.1.1", "1.1.1k"))),
+        ["", "1.1.1k", ""]
+    );
+    assert_eq!(read(&[], Some(("libssl.so.3", "3.5.5"))), ["3.5.5", "", ""]);
+    let gnutls = |number| read(&[], Some(("libgnutls.so.30", number)));
+    assert_eq!(gnutls("30.28.2"), ["", "", "3.6.16"]);
+    assert_eq!(gnutls("30.40.3"), ["", "", ""]);
+}
