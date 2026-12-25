@@ -61,7 +61,7 @@ The heartbeat's `collection` field has the level, whether it's pinned, the budge
 
 ## Windows log files
 
-File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that.
+File tail keys Windows files by a hash of their first 1024 bytes, so a file under 1024 bytes isn't read until it grows past that. On Linux the same goes for a file on a network mount such as NFS or CIFS.
 
 On a local disk the agent lets go of a file when another program opens it, as Windows PowerShell 5.1's `Add-Content` does, and reads on from the same place. While another program keeps the file open for writing, an `Add-Content` straight after one of its writes can still fail. On a network share Windows can't ask the agent to let go, so `Add-Content` fails there until 5 minutes pass with no new line. In both cases append with `Out-File -Append -Encoding utf8`.
 

@@ -17,14 +17,18 @@ The config, CA bundles, Windows query lists, site service definitions, client ke
 - On Windows only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it.
 - On both, a client key, `password_file`, `token_file` or `scrub.hash_key_file` must also be readable by those accounts alone.
 
+On Unix a symbolic link in place of any of these files is rejected, so a config that Nix, stow or a mounted secret links into place needs a real file.
+
 Service discovery holds every service config file it reads to the same check, and on Linux every include, unit file and `envvars` file too. Where the data goes stays in the agent's own config. On Linux:
 
 - A definition's `config_owners` may own that service's files too, as stock PostgreSQL (`postgres`) and slapd (`openldap`, `ldap`) install them.
 - When one of those accounts is trusted to read a config, the agent reads only the log files that account owns, checked as each file is opened. So a config it owns can't point the agent at `/etc/shadow` or another account's file.
 - A link is followed only when the link and its folder pass the check too.
-- A log folder those configs name may have any owner. It's refused only when it, or a folder above it, is writable by anyone without the sticky bit.
+- A log folder those configs name may have any owner. It's rejected only when it, or a folder above it, is writable by anyone without the sticky bit.
 
 `validate --explain` names each path that fails.
+
+## Links in log paths
 
 Unless a source sets `follow_symlinks`, these rules stop a user who can write a log folder pointing the agent at a file they can't read:
 

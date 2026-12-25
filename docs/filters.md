@@ -41,7 +41,7 @@ Mask rules run first, in order, so a drop rule sees the masked text. `field` mus
 
 A `keep` rule cuts a record the drops let through to the `fields` it lists, each a path under `event`, and removes everything else under `event`. It runs last, so drop rules still read the whole record. A missing field compares as null, so `event.dns.type != ""` is true where `dns` is absent: test for the values you expect instead.
 
-The Windows default selection masks passwords and tokens in these events:
+The Windows default selection, the one that runs with no `sources`, masks passwords and tokens in these events. A `windows_event_log` source you list yourself, as in the example above, has the scrub alone:
 
 - process command lines: Security 4688, and Sysmon 1 in both `CommandLine` and `ParentCommandLine`
 - PowerShell script blocks (4104) and pipeline output (4103)
@@ -76,7 +76,7 @@ scrub:
       rules: [aws-access-token]
 ```
 
-`observe` is the safe first step on a new source: the counts show what `enforce` would replace. `secrets: false` or `pii: false` turns one family off.
+`observe` counts what `enforce` would replace and sends every secret it finds as written. To check one new source, set it there with a `scrub` rule. `secrets: false` or `pii: false` turns one family off.
 
 A `scrub` rule decides for the records it matches, the first that matches deciding, with `mode` `enforce` (the default), `observe` or `off`. In a source's filters it takes the place of `scrub.mode` for that source:
 
@@ -87,9 +87,9 @@ filters:
     mode: off
 ```
 
-The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is refused. The agent's own records, such as the heartbeat, see only the sink's rules.
+The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is rejected. The agent's own records, such as the heartbeat, see only the sink's rules.
 
-`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it. With no `rules` it covers a secret or personal data, and with `rules` what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run. Policy and the environment set these as they set any key.
+`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it. With no `rules` it covers a secret or personal data, and with `rules` what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run. 
 
 `redaction: hash` writes a keyed HMAC-SHA384 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. The key is at least 16 bytes, and a shorter one stops the agent loading. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
 

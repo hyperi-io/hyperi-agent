@@ -7,7 +7,7 @@ metrics:
   enabled: true
 ```
 
-Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. Every series' name, type, unit and attributes are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves.
+Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. The name, type, unit and attributes of every series the agent defines are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves. scalo's own series, such as the process gauges and `tls_client_handshakes_total`, aren't in it.
 
 ## Where they go
 

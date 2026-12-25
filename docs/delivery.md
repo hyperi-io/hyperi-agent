@@ -15,15 +15,36 @@ The agent sends every record to one receiver, at least once, and moves a log's c
 | `file` | NDJSON at a local path, for tests and air gaps |
 
 - `http` gzips each request unless `gzip: false`, and sends `{"events":[...]}` unless `body` sets another layout. 200, 201 and 204 mean stored by default.
-- `syslog` uses octet framing (RFC 6587), with the record as the JSON message body.
+- `syslog` uses octet framing (RFC 6587), with the record as the JSON message body. A record over `max_message_bytes` (64 KiB by default) goes to the reject file.
 - `grpc` uses TLS at an `https://` address, or plain at a loopback `http://` one.
 - `otlp` goes to an OpenTelemetry collector over gRPC or HTTP/protobuf.
+- `file` under systemd writes nowhere but `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`.
 
-A plain `http://` endpoint is refused unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is refused the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
+A line from a file source arrives as:
+
+```json
+{
+  "id": "7b5d22ed9c315a90eb02cc1dd9326736",
+  "time": null,
+  "collected": "2026-12-25T00:40:26.714679889Z",
+  "host": { "id": "c8930fd379464f7180f7cf13bed9e4e4", "name": "web1.example", "os": "linux" },
+  "agent": { "id": "c8930fd379464f7180f7cf13bed9e4e4", "version": "<version>" },
+  "source": { "type": "file", "name": "app" },
+  "tags": ["web"],
+  "fields": { "site": "sydney" },
+  "stream": "file:app:66305-3780921891",
+  "seq": 1,
+  "event": { "message": "started", "path": "/var/log/app.log", "offset": 0 }
+}
+```
+
+`time` is the event's own time where the source knows it, and `event` follows the source's own layout.
+
+A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
 A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. A redirect, or a 401, 403, 404, 405, 407 or other 4xx that says the address or credentials are wrong, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
 
-A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file. The reject file holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
 The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
 
@@ -61,7 +82,7 @@ sink:
 
 A receiver on a P-256 or RSA certificate, a self-signed one included, takes `signatures: public_pki`. `cnsa2-strict` takes no exception. The profiles and the names an exception takes are scalo's: <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>
 
-`cargo build --features fips` runs TLS for every sink on AWS-LC's FIPS 140-3 module, from its 4.x branch. This build is not itself a validated module. The certificates name version 4.0.0, tested on Amazon Linux, and the build uses a later 4.x release, which AWS treats as a security update ([FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md)). The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
+`cargo build --features fips` runs TLS for every sink on AWS-LC's FIPS 140-3 module, from its 4.x branch. This build is not itself a validated module. The certificates name one 4.x version, tested on Amazon Linux, and the build uses a later 4.x release, which AWS treats as a security update ([FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md)). The agent logs `crypto: FIPS 140-3 module` at start, and exits if the provider isn't in FIPS mode. Building it needs CMake and Go, and on Windows Perl, NASM and libclang too. The Windows module is a DLL (`aws_lc_fips_<version>_crypto.dll`, from the `aws-lc-fips-sys` build output) that sits beside `hyperi-agent.exe`, and the MSI doesn't carry it. No release artefact uses the feature.
 
 The FIPS module is AWS-LC, which is C, because no pure-Rust crypto library holds a FIPS 140-3 certificate. Its build needs Go at build time, for the `fips` feature alone. The default build's aws-lc-rs needs neither Go nor CMake.
 

@@ -8,7 +8,9 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 - `collection.budget.eps`: a rate for the default selection, in events per second over 5 minutes. It changes what is read and never caps what is sent. Over it for 10 minutes, an `auto` level steps down, and it steps back up after an hour under half of it. A pinned `collection.level` never steps, and on macOS the budget only reports. Off by default.
 - A file source's `encoding`: `auto` reads UTF-8, or UTF-16 by its byte order mark or its NUL bytes. A file in a Windows ANSI or CJK code page names it, such as `windows-1252` or `shift_jis`. Bytes that don't decode become U+FFFD, and each record that has one counts in `agent_source_undecodable_total`.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
-- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is refused unless its host is `localhost` or a loopback address.
+- A source's `start`: `now`, the default, skips what a log already holds when the agent first starts. `oldest` sends that too.
+- `sink.endpoints`: tried in order. Credentials are `basic` or `bearer`. A plain `http://` URL is rejected unless its host is `localhost` or a loopback address.
+- `password_file` and `token_file`: a credential in its own file, readable by root and the agent's account alone. One written into `agent.yaml` is open to any account that can read that file, so give the config mode 0600.
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts, or the only ones trusted when `tls.exclusive` is set.
 - `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. More in [delivery](delivery.md).
 - `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. More in [scrubbing](filters.md#scrubbing).
@@ -22,7 +24,7 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 - On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
-- `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems and the loopback are left out. The series are in [metrics.md](metrics.md).
+- `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems, removable media, the loopback and container interfaces are left out, as [metrics.md](metrics.md) lists with the series.
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
 
 ## Resources and reloads
