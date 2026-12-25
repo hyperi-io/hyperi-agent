@@ -462,10 +462,10 @@ function Test-ServiceRunning {
     return [bool]($service -and $service.Status -eq 'Running')
 }
 
-# When the running service's process started, or $null.
+# When the running service's process started, or $null when it does not run.
 function Get-ServiceStart {
     $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
-    if (-not $service -or -not $service.ProcessId) { return $null }
+    if (-not $service -or $service.State -ne 'Running') { return $null }
     $process = Get-Process -Id $service.ProcessId -ErrorAction SilentlyContinue
     if ($process) { return $process.StartTime }
     return $null
@@ -483,8 +483,14 @@ function Test-SinkFailing([string] $StateFolder, [datetime] $Since) {
 function Get-Trouble([string] $StateFolder) {
     $yesterday = (Get-Date).AddHours(-24)
     $started = Get-ServiceStart
+    # Windows starts the service again 60 s after a failure, so one that just failed is not stopped.
+    if (-not $started -and (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder) -and (Wait-ServiceRunning 90)) {
+        $started = Get-ServiceStart
+    }
+    # The service says it runs some seconds before it writes event 30.
+    if ($started -and $started -gt (Get-Date).AddSeconds(-15)) { Start-Sleep -Seconds 15 }
     return @{
-        Stopped = -not (Test-ServiceRunning)
+        Stopped = -not $started
         Failing = [bool](Get-ServiceFailure $yesterday $StateFolder)
         ConfigRefused = [bool]($started -and (Test-AgentEventSince $StateFolder 30 $started))
         SinkFailing = Test-SinkFailing $StateFolder $yesterday

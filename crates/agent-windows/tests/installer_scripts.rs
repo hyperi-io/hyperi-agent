@@ -103,6 +103,7 @@ function Assert-MsiHash { }
 function Get-InstalledVersion { $world.listed }
 function Get-ExeVersion { $world.disk }
 function Test-ServiceRunning { $world.running }
+function Get-ServiceStart { if ($world.running) { (Get-Date).AddHours(-1) } }
 function Wait-ServiceRunning { $world.running }
 function Stop-Service { }
 function Start-Service { }
@@ -219,6 +220,39 @@ foreach ($case in $cases) {
     $sim = @{ start = $start; now = $start; left = $case.left; crash = $case['crash']; stop = $case['stop']; crashes = @() }
     $said = [string](Test-ReleaseHealth $start 900 $before $state)
     Check ($said -like $case.want) "case ${number}: wanted '$($case.want)', and it said '$said'"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn an_agent_that_just_crashed_or_started_is_given_time() {
+    let script = r#"
+# The service gives `$sim.starts` in turn, each in seconds ago, or $null while it does not run.
+function Get-ServiceStart {
+    $ago, $sim.starts = $sim.starts
+    if ($null -ne $ago) { (Get-Date).AddSeconds(-$ago) }
+}
+function Wait-ServiceRunning { $sim.waits++; $sim.back }
+# An agent on its last good config says so some seconds after it starts.
+function Start-Sleep { $sim.sleeps++; [IO.File]::WriteAllText((Join-Path $state 'events\30.last'), [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) }
+function Get-AgentEvents { if ($sim.crash) { [pscustomobject]@{ Id = 7031; TimeCreated = Get-Date; Properties = @([pscustomobject]@{ Value = $ProductName }) } } }
+$cases = @(
+    @{ starts = @(3600); stopped = $false; refused = $false; waits = 0; sleeps = 0 },
+    @{ starts = @(2); stopped = $false; refused = $true; waits = 0; sleeps = 1 },
+    @{ starts = @($null, 1); crash = $true; back = $true; stopped = $false; refused = $true; waits = 1; sleeps = 1 },
+    @{ starts = @($null); crash = $true; stopped = $true; refused = $false; waits = 1; sleeps = 0 },
+    @{ starts = @($null); stopped = $true; refused = $false; waits = 0; sleeps = 0 }
+)
+$number = 0
+foreach ($case in $cases) {
+    $state = Join-Path $dir (++$number)
+    New-Item -ItemType Directory (Join-Path $state 'events') | Out-Null
+    $sim = @{ starts = $case.starts; back = [bool]$case['back']; crash = [bool]$case['crash']; waits = 0; sleeps = 0 }
+    $trouble = Get-Trouble -StateFolder $state
+    Check ($trouble.Stopped -eq $case.stopped) "case ${number}: stopped is $($trouble.Stopped)"
+    Check ($trouble.ConfigRefused -eq $case.refused) "case ${number}: the refused config is $($trouble.ConfigRefused)"
+    Check ($sim.waits -eq $case.waits -and $sim.sleeps -eq $case.sleeps) "case ${number}: $($sim.waits) waits and $($sim.sleeps) sleeps"
 }
 "#;
     powershell(&format!("{UPDATE_FUNCTIONS}{script}"));

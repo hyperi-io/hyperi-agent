@@ -181,13 +181,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item hyperi-agent.cdx.json "hyperi-agent-$env:VERSION.cdx.json"
 
+      # The three test steps take about 8 minutes. The watcher ends one that hangs, which a step's
+      # limit doesn't. A runner that stops loses the log of the step it was in, so each stage has one.
+      - name: Watch for a hang
+        shell: powershell
+        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
+
       - name: Install, upgrade and uninstall
         shell: powershell
-        # The test takes about 7 minutes. The watcher ends one that hangs, which this limit doesn't.
-        timeout-minutes: 25
-        run: |
-          Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
-          .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
+        timeout-minutes: 15
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage install
+
+      - name: Update task
+        shell: powershell
+        timeout-minutes: 15
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage update
+
+      - name: Config from ENDPOINT
+        shell: powershell
+        timeout-minutes: 15
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
 
       - name: Keep the MSI and the installer logs
         if: always()

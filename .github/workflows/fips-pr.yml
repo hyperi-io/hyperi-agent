@@ -1,0 +1,33 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/fips-pr.yml
+# Purpose:   Builds the agent with the fips feature on a pull request that changes a dependency
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: FIPS (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "crates/*/Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "crates/agent-core/src/fips.rs"
+      - ".github/workflows/fips.yml"
+      - ".github/workflows/fips-pr.yml"
+
+permissions:
+  contents: read
+
+# A newer commit on the pull request replaces the run in progress.
+concurrency:
+  group: fips-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fips:
+    uses: ./.github/workflows/fips.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form

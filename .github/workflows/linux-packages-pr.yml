@@ -1,0 +1,33 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/linux-packages-pr.yml
+# Purpose:   Builds and tests the Linux packages on a pull request that changes how they are made
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Linux packages (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "installer/linux/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "crates/*/Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - ".github/workflows/linux-packages.yml"
+      - ".github/workflows/linux-packages-pr.yml"
+
+permissions:
+  contents: read
+
+# A newer commit on the pull request replaces the run in progress.
+concurrency:
+  group: linux-packages-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  linux-packages:
+    uses: ./.github/workflows/linux-packages.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
