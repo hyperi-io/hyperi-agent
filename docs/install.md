@@ -20,7 +20,7 @@ Opening the MSI shows the licence, an accept box and an Install button, and `/qn
 
 Opened from a browser download, the unsigned MSI gets a SmartScreen warning: More info, then Run anyway. Check it first with `Get-FileHash hyperi-agent-<version>.msi` against the SHA-256 the release page shows.
 
-With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file:
+With no config there, `ENDPOINT=<https URL>` writes one that ships the default Event Log selection to that intake, and `TOKENFILE=<absolute path>` adds a bearer token read from that file. A repair ignores both:
 
 ```powershell
 msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.example/ingest TOKENFILE=C:\ProgramData\Site\token.txt
@@ -34,11 +34,11 @@ msiexec /i hyperi-agent-<version>.msi /qn /norestart ENDPOINT=https://intake.exa
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`.
+A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`. An MSI up to 0.3.11 needs `REINSTALLMODE=amus` too, or Windows lists the old version and keeps the newer program. <!-- prose-disable-line DOC-AGE-1 -->
 
 ## Windows updates
 
-`ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release from HyperI's feed, with the key the MSI was built with. `UPDATEFEED` and `UPDATEKEY=<base64 RSA modulus>` point it at a site's own feed. It installs a release only when:
+`ADDLOCAL=Agent,UpdateTask` adds a daily task that installs a newer release from HyperI's feed, with the key the MSI was built with. `UPDATEFEED` and `UPDATEKEY=<base64 RSA modulus>` point it at a site's own feed. Set them on an install or upgrade, or as an administrator, as a repair ignores them. It installs a release only when:
 
 - `feed.json` carries a valid signature from a pinned key
 - `feed.json` names the MSI's channel
