@@ -920,7 +920,13 @@ def check_defaults(shared: Doc) -> list[str]:
         for target, body in doc["targets"].items():
             if target not in shared["checks"]["targets"]:
                 problems.append(f"defaults/{system}.yaml: {target} is not a target")
-            for version, row in body["rows"].items():
+            rows = body["rows"]
+            if isinstance(rows, list):
+                keys = [(*row["os"], row["version"], row["library"], *row["config"]) for row in rows]
+                if len(set(keys)) != len(keys):
+                    problems.append(f"defaults/{system}.yaml: {target} has a row twice")
+                rows = {f"row {i}": row for i, row in enumerate(rows, 1)}
+            for version, row in rows.items():
                 at = f"defaults/{system}.yaml: {target} {version}"
                 for axis in (axis for axis in AXES if axis in row):
                     problems += [
