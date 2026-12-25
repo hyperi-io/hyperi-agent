@@ -26,7 +26,7 @@
 //! | `SOAK_FILES` | 4 | tailed files, rotated alternately by rename (even) and copytruncate (odd) |
 //! | `SOAK_LINE_BYTES` | 100 | bytes a line, at least 24 |
 //! | `SOAK_ROTATE_SECS` | 120 | seconds between rotations of one file |
-//! | `SOAK_FLAP_EVERY_SECS` | 300 | seconds between the intake going down |
+//! | `SOAK_FLAP_EVERY_SECS` | 60 | seconds between the intake going down, 0 for never |
 //! | `SOAK_FLAP_DOWN_SECS` | 20 | seconds it stays down, refusing, then 503, then hanging in turn |
 //! | `SOAK_SAMPLE_SECS` | 15 | seconds between readings of the agent |
 //! | `SOAK_MAX_RSS_MIB_PER_H` | 5 | largest accepted rise of resident memory |
@@ -96,7 +96,7 @@ impl Settings {
             files: env_or("SOAK_FILES", 4)?,
             line_bytes: env_or("SOAK_LINE_BYTES", 100)?,
             rotate_secs: env_or("SOAK_ROTATE_SECS", 120)?,
-            flap_every_secs: env_or("SOAK_FLAP_EVERY_SECS", 300)?,
+            flap_every_secs: env_or("SOAK_FLAP_EVERY_SECS", 60)?,
             flap_down_secs: env_or("SOAK_FLAP_DOWN_SECS", 20)?,
             sample_secs: env_or("SOAK_SAMPLE_SECS", 15)?,
             max_rss_mib: env_or("SOAK_MAX_RSS_MIB_PER_H", 5.0)?,
@@ -565,13 +565,19 @@ fn slope_checks(samples: &[Sample], settings: &Settings) -> Vec<SlopeCheck> {
     ]
 }
 
+/// How a unix process that ended with no failure reports itself.
+const CLEAN_EXIT: &str = "exit status: 0";
+
 /// What a finished run is judged on, besides the failures found while it ran.
 struct Findings<'a> {
     settings: &'a Settings,
     checks: &'a [SlopeCheck],
     missing: u64,
     unwritten: u64,
+    renames: u64,
+    copytruncates: u64,
     skipped: u64,
+    flaps: u64,
     bad_requests: u64,
     agent_exit: &'a str,
 }
@@ -616,8 +622,26 @@ fn judge(mut failures: Vec<String>, f: &Findings<'_>) -> (&'static str, Vec<Stri
             f.bad_requests
         ));
     }
-    if f.agent_exit.contains("killed") {
-        failures.push(format!("the agent {}", f.agent_exit));
+    // Windows has no SIGTERM, so the run ends the agent there and its status says nothing.
+    if cfg!(unix) && f.agent_exit != CLEAN_EXIT {
+        failures.push(format!("the agent did not stop cleanly: {}", f.agent_exit));
+    }
+    for (what, count, asked) in [
+        (
+            "the intake never went down",
+            f.flaps,
+            f.settings.flap_every_secs > 0,
+        ),
+        ("no file was rotated by rename", f.renames, true),
+        (
+            "no file was rotated by copytruncate",
+            f.copytruncates,
+            f.settings.files > 1,
+        ),
+    ] {
+        if asked && count == 0 {
+            failures.push(format!("{what} in {} s of load", f.settings.secs));
+        }
     }
     let verdict = if !failures.is_empty() {
         "FAIL"
@@ -744,7 +768,10 @@ async fn soak_run() -> Result<()> {
             checks: &checks,
             missing,
             unwritten,
+            renames: writer_report.renames,
+            copytruncates: writer_report.copytruncates,
             skipped: writer_report.skipped,
+            flaps: flaps.load(Ordering::Relaxed),
             bad_requests,
             agent_exit: &agent_exit,
         },
@@ -840,9 +867,12 @@ mod tests {
             checks,
             missing,
             unwritten: 0,
+            renames: 1,
+            copytruncates: 1,
             skipped: 0,
+            flaps: 1,
             bad_requests: 0,
-            agent_exit: "exit status: 0",
+            agent_exit: CLEAN_EXIT,
         };
         let none: &[SlopeCheck] = &[];
         assert_eq!(judge(vec![], &findings(0, none)).0, "PASS");
@@ -857,5 +887,34 @@ mod tests {
             judge(vec!["agent died".into()], &findings(0, none)).0,
             "FAIL"
         );
+        for idle in [
+            Findings {
+                flaps: 0,
+                ..findings(0, none)
+            },
+            Findings {
+                renames: 0,
+                ..findings(0, none)
+            },
+            Findings {
+                copytruncates: 0,
+                ..findings(0, none)
+            },
+        ] {
+            let (verdict, reasons) = judge(vec![], &idle);
+            assert_eq!(verdict, "FAIL", "a load that never happened: {reasons:?}");
+        }
+        #[cfg(unix)]
+        for agent_exit in [
+            "exit status: 1",
+            "signal: 15 (SIGTERM)",
+            "did not stop within 30 s of SIGTERM, killed",
+        ] {
+            let unclean = Findings {
+                agent_exit,
+                ..findings(0, none)
+            };
+            assert_eq!(judge(vec![], &unclean).0, "FAIL", "{agent_exit}");
+        }
     }
 }

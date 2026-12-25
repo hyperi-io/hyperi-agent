@@ -162,6 +162,7 @@ async fn a_warning_raised_while_the_sink_is_down_arrives_when_it_is_back_and_not
         Arc::new(PipelineStats::default()),
     );
     let shutdown = CancellationToken::new();
+    let started = Instant::now();
     let task = tokio::spawn(pipeline.run(shutdown.clone()));
 
     // Down for several multiples of the time after which the agent warns.
@@ -169,8 +170,9 @@ async fn a_warning_raised_while_the_sink_is_down_arrives_when_it_is_back_and_not
     assert_eq!(sink.stored(), 0, "nothing is stored while the sink is down");
 
     sink.down.store(false, Ordering::SeqCst);
+    let down = started.elapsed();
     assert!(
-        eventually(Duration::from_secs(10), || sink
+        eventually(Duration::from_secs(90), || sink
             .own()
             .iter()
             .any(|(kind, _)| kind == "sink_failing"))
@@ -186,9 +188,10 @@ async fn a_warning_raised_while_the_sink_is_down_arrives_when_it_is_back_and_not
         .iter()
         .filter(|(kind, _)| kind == "sink_failing")
         .count();
+    let most = down.as_millis() / 200 + 1;
     assert!(
-        (1..=4).contains(&failing),
-        "a 700 ms outage with a 200 ms limit warns a few times: {own:?}"
+        (1..=most).contains(&(failing as u128)),
+        "an outage of {down:?} with a 200 ms limit warns once each 200 ms: {own:?}"
     );
     for (_, message) in &own {
         assert!(

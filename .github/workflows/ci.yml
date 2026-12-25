@@ -182,8 +182,48 @@ jobs:
           done
           echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"
 
-  # A run that released builds the tarballs from its tag, signs their SHA256SUMS with the update
-  # key the Windows feed uses, and publishes them to R2.
+  # Runs the published install.sh as a customer does, under a strict umask. Ubuntu, Rocky 10 and
+  # Alpine take the signed package repos, and Rocky 8's rpm sends it to the signed tarball.
+  linux-install:
+    needs: [ci, linux-packages-release, linux-repo, linux-publish]
+    if: needs.ci.outputs.will-release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:26.04
+            # The Azure mirror GitHub runners use, as in linux-packages.yml.
+            tools: sed -i -e 's|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|' -e 's|http://security.ubuntu.com|http://azure.archive.ubuntu.com|' /etc/apt/sources.list.d/ubuntu.sources && apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
+          - image: rockylinux/rockylinux:8
+            tools: "true"
+          - image: rockylinux/rockylinux:10
+            tools: "true"
+          - image: alpine:3.24
+            tools: apk add -q curl
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 30
+    steps:
+      # A repo index or `latest` can be served from a cache for some minutes after the publish.
+      - name: Install the release
+        env:
+          IMAGE: ${{ matrix.image }}
+          TOOLS: ${{ matrix.tools }}
+          VERSION: ${{ needs.ci.outputs.next-version }}
+          CHANNEL: ${{ needs.linux-packages-release.outputs.channel }}
+        run: |
+          base=https://downloads.hyperi.io/hyperi-agent
+          [ "$CHANNEL" = release ] || base="$base/$CHANNEL"
+          for try in 1 2 3 4 5 6; do
+            if docker run --rm "$IMAGE" sh -c "$TOOLS && umask 077 && curl -fsSL -o /root/install.sh $base/linux/latest/install.sh && sh /root/install.sh && hyperi-agent --version" | tee install.log &&
+              grep -qx "hyperi-agent $VERSION" install.log; then exit 0; fi
+            echo "try $try did not install $VERSION"
+            sleep 120
+          done
+          echo "::error::the published install.sh does not install $VERSION on $IMAGE"
+          exit 1
+
+  # A run that released builds the tarballs from its tag, signs their SHA384SUMS and
+  # SHA256SUMS with the update key the Windows feed uses, and publishes them to R2.
   macos-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
@@ -227,6 +267,23 @@ jobs:
             { cat downloads.md; echo; cat notes.md; } >release-notes.md
             gh release edit "v$VERSION" --notes-file release-notes.md
           fi
+
+  # Checks which commands the macOS lab's root helper accepts, which needs no Mac.
+  lab-helper:
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the helper
+        run: sh tests/macos-lab/test-helper.sh
+
+  # Nightly: hyperi-ci builds no fuzz target, so one that stops compiling shows here.
+  fuzz:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/fuzz.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
 
   # Outside hyperi-ci: the opt-in FIPS build, which hyperi-ci's feature set leaves out.
   fips:

@@ -14,7 +14,11 @@ pkgs=$(cd "${1:?the tarball folder}" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 installer="${here}/../linux/install.sh"
 label=io.hyperi.agent
-config="/Library/Application Support/HyperI/Agent/agent.yaml"
+support="/Library/Application Support/HyperI/Agent"
+config="${support}/agent.yaml"
+program="${support}/bin/hyperi-agent"
+command_link=/usr/local/bin/hyperi-agent
+plist="/Library/LaunchDaemons/${label}.plist"
 ssl=/usr/bin/openssl
 name="hyperi-agent-macos-aarch64.tar.gz"
 work=$(mktemp -d)
@@ -44,6 +48,11 @@ agent_pid() {
 	launchctl print "system/${label}" 2>/dev/null | awk '$1 == "pid" { print $3 }'
 }
 
+# True when neither the program nor its link is there.
+no_agent() {
+	[ ! -e "${program}" ] && [ ! -e "${command_link}" ] && [ ! -L "${command_link}" ]
+}
+
 # Runs install.sh with the arguments given, and passes when it stops with the message given.
 refuses() {
 	why="$1"
@@ -52,12 +61,12 @@ refuses() {
 		fail "install.sh went ahead: ${why}"
 	fi
 	grep -q "${why}" "${work}/refusal" || fail "the refusal does not say '${why}': $(cat "${work}/refusal")"
-	[ ! -e /usr/local/bin/hyperi-agent ] || fail "the refused install left the binary"
+	no_agent || fail "the refused install left the binary"
 	echo "ok: install.sh stops: ${why}"
 }
 
 [ "$(id -u)" -eq 0 ] || fail "run it as root"
-[ ! -e /usr/local/bin/hyperi-agent ] || fail "the agent is already installed"
+no_agent || fail "the agent is already installed"
 [ -f "${pkgs}/${name}" ] || fail "${pkgs} has no ${name}"
 
 key=$(sed -n 's/^update_key=//p' "${installer}")
@@ -99,6 +108,18 @@ printf '%s\n' '#!/bin/sh' \
 chmod +x "${stubs}/df"
 refuses "agent needs 200 MB for its state" env PATH="${stubs}:${PATH}" HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
 
+# Root runs scripts from the unpacked folder, so another user must never own it.
+owned="${work}/owned"
+mkdir -p "${owned}/tree"
+tar -xzf "${pkgs}/${name}" -C "${owned}/tree"
+[ -f "${owned}/tree/LICENSE" ] && [ -f "${owned}/tree/THIRD-PARTY-NOTICES" ] || fail "the tarball has no licence files"
+# Copies of install.sh saved from v0.3.11 or before install this plist unchanged, with the program there.
+grep -qF "<string>${command_link}</string>" "${owned}/tree/${label}.plist" || fail "the tarball's plist does not name ${command_link}"
+# shellcheck disable=SC2016 # preinstall.sh evaluates it.
+printf 'echo "unpacked as uid $(stat -f %%u "$(dirname "$0")") $(stat -f %%u "$0")"\nexit 1\n' >"${owned}/tree/preinstall.sh"
+env COPYFILE_DISABLE=1 tar --uid 501 --gid 20 -czf "${owned}/${name}" -C "${owned}/tree" .
+refuses "unpacked as uid 0 0" env HYPERI_AGENT_URL="${owned}" sh "${installer}"
+
 # The site's config, placed before the install as a deployment tool would, and a log only root reads.
 echo "only root reads this" >"${log}"
 chmod 0600 "${log}"
@@ -118,6 +139,27 @@ wait_for '[ -n "$(agent_pid)" ]' "the daemon runs after a signed install"
 first=$(agent_pid)
 wait_for "grep -q 'agent starting' /Library/Logs/HyperI/agent.log" "the agent writes agent.log itself"
 
+# launchd runs the program as root, so no other user may be able to replace it.
+for path in "${program}" "${support}/bin" "${support}" "${support%/*}"; do
+	[ "$(stat -f '%u %Lp' "${path}")" = "0 755" ] || fail "${path} is $(stat -f '%u %Lp' "${path}"), not root's with mode 755"
+done
+[ "$(readlink "${command_link}")" = "${program}" ] || fail "${command_link} does not link to the program"
+[ "$(ps -o comm= -p "${first}")" = "${program}" ] || fail "launchd does not run ${program}"
+echo "ok: launchd runs the program from a folder only root can write"
+
+# v0.3.11 and before ran the program from /usr/local/bin, so the reinstall replaces that layout.
+launchctl bootout "system/${label}" || true
+wait_for "! launchctl print system/${label}" "the daemon is unloaded"
+rm -f "${command_link}"
+mv "${program}" "${command_link}"
+rmdir "${support}/bin"
+cat "${owned}/tree/${label}.plist" >"${plist}"
+launchctl bootstrap system "${plist}"
+# shellcheck disable=SC2016 # wait_for evaluates it.
+wait_for '[ -n "$(agent_pid)" ]' "the daemon runs from the folder v0.3.11 used"
+first=$(agent_pid)
+[ "$(ps -o comm= -p "${first}")" = "${command_link}" ] || fail "the old layout does not run ${command_link}"
+
 # A reinstall from a local folder skips the check, and replaces the running agent.
 starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)
 env HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
@@ -126,8 +168,10 @@ wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${first} ]" "a reinsta
 wait_for "[ \$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log) -gt ${starts} ]" "the reinstalled agent has started"
 pid=$(agent_pid)
 [ "$(ps -o user= -p "${pid}" | tr -d ' ')" = root ] || fail "the agent does not run as root"
-/usr/local/bin/hyperi-agent --version | grep -q '^hyperi-agent ' || fail "the binary does not answer --version"
-echo "ok: $(/usr/local/bin/hyperi-agent --version) runs as root"
+[ "$(ps -o comm= -p "${pid}")" = "${program}" ] || fail "the upgrade left launchd running $(ps -o comm= -p "${pid}")"
+[ "$(readlink "${command_link}")" = "${program}" ] || fail "the upgrade left ${command_link} in place of a link"
+"${command_link}" --version | grep -q '^hyperi-agent ' || fail "the binary does not answer --version"
+echo "ok: $("${command_link}" --version) runs as root"
 wait_for "grep -q 'only root reads this' ${out}" "the agent ships a root-only log to the file sink"
 
 kill -HUP "${pid}"
@@ -158,7 +202,7 @@ cat >"${managed}" <<'PLIST'
 </plist>
 PLIST
 plutil -lint "${managed}" >/dev/null || fail "the managed preferences plist does not parse"
-explained=$(/usr/local/bin/hyperi-agent validate --config "${config}" --explain 2>&1)
+explained=$("${command_link}" validate --config "${config}" --explain 2>&1)
 echo "${explained}" | grep -qF 'config: pipeline.heartbeat_secs from managed preferences (io.hyperi.agent)' ||
 	fail "validate --explain does not name managed preferences as the source: ${explained}"
 echo "${explained}" | grep -qF 'plus a heartbeat every 7s' || fail "the managed preference does not override the file: ${explained}"
@@ -170,15 +214,26 @@ sleep 3
 echo "under managed preferences" >>"${log}"
 wait_for "grep -q 'under managed preferences' ${out}" "the agent keeps reading after a reload under managed preferences"
 rm -f "${managed}"
-explained=$(/usr/local/bin/hyperi-agent validate --config "${config}" --explain 2>&1)
+explained=$("${command_link}" validate --config "${config}" --explain 2>&1)
 echo "${explained}" | grep -qF 'plus a heartbeat every 1s' || fail "removing the profile did not return the file's value: ${explained}"
 echo "${explained}" | grep -q 'managed preferences' && fail "a removed profile is still named: ${explained}"
 echo "ok: removing the managed preferences returns the file's value"
 
-sh "${installer}" --uninstall
+# bootout can return 36 while the daemon is still stopping, and the removal must wait for it.
+slow="${work}/slow"
+mkdir -p "${slow}"
+# shellcheck disable=SC2016 # The stub evaluates it.
+printf '%s\n' '#!/bin/sh' \
+	'if [ "$1" = bootout ]; then' \
+	'	(sleep 5 && /bin/launchctl "$@") >/dev/null 2>&1 &' \
+	'	exit 36' \
+	'fi' \
+	'exec /bin/launchctl "$@"' >"${slow}/launchctl"
+chmod +x "${slow}/launchctl"
+env PATH="${slow}:${PATH}" sh "${installer}" --uninstall
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
-[ ! -e /usr/local/bin/hyperi-agent ] || fail "the removal left the binary"
-[ ! -e "/Library/LaunchDaemons/${label}.plist" ] || fail "the removal left the plist"
+no_agent || fail "the removal left the binary"
+[ ! -e "${plist}" ] || fail "the removal left the plist"
 [ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
 [ -f "${config}" ] || fail "the removal took the site config"

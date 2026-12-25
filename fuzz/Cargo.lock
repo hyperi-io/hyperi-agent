@@ -29,7 +29,6 @@ dependencies = [
  "reqwest",
  "roxmltree",
  "rustix",
- "rustls-platform-verifier",
  "scalo",
  "schemars",
  "serde",

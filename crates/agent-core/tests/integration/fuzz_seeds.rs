@@ -27,7 +27,6 @@ const TARGETS: &[(&str, Entry)] = &[
     ("config", fuzz::config),
     ("definition", fuzz::definition),
     ("conf", fuzz::conf),
-    ("retry_after", fuzz::retry_after),
 ];
 
 fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {

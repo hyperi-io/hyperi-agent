@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
-use crate::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
+use crate::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id_from};
 use crate::source_stats::{SourceRegistry, SourceStats};
 
 /// What a source sends into the pipeline.
@@ -151,8 +151,7 @@ impl Emitter {
             record::id_scope(&self.stamp.host).as_bytes(),
             self.stream.0.as_bytes(),
         ];
-        let all: Vec<&[u8]> = head.into_iter().chain(parts.iter().copied()).collect();
-        derive_id(&all)
+        derive_id_from(head.into_iter().chain(parts.iter().copied()))
     }
 
     /// A record of `event`, read now.

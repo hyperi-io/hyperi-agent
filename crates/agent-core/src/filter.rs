@@ -13,22 +13,28 @@
 //! restart does not read it again.
 
 use std::borrow::Cow;
+use std::mem::DropGuard;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::Regex;
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
+use scalo::transport::filter::compiled::CompiledFilter;
 use scalo::transport::filter::{
-    FilterAction, FilterDisposition, FilterRule, TransportFilterEngine, TransportFilterTierConfig,
+    FilterAction, FilterDirection, FilterDisposition, FilterRule, TransportFilterEngine,
+    TransportFilterTierConfig,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::config::{FilterActionSection, FilterSection, ScrubModeSection};
 use crate::cursor::StreamId;
 use crate::record::Record;
 use crate::scrub::{Scrubbers, Work};
+use crate::sink::{Delivery, DeliveryFuture, ReadyFuture, Sink};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
 /// Called once for each record the rules drop.
@@ -42,7 +48,45 @@ pub struct RecordFilter {
     scrubs: Vec<ScrubRule>,
     on_drop: OnDrop,
     scrubbing: Option<Scrubbing>,
-    work: Mutex<Work>,
+    buffers: Mutex<Buffers>,
+}
+
+/// What a filter reuses from one record to the next.
+#[derive(Default)]
+struct Buffers {
+    /// The record as the rules read it.
+    json: Vec<u8>,
+    work: Work,
+}
+
+/// The largest JSON buffer kept between records.
+const KEPT_JSON_BYTES: usize = 64 << 10;
+
+/// Writes `record` over what `json` holds. False when it cannot be serialised.
+fn write_json(record: &Record, json: &mut Vec<u8>) -> bool {
+    json.clear();
+    serde_json::to_writer(json, record).is_ok()
+}
+
+/// Which records a rule that isn't a drop acts on. scalo's engine would log it as a drop, and
+/// count each match as one.
+struct When(CompiledFilter);
+
+impl When {
+    fn new(rule: &FilterSection, allow_complex: bool) -> Result<Self, String> {
+        CompiledFilter::from_expression(
+            &rule.expression,
+            FilterAction::Drop,
+            FilterDirection::In,
+            &tiers(allow_complex),
+        )
+        .map(Self)
+        .map_err(|e| format!("'{}' -- {e}", rule.expression))
+    }
+
+    fn matches(&self, json: &[u8]) -> bool {
+        self.0.evaluate(json).is_some()
+    }
 }
 
 /// What a filter scrubs with.
@@ -65,7 +109,7 @@ impl Scrubbing {
 
 /// A scrub rule: when its expression matches, the record is scrubbed in `mode`.
 struct ScrubRule {
-    when: TransportFilterEngine,
+    when: When,
     mode: ScrubModeSection,
 }
 
@@ -79,7 +123,7 @@ enum Verdict {
 
 /// A keep rule: when its expression matches, the record's event is cut to these paths.
 struct Keep {
-    when: TransportFilterEngine,
+    when: When,
     /// Each path below `event`.
     paths: Vec<Vec<String>>,
 }
@@ -110,7 +154,7 @@ impl Keep {
 
 /// A mask rule: when its expression matches, each match of `pattern` in the field is replaced.
 struct Mask {
-    when: TransportFilterEngine,
+    when: When,
     /// The path below `event`.
     path: Vec<String>,
     pattern: Regex,
@@ -192,6 +236,14 @@ impl std::fmt::Debug for RecordFilter {
     }
 }
 
+fn tiers(allow_complex: bool) -> TransportFilterTierConfig {
+    TransportFilterTierConfig {
+        allow_cel_filters_in: true,
+        allow_complex_filters_in: allow_complex,
+        ..TransportFilterTierConfig::default()
+    }
+}
+
 /// The engine for `rules`, each a drop.
 fn engine(rules: &[&FilterSection], allow_complex: bool) -> Result<TransportFilterEngine, String> {
     let rules: Vec<FilterRule> = rules
@@ -201,12 +253,7 @@ fn engine(rules: &[&FilterSection], allow_complex: bool) -> Result<TransportFilt
             action: FilterAction::Drop,
         })
         .collect();
-    let tiers = TransportFilterTierConfig {
-        allow_cel_filters_in: true,
-        allow_complex_filters_in: allow_complex,
-        ..TransportFilterTierConfig::default()
-    };
-    TransportFilterEngine::new(&rules, &[], &tiers).map_err(|e| e.to_string())
+    TransportFilterEngine::new(&rules, &[], &tiers(allow_complex)).map_err(|e| e.to_string())
 }
 
 /// `field` as the path below `event`.
@@ -225,7 +272,7 @@ fn keep(rule: &FilterSection, allow_complex: bool) -> Result<Keep, String> {
         return Err("`keep` needs `fields`".to_owned());
     }
     Ok(Keep {
-        when: engine(&[rule], allow_complex)?,
+        when: When::new(rule, allow_complex)?,
         paths: rule
             .fields
             .iter()
@@ -241,7 +288,7 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
     let path = event_path(field).map_err(|e| format!("`field` {e}"))?;
     let pattern = Regex::new(pattern).map_err(|e| format!("`pattern` does not compile: {e}"))?;
     Ok(Mask {
-        when: engine(&[rule], allow_complex)?,
+        when: When::new(rule, allow_complex)?,
         path,
         pattern,
         replace: rule.replace.clone().unwrap_or_else(|| "***".to_owned()),
@@ -249,22 +296,27 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
     })
 }
 
-/// What a credential mask keeps: a flag such as `-Password`, `-pw` or `/token:`, `password=`
-/// as `sc.exe` takes it, `ConvertTo-SecureString`, or in a script a `$...password = `
-/// assignment. The value after it is masked, unless it starts with `/` or `-`, which is the next
-/// argument.
+/// A credential's flag, such as `-Password`, `-pw` or `/token`.
 ///
 /// PowerShell reads U+2013 to U+2015 as `-`, U+201C to U+201E as `"`, U+2018 to U+201B as `'`,
 /// and any unique prefix of a parameter name, so the masks take `-Passw` to `-Passwor` as
 /// `-Password`.
-const CREDENTIAL_PREFIX: &str = r"(?:^|\s)(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)(?:\s+|[:=])|(?:^|\s)(?:password|passwd|pwd)=\s*|convertto-securestring\s+(?:-string\s+)?|convertto-securestring\s[^|;\r\n]*?\s-string\s+";
+const FLAG: &str = r"(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)";
+/// `password=` as `sc.exe` takes it. A value joined by `=` or `:` may start with `/` or `-`.
+const PASSWORD_EQUALS: &str = r"(?:^|\s)(?:password|passwd|pwd)=\s*";
+/// `ConvertTo-SecureString` up to its text, past any switches and a key. The arguments skipped
+/// before `-String` are capped, or a line repeating the command is read again from each one.
+const SECURE_STRING: &str = concat!(
+    r"convertto-securestring[^\S\r\n]+[-\x{2013}-\x{2015}]\w+(?:[^\S\r\n]+[^\s|;]+){0,8}?[^\S\r\n]+[-\x{2013}-\x{2015}]string(?:\s+|:)",
+    r"|convertto-securestring(?:\s+[-\x{2013}-\x{2015}](?:k|se)\w*(?:\s+|:)(?:\([^()\r\n]*\)|\S+)|\s+[-\x{2013}-\x{2015}]\w+(?::\$\w+)?)*(?:\s+|:)",
+);
 /// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
 const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
 /// A parameter binding in a pipeline output event (4103) whose name is a credential's.
 const PARAMETER_BINDING: &str =
     r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#;
-/// A quoted value or a bare one. An unclosed quote runs to the end of the line.
-const CREDENTIAL_VALUE: &str = concat!(
+/// A quoted value. An unclosed quote runs to the end of the line.
+const QUOTED_VALUE: &str = concat!(
     // quotes doubled inside a command quoted the same way
     r#"["\x{201C}-\x{201E}]{2}[^"\x{201C}-\x{201E}\s;,|)&}\]](?:["\x{201C}-\x{201E}]{4}|[^"\x{201C}-\x{201E}\r\n])*["\x{201C}-\x{201E}]{0,2}"#,
     r#"|['\x{2018}-\x{201B}]{2}[^'\x{2018}-\x{201B}\s;,|)&}\]](?:['\x{2018}-\x{201B}]{4}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]{0,2}"#,
@@ -275,17 +327,73 @@ const CREDENTIAL_VALUE: &str = concat!(
     r#"|[\\`"\x{201C}-\x{201E}]{2,}["\x{201C}-\x{201E}][^\\`"\x{201C}-\x{201E}\s;,|)&}\]][^\r\n]*"#,
     // a quote escaped by a backslash or a backtick
     r#"|[\\`]["\x{201C}-\x{201E}](?:[\\`]{3}["\x{201C}-\x{201E}]|[^"\x{201C}-\x{201E}\r\n])*["\x{201C}-\x{201E}]?"#,
-    // quoted, with PowerShell's backtick escape and doubled quotes
-    r#"|["\x{201C}-\x{201E}](?:`.|["\x{201C}-\x{201E}]{2}|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?"#,
-    r#"|['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?"#,
-    // bare
-    r#"|[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]\S*"#,
 );
-/// A whole argument quoted around its flag, `"--password=hunter 2"`, as groups 1 and 2: the
-/// value runs to the closing quote.
-const QUOTED_FLAG: &str = r#"((?:^|\s)[\\`"\x{201C}-\x{201E}]*["\x{201C}-\x{201E}](?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)[:=])((?:`.|[^"\x{201C}-\x{201E}`\r\n])*)"#;
-/// The password in a URL's user info, `scheme://user:password@host`, as groups 5 to 7.
-const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
+/// A value in double quotes, with a backslash escape, PowerShell's backtick one and doubled quotes.
+const DOUBLE_QUOTED: &str = r#"["\x{201C}-\x{201E}](?:`.|\\[^\r\n]|["\x{201C}-\x{201E}]{2}|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?"#;
+/// A value in single quotes, which PowerShell doubles to escape.
+const SINGLE_QUOTED: &str = r"['\x{2018}-\x{201B}](?:['\x{2018}-\x{201B}]{2}|[^'\x{2018}-\x{201B}\r\n])*['\x{2018}-\x{201B}]?";
+/// The cast or bracket a script may put before a quoted value, as `[string]'x'` or `('x')`.
+const CAST: &str = r"(?:(?:\[[^\]\s]+\]|\()\s*)*";
+/// How a bare value starts. After a space, `/` or `-` starts the next argument instead.
+const BARE_START: &str = r#"[^\s/"\x{201C}-\x{201E}'\x{2018}-\x{201B}\-\x{2013}-\x{2015}]"#;
+/// The rest of a bare value, through any part quoted inside it, as `hunt"er 2"`. A quote before a
+/// space or a separator closes the command around it.
+const BARE_REST: &str = concat!(
+    r#"(?:[^\s"\x{201C}-\x{201E}'\x{2018}-\x{201B}]"#,
+    r#"|["\x{201C}-\x{201E}][^\s"\x{201C}-\x{201E}'\x{2018}-\x{201B};,|)&}\]](?:`.|\\[^\r\n]|[^"\x{201C}-\x{201E}`\r\n])*["\x{201C}-\x{201E}]?"#,
+    r#"|['\x{2018}-\x{201B}][^\s"\x{201C}-\x{201E}'\x{2018}-\x{201B};,|)&}\]][^'\x{2018}-\x{201B}\r\n]*['\x{2018}-\x{201B}]?"#,
+    r")*\S*",
+);
+/// The password in a URL's user info, `scheme://user:password@host`, up to its last `@`. The
+/// user may be missing.
+const URL_PASSWORD: &str =
+    r#"(://[^\s/:]*:)[^\s/@]+(?:@[^\s/@"\x{201C}-\x{201E}'\x{2018}-\x{201B}<>,;]+)*(@)"#;
+
+/// The credential mask, for `prefixes` before a value besides the flags every command line has.
+///
+/// Each group is text to keep: 1 and 2 a flag quoted with its value, as `"--password=hunter 2"`,
+/// 3 and 4 what comes before a value, 5 and 6 a URL around its password.
+fn credential_pattern(prefixes: &[&str]) -> String {
+    let next: String = [format!(r"(?:^|\s){FLAG}\s+"), SECURE_STRING.to_owned()]
+        .into_iter()
+        .chain(prefixes.iter().map(|p| (*p).to_owned()))
+        .collect::<Vec<_>>()
+        .join("|");
+    [
+        "(?i)",
+        // quoted by an escaped or doubled quote, whose next quote closes the value
+        r#"((?:^|\s)[\\`"\x{201C}-\x{201E}]+["\x{201C}-\x{201E}]"#,
+        FLAG,
+        r#"[:=])(?:`.|[^"\x{201C}-\x{201E}`\r\n])*"#,
+        r#"|((?:^|\s)["\x{201C}-\x{201E}]"#,
+        FLAG,
+        r#"[:=])(?:`.|\\[^\r\n]|["\x{201C}-\x{201E}]{2}|[^"\x{201C}-\x{201E}`\r\n])*"#,
+        r"|(?:((?:^|\s)",
+        FLAG,
+        "[:=]|",
+        PASSWORD_EQUALS,
+        r")[/\-\x{2013}-\x{2015}]*|(",
+        &next,
+        "))(?:",
+        CAST,
+        "(?:",
+        QUOTED_VALUE,
+        "|",
+        DOUBLE_QUOTED,
+        r"(?:\w",
+        BARE_REST,
+        ")?|",
+        SINGLE_QUOTED,
+        r"(?:\w",
+        BARE_REST,
+        ")?)|",
+        BARE_START,
+        BARE_REST,
+        ")|",
+        URL_PASSWORD,
+    ]
+    .concat()
+}
 
 /// Rules masking credentials for the default Windows selection.
 ///
@@ -303,28 +411,27 @@ const URL_PASSWORD: &str = r"(://[^\s/:@]+:)([^\s/@]+)(@)";
 /// Only `collection.keep_credentials` turns them off.
 #[must_use]
 pub fn credential_masks() -> Vec<FilterSection> {
-    let rule = |expression: &str, field: &str, prefix: &str| FilterSection {
+    let rule = |expression: &str, field: &str, pattern: &str| FilterSection {
         action: FilterActionSection::Mask,
         field: Some(field.to_owned()),
-        pattern: Some(format!(
-            "(?i){QUOTED_FLAG}|({prefix})({CREDENTIAL_VALUE})|{URL_PASSWORD}"
-        )),
-        replace: Some("${1}${3}${5}[CREDENTIAL_FIELD_REDACTED]${7}".to_owned()),
+        pattern: Some(pattern.to_owned()),
+        replace: Some("${1}${2}${3}${4}${5}[CREDENTIAL_FIELD_REDACTED]${6}".to_owned()),
         net_passwords: true,
         ..FilterSection::drop(expression)
     };
-    let script = format!("{CREDENTIAL_PREFIX}|{SCRIPT_ASSIGNMENT}");
-    let pipeline = format!("{script}|{PARAMETER_BINDING}");
-    // (expression, prefix, the fields besides `event.message`)
+    let command = credential_pattern(&[]);
+    let script = credential_pattern(&[SCRIPT_ASSIGNMENT]);
+    let pipeline = credential_pattern(&[SCRIPT_ASSIGNMENT, PARAMETER_BINDING]);
+    // (expression, pattern, the fields besides `event.message`)
     let events: [(&str, &str, &[&str]); 5] = [
         (
             r#"event.system.event_id == 4688 && event.system.provider == "Microsoft-Windows-Security-Auditing""#,
-            CREDENTIAL_PREFIX,
+            command.as_str(),
             &["event.event_data.CommandLine"],
         ),
         (
             r#"event.system.event_id == 1 && event.system.provider == "Microsoft-Windows-Sysmon""#,
-            CREDENTIAL_PREFIX,
+            command.as_str(),
             &[
                 "event.event_data.CommandLine",
                 "event.event_data.ParentCommandLine",
@@ -348,15 +455,15 @@ pub fn credential_masks() -> Vec<FilterSection> {
     ];
     let mut rules: Vec<FilterSection> = events
         .iter()
-        .flat_map(|&(expression, prefix, fields)| {
+        .flat_map(|&(expression, pattern, fields)| {
             fields
                 .iter()
                 .chain(&["event.message"])
                 .copied()
-                .map(move |field| rule(expression, field, prefix))
+                .map(move |field| rule(expression, field, pattern))
         })
         .collect();
-    // An unparsed event has no event id to match, so its XML is masked for every prefix.
+    // An unparsed event has no event id to match, so its XML is masked with the widest pattern.
     rules.push(rule("true", "event.xml", &pipeline));
     rules
 }
@@ -419,7 +526,7 @@ impl RecordFilter {
                 FilterActionSection::Keep => keeps.push(keep(rule, allow_complex)?),
                 FilterActionSection::Drop => drops.push(rule),
                 FilterActionSection::Scrub => scrubs.push(ScrubRule {
-                    when: engine(&[rule], allow_complex)?,
+                    when: When::new(rule, allow_complex)?,
                     mode: rule.mode.unwrap_or_default(),
                 }),
             }
@@ -436,7 +543,7 @@ impl RecordFilter {
             scrubs,
             on_drop,
             scrubbing,
-            work: Mutex::default(),
+            buffers: Mutex::default(),
         })))
     }
 
@@ -452,12 +559,51 @@ impl RecordFilter {
         Ok(())
     }
 
+    /// Splits `rules` into those that compile and, by index, why each other one doesn't.
+    #[must_use]
+    pub fn usable(
+        rules: &[FilterSection],
+        allow_complex: bool,
+    ) -> (Vec<FilterSection>, Vec<(usize, String)>) {
+        let mut usable = Vec::new();
+        let mut refused = Vec::new();
+        for (i, rule) in rules.iter().enumerate() {
+            match Self::check(slice::from_ref(rule), allow_complex) {
+                Ok(()) => usable.push(rule.clone()),
+                Err((_, why)) => refused.push((i, why)),
+            }
+        }
+        (usable, refused)
+    }
+
     /// Masks `record`, says whether it is sent, cuts a sent one to the fields its keep rules
     /// name, and scrubs it. The rules pass a record that cannot be serialised as it is, and
-    /// the default scrub still runs on it.
+    /// the default scrub still runs on it. A record that panics them is sent without its
+    /// content, so its cursor moves past it and nothing unmasked leaves.
     pub fn apply(&self, record: &mut Record) -> bool {
+        catch_unwind(AssertUnwindSafe(|| self.run(record))).unwrap_or_else(|_| {
+            // The panic's message can quote the record, so it is left out here.
+            tracing::error!(
+                id = %record.id,
+                "the filter rules or the scrub panicked on a record; it is sent without its content"
+            );
+            *self.buffers.lock().unwrap_or_else(PoisonError::into_inner) = Buffers::default();
+            record.event = serde_json::json!({
+                "message": "the agent's filter rules or scrub failed on this record, so its content was left out",
+                "parse_error": "filter panicked",
+            });
+            true
+        })
+    }
+
+    fn run(&self, record: &mut Record) -> bool {
+        let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
+        let Buffers { json, work } = &mut *buffers;
         let decided = if self.has_rules() {
-            match self.judge(record) {
+            let verdict = self.judge(record, json);
+            json.clear();
+            json.shrink_to(KEPT_JSON_BYTES);
+            match verdict {
                 Verdict::Dropped => return false,
                 Verdict::Sent(mode) => mode,
             }
@@ -467,11 +613,9 @@ impl RecordFilter {
         if let Some(scrubbing) = &self.scrubbing
             && let Some(mode) = decided.or(scrubbing.fallback)
         {
-            let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
-            scrubbing
-                .scrubbers
-                .scrub(mode, &mut record.event, &mut work);
+            scrubbing.scrubbers.scrub(mode, &mut record.event, work);
         }
+        drop(buffers);
         true
     }
 
@@ -482,46 +626,38 @@ impl RecordFilter {
             || !self.scrubs.is_empty()
     }
 
-    fn judge(&self, record: &mut Record) -> Verdict {
-        let Ok(mut json) = serde_json::to_vec(&*record) else {
+    fn judge(&self, record: &mut Record, json: &mut Vec<u8>) -> Verdict {
+        if !write_json(record, json) {
             return Verdict::Sent(None);
-        };
+        }
         for mask in &self.masks {
-            if matches!(mask.when.apply_inbound(&json), FilterDisposition::Drop)
+            if mask.when.matches(json)
                 && mask.rewrite(&mut record.event)
+                && !write_json(record, json)
             {
-                let Ok(masked) = serde_json::to_vec(&*record) else {
-                    return Verdict::Sent(None);
-                };
-                json = masked;
+                return Verdict::Sent(None);
             }
         }
         if let Some(FilterDisposition::Drop | FilterDisposition::Dlq) =
-            self.drops.as_ref().map(|drops| drops.apply_inbound(&json))
+            self.drops.as_ref().map(|drops| drops.apply_inbound(json))
         {
             (self.on_drop)();
             return Verdict::Dropped;
         }
         let mut cut = false;
         for keep in &self.keeps {
-            if matches!(keep.when.apply_inbound(&json), FilterDisposition::Drop) {
+            if keep.when.matches(json) {
                 record.event = keep.project(&record.event);
                 cut = true;
             }
         }
-        if self.scrubs.is_empty() {
+        if self.scrubs.is_empty() || (cut && !write_json(record, json)) {
             return Verdict::Sent(None);
-        }
-        if cut {
-            let Ok(kept) = serde_json::to_vec(&*record) else {
-                return Verdict::Sent(None);
-            };
-            json = kept;
         }
         Verdict::Sent(
             self.scrubs
                 .iter()
-                .find(|rule| matches!(rule.when.apply_inbound(&json), FilterDisposition::Drop))
+                .find(|rule| rule.when.matches(json))
                 .map(|rule| rule.mode),
         )
     }
@@ -532,7 +668,8 @@ impl RecordFilter {
 /// Each start gives the inner source its own channel, and a task moves each envelope on,
 /// emptying the record of one the rules drop and taking it off the source's channel depth.
 /// Its channel holds as many envelopes as the pipeline's, so a stalled sink still holds the
-/// source back.
+/// source back. The source has ended once the last envelope it sent has moved on, so whoever
+/// restarts it knows its last cursor.
 pub struct FilteredSource {
     inner: Arc<dyn Source>,
     filter: Arc<RecordFilter>,
@@ -561,7 +698,7 @@ impl Source for FilteredSource {
         let filter = Arc::clone(&self.filter);
         let registry = Arc::clone(&ctx.registry);
         let name = self.inner.name().to_owned();
-        tokio::spawn(async move {
+        let forward = tokio::spawn(async move {
             let mut stats = None;
             while let Some(mut envelope) = rx.recv().await {
                 if envelope.record.as_mut().is_some_and(|r| !filter.apply(r)) {
@@ -579,15 +716,109 @@ impl Source for FilteredSource {
                 }
             }
         });
-        self.inner.spawn(SourceCtx { out: tx, ..ctx })
+        let source_name = self.inner.name().to_owned();
+        let inner = self.inner.spawn(SourceCtx { out: tx, ..ctx });
+        tokio::spawn(async move {
+            // Aborting this task must stop the source, as aborting its own task would.
+            let mut inner = DropGuard::new(inner, |task| task.abort());
+            let outcome = (&mut *inner).await;
+            let _ = forward.await;
+            outcome.unwrap_or_else(|e| match e.try_into_panic() {
+                Ok(panic) => resume_unwind(panic),
+                Err(e) => Err(SourceError {
+                    source_name,
+                    message: e.to_string(),
+                }),
+            })
+        })
+    }
+}
+
+/// A sink that puts its own filter rules in front of `inner`, as a route's sink does.
+///
+/// The agent's start record passes untouched, as it proves the endpoint. Drops are counted once
+/// the batch is delivered, so a batch sent again is not counted twice.
+pub struct FilteredSink {
+    inner: Arc<dyn Sink>,
+    filter: Arc<RecordFilter>,
+    on_drop: OnDrop,
+}
+
+impl FilteredSink {
+    /// `inner` behind `rules`, or `inner` itself when there are none, calling `on_drop` for each
+    /// record they drop.
+    ///
+    /// # Errors
+    ///
+    /// As [`RecordFilter::with_scrubbing`].
+    pub fn wrap(
+        inner: Arc<dyn Sink>,
+        rules: &[FilterSection],
+        allow_complex: bool,
+        on_drop: OnDrop,
+        scrubbers: Arc<Scrubbers>,
+    ) -> Result<Arc<dyn Sink>, String> {
+        let scrubbing = Scrubbing {
+            scrubbers,
+            fallback: None,
+        };
+        let filter =
+            RecordFilter::with_scrubbing(rules, allow_complex, Arc::new(|| {}), Some(scrubbing))?;
+        Ok(match filter {
+            Some(filter) => Arc::new(Self {
+                inner,
+                filter,
+                on_drop,
+            }),
+            None => inner,
+        })
+    }
+}
+
+impl Sink for FilteredSink {
+    fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
+        Box::pin(async move {
+            let mut kept = Vec::with_capacity(batch.len());
+            for record in batch {
+                let source = &record.stamp.source;
+                let is_start = source.kind == "agent" && source.name == "start";
+                let mut record = record.clone();
+                if is_start || self.filter.apply(&mut record) {
+                    kept.push(record);
+                }
+            }
+            let answer = if kept.is_empty() {
+                Delivery::Delivered
+            } else {
+                self.inner.deliver(&kept, deadline).await
+            };
+            if answer == Delivery::Delivered {
+                for _ in kept.len()..batch.len() {
+                    (self.on_drop)();
+                }
+            }
+            answer
+        })
+    }
+
+    fn ready(&self) -> ReadyFuture<'_> {
+        self.inner.ready()
+    }
+
+    fn state(&self) -> Option<Value> {
+        self.inner.state()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::io;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
     use bytes::Bytes;
     use serde_json::json;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use crate::cursor::{Cursor, Cursors};
@@ -1283,6 +1514,137 @@ mod tests {
         assert_masked_in_field_and_message(&cases);
     }
 
+    #[test]
+    fn the_credential_masks_read_a_whole_value_past_escapes_casts_and_switches() {
+        let line = |text: &'static str, masked: &'static str| {
+            let provider = "Microsoft-Windows-Security-Auditing";
+            (4688, provider, "CommandLine", text, masked)
+        };
+        let block = |text: &'static str, masked: &'static str| {
+            let provider = "Microsoft-Windows-PowerShell";
+            (4104, provider, "ScriptBlockText", text, masked)
+        };
+        let cases = [
+            line(
+                r#"tool.exe -Password "hunt\"er2 secret" -x"#,
+                r"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
+            ),
+            line(
+                r#"tool.exe --password="hunt\"er2 secret" -x"#,
+                r"tool.exe --password=[CREDENTIAL_FIELD_REDACTED] -x",
+            ),
+            line(
+                r#"mysql "--password=hunt\"er2 secret" db"#,
+                r#"mysql "--password=[CREDENTIAL_FIELD_REDACTED]" db"#,
+            ),
+            line(
+                r#"tool.exe -Password hunt"er 2" -x"#,
+                r"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
+            ),
+            line(
+                r"tool.exe -Password hunt'er 2' -x",
+                r"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
+            ),
+            line(
+                r#"tool.exe -Password "hunt"er2 -x"#,
+                r"tool.exe -Password [CREDENTIAL_FIELD_REDACTED] -x",
+            ),
+            line(
+                r#"schtasks /tr "tool.exe -Password hunter2" /sc daily"#,
+                r#"schtasks /tr "tool.exe -Password [CREDENTIAL_FIELD_REDACTED] /sc daily"#,
+            ),
+            line(
+                r"mysql --password=/Hunter2 db",
+                r"mysql --password=[CREDENTIAL_FIELD_REDACTED] db",
+            ),
+            line(
+                r"runner.exe /token:-Hunter2 -x",
+                r"runner.exe /token:[CREDENTIAL_FIELD_REDACTED] -x",
+            ),
+            line(
+                r"sc.exe config svc password= /Hunter2",
+                r"sc.exe config svc password= [CREDENTIAL_FIELD_REDACTED]",
+            ),
+            line(r"mysql --password= -u root", r"mysql --password= -u root"),
+            line(
+                r"git clone https://bob:p@ssHunter2@git.example/x.git",
+                r"git clone https://bob:[CREDENTIAL_FIELD_REDACTED]@git.example/x.git",
+            ),
+            line(
+                r"curl ftp://bob@corp.example:Hunter2@files.example/x",
+                r"curl ftp://bob@corp.example:[CREDENTIAL_FIELD_REDACTED]@files.example/x",
+            ),
+            line(
+                r"redis-cli -u redis://:Hunter2@cache.example",
+                r"redis-cli -u redis://:[CREDENTIAL_FIELD_REDACTED]@cache.example",
+            ),
+            line(
+                r#"{"a":"https://bob:Hunter2@git.example","to":"x@mail.example"}"#,
+                r#"{"a":"https://bob:[CREDENTIAL_FIELD_REDACTED]@git.example","to":"x@mail.example"}"#,
+            ),
+            block(
+                r"$password = [string]'Hunter 2'",
+                r"$password = [CREDENTIAL_FIELD_REDACTED]",
+            ),
+            block(
+                r"$password = ('Hunter 2')",
+                r"$password = [CREDENTIAL_FIELD_REDACTED])",
+            ),
+            block(
+                r"$password = ( [string] 'Hunter 2' )",
+                r"$password = [CREDENTIAL_FIELD_REDACTED] )",
+            ),
+            block(
+                r"ConvertTo-SecureString -AsPlainText 'Hunter2' -Force",
+                r"ConvertTo-SecureString -AsPlainText [CREDENTIAL_FIELD_REDACTED] -Force",
+            ),
+            block(
+                r"ConvertTo-SecureString -Force:$true -AsPlainText 'Hunter 2'",
+                r"ConvertTo-SecureString -Force:$true -AsPlainText [CREDENTIAL_FIELD_REDACTED]",
+            ),
+            block(
+                r"ConvertTo-SecureString -Key (1, 2, 3) 'Hunter 2'",
+                r"ConvertTo-SecureString -Key (1, 2, 3) [CREDENTIAL_FIELD_REDACTED]",
+            ),
+            block(
+                r"ConvertTo-SecureString -Key ([byte[]] (1..16)) -String 'Hunter 2'",
+                r"ConvertTo-SecureString -Key ([byte[]] (1..16)) -String [CREDENTIAL_FIELD_REDACTED]",
+            ),
+            block(
+                r"ConvertTo-SecureString -String:'Hunter 2' -AsPlainText",
+                r"ConvertTo-SecureString -String:[CREDENTIAL_FIELD_REDACTED] -AsPlainText",
+            ),
+        ];
+        assert_masked_in_field_and_message(&cases);
+    }
+
+    #[test]
+    fn the_credential_masks_read_a_hostile_line_in_linear_time() {
+        // A mask that rereads the line after each match needs minutes for one of these.
+        let limit = Duration::from_secs(60);
+        let started = std::time::Instant::now();
+        let patterns: HashSet<String> = credential_masks()
+            .into_iter()
+            .filter_map(|r| r.pattern)
+            .collect();
+        for pattern in patterns {
+            let pattern = Regex::new(&pattern).unwrap();
+            for unit in [
+                "convertto-securestring -a -pw x ",
+                "convertto-securestring -k ( -pw x ",
+                "convertto-securestring x -pw x ",
+                "://a:b -pw x ",
+                "-pw ( ( ",
+                "/token:----",
+                "-pw a\"b ",
+            ] {
+                let line = unit.repeat((512 << 10) / unit.len());
+                let _ = pattern.replace_all(&line, "x");
+                assert!(started.elapsed() < limit, "{unit:?} took over {limit:?}");
+            }
+        }
+    }
+
     /// Each `(event id, provider, field, text, masked text)` with the text in `event_data` and
     /// in the message, both masked as given by the default masks.
     fn assert_masked_in_field_and_message(cases: &[(u64, &str, &str, &str, &str)]) {
@@ -1842,6 +2204,155 @@ mod tests {
         );
     }
 
+    /// The log lines written while a test holds the subscriber.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_a_drop_rule_is_logged_as_a_drop() {
+        let keep = FilterSection {
+            action: FilterActionSection::Keep,
+            fields: vec!["event.a".into()],
+            ..rule("true")
+        };
+        for (rules, drops) in [
+            (vec![mask_rule("true", "event.a", "x", None)], 0),
+            (vec![keep, scrub_rule("true", None)], 0),
+            (vec![rule("event.a == 1"), scrub_rule("true", None)], 1),
+        ] {
+            let logged = Logged::default();
+            let writer = logged.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                RecordFilter::new(&rules, false, Arc::new(|| {})).unwrap();
+            });
+            let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(
+                text.matches("Transport filter configured").count(),
+                drops,
+                "{rules:?}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_that_panics_the_filter_is_sent_without_its_content_and_the_next_is_whole() {
+        let filter = RecordFilter::new(
+            &[rule(r#"event.message == "bad""#)],
+            false,
+            Arc::new(|| panic!("a rule failed on hunter2")),
+        )
+        .unwrap()
+        .unwrap();
+        for (message, whole) in [("bad", false), ("good", true)] {
+            let mut record = record("app", &json!({ "message": message, "note": "hunter2" }));
+            assert!(filter.apply(&mut record), "{message} is sent");
+            assert_eq!(record.event.get("note").is_some(), whole, "{message}");
+            assert_eq!(record.event.get("parse_error").is_some(), !whole);
+            assert!(whole || !record.event.to_string().contains("hunter2"));
+        }
+    }
+
+    /// Answers each delivery with the next of its answers, keeping the messages it was given.
+    struct Answers {
+        answers: Mutex<Vec<Delivery>>,
+        given: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    impl Sink for Answers {
+        fn deliver<'a>(&'a self, batch: &'a [Record], _deadline: Instant) -> DeliveryFuture<'a> {
+            let messages = batch
+                .iter()
+                .map(|r| r.event["message"].as_str().unwrap().to_owned())
+                .collect();
+            self.given.lock().unwrap().push(messages);
+            let answer = self.answers.lock().unwrap().remove(0);
+            Box::pin(std::future::ready(answer))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_filtered_sink_masks_and_drops_counts_a_drop_once_and_passes_the_start_record() {
+        let retry = Delivery::Retry {
+            after: None,
+            reason: "later".into(),
+        };
+        let given = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(Answers {
+            answers: Mutex::new(vec![
+                retry.clone(),
+                Delivery::Delivered,
+                Delivery::Delivered,
+            ]),
+            given: Arc::clone(&given),
+        });
+        let counter = Arc::new(AtomicU64::new(0));
+        let drops = Arc::clone(&counter);
+        let sink = FilteredSink::wrap(
+            inner,
+            &[
+                mask_rule("true", "event.message", "hunter2", None),
+                rule(r#"event.message.startsWith("noise") || source.name == "start""#),
+            ],
+            false,
+            Arc::new(move || {
+                drops.fetch_add(1, Ordering::Relaxed);
+            }),
+            Arc::new(
+                Scrubbers::new(
+                    &crate::config::ScrubSection::default(),
+                    None,
+                    Arc::default(),
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+        let message = |text: &str| record("app", &json!({ "message": text }));
+        let batch = [message("pass hunter2"), message("noise 1"), message("kept")];
+        assert_eq!(sink.deliver(&batch, Instant::now()).await, retry);
+        assert_eq!(
+            counter.load(Ordering::Relaxed),
+            0,
+            "nothing is delivered yet"
+        );
+        assert_eq!(
+            sink.deliver(&batch, Instant::now()).await,
+            Delivery::Delivered
+        );
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+
+        let mut start = record("start", &json!({ "message": "agent started" }));
+        start.stamp = start.stamp.with(|s| s.source.kind = "agent".into());
+        sink.deliver(&[start], Instant::now()).await;
+        // Every record dropped sends nothing, and the batch is done with.
+        assert_eq!(
+            sink.deliver(&batch[1..2], Instant::now()).await,
+            Delivery::Delivered
+        );
+        assert_eq!(
+            *given.lock().unwrap(),
+            [
+                vec!["pass ***", "kept"],
+                vec!["pass ***", "kept"],
+                vec!["agent started"],
+            ]
+        );
+    }
+
     /// Sends its envelopes, then stops.
     struct Fixed(Vec<Envelope>);
 
@@ -1900,5 +2411,38 @@ mod tests {
             got.push((envelope.cursor.0.to_vec(), envelope.record.is_some()));
         }
         assert_eq!(got, [(vec![0], true), (vec![1], false), (vec![2], true)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_filtered_source_ends_only_once_its_last_envelope_has_moved_on() {
+        let envelopes: Vec<Envelope> = (0..3_u8)
+            .map(|i| Envelope {
+                stream: StreamId("s".into()),
+                record: Some(record("app", &json!({ "n": i }))),
+                cursor: Cursor(Bytes::from(vec![i])),
+                start_no: 1,
+            })
+            .collect();
+        let filter = RecordFilter::new(&[rule("event.n == 9")], false, Arc::new(|| {}))
+            .unwrap()
+            .unwrap();
+        let source = FilteredSource::new(Arc::new(Fixed(envelopes)), filter);
+        // One envelope waits here, one with the task that forwards, and one between the two.
+        let (out, mut rx) = mpsc::channel(1);
+        let mut running = source.spawn(SourceCtx {
+            cursors: Cursors::new(),
+            stored: crate::cursor::StoredCursors::default(),
+            out,
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            start_no: 1,
+            registry: Arc::default(),
+        });
+        // The clock is paused, so the hour passes only once every task is waiting.
+        let early = tokio::time::timeout(Duration::from_hours(1), &mut running).await;
+        assert!(early.is_err(), "the source ended with envelopes on the way");
+        for i in 0..3_u8 {
+            assert_eq!(rx.recv().await.unwrap().cursor.0.to_vec(), [i]);
+        }
+        running.await.unwrap().unwrap();
     }
 }

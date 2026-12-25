@@ -40,6 +40,10 @@ test:
   rust:
     # The bench's arm check needs bench-internals, which no build below turns on.
     features: jemalloc,mimalloc,bench-internals
+    # Some tests set process-wide state, so each needs the process of its own that nextest gives it.
+    nextest: true
+  full:
+    required_for_release: true
   coverage: false
 build:
   enabled: true

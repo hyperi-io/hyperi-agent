@@ -222,24 +222,83 @@ async fn a_graceful_restart_resumes_without_replaying_what_was_acknowledged() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_start_record_goes_first_alone() {
-    let fixture = Fixture::new();
-    append(&fixture.log("app.log"), &lines("x", 0..3));
-    let running = fixture.start(fixture.tail_config("*.log"));
-    assert!(eventually(WAIT, || fixture.delivered().len() >= 3).await);
-    running.stop().await;
+    use agent_core::file_sink::FileSink;
 
-    let records = crate::common::read_records(&fixture.out());
-    assert_eq!(
-        records.first().map(|r| &*r.stamp.source.kind),
-        Some("agent")
+    for spool in [false, true] {
+        let fixture = Fixture::new();
+        append(&fixture.log("app.log"), &lines("x", 0..3));
+        let config = if spool {
+            fixture.spooled(4096)
+        } else {
+            crate::common::pipeline_config()
+        };
+        let sink = std::sync::Arc::new(FileSink::new(fixture.out_file()));
+        let running = fixture.start_with(fixture.tail_config("*.log"), sink, config);
+        assert!(eventually(WAIT, || fixture.delivered().len() >= 3).await);
+        running.stop().await;
+
+        let records = crate::common::read_records(&fixture.out());
+        let kinds: Vec<&str> = records.iter().map(|r| &*r.stamp.source.kind).collect();
+        assert_eq!(kinds, ["agent", "file", "file", "file"], "spool: {spool}");
+    }
+}
+
+/// Refuses every file record after `takes`.
+struct SlowRefusal(Duration);
+
+impl agent_core::sink::Sink for SlowRefusal {
+    fn deliver<'a>(
+        &'a self,
+        batch: &'a [agent_core::record::Record],
+        _: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        Box::pin(async move {
+            if batch.iter().all(|r| &*r.stamp.source.kind == "agent") {
+                return agent_core::sink::Delivery::Delivered;
+            }
+            tokio::time::sleep(self.0).await;
+            agent_core::sink::Delivery::Reject {
+                reason: "refused".into(),
+            }
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_send_of_a_stop_shares_one_deadline() {
+    use std::sync::Arc;
+
+    use agent_core::pipeline::{PipelineConfig, PipelineStats};
+
+    let fixture = Fixture::new();
+    append(&fixture.log("app.log"), &lines("bad", 0..64));
+    // Narrowing 64 refused records takes 127 sends, or 63 s of them.
+    let config = PipelineConfig {
+        max_events: 500,
+        max_wait: Duration::from_secs(600),
+        probe_after_rejects: 1000,
+        ..crate::common::pipeline_config()
+    };
+    let stats = Arc::new(PipelineStats::default());
+    let source = Arc::new(agent_core::file_tail::FileTailSource::new(
+        fixture.tail_config("*.log"),
+    ));
+    let sink = Arc::new(SlowRefusal(Duration::from_millis(500)));
+    let running = fixture.start_counting(vec![source], sink, config, Arc::clone(&stats));
+    let read = || {
+        stats
+            .sources
+            .find("logs")
+            .is_some_and(|source| source.snapshot("logs").read >= 64)
+    };
+    assert!(
+        eventually(WAIT, read).await,
+        "the source never read the lines"
     );
-    assert_eq!(
-        records
-            .iter()
-            .filter(|r| &*r.stamp.source.kind == "agent")
-            .count(),
-        1
-    );
+    let started = tokio::time::Instant::now();
+    running.stop().await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(40), "the stop took {took:?}");
 }
 
 /// A process-status file reporting `kib` of resident memory. scalo reads it on Linux only.
@@ -729,10 +788,9 @@ mod spool {
     use agent_core::record::Record;
     use agent_core::sink::{Delivery, DeliveryFuture, Sink};
     use agent_core::source::Source;
-    use agent_core::spool::SpoolConfig;
     use tokio::time::Instant;
 
-    use super::{assert_at_least_once_in_order, every_line_in};
+    use super::{assert_at_least_once_in_order, every_line_in, numbered};
     use crate::common::{Fixture, WAIT, append, eventually, lines, pipeline_config};
 
     /// A file sink that answers Retry, the start record included, until `open`, and then
@@ -774,20 +832,6 @@ mod spool {
             )),
             open: Arc::clone(open),
         })
-    }
-
-    /// A spool of `max_kib` in 64 KiB segments, synced every 20 ms.
-    fn spooled(fixture: &Fixture, max_kib: u64) -> PipelineConfig {
-        PipelineConfig {
-            attempt_timeout: Duration::from_secs(1),
-            spool: Some(SpoolConfig {
-                dir: fixture.dir.path().join("state").join("spool"),
-                max_bytes: max_kib << 10,
-                sync_interval: Duration::from_millis(20),
-                segment_bytes: 64 << 10,
-            }),
-            ..pipeline_config()
-        }
     }
 
     fn start(
@@ -833,7 +877,7 @@ mod spool {
         let mut written = Vec::new();
 
         for round in 0..4 {
-            let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+            let running = start(&fixture, &open, fixture.spooled(4096), &stats);
             let batch = lines(&format!("r{round}"), 0..150);
             for chunk in batch.chunks(25) {
                 append(&log, chunk);
@@ -845,7 +889,7 @@ mod spool {
 
         // Read to the end with the sink down: the spool holds every line, and the cursor
         // stands past them.
-        let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+        let running = start(&fixture, &open, fixture.spooled(4096), &stats);
         let end = fs::metadata(&log).unwrap().len();
         assert!(
             eventually(WAIT, || fixture.stored_offsets() == [end]).await,
@@ -858,7 +902,7 @@ mod spool {
         // Rotated away: only the spool still has the lines.
         fs::remove_file(&log).unwrap();
         open.store(true, Ordering::Relaxed);
-        let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+        let running = start(&fixture, &open, fixture.spooled(4096), &stats);
         let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &written)).await;
         running.stop().await;
         assert!(all_in, "not every spooled line arrived in time");
@@ -878,7 +922,7 @@ mod spool {
         // A sync slower than the fill makes the spool full before its first sync reports, as
         // a slow disk does, and the cursor must still move to what that sync covers.
         let sync = Duration::from_secs(2);
-        let mut config = spooled(&fixture, 256);
+        let mut config = fixture.spooled(256);
         if let Some(spool) = config.spool.as_mut() {
             spool.sync_interval = sync;
         }
@@ -938,6 +982,154 @@ mod spool {
         );
     }
 
+    /// A sync that fails sends every source back to its stored cursors, whether or not the next
+    /// batch waits for room in a full spool, and the record numbers go back with them.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_batch_the_spool_could_not_keep_is_read_again_and_numbered_as_before() {
+        use crate::common::logs;
+
+        logs::capture();
+        // (the most KiB the spool holds, lines written while the sink is shut): the second fills
+        // the spool before its first sync.
+        for (round, (max_kib, n)) in [(4096, 200), (256, 3000)].into_iter().enumerate() {
+            let fixture = Fixture::new();
+            let log = fixture.log("app.log");
+            let open = Arc::new(AtomicBool::new(false));
+            let stats = Arc::new(PipelineStats::default());
+            let mut config = fixture.spooled(max_kib);
+            if let Some(spool) = config.spool.as_mut() {
+                spool.sync_interval = Duration::from_secs(3);
+            }
+            let dir = config.spool.as_ref().unwrap().dir.clone();
+            let away = fixture.dir.path().join("away");
+            fs::create_dir(&away).unwrap();
+            let move_segments = |from: &std::path::Path, to: &std::path::Path| {
+                for entry in fs::read_dir(from).into_iter().flatten().flatten() {
+                    if entry.path().extension().is_some_and(|x| x == "q") {
+                        fs::rename(entry.path(), to.join(entry.file_name())).unwrap();
+                    }
+                }
+            };
+            let mut written = noisy("n", n);
+            append(&log, &written);
+            let running = start(&fixture, &open, config, &stats);
+            // A segment that is not where it was written fails the sync that covers it.
+            let sent_back = || {
+                move_segments(&dir, &away);
+                logs::matching("", "a batch was not stored in the spool").len() > round
+            };
+            assert!(
+                eventually(WAIT, sent_back).await,
+                "{max_kib} KiB: no sync failed"
+            );
+            move_segments(&away, &dir);
+
+            let more = noisy("m", 20);
+            append(&log, &more);
+            written.extend(more);
+            open.store(true, Ordering::Relaxed);
+            let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &written)).await;
+            running.stop().await;
+            assert!(all_in, "{max_kib} KiB: not every line arrived in time");
+            let mut number_of = std::collections::BTreeMap::new();
+            for (message, _, seq) in numbered(&fixture) {
+                let first = number_of.entry(seq).or_insert_with(|| message.clone());
+                assert_eq!(*first, message, "{seq} is the number of two lines");
+            }
+            let seqs: Vec<u64> = number_of.keys().copied().collect();
+            assert_eq!(seqs, (1..=written.len() as u64).collect::<Vec<u64>>());
+            let in_order: Vec<String> = number_of.into_values().collect();
+            assert_eq!(in_order, written, "{max_kib} KiB: numbered out of order");
+        }
+    }
+
+    /// The spool folder v0.3.11 left on a stop with its sink down: 6 of the agent's own events
+    /// and `old-00000` to `old-00029`, none delivered.
+    const PREVIOUS_SPOOL: &[u8] = include_bytes!("../fixtures/spool-v0.3.11.q");
+
+    fn leave_previous_spool(dir: &std::path::Path) {
+        fs::create_dir_all(dir.join("version")).unwrap();
+        fs::write(dir.join("version").join("contents"), "0.8.0\n").unwrap();
+        fs::write(dir.join("recv-metadata"), [0_u8; 16]).unwrap();
+        fs::write(dir.join("0.q"), PREVIOUS_SPOOL).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_spool_an_earlier_release_left_is_sent_whether_the_spool_is_on_or_off() {
+        for on in [true, false] {
+            let fixture = Fixture::new();
+            let (open, stats) = (Arc::new(AtomicBool::new(true)), Arc::default());
+            let mut config = fixture.spooled(4096);
+            let dir = config.spool.as_ref().unwrap().dir.clone();
+            leave_previous_spool(&dir);
+            if !on {
+                config.left_over_spool = config.spool.take().map(|s| s.dir);
+            }
+            append(&fixture.log("app.log"), &lines("new", 0..5));
+            let running = start(&fixture, &open, config, &stats);
+            let all = [lines("old", 0..30), lines("new", 0..5)].concat();
+            let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &all)).await;
+            // Off, the heartbeat has no spool once what it held is sent.
+            let gone = eventually(WAIT, || {
+                stats.snapshot().spool.map(|s| s.records) == on.then_some(0)
+            });
+            assert!(gone.await, "on: {on}, {:?}", stats.snapshot());
+            running.stop().await;
+            assert!(all_in, "on: {on}, {:?}", fixture.delivered());
+            let old: Vec<(String, u64)> = numbered(&fixture)
+                .into_iter()
+                .filter(|(message, ..)| message.starts_with("old-"))
+                .map(|(message, _, seq)| (message, seq))
+                .collect();
+            let want: Vec<(String, u64)> = lines("old", 0..30).into_iter().zip(1..).collect();
+            assert_eq!(old, want, "on: {on}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn turning_the_spool_off_in_an_outage_loses_nothing_it_holds() {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        let open = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(PipelineStats::default());
+        let written = lines("held", 0..50);
+        append(&log, &written);
+        let running = start(&fixture, &open, fixture.spooled(4096), &stats);
+        let end = fs::metadata(&log).unwrap().len();
+        assert!(
+            eventually(WAIT, || fixture.stored_offsets() == [end]).await,
+            "the cursor never passed the spooled lines"
+        );
+        assert!(
+            eventually(WAIT, || stats.oldest_unread().is_some()).await,
+            "the lines on disk wait, and the oldest of them counts"
+        );
+        running.stop().await;
+        fs::remove_file(&log).unwrap();
+
+        let off = PipelineConfig {
+            left_over_spool: Some(fixture.spooled(4096).spool.unwrap().dir),
+            ..pipeline_config()
+        };
+        let running = start(&fixture, &open, off.clone(), &stats);
+        let held = || stats.snapshot().spool.is_some_and(|s| s.records == 50);
+        assert!(
+            eventually(WAIT, held).await,
+            "the heartbeat does not count what is left: {:?}",
+            stats.snapshot()
+        );
+        running.stop().await;
+        assert!(fixture.delivered().is_empty(), "the sink was down");
+
+        open.store(true, Ordering::Relaxed);
+        let running = start(&fixture, &open, off, &stats);
+        let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &written)).await;
+        running.stop().await;
+        assert!(all_in, "{:?}", fixture.delivered());
+        assert_at_least_once_in_order(&fixture.delivered(), &written);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_spool_that_will_not_open_leaves_the_cursors_held_and_says_so() {
         #[cfg(target_os = "linux")]
@@ -945,7 +1137,7 @@ mod spool {
         let fixture = Fixture::new();
         let open = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(PipelineStats::default());
-        let config = spooled(&fixture, 4096);
+        let config = fixture.spooled(4096);
         let dir = &config.spool.as_ref().unwrap().dir;
         fs::create_dir_all(dir.parent().unwrap()).unwrap();
         fs::write(dir, b"a file where the spool's folder goes").unwrap();
@@ -998,7 +1190,7 @@ mod spool {
         written.extend(lines("y", 0..5));
         append(&fixture.log("app.log"), &written);
 
-        let running = start(&fixture, &open, spooled(&fixture, 4096), &stats);
+        let running = start(&fixture, &open, fixture.spooled(4096), &stats);
         assert!(
             eventually(WAIT, || {
                 stats.snapshot().spool.is_some_and(|s| s.records >= 11)

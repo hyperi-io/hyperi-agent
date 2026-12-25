@@ -1,18 +1,21 @@
 #!/bin/sh
 # Project:   hyperi-agent
 # File:      installer/linux/test-package.sh
-# Purpose:   Installs the package in a disposable container, then tests the service and the removal
+# Purpose:   Tests the package and the tarball in a disposable container: install, service, upgrade and removal
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Runs as root in a privileged container with systemd as PID 1, or
-# OpenRC installed. $1 is the folder holding install.sh and the packages.
+# OpenRC installed, and with curl, gpg and gpgv for the tarball. $1 is the folder holding install.sh
+# and the packages, and $2 one holding the same binary packed as the next version.
 set -eu
 # A host's usual umask. Some runners hand containers 000, and the agent refuses a world-writable config.
 umask 022
 
 pkgs="${1:?the package folder}"
+next="${2:?the folder of the next version}"
+arch=$(uname -m)
 out=/var/log/hyperi-agent/out.ndjson
 
 fail() {
@@ -121,6 +124,87 @@ echo "ok: a reload keeps the agent running"
 kill -9 "${pid}"
 wait_for "p=\$(agent_pid); [ \"\$p\" -gt 0 ] && [ \"\$p\" != ${pid} ]" "the service restarts a killed agent"
 
+# Installs the package in folder $1 over the one there, as the package manager does an upgrade or a rollback.
+replace_with() {
+	if command -v dpkg >/dev/null; then
+		dpkg -i "$1/hyperi-agent_$(dpkg --print-architecture).deb"
+	elif command -v rpm >/dev/null; then
+		rpm -U --oldpackage "$1/hyperi-agent.${arch}.rpm"
+	else
+		apk add --allow-untrusted "$1/hyperi-agent_${arch}.apk"
+	fi
+}
+
+service() {
+	if [ -d /run/systemd/system ]; then
+		systemctl "$1" hyperi-agent
+	else
+		rc-service hyperi-agent "$1"
+	fi
+}
+
+# shellcheck disable=SC2016 # wait_for evaluates it.
+running='[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }'
+
+pid=$(agent_pid)
+replace_with "${next}" || fail "the upgrade failed"
+wait_for "${running}" "the service runs after an upgrade"
+[ "$(agent_pid)" != "${pid}" ] || fail "the upgrade left the old agent running"
+echo "ok: an upgrade restarts a running service"
+
+service stop
+if [ -d /run/systemd/system ]; then systemctl disable hyperi-agent; else rc-update del hyperi-agent default; fi
+replace_with "${pkgs}" || fail "the upgrade of a disabled service failed"
+sleep 3
+[ "$(agent_pid)" = 0 ] || fail "the upgrade started a service the site had stopped"
+if [ -d /run/systemd/system ]; then
+	[ "$(systemctl is-enabled hyperi-agent)" = disabled ] || fail "the upgrade enabled a service the site had disabled"
+	systemctl enable hyperi-agent
+	systemctl mask hyperi-agent
+	replace_with "${next}" || fail "the upgrade of a masked service failed"
+	[ "$(systemctl is-enabled hyperi-agent)" = masked ] || fail "the upgrade unmasked the service"
+	systemctl unmask hyperi-agent
+	replace_with "${pkgs}" || fail "the upgrade of an unmasked service failed"
+else
+	rc-update show default | grep -q hyperi-agent && fail "the upgrade enabled a service the site had disabled"
+	rc-update add hyperi-agent default
+fi
+echo "ok: an upgrade leaves a stopped, disabled or masked service as it is"
+
+service start
+wait_for "${running}" "the service starts again"
+if [ -d /run/systemd/system ]; then
+	broken=/run/systemd/system/hyperi-agent.service.d/broken.conf
+	printf '[Service]\nExecStartPre=/bin/false\n' >"${broken}"
+else
+	broken=/etc/conf.d/hyperi-agent
+	echo 'rc_need="no-such-service"' >"${broken}"
+fi
+upgrade=$(mktemp)
+if ! replace_with "${next}" >"${upgrade}" 2>&1; then
+	cat "${upgrade}" >&2
+	fail "a service that will not start failed the upgrade"
+fi
+grep -q 'the service did not restart' "${upgrade}" || fail "the upgrade does not say the service did not restart: $(cat "${upgrade}")"
+if command -v dpkg >/dev/null && [ -n "$(dpkg --audit)" ]; then fail "the upgrade left the package half installed: $(dpkg --audit)"; fi
+rm -f "${broken}" "${upgrade}"
+if [ -d /run/systemd/system ]; then systemctl daemon-reload; else rc-update -u; fi
+service restart
+wait_for "${running}" "an upgrade whose service will not start succeeds with a warning"
+
+if command -v dpkg >/dev/null; then
+	dpkg -L hyperi-agent
+elif command -v rpm >/dev/null; then
+	rpm -ql hyperi-agent
+else
+	apk info -L hyperi-agent
+fi >"${out}.files"
+for file in LICENSE THIRD-PARTY-NOTICES; do
+	grep -q "/hyperi-agent/${file}\$" "${out}.files" || fail "the package has no ${file}"
+done
+rm -f "${out}.files"
+echo "ok: the package has the agent's licence and its crates' notices"
+
 if command -v dpkg >/dev/null; then
 	dpkg -r hyperi-agent
 elif command -v rpm >/dev/null; then
@@ -132,3 +216,67 @@ fi
 pidof hyperi-agent >/dev/null && fail "the removal left the agent running"
 [ -f /etc/hyperi-agent/agent.yaml ] || fail "the removal took the site config"
 echo "ok: the removal stopped the agent and kept the config"
+
+if ! command -v sha384sum >/dev/null; then
+	echo "skip: there is no sha384sum here, which a tarball install needs"
+	exit 0
+fi
+
+# The tarball, which a distro without a package takes. install.sh carries a throwaway key here, and
+# fetches a file:// URL as it does a download, so its checks run.
+rm -f /etc/os-release
+echo 'ID=other' >/etc/os-release
+name="hyperi-agent-linux-${arch}.tar.gz"
+work=$(mktemp -d)
+signed="${work}/signed"
+mkdir -p "${signed}" "${work}/tree" "${work}/other"
+cp "${pkgs}/${name}" "${signed}/"
+(cd "${signed}" && sha384sum "${name}" >SHA384SUMS)
+for who in good bad; do
+	mkdir -m 0700 "${work}/${who}"
+	gpg --homedir "${work}/${who}" --batch --quiet --passphrase '' --quick-gen-key "${who}" ed25519 sign never
+done
+sign() {
+	rm -f "${signed}/SHA384SUMS.asc"
+	gpg --homedir "${work}/$1" --batch --quiet --armor --detach-sign -o "${signed}/SHA384SUMS.asc" "${signed}/SHA384SUMS"
+}
+key=$(gpg --homedir "${work}/good" --batch --export | base64 | tr -d '\n')
+awk -v key="${key}" '/^packaging_key="/ { print "packaging_key=" key; skip = 1; next } skip { if ($0 == "\"") skip = 0; next } { print }' \
+	"${pkgs}/install.sh" >"${work}/install.sh"
+
+# Runs install.sh on download base $2, and passes when it stops with the message $1.
+refuses() {
+	if HYPERI_AGENT_URL="$2" sh "${work}/install.sh" >"${work}/refusal" 2>&1; then
+		fail "install.sh went ahead: $1"
+	fi
+	grep -q "$1" "${work}/refusal" || fail "the refusal does not say '$1': $(cat "${work}/refusal")"
+	[ ! -e /usr/bin/hyperi-agent ] || fail "the refused install left the binary"
+	echo "ok: install.sh stops: $1"
+}
+
+sign bad
+refuses "no good signature" "file://${signed}"
+sign good
+printf 'x' >>"${signed}/${name}"
+refuses "doesn't match its signed checksum" "file://${signed}"
+cp "${pkgs}/${name}" "${signed}/${name}"
+
+# Root runs scripts from the unpacked folder, so another user must never own it.
+tar -xzf "${pkgs}/${name}" -C "${work}/tree"
+[ "$(stat -c '%u %g' "${work}/tree" "${work}/tree/postinstall.sh" | sort -u)" = "0 0" ] || fail "the tarball holds files that are not root's"
+[ -f "${work}/tree/LICENSE" ] && [ -f "${work}/tree/THIRD-PARTY-NOTICES" ] || fail "the tarball has no licence files"
+# shellcheck disable=SC2016 # preinstall.sh evaluates it.
+printf 'echo "unpacked as uid $(stat -c %%u "$(dirname "$0")") $(stat -c %%u "$0")"\nexit 1\n' >"${work}/tree/preinstall.sh"
+chown -R 1001:1001 "${work}/tree"
+tar -czf "${work}/other/${name}" -C "${work}/tree" .
+refuses "unpacked as uid 0 0" "${work}/other"
+
+HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "the signed tarball did not install"
+wait_for "${running}" "the service runs after a signed tarball install"
+sh "${work}/install.sh" --uninstall || fail "the tarball's removal failed"
+for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent; do
+	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"
+done
+pidof hyperi-agent >/dev/null && fail "the tarball's removal left the agent running"
+[ -f /etc/hyperi-agent/agent.yaml ] || fail "the tarball's removal took the site config"
+echo "ok: --uninstall removes a tarball install and keeps the config"

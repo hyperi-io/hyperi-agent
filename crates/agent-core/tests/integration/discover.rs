@@ -17,19 +17,22 @@ use agent_core::config::{
     DiscoverSection, FileSection, IdentitySection, SelectionKeyword, ServiceOverride,
     ServiceSelection, SourceSection, StartSection,
 };
+use agent_core::cursor::{Cursors, StoredCursors, StreamId};
 use agent_core::discover::{
     BuildSource, Installed, LogSource, Logs, Service, ServicesSource, discover,
 };
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
-use agent_core::source::Source;
+use agent_core::source::{Source, SourceCtx, SourceError};
+use agent_core::source_stats::SourceRegistry;
 
 use crate::common::{Fixture, WAIT, agent, append, eventually, host, pipeline_config};
 
 /// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
 /// each, `log_dir = <dir>` lines in that config naming where its logs go, a `part = <name>`
 /// line naming the log when it is not `main`, and a `refused = <why>` line per path the
-/// config names that the service would not read.
+/// config names that the service would not read. Looking for it panics while a `panic` file is
+/// there.
 struct DirService {
     root: PathBuf,
 }
@@ -40,6 +43,7 @@ impl Service for DirService {
     }
 
     fn installed(&self) -> Result<Vec<Installed>, String> {
+        assert!(!self.root.join("panic").exists(), "a parser gave up");
         let list = fs::read_to_string(self.root.join("installed"))
             .map_err(|_| "no install marker".to_owned())?;
         Ok(list
@@ -272,6 +276,10 @@ fn discovering(root: &Path) -> ServicesSource {
 }
 
 fn run(fixture: &Fixture, discovered: ServicesSource) -> crate::common::Running {
+    run_all(fixture, vec![Arc::new(discovered)])
+}
+
+fn run_all(fixture: &Fixture, sources: Vec<Arc<dyn Source>>) -> crate::common::Running {
     let sink = FileSink::new(NdjsonFile::new(
         fixture.out(),
         Rotation {
@@ -279,11 +287,7 @@ fn run(fixture: &Fixture, discovered: ServicesSource) -> crate::common::Running 
             keep: 1,
         },
     ));
-    fixture.start_sources(
-        vec![Arc::new(discovered)],
-        Arc::new(sink),
-        pipeline_config(),
-    )
+    fixture.start_sources(sources, Arc::new(sink), pipeline_config())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -303,22 +307,144 @@ async fn a_rescan_restarts_a_service_whose_logs_changed_and_stops_one_that_went(
     fs::write(root.join("default.conf"), conf(&[&one])).unwrap();
     fs::write(root.join("installed"), "-\n").unwrap();
     append(&one.join("app.log"), &["first".into()]);
-    let running = run(&fixture, discovering(&root));
+    let other = FileTailSource::new(fixture.tail_config("*.log"));
+    let running = run_all(
+        &fixture,
+        vec![Arc::new(discovering(&root)), Arc::new(other)],
+    );
     assert!(eventually(Duration::from_secs(10), || fixture.delivered() == ["first"]).await);
-    // The restart starts after the first line only once its cursor (offset 6, past "first\n") is
-    // stored.
+    // A restart takes its cursor from memory, which has it only after the file does. Commits go
+    // one at a time, so another source's later one shows the first line's (offset 6) is there.
     assert!(eventually(WAIT, || fixture.stored_offsets().contains(&6)).await);
+    append(&fixture.log("other.log"), &["other-line".into()]);
+    assert!(eventually(WAIT, || fixture.stored_offsets().contains(&11)).await);
 
     fs::write(root.join("default.conf"), conf(&[&one, &two])).unwrap();
     append(&two.join("app.log"), &["second".into()]);
-    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 2).await);
+    assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
 
     fs::write(root.join("installed"), "").unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
     append(&one.join("app.log"), &["after it went".into()]);
     tokio::time::sleep(Duration::from_secs(1)).await;
     running.stop().await;
-    assert_eq!(fixture.delivered(), vec!["first", "second"]);
+    assert_eq!(fixture.delivered(), vec!["first", "other-line", "second"]);
+}
+
+/// A child that runs until shutdown, or fails at once when its log is named `fails`.
+struct Child(String);
+
+impl Source for Child {
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn owns(&self, _stream: &StreamId) -> bool {
+        false
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> tokio::task::JoinHandle<Result<(), SourceError>> {
+        let name = self.0.clone();
+        tokio::spawn(async move {
+            if name.ends_with("fails") {
+                return Err(SourceError {
+                    source_name: name,
+                    message: "journalctl ended".into(),
+                });
+            }
+            ctx.registry.source(&name).note_read();
+            ctx.shutdown.cancelled().await;
+            ctx.registry.source(&name).note_dropped();
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_rescan_has_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("installed"), "a\nb\n").unwrap();
+    fs::write(root.join("a.conf"), "log_dir = /x\npart = reads\n").unwrap();
+    fs::write(
+        root.join("b.conf"),
+        "log_dir = /x\npart = fails\nrefused = /x/e.log not read\n",
+    )
+    .unwrap();
+    let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
+    let build: BuildSource = Arc::new(|section: &SourceSection| {
+        let child: Arc<dyn Source> = Arc::new(Child(section.name().to_owned()));
+        Ok(child)
+    });
+    let registry = Arc::new(SourceRegistry::default());
+    let count = |name: &str| {
+        let stats = registry.find(name);
+        stats.map(|stats| stats.snapshot(name))
+    };
+    let start = |rescan: Duration| {
+        let source = ServicesSource::new(
+            services.clone(),
+            listed(),
+            rescan,
+            Arc::clone(&build),
+            HashSet::new(),
+        );
+        let (out, _receiver) = tokio::sync::mpsc::channel(1);
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let task = source.spawn(SourceCtx {
+            cursors: Cursors::new(),
+            stored: StoredCursors::default(),
+            out,
+            shutdown: shutdown.clone(),
+            start_no: 1,
+            registry: Arc::clone(&registry),
+        });
+        (task, shutdown)
+    };
+
+    // The rescan is longer than the test waits, so only the failure itself can be what is noted.
+    let (task, shutdown) = start(WAIT * 10);
+    let noted = || count("testsvc-b-fails").is_some_and(|s| s.errors > 0);
+    assert!(eventually(WAIT, noted).await);
+    let reads = count("testsvc-a-reads").unwrap();
+    assert_eq!((reads.read, reads.dropped), (1, 0), "still running");
+    assert_eq!(
+        count("discover").and_then(|s| s.last_error).as_deref(),
+        Some("testsvc-b: /x/e.log not read"),
+        "a log not read is said by the running agent"
+    );
+    shutdown.cancel();
+    let ended = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert!(ended.is_ok(), "{ended:?}");
+
+    let (task, _shutdown) = start(Duration::from_millis(50));
+    let ended = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(ended.unwrap_err().source_name, "testsvc-b-fails");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_panic_while_looking_for_services_leaves_those_found_running() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    let logs = root.join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(
+        root.join("default.conf"),
+        format!("log_dir = {}\n", logs.display()),
+    )
+    .unwrap();
+    fs::write(root.join("installed"), "-\n").unwrap();
+    append(&logs.join("app.log"), &["before".into()]);
+    let running = run(&fixture, discovering(&root));
+    assert!(eventually(WAIT, || fixture.delivered() == ["before"]).await);
+
+    fs::write(root.join("panic"), "").unwrap();
+    // Several rescans pass at 50 ms each.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    append(&logs.join("app.log"), &["after".into()]);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), ["before", "after"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

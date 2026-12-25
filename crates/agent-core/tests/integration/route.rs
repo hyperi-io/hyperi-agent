@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,6 +29,8 @@ use hickory_proto::rr::rdata::A;
 use hickory_proto::rr::{RData, Record as DnsRecord, RecordType};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+#[cfg(target_os = "linux")]
+use tokio::net::TcpStream;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
@@ -37,13 +39,15 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::{RootCertStore, ServerConfig};
 
+#[cfg(target_os = "linux")]
+use crate::common::WAIT;
 use crate::common::eventually;
 
 /// DNS answers, a gateway and the network's facts, as the test sets them. Loopback has one
 /// address, so a port stands in for each host.
 #[derive(Default)]
 struct TestNet {
-    answers: Mutex<HashMap<&'static str, SocketAddr>>,
+    answers: Mutex<HashMap<&'static str, Vec<SocketAddr>>>,
     gateway: Mutex<Option<Gateway>>,
     link: Mutex<Link>,
 }
@@ -52,7 +56,7 @@ impl TestNet {
     fn answer(&self, name: &'static str, address: Option<SocketAddr>) {
         let mut answers = self.answers.lock().unwrap();
         match address {
-            Some(address) => answers.insert(name, address),
+            Some(address) => answers.insert(name, vec![address]),
             None => answers.remove(name),
         };
     }
@@ -73,11 +77,9 @@ impl Net for TestNet {
     }
 
     fn resolve<'a>(&'a self, host: &'a str, _port: u16) -> ResolveFuture<'a> {
-        let answer = self.answers.lock().unwrap().get(host).copied();
+        let answer = self.answers.lock().unwrap().get(host).cloned();
         Box::pin(async move {
-            answer
-                .map(|a| vec![a])
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no {host}")))
+            answer.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no {host}")))
         })
     }
 }
@@ -167,12 +169,24 @@ async fn tls_server_with(
 #[derive(Default)]
 struct Recorder {
     batches: AtomicUsize,
+    /// Answers at the deadline, as a collector that takes too long does.
+    hangs: AtomicBool,
 }
 
 impl Sink for Recorder {
-    fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
+    fn deliver<'a>(&'a self, _: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
         self.batches.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Delivery::Delivered })
+        let hangs = self.hangs.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if hangs {
+                tokio::time::sleep_until(deadline).await;
+                return Delivery::Retry {
+                    after: None,
+                    reason: "timed out".into(),
+                };
+            }
+            Delivery::Delivered
+        })
     }
 }
 
@@ -452,6 +466,95 @@ async fn the_tls_proof_uses_the_sinks_profile() {
             assert!(reason.contains("TLS proof"), "{profile}: {reason}");
             assert_eq!(recorder.batches.load(Ordering::SeqCst), 0, "{profile}");
         }
+    }
+}
+
+#[tokio::test]
+async fn one_answer_that_takes_too_long_leaves_the_route_where_it_was() {
+    let rig = Rig::new().await;
+    rig.dns("internal.test", Some("internal"));
+    rig.dns("external.test", Some("external"));
+    assert_eq!(rig.send().await, Delivery::Delivered);
+    rig.internal.hangs.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let slow = rig.sink.deliver(&[record()], deadline).await;
+    assert_matches!(slow, Delivery::Retry { .. });
+    rig.internal.hangs.store(false, Ordering::SeqCst);
+    let moved = tokio::time::timeout(Duration::from_secs(1), rig.sink.ready()).await;
+    assert!(moved.is_err(), "the collector still accepts connections");
+    assert_eq!(rig.send().await, Delivery::Delivered);
+    assert_eq!(rig.sent(), (3, 0));
+}
+
+/// A listener whose queue is full, so a connect to it gets no answer, as at an address that drops
+/// packets. It stays so while the streams are held. Linux drops the connect, where Windows and
+/// macOS may refuse it.
+#[cfg(target_os = "linux")]
+async fn silent() -> (SocketAddr, tokio::net::TcpListener, Vec<TcpStream>) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut held = Vec::new();
+    while let Ok(connected) =
+        tokio::time::timeout(Duration::from_millis(500), TcpStream::connect(address)).await
+    {
+        held.push(connected.unwrap());
+    }
+    (address, listener, held)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_address_or_a_proof_that_never_answers_leaves_the_next_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hole, _listener, _held) = silent().await;
+    let collector = tls_server(dir.path(), "collector", "office.test")
+        .await
+        .address;
+    // Accepts a connection and never says a word of TLS.
+    let mute = serve(None).await.address;
+    let pin = json!([dir.path().join("collector.pem")]);
+    let checked = json!({ "gateway_mac": ["00:11:22:33:44:55"], "subnets": ["127.0.0.0/8"] });
+    // (the route's proof keys, the name's addresses, the proof it passes)
+    let cases = [
+        (
+            json!({ "proof": "verified", "pin": pin }),
+            vec![hole, collector],
+            "verified",
+        ),
+        (
+            json!({ "checked": checked }),
+            vec![hole, collector],
+            "checked",
+        ),
+        (
+            json!({ "pin": pin, "checked": checked }),
+            vec![mute],
+            "checked",
+        ),
+    ];
+    for (proof, addresses, want) in cases {
+        let mut route = json!({
+            "name": "office",
+            "dns": { "fallback": [] },
+            "sink": { "type": "syslog", "address": "office.test:514", "transport": "tcp" },
+        });
+        let keys = proof.as_object().unwrap().clone();
+        route.as_object_mut().unwrap().extend(keys);
+        let section: RoutesSection = serde_json::from_value(json!({ "routes": [route] })).unwrap();
+        let recorder = Arc::new(Recorder::default());
+        let build = |_: &SinkSection, _: Option<Proven>| Ok(Arc::clone(&recorder) as Arc<dyn Sink>);
+        let net = office();
+        net.answers.lock().unwrap().insert("office.test", addresses);
+        let timing = Timing {
+            probe: Duration::from_secs(4),
+            ..Timing::default()
+        };
+        let sink = RoutedSink::new(&section, &build, net as _, timing).unwrap();
+        let answer = sink.deliver(&[record()], Instant::now() + WAIT).await;
+        assert_eq!(answer, Delivery::Delivered, "{proof}");
+        assert_eq!(sink.state().unwrap()["proof"], want, "{proof}");
     }
 }
 
@@ -770,7 +873,7 @@ async fn resolver(answer: Answer) -> Resolver {
 }
 
 /// The body of one HTTP/1.1 request.
-async fn request_body(stream: &mut (impl AsyncRead + Unpin)) -> Option<Vec<u8>> {
+pub async fn request_body(stream: &mut (impl AsyncRead + Unpin)) -> Option<Vec<u8>> {
     let mut read = Vec::new();
     let mut chunk = [0u8; 1024];
     loop {

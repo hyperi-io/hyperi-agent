@@ -106,8 +106,8 @@ impl Found {
     }
 
     /// The logs whose folders pass the log folder check, or the reasons there are none.
-    /// `read` is what reading the config passed over. Every target passed over is named in
-    /// `refused`, beside the logs that were found.
+    /// `read` is what reading the config passed over. All of it, and every target passed over, is
+    /// named in `refused` beside the logs that were found.
     ///
     /// # Errors
     ///
@@ -145,6 +145,7 @@ impl Found {
         }
         let mut named = self.passed;
         named.extend(refused);
+        named.extend(notes);
         Ok(Logs {
             sources: self.logs,
             refused: named,
@@ -464,6 +465,7 @@ mod tests {
                 "config file /v/x.conf not read",
                 "access log /v/open/a.log not read: its folder fails the log folder check: /v/open is open",
                 "error log /v/open/new/e.log not read: its folder fails the log folder check: /v/open is open",
+                "a note",
             ]
         );
 

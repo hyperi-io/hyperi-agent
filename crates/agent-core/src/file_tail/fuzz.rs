@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use bytes::Bytes;
 use serde_json::json;
@@ -93,18 +94,13 @@ pub fn container(data: &[u8]) {
 pub fn position(data: &[u8]) {
     let cursor = Cursor(Bytes::copy_from_slice(data));
     if let Some(position) = decode_position(&cursor) {
+        assert_eq!(
+            encode_position(&position),
+            cursor,
+            "a position encodes to the bytes it came from"
+        );
         match position.head {
             Some(head) => {
-                let again = encode_position(
-                    position.offset,
-                    head,
-                    position.tail,
-                    position.names.as_ref(),
-                );
-                assert_eq!(
-                    again, cursor,
-                    "a position encodes to the bytes it came from"
-                );
                 let _ = head.matches(data);
             }
             None => assert_eq!(data.len(), 8),
@@ -159,7 +155,10 @@ pub fn lines(data: &[u8]) {
         consumed: 0,
         partial: body.to_vec(),
         skipping: false,
-        idle_polls: 0,
+        grew_at: Instant::now(),
+        padding: 0,
+        mark: (0, Head::of(b"")),
+        rewrites: 0,
         index: None,
         first: 0,
         pending: None,
