@@ -23,6 +23,6 @@ $processes = Get-CimInstance Win32_Process | Sort-Object CreationDate
 
 # A self-hosted runner can have other work on it.
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { exit }
-# Ending the runner's own processes would lose the log too.
-$processes | Where-Object { $_.CreationDate -gt $began -and $_.ProcessId -ne $PID -and $_.Name -notlike 'Runner.*' } |
+# Ending the runner's own processes would lose the log too, and ending this one's console host would end it.
+$processes | Where-Object { $_.CreationDate -gt $began -and $PID -notin $_.ProcessId, $_.ParentProcessId -and $_.Name -notlike 'Runner.*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

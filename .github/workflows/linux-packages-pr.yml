@@ -12,6 +12,11 @@ name: Linux packages (pull request)
     branches: [main]
     paths:
       - "installer/linux/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "crates/*/Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
       - ".github/workflows/linux-packages.yml"
       - ".github/workflows/linux-packages-pr.yml"
 

@@ -15,6 +15,8 @@ name: FIPS (pull request)
       - "Cargo.toml"
       - "crates/*/Cargo.toml"
       - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "crates/agent-core/src/fips.rs"
       - ".github/workflows/fips.yml"
       - ".github/workflows/fips-pr.yml"
 

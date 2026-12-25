@@ -56,22 +56,26 @@ function Set-UpdateSetting([string] $name, $value) {
 function Start-UpdateTask {
     $before = (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastRunTime
     Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+    $script:restart = (Get-Date).AddSeconds(15)
     return $before
 }
 
-# Task Scheduler on Windows Server 2022 drops a start made within about a minute of the task's last
-# run, whatever its settings, so a task that has not run in 15 s is started again. A retry only
-# fires while LastRunTime is unchanged.
+# Whether the task has run since `$before`. Task Scheduler on Windows Server 2022 drops a start made
+# within about a minute of the task's last run, whatever its settings, so a task that has not run in
+# 15 s is started again.
+function Test-UpdateTaskRan($before) {
+    if ((Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastRunTime -ne $before) { return $true }
+    if ((Get-Date) -gt $script:restart) {
+        Write-Host 'retry: starting the task again'
+        Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
+        $script:restart = (Get-Date).AddSeconds(15)
+    }
+    return $false
+}
+
 function Wait-UpdateTask($before) {
-    $script:restart = (Get-Date).AddSeconds(15)
     WaitFor {
-        $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
-        if ($info.LastRunTime -eq $before -and (Get-Date) -gt $script:restart) {
-            Write-Host 'retry: starting the task again'
-            Start-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
-            $script:restart = (Get-Date).AddSeconds(15)
-        }
-        $info.LastRunTime -ne $before -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
+        (Test-UpdateTaskRan $before) -and (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').State -eq 'Ready'
     } 900 'the update task ran'
     return (Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update').LastTaskResult
 }
@@ -188,7 +192,7 @@ Write-Feed $updateKey @{ rollout = $stages }
 $started = Get-Date
 $before = Start-UpdateTask
 try {
-    WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion for bucket 0"
+    WaitFor { (Test-UpdateTaskRan $before) -and (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion for bucket 0"
 } catch {
     $info = Get-ScheduledTaskInfo -TaskPath '\HyperI\' -TaskName 'Agent update'
     Write-Host "task: last run $($info.LastRunTime), result $($info.LastTaskResult), installed $(Get-AgentVersion), service $((Get-Service $Service -ErrorAction SilentlyContinue).Status)"
@@ -251,7 +255,7 @@ Write-Feed $updateKey
 $started = Get-Date
 Stop-Process -Name hyperi-agent -Force
 $before = Start-UpdateTask
-WaitFor { (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion again"
+WaitFor { (Test-UpdateTaskRan $before) -and (Get-AgentVersion) -eq $SecondVersion -and (Get-Service $Service -ErrorAction SilentlyContinue).Status -eq 'Running' } 600 "the task installs $SecondVersion again"
 $waited = [int]((Get-Date) - $started).TotalSeconds
 Check ($waited -ge 60) "the task waited for the crashed service before it installed ($waited s)"
 Stop-Service $Service
