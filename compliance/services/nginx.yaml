@@ -7,20 +7,20 @@
 #
 # https://nginx.org/en/docs/http/ngx_http_ssl_module.html, and https://nginx.org/en/CHANGES for the
 # versions. nginx sets the version range itself, so OpenSSL's own MinProtocol doesn't count, and an
-# ssl_conf_command is applied after the rest. A server in a mail block turns TLS on with starttls.
-# Red Hat's builds for 8 and 9 up to 1.24 follow OpenSSL where ssl_protocols isn't set (their patch
-# Enable-TLSv1.3-by-default). nginx.org's builds for the same hosts have ngx in the release.
+# ssl_conf_command is applied after the rest.
 
 schema: 1
 id: nginx
 name: nginx
 packages: [nginx, nginx-core, nginx-full, nginx-light, nginx-extras]
+processes: [nginx]
 config:
   - path: /etc/nginx/nginx.conf
   - path: /usr/local/nginx/conf/nginx.conf
   - path: /usr/local/etc/nginx/nginx.conf
 format: nginx
 each: server
+# A server in a mail block turns TLS on with starttls.
 when:
   - { key: listen, word: [ssl, quic] }
   - { key: ssl, is: ["on"] }
@@ -28,6 +28,8 @@ when:
 listener: { key: listen, default: default_server, before: "1.29.2", checks: [tls.versions] }
 live: { address: listen, word: ssl, port: 80, name: server_name }
 checks:
+  # Red Hat's builds for 8 and 9 up to 1.24 follow OpenSSL where ssl_protocols isn't set (their patch
+  # Enable-TLSv1.3-by-default). nginx.org's builds for the same hosts have ngx in the release.
   tls.versions:
     - key: ssl_protocols
       unread: [ssl_conf_command Protocol, ssl_conf_command MinProtocol, ssl_conf_command MaxProtocol]

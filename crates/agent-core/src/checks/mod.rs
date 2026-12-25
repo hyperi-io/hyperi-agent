@@ -45,6 +45,7 @@ pub use spec::{
 pub use version::Version;
 
 use defaults::Defaults;
+use facts::{Fact, Found, Unreadable};
 use names::{Index, NameRows, clean};
 use profile::Profile;
 
@@ -94,6 +95,36 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Drops the groups only TLS 1.3 uses from each library in `facts` that has it off, as one left
+    /// in could meet a rule that asks for it.
+    pub fn drop_unused_groups(&self, facts: &mut [Fact]) {
+        let library = |fact: &Fact| (fact.target.id.clone(), fact.target.version.clone());
+        // Whether each library may use TLS 1.3 at either end.
+        let mut may_use = BTreeMap::new();
+        for fact in facts.iter().filter(|fact| fact.check == "tls.versions") {
+            *may_use.entry(library(fact)).or_insert(false) |= match &fact.found {
+                Found::Values(values) => values.iter().any(|version| version == "TLSv1.3"),
+                Found::Off => false,
+                Found::Unreadable(_) => true,
+            };
+        }
+        for fact in facts.iter_mut().filter(|fact| fact.check == "tls.groups") {
+            if may_use.get(&library(fact)) != Some(&false) {
+                continue;
+            }
+            // The names give OpenSSL's versions alone. GnuTLS takes ffdhe in any version of TLS.
+            let version = (fact.target.id.as_str() == service::OPENSSL)
+                .then(|| Version::new(&fact.target.version))
+                .flatten();
+            if let Found::Values(values) = &mut fact.found {
+                values.retain(|name| self.names.is_in_tls12(name, version.as_ref()));
+                if values.is_empty() {
+                    fact.found = Found::Unreadable(Unreadable::Error);
+                }
+            }
+        }
+    }
+
     /// The data compiled into this build.
     ///
     /// # Errors

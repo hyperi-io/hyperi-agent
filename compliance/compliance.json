@@ -6192,6 +6192,13 @@
         "apache2",
         "apache2-bin"
       ],
+      "processes": [
+        "httpd",
+        "apache2",
+        "httpd-prefork",
+        "httpd-worker",
+        "httpd-event"
+      ],
       "config": [
         {
           "path": "/etc/httpd/conf/httpd.conf"
@@ -6368,6 +6375,9 @@
         "nginx-full",
         "nginx-light",
         "nginx-extras"
+      ],
+      "processes": [
+        "nginx"
       ],
       "config": [
         {
@@ -6598,6 +6608,9 @@
         "postgresql17",
         "postgresql16",
         "postgresql"
+      ],
+      "processes": [
+        "postgres"
       ],
       "owners": [
         "postgres"

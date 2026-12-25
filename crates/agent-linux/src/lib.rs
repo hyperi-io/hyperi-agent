@@ -19,6 +19,8 @@ pub mod net;
 pub mod notify;
 #[cfg(target_os = "linux")]
 pub mod packages;
+#[cfg(target_os = "linux")]
+mod processes;
 pub mod services;
 #[cfg(unix)]
 mod site;
@@ -175,6 +177,11 @@ impl Platform for LinuxPlatform {
     #[cfg(target_os = "linux")]
     fn packages(&self, names: &[&str]) -> Result<Packages, Unreadable> {
         packages::installed(names)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_running(&self, names: &[String]) -> bool {
+        processes::is_running(names)
     }
 
     fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {

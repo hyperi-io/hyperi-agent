@@ -16,6 +16,13 @@
       "maxItems": 32,
       "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$" }
     },
+    "processes": {
+      "description": "The names its processes run under, at most 15 characters each as Linux keeps no more. One that runs outside a container while no config is found gives each check `not_found`.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,14}$" }
+    },
     "owners": { "description": "Accounts besides root's that a config and what it includes can belong to, as the service's own.", "$ref": "#/$defs/words" },
     "config": {
       "description": "Where the config is. Each one there is read, and each copy is a service of its own.",

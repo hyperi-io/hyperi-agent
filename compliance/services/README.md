@@ -15,6 +15,7 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 
 - A config, each file it includes and each folder above them belong to root or to an account in `owners`, and nobody else can write to them. A certificate is read whoever owns it.
 - An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep. A file that is being read isn't read again from inside itself.
+- A service whose config isn't found gives each check `not_found` while one of its `processes` runs outside a container.
 - A pattern that matches nothing is no fault, nor is a path that `IncludeOptional` or `include_if_exists` names. Any other path that isn't there is.
 - A part that wasn't read adds its reason to each check, beside the values that were set. No default stands in then, and nothing is `off`, as that part could say otherwise.
 

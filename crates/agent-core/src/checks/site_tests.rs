@@ -243,6 +243,7 @@ fn the_service_check_in_the_docs_works_as_printed() {
             overrides: &BTreeMap::new(),
             files: &OneText(text),
             packages: &|_| Err(Unreadable::Error),
+            is_running: &|_| false,
         };
         let checks = checks(&[read]);
         assert_eq!(site_facts(&checks, &TestHost), []);

@@ -6,13 +6,13 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # https://www.postgresql.org/docs/18/runtime-config-connection.html, and the pages of 14 and 17 for
-# what changed. A switch takes the start of a word, so `t` is on. Alpine names the data folder on the
-# command line. Debian's postgresql and openSUSE's postgresql-server are empty packages
-# with a version of their own, so the numbered ones come first.
+# what changed. A switch takes the start of a word, so `t` is on.
 
 schema: 1
 id: postgresql
 name: PostgreSQL
+# Debian's postgresql and openSUSE's postgresql-server are empty packages with a version of their
+# own, so the numbered ones come first.
 packages:
   - postgresql18-server
   - postgresql17-server
@@ -31,12 +31,14 @@ packages:
   - postgresql17
   - postgresql16
   - postgresql
+processes: [postgres]
 owners: [postgres]
 config:
   - { path: /etc/postgresql/*/*/postgresql.conf, version: 1 }
   - { path: /var/lib/pgsql/*/data/postgresql.conf, version: 1 }
   - { path: /var/lib/pgsql/data/postgresql.conf, version: PG_VERSION }
   - { path: /var/lib/postgresql/*/data/postgresql.conf, version: 1 }
+  # Alpine names the data folder on the command line.
   - { path: /etc/postgresql*/postgresql.conf, folder: /var/lib/postgresql/*/data, version: PG_VERSION }
 format: key-value
 when:

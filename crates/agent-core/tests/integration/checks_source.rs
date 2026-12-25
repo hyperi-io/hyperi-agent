@@ -498,6 +498,15 @@ async fn a_sites_own_check_is_judged_beside_the_tls_checks() {
     running.stop().await;
 }
 
+/// Frees the host's threads when a test ends, as its runtime waits for them after a panic too.
+struct Freed<'a>(&'a FakeHost);
+
+impl Drop for Freed<'_> {
+    fn drop(&mut self) {
+        self.0.set_stuck(None);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_scan_that_hangs_is_told_at_every_interval_and_no_other_starts_until_it_ends() {
     for read in ["setup", "settings"] {
@@ -516,10 +525,15 @@ async fn a_scan_that_hangs_is_told_at_every_interval_and_no_other_starts_until_i
             });
             (sent, shutdown, task)
         };
+        let _freed = Freed(&rig.host);
+        // The clock moves once, to where the scan is due, as its limit runs while its thread starts.
         let hangs = async || {
+            // The source sets its next scan by the clock as it first runs.
+            tokio::task::yield_now().await;
+            tokio::time::advance(Duration::from_secs(3_600)).await;
             while rig.host.held() == 0 {
                 tokio::task::yield_now().await;
-                tokio::time::advance(Duration::from_millis(10)).await;
+                std::thread::sleep(Duration::from_millis(1));
             }
         };
         let told = |envelope: Option<Envelope>| {

@@ -420,6 +420,7 @@ impl Runner {
         if on {
             facts = self.source.platform.check_facts(&request);
             if set == Set::Tls {
+                self.shared.drop_unused_groups(&mut facts);
                 facts.extend(self.on_host(|host| host.facts(&self.shared, &facts)));
             } else {
                 let own =
@@ -471,6 +472,7 @@ impl Runner {
             overrides: &self.source.settings.overrides,
             files: &HostFiles,
             packages: &|names| self.source.platform.packages(names),
+            is_running: &|names| self.source.platform.is_running(names),
         })
     }
 

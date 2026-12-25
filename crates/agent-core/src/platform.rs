@@ -303,6 +303,11 @@ pub trait Platform: Send + Sync {
         Err(Unreadable::Error)
     }
 
+    /// Whether a process of one of `names` runs on the host itself, and not in a container.
+    fn is_running(&self, _names: &[String]) -> bool {
+        false
+    }
+
     /// Whether an administrator alone can change `path` and what it hangs from, the agent's own
     /// account left out. The checks run only while this holds for the config and the program.
     ///

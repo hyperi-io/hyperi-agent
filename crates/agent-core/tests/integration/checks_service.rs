@@ -180,6 +180,7 @@ fn a_sites_check_reads_each_copy_of_a_service() {
             overrides: &BTreeMap::new(),
             files: &Held::deserialize(&files).unwrap(),
             packages: &|_| Err(Unreadable::Error),
+            is_running: &|_| false,
         };
         host.setting(service, None, "port")
     };
@@ -385,6 +386,7 @@ fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<St
                 vec![package("1.28.0")],
             )]))
         },
+        is_running: &|names| names.contains(&"nginx".to_owned()),
     };
     let facts = host.facts(&shared, os).into_iter().map(|fact| {
         let Target {
@@ -418,6 +420,14 @@ fn a_detected_service_has_its_config_version_and_library() {
     let versions = versions.replace("/etc/nginx/", "/opt/");
     assert!(is_told(&facts, &versions), "{facts:#?}");
 
+    // One that runs where discovery can't place it is told of, and a site can say where it is.
+    let unplaced = || vec![FoundService("nginx", vec![])];
+    let facts = on_host(unplaced(), &[], None);
+    let lost = "nginx 1.28.0  tls.versions Unreadable(NotFound)";
+    assert!(is_told(&facts, lost), "{facts:#?}");
+    let facts = on_host(unplaced(), &[], Some("/opt/nginx.conf"));
+    assert!(is_told(&facts, &versions), "{facts:#?}");
+
     // Groups that nginx leaves alone are the library's, where one fact says what those are.
     let of = |found: Found| {
         let id = TargetId::new("os-openssl").unwrap();
@@ -446,9 +456,72 @@ fn a_detected_service_has_its_config_version_and_library() {
 }
 
 #[test]
+fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
+    let shared = Shared::built_in().unwrap();
+    let of = |id: &str, version: &str, check: &str, found: Found| {
+        let mut target = Target::new(TargetId::new(id).unwrap(), id.to_owned(), Kind::Os);
+        target.version = version.to_owned();
+        Fact::new(target, check, Method::Config, found)
+    };
+    let fact = |version: &str, check: &str, found: Found| of("os-openssl", version, check, found);
+    let values = |names: &str| Found::Values(names.split(' ').map(str::to_owned).collect());
+    let (all, error) = (
+        "X25519MLKEM768 x25519",
+        Found::Unreadable(Unreadable::Error),
+    );
+    // (what the library's versions are, its groups, what is left of them)
+    for (versions, groups, left) in [
+        (vec![values("TLSv1.2")], all, values("x25519")),
+        (
+            vec![values("TLSv1.2"), values("TLSv1.1")],
+            all,
+            values("x25519"),
+        ),
+        (vec![values("TLSv1.2")], "p384_mlkem1024", error),
+        (vec![values("TLSv1.3 TLSv1.2")], all, values(all)),
+        // One end of the two still has it.
+        (vec![values("TLSv1.2"), values("TLSv1.3")], all, values(all)),
+        (
+            vec![Found::Unreadable(Unreadable::NotSet)],
+            all,
+            values(all),
+        ),
+        (vec![], all, values(all)),
+    ] {
+        let mut facts: Vec<Fact> = (versions.iter())
+            .map(|found| fact("3.5.5", "tls.versions", found.clone()))
+            .collect();
+        facts.push(fact("3.5.5", "tls.groups", values(groups)));
+        // A second copy of the library stands alone.
+        facts.push(fact("1.1.1", "tls.groups", values(all)));
+        shared.drop_unused_groups(&mut facts);
+        let told: Vec<&Found> = (facts.iter())
+            .filter(|fact| fact.check == "tls.groups")
+            .map(|fact| &fact.found)
+            .collect();
+        assert_eq!(told, [&left, &values(all)], "{versions:?} {groups}");
+    }
+
+    // OpenSSL takes ffdhe before TLS 1.3 from 4.0 on, and GnuTLS always has.
+    for (id, version, left) in [
+        ("os-openssl", "3.5.5", "x25519"),
+        ("os-openssl", "4.0.0", "x25519 ffdhe3072"),
+        ("os-openssl", "", "x25519 ffdhe3072"),
+        ("os-gnutls", "3.8.9", "x25519 ffdhe3072"),
+    ] {
+        let mut facts = [
+            of(id, version, "tls.versions", values("TLSv1.2")),
+            of(id, version, "tls.groups", values("x25519 ffdhe3072")),
+        ];
+        shared.drop_unused_groups(&mut facts);
+        assert_eq!(facts[1].found, values(left), "{id} {version}");
+    }
+}
+
+#[test]
 fn a_service_that_is_not_here_or_has_no_config_is_told_apart() {
     let none: Vec<String> = Vec::new();
-    let not_here = vec![FoundService("nginx", vec![])];
+    let not_here = vec![FoundService("postgresql", vec![])];
     assert_eq!(on_host(not_here, &[], None), none);
     let no_entry = vec![FoundService("bind", vec![(None, Ok("/x"))])];
     assert_eq!(on_host(no_entry, &[], None), none);

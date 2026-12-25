@@ -438,6 +438,7 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
             overrides: &BTreeMap::new(),
             files: &OneText(text.clone().leak()),
             packages: &|_| Ok(Packages::new()),
+            is_running: &|_| false,
         };
         let facts = host.facts(&shared, &[]).into_iter();
         facts

@@ -40,7 +40,7 @@ const MAX_ADDRESSES: usize = 64;
 const VERSIONS_CHECK: &str = "tls.versions";
 const GROUPS_CHECK: &str = "tls.groups";
 /// The target of the library that services use.
-const OPENSSL: &str = "os-openssl";
+pub(super) const OPENSSL: &str = "os-openssl";
 /// The address of a server that names none.
 const NO_ADDRESS: &str = "*:80";
 
@@ -56,6 +56,9 @@ pub struct Service {
     pub name: String,
     /// The packages that hold the program.
     pub packages: Vec<String>,
+    /// The names its processes run under.
+    #[serde(default)]
+    pub processes: Vec<String>,
     /// Accounts besides root whose own config is read.
     #[serde(default)]
     pub owners: Vec<String>,
@@ -312,6 +315,8 @@ pub struct OnHost<'a> {
     pub files: &'a dyn Files,
     /// The installed copies of the packages it is asked for.
     pub packages: &'a dyn Fn(&[&str]) -> Result<Packages, Unreadable>,
+    /// Whether a process of one of the names it is given runs on the host.
+    pub is_running: &'a dyn Fn(&[String]) -> bool,
     /// Whether to ask each running service what it accepts too.
     pub live: bool,
 }
@@ -381,12 +386,18 @@ impl OnHost<'_> {
         facts
     }
 
-    /// Each installed copy of `service` with its config, or None where there is none.
+    /// Each installed copy of `service` with its config, or None where there is none. One that
+    /// runs and that discovery can't place has the config a site gives it, or none found.
     fn copies(&self, service: &Service) -> Option<Vec<FoundCopy>> {
         let one = self.found.iter().find(|one| one.id() == service.id)?;
         let site = self.overrides.get(&service.id);
         let given = site.and_then(|site| site.config.as_ref());
-        let copies = one.installed().ok()?.into_iter().map(|copy| {
+        let Ok(copies) = one.installed() else {
+            let is_running = (self.is_running)(&service.processes);
+            let config = given.cloned().ok_or(Unreadable::NotFound);
+            return is_running.then(|| vec![(None, config)]);
+        };
+        let copies = copies.into_iter().map(|copy| {
             let config = given.map_or_else(|| one.config_of(&copy), |path| Ok(path.clone()));
             let config = config.map_err(|why| {
                 tracing::debug!(
