@@ -105,6 +105,13 @@ pub fn file_hash(path: &Path) -> io::Result<String> {
     }
 }
 
+/// The hex SHA-256 of `path` as spelled, for a file name that stands for it.
+#[must_use]
+pub fn path_hash(path: &Path) -> String {
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    hex(&digest[..])
+}
+
 /// The hex SHA-256 of `config` as loaded, without its `log` section and with its credentials
 /// replaced. None when it can't be written out.
 #[must_use]

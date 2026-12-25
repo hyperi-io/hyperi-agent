@@ -39,7 +39,7 @@ use agent_core::metrics::{Export, Run as MetricsRun};
 use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
-use agent_core::platform::{Detected, HostFacts, Platform};
+use agent_core::platform::{DefaultPaths, Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
@@ -1108,11 +1108,11 @@ async fn run_pipelines(
 ) -> Result<()> {
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
-    let path = path.unwrap_or_else(|| platform.paths().config);
-    let state_dir = platform.paths().state;
-    let (built, refused) = with_last_good(&state_dir, &path, |read| {
-        build(platform, &path, read, counts)
-    })?;
+    let paths = platform.paths();
+    let path = path.unwrap_or_else(|| paths.config.clone());
+    let kept = kept_folder(&paths, &path);
+    let (built, refused) =
+        with_last_good(&kept, &path, |read| build(platform, &path, read, counts))?;
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
         .flatten();
@@ -1141,7 +1141,7 @@ async fn run_pipelines(
     let origin = built.setup.config.origin.clone();
     let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
     if refused.is_none() {
-        keep_origin(&state_dir, &origin);
+        keep_origin(&kept, &origin);
     }
 
     tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
@@ -1177,7 +1177,7 @@ async fn run_pipelines(
                 }
                 () = reload.requested() => {
                     tell_systemd_reloading();
-                    match reload_config(platform, &path, &state_dir, &mut running, &shared) {
+                    match reload_config(platform, &path, &kept, &mut running, &shared) {
                         Some(replaced) => break replaced,
                         None => tell_systemd_reloaded(),
                     }
@@ -1305,6 +1305,20 @@ const LAST_GOOD: &str = "last-good-config.yaml";
 
 /// The policy layer that config started under, kept beside it on an OS with a policy store.
 const LAST_GOOD_POLICY: &str = "last-good-policy.json";
+
+/// Where the last good copy of the config at `path` is kept: the platform's state folder, or a
+/// folder in it for a config that isn't the platform's, so a trial run never starts on the
+/// service's config or replaces its copy.
+fn kept_folder(paths: &DefaultPaths, path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    if path == paths.config {
+        return paths.state.clone();
+    }
+    // No parent is shared, as the account that made it could be the only one to write there.
+    paths
+        .state
+        .join(format!("config-{}", hashes::path_hash(&path)))
+}
 
 /// This install's id, with the host id and name it was minted on.
 const INSTANCE: &str = "instance-id";
@@ -1708,6 +1722,37 @@ mod tests {
             bail!("bad config: {file}|{policy}");
         }
         Ok(format!("{file}|{policy}"))
+    }
+
+    #[test]
+    fn a_config_that_isnt_the_platforms_has_a_kept_copy_apart_from_the_services() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DefaultPaths {
+            config: dir.path().join("agent.yaml"),
+            state: dir.path().join("state"),
+        };
+        let trial = dir.path().join("trial.yaml");
+        assert_eq!(kept_folder(&paths, &paths.config), paths.state);
+        let relative = kept_folder(&paths, Path::new("agent.yaml"));
+        let absolute = std::path::absolute("agent.yaml").unwrap();
+        assert_eq!(relative, kept_folder(&paths, &absolute));
+        assert_ne!(relative, kept_folder(&paths, &trial));
+
+        for (config, text) in [(&paths.config, "good live"), (&trial, "good trial")] {
+            let origin = Origin {
+                file: Some(text.as_bytes().to_vec()),
+                policy: None,
+            };
+            std::fs::write(config, "bad").unwrap();
+            let folder = kept_folder(&paths, config);
+            assert!(with_last_good(&folder, config, |read| make_from(read, "")).is_err());
+            keep_origin(&folder, &origin);
+        }
+        for (config, text) in [(&paths.config, "good live|"), (&trial, "good trial|")] {
+            let folder = kept_folder(&paths, config);
+            let (built, _) = with_last_good(&folder, config, |read| make_from(read, "")).unwrap();
+            assert_eq!(built, text);
+        }
     }
 
     #[test]
