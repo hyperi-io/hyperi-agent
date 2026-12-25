@@ -1064,6 +1064,10 @@ impl<'p> Batcher<'p> {
     /// Resolves every record in the pending batch, then stores its cursors. Through the spool,
     /// its cursors are stored once its piece reports.
     async fn flush(&mut self) -> Result<(), Stopped> {
+        // Going back drops the pending batch, which is read again behind the lost one.
+        if self.settle().await {
+            return Ok(());
+        }
         let mut pending = std::mem::take(&mut self.pending);
         self.pending_records = 0;
         self.pending_bytes = 0;
@@ -1166,9 +1170,8 @@ impl<'p> Batcher<'p> {
         if !settled.cursors.is_empty() {
             self.commit(settled.cursors, settled.sequences).await;
         }
-        if let Some(status) = settled.failed
-            && !self.shutdown.is_cancelled()
-        {
+        // A stop goes back too, or a later batch could store its cursor past the lost one.
+        if let Some(status) = settled.failed {
             self.read_again(status).await;
             return true;
         }
@@ -2259,6 +2262,91 @@ mod tests {
         assert!(stored.load().unwrap().is_empty(), "a cursor passed it");
         drop(batcher);
         spool.close(Duration::from_secs(5)).await;
+    }
+
+    #[tokio::test]
+    async fn a_batch_lost_as_the_agent_stops_is_read_at_the_next_start_and_none_after_it_is_stored()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let config = || PipelineConfig {
+            max_events: 1,
+            ..PipelineConfig::default()
+        };
+        let rejects = dir.path().join("rejects");
+        let pipeline = sourceless(dir.path(), rejects.clone(), config());
+        let spool = SpoolConfig::left_over(dir.path().join("spool"));
+        let spool = Spool::open(&spool, || pipeline.sink_sender(Duration::ZERO))
+            .await
+            .unwrap();
+        let stream = StreamId("file:1".into());
+        let cursor = |n: u8| Cursor(bytes::Bytes::copy_from_slice(&[n]));
+        let at = |n: u8| HashMap::from([(stream.clone(), cursor(n))]);
+
+        // Whether the lost batch reports as the drain starts, or only as the last sync does.
+        for reports_late in [false, true] {
+            let shutdown = CancellationToken::new();
+            let mut batcher = Batcher::new(
+                &pipeline,
+                Arc::default(),
+                HashMap::new(),
+                shutdown.clone(),
+                Some(Spooling {
+                    spool: &spool,
+                    unsettled: Unsettled::default(),
+                    restart: watch::channel(0_u64).0,
+                    start_counter: Arc::new(AtomicU32::new(1)),
+                    floor: 0,
+                }),
+            );
+            let spooling = batcher.spooling.as_mut().unwrap();
+            let (_, kept) = spooling.unsettled.piece(at(1), HashMap::new());
+            kept.report(DeliveryStatus::Delivered);
+            // A piece dropped unreported is one the spool did not keep.
+            let mut lost = Some(spooling.unsettled.piece(at(2), HashMap::new()).1);
+            if !reports_late {
+                lost.take();
+            }
+            let (tx, mut rx) = mpsc::channel(8);
+            for n in 3..6 {
+                let read = Envelope {
+                    stream: stream.clone(),
+                    record: Some(record("file", OffsetDateTime::now_utc())),
+                    cursor: cursor(n),
+                    start_no: 1,
+                };
+                tx.try_send(read).unwrap();
+            }
+            shutdown.cancel();
+            batcher.flush_at_stop(&mut rx).await;
+            drop(lost);
+            batcher.finish().await;
+            let stored = CursorStore::open(dir.path().join("cursors")).unwrap();
+            assert_eq!(
+                stored.load().unwrap().get(&stream),
+                Some(&cursor(1)),
+                "reports late: {reports_late}"
+            );
+            if !reports_late {
+                let sent = pipeline.stats.snapshot().delivered;
+                assert_eq!(sent, 0, "a batch was sent after one was lost");
+            }
+        }
+        spool.close(Duration::from_secs(5)).await;
+
+        let source = Arc::new(NotesStarts {
+            starts: Mutex::new(Vec::new()),
+        });
+        let next = Pipeline {
+            sources: vec![source.clone()],
+            ..sourceless(dir.path(), rejects, config())
+        };
+        let shutdown = CancellationToken::new();
+        let running = tokio::spawn(next.run(shutdown.clone()));
+        assert!(within_five_seconds(|| !source.starts.lock().unwrap().is_empty()).await);
+        shutdown.cancel();
+        running.await.unwrap().unwrap();
+        let from = source.starts.lock().unwrap()[0].get(&stream).cloned();
+        assert_eq!(from, Some(cursor(1)), "the next start skips the lost batch");
     }
 
     /// Room in the spool and a reject file that can be written have nothing to do with the sink,
