@@ -7,7 +7,7 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 - Each block of the kind `each` names is judged alone where `when` holds. It has its own setting, or the nearest one round it, or the default. Blocks with the same values give one fact, whose method is `config` when a setting gave any of them.
 - The last value of a key wins, unless `repeat` says each one counts. A setting in `over` wins over them all.
 - The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known. One version that `names.yaml` doesn't have makes them so.
-- A default is the first row that fits. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
+- A default is the first row that fits. Two versions can be installed side by side, so a config's own `version` counts ahead of a package's. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
 - A value goes to the judge as it was written, so a keyword such as `HIGH` comes out as not recognised, and never as a pass.
 
 ## Files
@@ -28,7 +28,7 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 
 ## What each format adds
 
-In nginx's format a relative path starts at the config's folder. A key of two words matches the start of the value, and any use of the first word replaces all those round it. `443`, `*:443` and `0.0.0.0:443` are one address for `listener`. With no version, both a server's own settings and its default server's count.
+In nginx's format a relative path starts at the config's folder. A key of two or three words matches the start of the value, and any use of the first word replaces all those round it. `443`, `*:443` and `0.0.0.0:443` are one address for `listener`. With no version, both a server's own settings and its default server's count.
 
 In Apache's a relative path starts at `ServerRoot`, or at the config's folder with none. `IfModule` for `mod_ssl` holds, and its opposite never does. A value in any other `If` block, or in a block for a folder, a path or a file, counts beside the one it would replace. What stands outside every host is a host too where `SSLEngine` turns TLS on there. A `.htaccess` file isn't read.
 
@@ -43,5 +43,5 @@ A site's check can name a service in place of a file and a format:
   title: PostgreSQL logs connections
   target: PostgreSQL
   read: { setting: { service: postgresql, key: log_connections, default: "off" } }
-  want: { one_of: ["on", "true"] }
+  want: { one_of: ["on", "true", "yes", "1"] }
 ```

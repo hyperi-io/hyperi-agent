@@ -1706,7 +1706,8 @@
         "code": "0x0013",
         "also": [
           "P-192",
-          "prime192v1"
+          "prime192v1",
+          "nistP192"
         ]
       },
       "secp224k1": {
@@ -1715,7 +1716,8 @@
       "secp224r1": {
         "code": "0x0015",
         "also": [
-          "P-224"
+          "P-224",
+          "nistP224"
         ]
       },
       "secp256k1": {
@@ -2759,12 +2761,23 @@
       "id": "postgresql",
       "name": "PostgreSQL",
       "packages": [
+        "postgresql18-server",
+        "postgresql17-server",
+        "postgresql16-server",
+        "postgresql15-server",
+        "postgresql14-server",
         "postgresql-server",
-        "postgresql",
+        "postgresql-18",
+        "postgresql-17",
+        "postgresql-16",
+        "postgresql-15",
+        "postgresql-14",
+        "postgresql-13",
         "postgresql19",
         "postgresql18",
         "postgresql17",
-        "postgresql16"
+        "postgresql16",
+        "postgresql"
       ],
       "owners": [
         "postgres"
