@@ -21,7 +21,8 @@
 //! with a gap record ahead of it. macOS drops live records without a word while nobody reads the
 //! stream, and `log show` still holds them. So the stream is read into memory as it comes, and a
 //! loss it reports, or more of it than there is room for, ends it, and reading resumes as after a
-//! restart. The agent's own records are dropped: its TLS checks log through securityd, which the
+//! restart. `log stream` also leaves records out without a word for the first seconds after a boot,
+//! so a Mac fresh from one is read through `log show` alone. The agent's own records are dropped: its TLS checks log through securityd, which the
 //! default predicate reads.
 
 use std::cell::{Cell, RefCell};
@@ -34,6 +35,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use agent_core::cert_health::monotonic_with_sleep;
 use agent_core::child::Running;
 use agent_core::config::{StartSection, UnifiedLogSection};
 use agent_core::cursor::{Cursor, StreamId};
@@ -67,6 +69,10 @@ const TIME_PREFIX: &str = "t=";
 /// `log show`, in microseconds.
 const OVERLAP_MICROS: i64 = 2_000_000;
 
+/// How far back each `log show` just after a boot reads again, in microseconds, for a record that
+/// was stored late.
+const BEHIND_MICROS: i64 = 30_000_000;
+
 /// How far ahead of a record `log stream` can deliver one logged before it, in microseconds.
 /// A restart sends again what came this close before the last record sent.
 const REORDER_MICROS: i64 = 50_000;
@@ -90,6 +96,24 @@ const REOPEN_MIN: Duration = Duration::from_secs(1);
 /// The longest wait before the live stream is opened again. A stream that ran longer than this
 /// starts the doubling over.
 const REOPEN_MAX: Duration = Duration::from_secs(60);
+
+/// How the log is read just after a boot.
+#[derive(Debug, Clone, Copy)]
+struct Boot {
+    /// How long the Mac has been up once `log stream` is trusted. On macOS 27.3.1 it left records
+    /// out for the first 17 s.
+    settled: Duration,
+    /// The wait between one `log show` and the next until then.
+    every: Duration,
+    /// The time since the boot.
+    uptime: fn() -> Duration,
+}
+
+const BOOT: Boot = Boot {
+    settled: Duration::from_secs(180),
+    every: Duration::from_secs(10),
+    uptime: monotonic_with_sleep,
+};
 
 /// One unified log source's settings.
 #[derive(Debug, Clone)]
@@ -149,6 +173,7 @@ pub struct UnifiedLogSource {
     config: Arc<UnifiedLogConfig>,
     stream: StreamId,
     live_room: usize,
+    boot: Boot,
 }
 
 impl UnifiedLogSource {
@@ -178,6 +203,7 @@ impl UnifiedLogSource {
             config: Arc::new(config),
             stream,
             live_room: LIVE_ROOM,
+            boot: BOOT,
         })
     }
 }
@@ -205,6 +231,7 @@ impl Source for UnifiedLogSource {
             last: RefCell::new(Position::Oldest),
             too_long: Cell::new(0),
             live_room: self.live_room,
+            boot: self.boot,
             stale: Cell::new(false),
             skipped: Skipped::default(),
         };
@@ -253,15 +280,54 @@ impl Position {
     }
 }
 
-/// What `log show` read in the overlap: the ids of records near the moment `log stream` opened,
-/// which the stream may send again.
+/// What one `log show` read near its end, which the reader after it may read again.
 struct Overlap {
+    /// When `log stream` opened, or this `log show` began where there is no stream.
     opened: i64,
     /// Records `log show` reads from before this are left out, as it starts on a whole second.
     from: i64,
+    /// How long before `opened` the reader after it may begin, in microseconds.
+    behind: i64,
+    /// The ids of its records from then on.
     ids: HashSet<String>,
+    /// The same of the `log show` before it, whose records are left out.
+    seen: HashSet<String>,
     /// Until `log show` reaches the last record sent before a restart.
     resume: Option<Resume>,
+}
+
+impl Overlap {
+    /// For a `log show` from `catch_up` up to now, which leaves out the records in `seen`.
+    fn new(catch_up: &Position, seen: HashSet<String>, behind: i64) -> Self {
+        let (from, resume) = match catch_up {
+            Position::Oldest => (i64::MIN, None),
+            Position::After(after, None) => (*after, None),
+            Position::After(after, Some(id)) => (
+                i64::MIN,
+                Some(Resume {
+                    after: *after,
+                    id: id.clone(),
+                    held: Vec::new(),
+                    bytes: 0,
+                }),
+            ),
+        };
+        Self {
+            opened: micros(OffsetDateTime::now_utc()),
+            behind,
+            from,
+            ids: HashSet::new(),
+            seen,
+            resume,
+        }
+    }
+
+    /// Remembers the record `id`, logged at `at`, if the next reader may read it again.
+    fn note(&mut self, id: &str, at: i64) {
+        if at >= self.opened - self.behind {
+            self.ids.insert(id.to_owned());
+        }
+    }
 }
 
 /// The last record sent before a restart, which `log show` reads again with those before it.
@@ -351,6 +417,7 @@ struct Run {
     too_long: Cell<u64>,
     /// The bytes of the live stream held before it is `stale`.
     live_room: usize,
+    boot: Boot,
     /// The live stream lost records after `last`.
     stale: Cell<bool>,
     skipped: Skipped,
@@ -365,29 +432,68 @@ impl Run {
         let mut catch_up = self.starting_position()?;
         let mut wait = REOPEN_MIN;
         loop {
+            let (from, seen) = self.settle(catch_up, handle)?;
+            if self.ctx.shutdown.is_cancelled() {
+                return Ok(());
+            }
             let opened = Instant::now();
             self.stale.set(false);
-            self.read(catch_up.as_ref(), handle)?;
+            self.read(&from, seen, handle)?;
             if opened.elapsed() > REOPEN_MAX {
                 wait = REOPEN_MIN;
             }
             // macOS keeps what is logged meanwhile, and the next `log show` reads it.
-            let stopped = handle.block_on(async {
-                tokio::time::timeout(wait, self.ctx.shutdown.cancelled())
-                    .await
-                    .is_ok()
-            });
-            if stopped {
+            if self.stopped_within(wait, handle) {
                 return Ok(());
             }
             wait = (wait * 2).min(REOPEN_MAX);
-            catch_up = Some(self.last.borrow().clone());
+            catch_up = self.last.borrow().clone();
         }
     }
 
-    /// Catches up from `catch_up`, then follows the live stream until a shutdown or until the
-    /// stream is stale.
-    fn read(&self, catch_up: Option<&Position>, handle: &Handle) -> Result<(), Halt> {
+    /// Waits for `wait`, or until a shutdown, which it returns true for.
+    fn stopped_within(&self, wait: Duration, handle: &Handle) -> bool {
+        handle.block_on(async {
+            tokio::time::timeout(wait, self.ctx.shutdown.cancelled())
+                .await
+                .is_ok()
+        })
+    }
+
+    /// Reads through one `log show` after another until the Mac has settled after a boot. Returns
+    /// where the live stream catches up from, and the ids of the records sent since then.
+    fn settle(
+        &self,
+        mut catch_up: Position,
+        handle: &Handle,
+    ) -> Result<(Position, HashSet<String>), Halt> {
+        // What came before it went out before a restart.
+        let floor = match &catch_up {
+            Position::Oldest => i64::MIN,
+            Position::After(after, None) => *after,
+            Position::After(after, Some(_)) => after.saturating_sub(REORDER_MICROS),
+        };
+        let mut seen = HashSet::new();
+        while (self.boot.uptime)() < self.boot.settled {
+            let mut overlap = Overlap::new(&catch_up, seen, BEHIND_MICROS);
+            self.show(&catch_up, &mut overlap, handle)?;
+            catch_up = Position::After(floor.max(overlap.opened - BEHIND_MICROS), None);
+            seen = overlap.ids;
+            if self.stopped_within(self.boot.every, handle) {
+                break;
+            }
+        }
+        Ok((catch_up, seen))
+    }
+
+    /// Catches up from `catch_up`, leaving out the records in `seen`, then follows the live stream
+    /// until a shutdown or until the stream is stale.
+    fn read(
+        &self,
+        catch_up: &Position,
+        seen: HashSet<String>,
+        handle: &Handle,
+    ) -> Result<(), Halt> {
         let (stream, stdout) = self.start(&self.stream_args(), handle)?;
         let live = match Live::read(stdout, self.live_room) {
             Ok(live) => live,
@@ -398,27 +504,9 @@ impl Run {
         };
         // `log stream` prints a line of its own once the stream is open.
         let first = live.next();
-        let resume = match catch_up {
-            Some(Position::After(after, Some(id))) => Some(Resume {
-                after: *after,
-                id: id.clone(),
-                held: Vec::new(),
-                bytes: 0,
-            }),
-            _ => None,
-        };
-        let from = match catch_up {
-            Some(Position::After(after, None)) => *after,
-            _ => i64::MIN,
-        };
-        let mut overlap = Overlap {
-            opened: micros(OffsetDateTime::now_utc()),
-            from,
-            ids: HashSet::new(),
-            resume,
-        };
-        let outcome = catch_up
-            .map_or(Ok(()), |from| self.show(from, &mut overlap, handle))
+        let mut overlap = Overlap::new(catch_up, seen, OVERLAP_MICROS);
+        let outcome = self
+            .show(catch_up, &mut overlap, handle)
             .and_then(|()| self.follow_live(first, &live, &mut overlap));
         let ended = stream.finish();
         outcome?;
@@ -467,8 +555,8 @@ impl Run {
     }
 
     /// Fixes the starting point of a stream with no cursor and sends it as a position marker.
-    /// Returns where `log show` catches up from, if it does.
-    fn starting_position(&self) -> Result<Option<Position>, Halt> {
+    /// Returns where `log show` catches up from.
+    fn starting_position(&self) -> Result<Position, Halt> {
         let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
             let position = match self.config.start {
                 StartSection::Now => Position::After(micros(OffsetDateTime::now_utc()), None),
@@ -476,7 +564,7 @@ impl Run {
             };
             self.send(None, &position)?;
             // The stream opens some time after this, and `log show` reads what comes meanwhile.
-            return Ok(Some(position));
+            return Ok(position);
         };
         match Position::decode(stored) {
             Ok(Position::After(after, _))
@@ -502,11 +590,11 @@ impl Run {
                 );
                 let now = Position::After(now, None);
                 self.send(Some(gap), &now)?;
-                Ok(Some(now))
+                Ok(now)
             }
             Ok(position) => {
                 self.last.replace(position.clone());
-                Ok(Some(position))
+                Ok(position)
             }
             Err(text) => {
                 let gap = self.emit.gap(
@@ -520,7 +608,7 @@ impl Run {
                 );
                 let now = Position::After(micros(OffsetDateTime::now_utc()), None);
                 self.send(Some(gap), &now)?;
-                Ok(Some(now))
+                Ok(now)
             }
         }
     }
@@ -628,8 +716,8 @@ impl Run {
         Ok(())
     }
 
-    /// Sends the record on `line`. A record `log show` read near the moment the stream opened is
-    /// noted in `noting`, and one the stream reads again is skipped by `skipping`. Until `log show`
+    /// Sends the record on `line`. A record `log show` read is noted in `noting`, which leaves out
+    /// what the one before it sent, and one the stream reads again is skipped by `skipping`. Until `log show`
     /// reaches the last record sent before a restart, the records ahead of it are held.
     fn entry(
         &self,
@@ -658,9 +746,7 @@ impl Run {
             && let Some(resume) = overlap.resume.as_mut()
         {
             if resume.id == id {
-                if entry.micros >= overlap.opened - OVERLAP_MICROS {
-                    overlap.ids.insert(id);
-                }
+                overlap.note(&id, entry.micros);
                 // Sent before the restart, with every record ahead of it but those within
                 // REORDER_MICROS.
                 return self.release(overlap, entry.micros.saturating_sub(REORDER_MICROS));
@@ -687,10 +773,11 @@ impl Run {
                 overlap.ids.clear();
             }
         }
-        if let Some(overlap) = noting
-            && entry.micros >= overlap.opened - OVERLAP_MICROS
-        {
-            overlap.ids.insert(id.clone());
+        if let Some(overlap) = noting {
+            overlap.note(&id, entry.micros);
+            if overlap.seen.contains(&id) {
+                return Ok(());
+            }
         }
         self.emit.stats.note_read();
         if is_own(&entry.event) {
@@ -893,6 +980,12 @@ mod tests {
 
     const SSHD: &str = r#"{"traceID":2810524590702596,"eventMessage":"Accepted publickey for admin from 10.0.0.5 port 50122 ssh2","eventType":"logEvent","source":null,"formatString":"%{public}s","activityIdentifier":0,"subsystem":"","category":"","threadID":4421093,"senderImageUUID":"A1","backtrace":{"frames":[]},"bootUUID":"","processImagePath":"/usr/sbin/sshd-session","timestamp":"2026-11-20 13:33:08.811699+1100","senderImagePath":"/usr/sbin/sshd-session","machTimestamp":1234567890123,"messageType":"Default","processImageUUID":"B2","processID":5512,"senderProgramCounter":1,"parentActivityIdentifier":0,"timezoneName":"","userID":0}"#;
 
+    /// The host running the tests may itself be fresh from a boot.
+    const SETTLED: Boot = Boot {
+        settled: Duration::ZERO,
+        ..BOOT
+    };
+
     fn config() -> UnifiedLogConfig {
         UnifiedLogConfig {
             name: "syslog".into(),
@@ -937,6 +1030,7 @@ mod tests {
             last: RefCell::new(Position::Oldest),
             too_long: Cell::new(0),
             live_room: LIVE_ROOM,
+            boot: SETTLED,
             stale: Cell::new(false),
             skipped: Skipped::default(),
         };
@@ -1115,8 +1209,10 @@ mod tests {
         let entry = parse_entry(SSHD.as_bytes(), "mac").unwrap().unwrap();
         let mut overlap = Overlap {
             opened: entry.micros,
+            behind: OVERLAP_MICROS,
             from: i64::MIN,
             ids: HashSet::new(),
+            seen: HashSet::new(),
             resume: None,
         };
         let later = with_all(&[
@@ -1186,8 +1282,10 @@ mod tests {
             let id = run.id(&parse_entry(last.as_bytes(), "mac").unwrap().unwrap());
             let mut overlap = Overlap {
                 opened: t + 10_000_000,
+                behind: OVERLAP_MICROS,
                 from: i64::MIN,
                 ids: HashSet::new(),
+                seen: HashSet::new(),
                 resume: Some(Resume {
                     after: t + 40_000,
                     id,
@@ -1223,7 +1321,7 @@ mod tests {
             let from = run.starting_position().unwrap();
             let envelopes = sent(&mut rx);
             if !gap {
-                assert_eq!(from, Some(stored), "within a second, {ahead} us");
+                assert_eq!(from, stored, "within a second, {ahead} us");
                 assert!(envelopes.is_empty());
                 continue;
             }
@@ -1237,7 +1335,7 @@ mod tests {
                 panic!("the cursor moves to the time now: {:?}", envelope.cursor)
             };
             assert!((now..now + 5_000_000).contains(&at), "{at}");
-            assert_eq!(from, Some(Position::After(at, None)));
+            assert_eq!(from, Position::After(at, None));
         }
     }
 
@@ -1252,8 +1350,10 @@ mod tests {
         ]);
         let mut overlap = Overlap {
             opened: sshd.micros,
+            behind: OVERLAP_MICROS,
             from: sshd.micros,
             ids: HashSet::new(),
+            seen: HashSet::new(),
             resume: None,
         };
         let early = with_all(&[("timestamp", r#""2026-11-20 13:33:08.000000+1100""#)]);
@@ -1284,7 +1384,7 @@ mod tests {
         let stored = Position::After(1_000_000, Some("9f2c".into()));
         let stream = StreamId("unified_log:syslog".into());
         let (run, mut rx) = run(config(), Cursors::from([(stream, stored.encode())]));
-        assert_eq!(run.starting_position().unwrap(), Some(stored.clone()));
+        assert_eq!(run.starting_position().unwrap(), stored);
         run.oversize().unwrap();
         run.entry(SSHD.as_bytes(), None, None).unwrap();
         run.oversize().unwrap();
@@ -1431,10 +1531,20 @@ mod tests {
     #[cfg(unix)]
     impl Started {
         fn new(dir: &std::path::Path, now: OffsetDateTime, room: usize, live_room: usize) -> Self {
+            Self::after_boot(dir, now, (room, live_room), SETTLED)
+        }
+
+        fn after_boot(
+            dir: &std::path::Path,
+            now: OffsetDateTime,
+            (room, live_room): (usize, usize),
+            boot: Boot,
+        ) -> Self {
             let mut config = config();
             config.program = fake_log(dir);
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.live_room = live_room;
+            source.boot = boot;
             let cursor = Position::After(micros(now) - 5_000_000, None).encode();
             let (out, rx) = mpsc::channel(room);
             let shutdown = CancellationToken::new();
@@ -1606,7 +1716,8 @@ mod tests {
         std::fs::write(dir.path().join("stream.1"), stream).unwrap();
         let mut config = config();
         config.program = fake_log(dir.path());
-        let source = UnifiedLogSource::try_new(config).unwrap();
+        let mut source = UnifiedLogSource::try_new(config).unwrap();
+        source.boot = SETTLED;
         let cursor = Position::After(micros(now - second * 5), None).encode();
         let (out, mut rx) = mpsc::channel(16);
         let shutdown = CancellationToken::new();
@@ -1655,6 +1766,79 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    async fn after_a_boot_show_alone_reads_the_log_and_sends_a_late_record_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc();
+        let ago = |millis: i64| stamp(now - time::Duration::milliseconds(millis));
+        let (first, late, second, third) = (
+            at(&ago(900), 1),
+            at(&ago(700), 2),
+            at(&ago(500), 3),
+            at(&ago(300), 4),
+        );
+        for (name, lines) in [
+            ("show.1", vec![&first, &second]),
+            ("show.2", vec![&first, &late, &second]),
+            ("show.3", vec![&first, &late, &second, &third]),
+        ] {
+            let text: String = lines.into_iter().flat_map(|l| [l.as_str(), "\n"]).collect();
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let boot = Boot {
+            settled: Duration::MAX,
+            every: Duration::from_millis(10),
+            ..BOOT
+        };
+        let mut source = Started::after_boot(dir.path(), now, (64, LIVE_ROOM), boot);
+        let times: Vec<Value> = source
+            .take(4)
+            .await
+            .into_iter()
+            .map(|e| e.record.unwrap().event["time"].clone())
+            .collect();
+        source.stop().await;
+        assert_eq!(times, [900, 500, 700, 300].map(|m| rfc3339(&ago(m))));
+        let calls = calls(dir.path());
+        assert!(
+            calls[1..].iter().all(|call| call == "show"),
+            "the stream stays closed: {calls:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn once_the_mac_settles_the_stream_takes_over_with_nothing_sent_twice() {
+        // Each look at the time since the boot is a second after the one before.
+        static LOOKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc();
+        // Ahead, so they are near the moment the stream opens however long that takes.
+        let minute = time::Duration::MINUTE;
+        let (shown, streamed) = (stamp(now + minute), stamp(now + minute * 2));
+        for show in ["show.1", "show.2", "show.3"] {
+            std::fs::write(dir.path().join(show), format!("{}\n", at(&shown, 1))).unwrap();
+        }
+        let lines = format!("{}\n{}\n", at(&shown, 1), at(&streamed, 2));
+        std::fs::write(dir.path().join("stream.1"), lines).unwrap();
+        let boot = Boot {
+            settled: Duration::from_secs(2),
+            every: Duration::from_millis(10),
+            uptime: || Duration::from_secs(LOOKS.fetch_add(1, Ordering::Relaxed)),
+        };
+        let mut source = Started::after_boot(dir.path(), now, (64, LIVE_ROOM), boot);
+        let times: Vec<Value> = source
+            .take(2)
+            .await
+            .into_iter()
+            .map(|e| e.record.unwrap().event["time"].clone())
+            .collect();
+        source.stop().await;
+        assert_eq!(times, [rfc3339(&shown), rfc3339(&streamed)]);
+        assert_eq!(calls(dir.path())[1..], ["show", "show", "stream", "show"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_failing_log_ends_the_source_with_its_status_and_stderr() {
         use std::os::unix::fs::PermissionsExt;
         let cursor = Position::After(micros(OffsetDateTime::now_utc()), None).encode();
@@ -1671,7 +1855,8 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
             let mut config = config();
             config.program = script.into_os_string();
-            let source = UnifiedLogSource::try_new(config).unwrap();
+            let mut source = UnifiedLogSource::try_new(config).unwrap();
+            source.boot = SETTLED;
             let (out, _rx) = mpsc::channel(16);
             let shutdown = CancellationToken::new();
             let _stop = shutdown.clone().drop_guard();
@@ -1741,7 +1926,11 @@ mod on_macos {
             start: StartSection::Now,
             filters: Vec::new(),
         };
-        UnifiedLogSource::try_new(UnifiedLogConfig::from_section(&section, &host, &agent)).unwrap()
+        let config = UnifiedLogConfig::from_section(&section, &host, &agent);
+        let mut source = UnifiedLogSource::try_new(config).unwrap();
+        // These test the stream, on a Mac that may have just booted.
+        source.boot.settled = Duration::ZERO;
+        source
     }
 
     fn start(

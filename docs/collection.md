@@ -43,6 +43,8 @@ The `syslog` source runs `log stream` with the integration's predicate. It match
 
 After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
+macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream. A record can take 10 seconds longer to arrive in that time.
+
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
 ## Windows levels, overlays and the load budget
