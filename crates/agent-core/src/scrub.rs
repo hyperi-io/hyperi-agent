@@ -602,6 +602,27 @@ mod tests {
     }
 
     #[test]
+    fn windows_fields_that_only_sound_secret_are_sent_as_they_are() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        let mut event = json!({
+            "event_data": {
+                "ElevatedToken": "%%1842",
+                "PasswordProperties": "1",
+                "TerminalSessionId": "2",
+            },
+            "user_data": { "EventXML": { "SessionID": "3" } },
+        });
+        let read = event.clone();
+        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        assert_eq!(event, read);
+
+        let mut event = json!({ "event_data": { "AccessToken": "%%1842" } });
+        let read = event.clone();
+        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        assert_ne!(event, read, "a token field is masked");
+    }
+
+    #[test]
     fn a_password_masked_inside_json_text_leaves_the_json_readable() {
         let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
         for text in [

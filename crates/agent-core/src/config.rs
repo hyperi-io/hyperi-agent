@@ -1252,6 +1252,10 @@ pub const DEFAULT_SCRUB_EXCEPTIONS: &[&str] = &[
     "event.event_data.TargetProcessGUID",
     "event.event_data.Hashes",
     "event.event_data.Hash",
+    "event.event_data.ElevatedToken",
+    "event.event_data.PasswordProperties",
+    "event.event_data.TerminalSessionId",
+    "event.user_data.EventXML.SessionID",
 ];
 
 /// Secrets and personal data replaced in each record a source reads, by grippo's scrubber.
@@ -1271,7 +1275,7 @@ pub struct ScrubSection {
     pub redaction: RedactionSection,
     /// With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
     pub hash_key_file: Option<PathBuf>,
-    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.
+    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and the session numbers and flags whose names sound secret, such as `ElevatedToken`. Setting it replaces that list.
     pub except_fields: Vec<String>,
     /// Values a scrub leaves alone, each counted as allowlisted. An entry with no `rules` covers every secret rule and personal data check.
     pub allow_values: Vec<AllowValuesSection>,

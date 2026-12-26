@@ -153,7 +153,11 @@
           "event.event_data.SourceProcessGUID",
           "event.event_data.TargetProcessGUID",
           "event.event_data.Hashes",
-          "event.event_data.Hash"
+          "event.event_data.Hash",
+          "event.event_data.ElevatedToken",
+          "event.event_data.PasswordProperties",
+          "event.event_data.TerminalSessionId",
+          "event.user_data.EventXML.SessionID"
         ],
         "exclude_rules": [],
         "hash_key_file": null,
@@ -1598,7 +1602,7 @@
           }
         },
         "except_fields": {
-          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.",
+          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and the session numbers and flags whose names sound secret, such as `ElevatedToken`. Setting it replaces that list.",
           "type": "array",
           "default": [
             "event.system.user_id",
@@ -1620,7 +1624,11 @@
             "event.event_data.SourceProcessGUID",
             "event.event_data.TargetProcessGUID",
             "event.event_data.Hashes",
-            "event.event_data.Hash"
+            "event.event_data.Hash",
+            "event.event_data.ElevatedToken",
+            "event.event_data.PasswordProperties",
+            "event.event_data.TerminalSessionId",
+            "event.user_data.EventXML.SessionID"
           ],
           "items": {
             "type": "string"
