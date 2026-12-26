@@ -415,7 +415,7 @@ struct Scripted {
 const NOTHING: &str = ":";
 const WAITS: &str = "exec sleep 600";
 
-const SCRIPTS: [Scripted; 9] = [
+const SCRIPTS: [Scripted; 10] = [
     Scripted {
         case: "start: now begins at the newest entry and leaves it out",
         stored: None,
@@ -451,6 +451,15 @@ const SCRIPTS: [Scripted; 9] = [
         follow: WAITS,
         sent: &[],
         fails: Some("insufficient permissions"),
+    },
+    Scripted {
+        case: "a check of the stored entry that never ends stops with the source",
+        stored: Some("s=a;i=1"),
+        check: WAITS,
+        held: "entry 2",
+        follow: WAITS,
+        sent: &[],
+        fails: None,
     },
     Scripted {
         case: "journalctl fails after an entry",

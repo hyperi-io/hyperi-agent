@@ -496,6 +496,9 @@ foreach ($case in $cases) {
     foreach ($file in $SettingsFile, $ReplacedFile) { [IO.File]::Delete($file) }
     $tasks.removed = 0
     if ($case.before) { [IO.File]::WriteAllText($SettingsFile, $case.before) }
+    $staging = Join-Path $dir 'staging'
+    New-Item -ItemType Directory $staging -Force | Out-Null
+    [IO.File]::WriteAllText($WatchFile, (@{ version = '0.9.0'; staging = $staging } | ConvertTo-Json))
     if ($case.reached) {
         Save-ReplacedSettings
         [IO.File]::WriteAllText($SettingsFile, '{"feed":"new"}')
@@ -506,6 +509,9 @@ foreach ($case in $cases) {
     Check ($now -eq $case.want) "${what}: the settings are '$now'"
     Check ($tasks.removed -eq $case.removed) "${what}: the task was removed $($tasks.removed) times"
     Check (-not (Test-Path $ReplacedFile)) "${what}: the copy was left behind"
+    foreach ($path in $WatchFile, $staging) {
+        Check ((Test-Path $path) -ne [bool]$case.removed) "${what}: $path is there: $(Test-Path $path)"
+    }
 }
 "#;
     powershell(&format!("{UPDATE_FUNCTIONS}{script}"));

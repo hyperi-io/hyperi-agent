@@ -997,7 +997,12 @@ pub struct Export {
     had_cert: bool,
     /// The gauges whose series can end.
     live: Arc<Live>,
+    /// The last read of the filesystems, which a dead mount can hold past the run that began it.
+    disks: LastPass,
 }
+
+/// The last pass of one kind, kept from one run to the next. The run that starts passes holds it.
+type LastPass = Arc<tokio::sync::Mutex<Option<Pass>>>;
 
 impl Export {
     /// Moves the sink's counts to the series of `transport`, each type's carrying on from where
@@ -1062,7 +1067,9 @@ impl Export {
             );
         }
         let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
-        // What the last run read isn't this one's until it has read it too.
+        // What the last run read isn't this one's until it has read it too, and the first
+        // sample can come before the pipeline has started its sources.
+        stats.sources.begin_run();
         self.live.clear(LIVE);
         let platform = run.platform.map(Arc::clone);
         if run.config.host.enabled
@@ -1073,7 +1080,7 @@ impl Export {
                 stop.clone(),
             )
         {
-            tokio::spawn(sample_host(period, host));
+            tokio::spawn(sample_host(period, host, Arc::clone(&self.disks)));
         }
         Some(tokio::spawn(sample_agent(
             period,
@@ -1164,7 +1171,7 @@ async fn sample_agent(
 }
 
 /// Reads the host every `period`, all but the filesystems as soon as the CPU has a baseline.
-async fn sample_host(period: Duration, host: HostCollector) {
+async fn sample_host(period: Duration, host: HostCollector, last_disks: LastPass) {
     let rest = async {
         tokio::select! {
             () = host.stop.cancelled() => return,
@@ -1174,7 +1181,8 @@ async fn sample_host(period: Duration, host: HostCollector) {
             () = host.stop.cancelled() => return,
             () = tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL) => {}
         }
-        run_passes(period, host.stop.clone(), || host.pass(), || {}).await;
+        let last = LastPass::default();
+        run_passes(period, host.stop.clone(), last, || host.pass(), || {}).await;
     };
     // Nobody knows how full a disk that doesn't answer is.
     let forget = || {
@@ -1182,23 +1190,35 @@ async fn sample_host(period: Duration, host: HostCollector) {
             record_filesystems(&[], &host.filters, live);
         });
     };
-    let disks = run_passes(period, host.stop.clone(), || host.disk_pass(), forget);
+    let disks = run_passes(
+        period,
+        host.stop.clone(),
+        last_disks,
+        || host.disk_pass(),
+        forget,
+    );
     tokio::join!(rest, disks);
 }
 
 /// Starts a pass through `start` every `period` until `shutdown`, unless the last pass has not
 /// finished. A pass stuck on a dead network or FUSE mount is waited for, not stacked behind, so
-/// threads don't pile up, and one warning says so after `stuck` has run. Shutdown never waits
-/// on a stuck pass.
+/// threads don't pile up, and one warning says so after `stuck` has run. One an earlier run left
+/// in `last` has a period to finish first. Shutdown never waits on a stuck pass.
 async fn run_passes(
     period: Duration,
     shutdown: CancellationToken,
+    last: LastPass,
     mut start: impl FnMut() -> Pass,
     stuck: impl Fn(),
 ) {
-    let mut tick = tokio::time::interval(period);
+    let mut last = last.lock().await;
+    let first = if last.as_mut().is_some_and(Pass::running) {
+        tokio::time::Instant::now() + period
+    } else {
+        tokio::time::Instant::now()
+    };
+    let mut tick = tokio::time::interval_at(first, period);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut last: Option<Pass> = None;
     let mut stalled = false;
     loop {
         tokio::select! {
@@ -1219,7 +1239,7 @@ async fn run_passes(
         if std::mem::take(&mut stalled) {
             tracing::info!("host metrics read again");
         }
-        last = Some(start());
+        *last = Some(start());
     }
 }
 
@@ -2063,7 +2083,8 @@ mod tests {
                     finished.fetch_add(1, Ordering::SeqCst);
                 })
             };
-            tokio::spawn(run_passes(period, stop.clone(), start, || {}))
+            let last = LastPass::default();
+            tokio::spawn(run_passes(period, stop.clone(), last, start, || {}))
         };
         // Lets the task run and every pass that is free to finish do so.
         let settle = |stuck: usize| {
@@ -2132,6 +2153,33 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_pass_stuck_since_an_earlier_run_is_never_joined_by_another() {
+        let period = Duration::from_secs(10);
+        let (free, hold) = std::sync::mpsc::channel::<()>();
+        let hold = Arc::new(Mutex::new(hold));
+        let last = LastPass::default();
+        let started = Arc::new(AtomicUsize::new(0));
+        for run in 0..3 {
+            let (count, hold) = (Arc::clone(&started), Arc::clone(&hold));
+            let start = move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                let hold = Arc::clone(&hold);
+                Pass::spawn("host-metrics", move || {
+                    let _ = hold.lock().unwrap().recv();
+                })
+            };
+            let stop = CancellationToken::new();
+            let passes = run_passes(period, stop.clone(), Arc::clone(&last), start, || {});
+            let task = tokio::spawn(passes);
+            tokio::time::sleep(period * 3).await;
+            stop.cancel();
+            task.await.unwrap();
+            assert_eq!(started.load(Ordering::SeqCst), 1, "run {run}");
+        }
+        drop(free);
+    }
+
     /// What `#[tokio::main]` does at exit: the runtime drops once the agent has stopped.
     #[test]
     fn a_host_pass_that_never_returns_does_not_hold_the_runtime_at_shutdown() {
@@ -2159,7 +2207,8 @@ mod tests {
                 cleared.fetch_add(1, Ordering::SeqCst);
             };
             let period = Duration::from_millis(10);
-            let task = tokio::spawn(run_passes(period, stop.clone(), start, stuck));
+            let last = LastPass::default();
+            let task = tokio::spawn(run_passes(period, stop.clone(), last, start, stuck));
             let deadline = std::time::Instant::now() + Duration::from_secs(30);
             while seen.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
                 tokio::time::sleep(period).await;

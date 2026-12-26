@@ -105,6 +105,12 @@ put_licences() {
 	done
 }
 
+# Removes the licence files in folder $1, and the folder. One that stays is told and the removal goes on.
+remove_licences() {
+	rm -f "$1/LICENSE" "$1/THIRD-PARTY-NOTICES" || echo "install.sh: couldn't remove the licence files in $1" >&2
+	rmdir "$1" 2>/dev/null || true
+}
+
 licences=/usr/share/doc/hyperi-agent
 
 tarball() {
@@ -143,8 +149,8 @@ tarball_uninstall() {
 	elif command -v systemctl >/dev/null; then
 		systemctl disable hyperi-agent.service || true
 	fi
-	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent "${licences}/LICENSE" "${licences}/THIRD-PARTY-NOTICES"
-	rmdir "${licences}" 2>/dev/null || true
+	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
+	remove_licences "${licences}"
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
 	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
 }
@@ -260,8 +266,9 @@ macos_stop() {
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log" "${support}/doc/LICENSE" "${support}/doc/THIRD-PARTY-NOTICES"
-		rmdir "${program%/*}" "${support}/doc" "${logs}" 2>/dev/null || true
+		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log"
+		remove_licences "${support}/doc"
+		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
 		return
 	fi
