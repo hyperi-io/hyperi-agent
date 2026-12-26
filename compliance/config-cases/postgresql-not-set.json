@@ -5,7 +5,11 @@
   "package": "postgresql",
   "config": "/etc/postgresql/16/main/postgresql.conf",
   "files": {
-    "/etc/postgresql/16/main/postgresql.conf": "port = 5432\n"
+    "/etc/postgresql/16/main/postgresql.conf": "data_directory = '/var/lib/postgresql/16/main'\nport = 5432\n",
+    "/var/lib/postgresql/16/main/PG_VERSION": {
+      "owner": "postgres",
+      "text": "16\n"
+    }
   },
   "library": {
     "tls.versions": [

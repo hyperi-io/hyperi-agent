@@ -78,7 +78,7 @@ The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `m
 
 Each finding's id starts with `device.hostname`, the name set on the host, never the network's. `schema/record.schema.json` says where each OS keeps it.
 
-The live test asks a running service for its TLS versions, cipher suites and groups, on loopback or the host's own address in its config. `check.live` says `differs` when the service takes something the config leaves out or rejects a TLS version it lists, `only` with no config to read, else `agrees`. It doesn't prove who answered: any local account can listen on a stopped service's port above 1023.
+The live test asks a running service for its TLS versions, cipher suites and groups, on loopback or the host's own address in its config. `check.live` says `differs` when the service takes something the config leaves out or rejects a TLS version it lists, `only` with no config to read, else `agrees`. It doesn't prove who answered: a service with no process running isn't asked, but where one runs without its port, any local account can listen on one above 1023.
 
 It's off by default, and hyperi-agent alone has it. A rejected version changes no result, nor does a test that can't run (`failed`). It has a deadline and a read limit and drops nothing from the service's log. PostgreSQL logs a line for each connection and each version it rejects.
 

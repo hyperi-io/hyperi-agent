@@ -9,17 +9,20 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 - The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known. One version that `names.yaml` doesn't have makes them so.
 - A default is the first row that fits. A row with a `release` is for one builder's package, as Red Hat's nginx differs from nginx.org's. Two versions can be installed side by side, so a config's own `version` counts ahead of a package's. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
 - With TLS 1.3 off, a group or a signature counts only where its `tls12` in `names.yaml` lets it: not with `never`, nor with a later OpenSSL than the host's. A list left with none is `error`. The same goes for an OS library, by version for OpenSSL alone.
-- A cipher suite named after `!` or `-` is taken out of the list, and one after `!` can't come back. A list left with none is `error`. The other words after those signs are left out.
+- A cipher suite named after `!` or `-` is taken out of the list, and one after `!` can't come back. An OpenSSL class, such as `!aNULL` or `-ECDHE+SHA1`, takes out each of its suites, by `cipher_aliases` in OpenSSL's `ssl/ssl_ciph.c`. A class the reader doesn't know adds `error` where the list has a suite. A word with a dash in it is a suite's name and never a class.
+- A list that names nothing is `error`, and one of over 512 values or 1,024 words is `too_large`.
 - A name in `library` stands for the library's own list. With `library_on` it does so on those distributions alone, as openSUSE's OpenSSL takes `PROFILE=SYSTEM` for `DEFAULT`, and it is `not_set` on the rest.
 - A value goes to the judge as it was written, so a keyword such as `HIGH` comes out as not recognised, and never as a pass.
 
 ## Files
 
 - A config, each file it includes and each folder above them belong to root or to an account in `owners`, and nobody else can write to them. A certificate is read whoever owns it.
-- An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep. A file that is being read isn't read again from inside itself.
+- A certificate file counts for its first certificate, labelled `CERTIFICATE`, `X509 CERTIFICATE` or `TRUSTED CERTIFICATE`. Where that one can't be read it is `error`, whatever follows it.
+- An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep, with blocks up to 64 deep. The text Apache's variables add counts too. A file that is being read isn't read again from inside itself.
+- Up to 32 copies of a service are read, and one more is `too_large`.
 - A service whose config isn't found gives each check `not_found` while root or one of its `owners` runs one of its `processes` outside a container. hyperi-agent looks for one on Linux alone.
 - An include or a certificate whose path has `..` in it is `error`, as what it names depends on the links before it.
-- A pattern that matches nothing is no fault, nor is a path that `IncludeOptional` or `include_if_exists` names. Any other path that isn't there is.
+- A pattern passes over a plain file where it needs a folder, and `[^x]` is `[!x]`. One that matches nothing is no fault, nor is a path that `IncludeOptional` or `include_if_exists` names. Any other path that isn't there is.
 - A part that wasn't read adds its reason to each check, beside the values that were set. No default stands in then, and nothing is `off`, as that part could say otherwise.
 
 | Reason | When |
@@ -28,18 +31,25 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 | `permission_denied` | The reader may not open it, or list its folder |
 | `untrusted` | Someone else owns it or can write to it |
 | `too_large` | It's past a limit on size, number or depth |
+| `timeout` | The scan had read services for 45 seconds |
 | `not_set` | It's a default nobody knows. Its method is `default` |
 | `error` | A loop, a variable in a path, an `unread` setting, the rest |
 
 ## What each format adds
 
-In nginx's format a relative path starts at the config's folder. A key of two or three words matches the start of the value, and any use of the first word replaces all those round it. `443`, `*:443` and `0.0.0.0:443` are one address for `listener`. With no version, both a server's own settings and its default server's count.
+In nginx's format a relative path starts at the config's folder. A key of two or three words matches the start of the value, and any use of the first word replaces all those round it. `443`, `*:443` and `0.0.0.0:443` are one address for `listener`, an address alone has port 80, and `8443-8445` is three. With `ssl on` a server turns TLS on at each address it has, for every server there. With no version, both a server's own settings and its default server's count.
 
-In Apache's a relative path starts at `ServerRoot`, or at the config's folder with none. `IfModule` for `mod_ssl` holds, and its opposite never does. Where `flags` finds the names Apache starts with, an `IfDefine` for one of them holds, and one for the opposite never does. Any other name may be on the command line, so its block counts beside the rest and `!NAME` holds. A `Define` in a block that may not apply leaves its name with no known value.
+nginx gives a connection the groups of the listener's default server. Each server's own are judged all the same, so one nobody can use can fail.
+
+In Apache's a relative path starts at `ServerRoot`, or at the config's folder with none. An include of a folder takes every file in it and in the folders inside it, one that starts with a dot too. A line that ends in a backslash goes on in the next, a comment as well.
+
+`IfModule` for `mod_ssl` holds, and its opposite never does. Where `flags` finds the names Apache starts with, an `IfDefine` for one of them holds, and one for the opposite never does. What a block that never holds includes, defines or sets as `ServerRoot` changes nothing for a TLS check. Any other name may be on the command line, so its block counts beside the rest and `!NAME` holds. A `Define` in a block that may not apply leaves its name with no known value.
 
 A value in any other `If` block, or in a block for a folder, a path or a file, counts beside the one it would replace. What stands outside every host is a host too where `SSLEngine` turns TLS on there. A `.htaccess` file isn't read.
 
-In PostgreSQL's a relative include starts at the folder of the file that names it. `postgresql.auto.conf` is read last, from the data folder. A `folder` that holds none of the file `version` names isn't one. An empty value is the same as none.
+`curve_in` is for Apache: the first certificate file of a host sets its one group where it holds `EC PARAMETERS`. With no other setting for groups, the check is `error`.
+
+In PostgreSQL's a relative include starts at the folder of the file that names it. `postgresql.auto.conf` is read last, from the data folder. A `folder` that holds none of the file `version` names isn't one. Where the data folder has neither `postgresql.auto.conf` nor `PG_VERSION`, each check says `not_found`. A `data_directory` that isn't a whole path is `error`, and so is a line PostgreSQL can't read. An empty value is the same as none.
 
 ## OpenSSL's own config
 
@@ -60,7 +70,9 @@ The fact's method is `default` when none of them is set. With no row that fits, 
 
 `live` is for the live test alone. The words of `address` are the addresses, and `word` keeps to the uses that have that word. An address with no port has each one in `ports`, else `port`. With no address given, each of `ports` is one.
 
-`*`, `0.0.0.0` and `localhost` are 127.0.0.1, and `::` is `::1`. Any other address counts when it is the host's own. A name is never looked up. The client asks for the first word of `name` where that is a plain host name.
+`*`, `0.0.0.0` and `localhost` are 127.0.0.1, and `::` is `::1`. Any other address counts when it is the host's own. A name is never looked up. The client asks for the first word of `name` where that is a plain host name. A service with no process running isn't asked, as another program can have its port.
+
+A version, suite or group one address takes and the config leaves out stands, whatever another address did. A test that didn't run to its end never says a version was refused. Versions are told with no config to read too, and with several lists where one of them isn't in any.
 
 ## In a site's own check
 

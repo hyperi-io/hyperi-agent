@@ -15,11 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::conf_tree::{Files, Given, Level, Standing, Syntax, Tree, expand, joined};
+use super::conf_tree::{Files, Given, Level, Snapshot, Standing, Syntax, Tree, expand, joined};
+use super::defaults::library_version;
 use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use super::live::{self, Door};
 use super::names::{Axis, Index, Names, norm};
@@ -32,18 +33,96 @@ use crate::discover::Service as Discovered;
 const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
 /// Most copies of one service read, as the service's own account can make more.
 const MAX_COPIES: usize = 32;
+/// How long reading the services of one scan may take.
+const READING: Duration = Duration::from_secs(45);
 
 /// Most addresses taken from one config, which can list any number.
 const MAX_ADDRESSES: usize = 64;
+/// Most blocks of one config that are judged, and most listeners they may have in all.
+const MAX_BLOCKS: usize = 20_000;
+const MAX_LISTENERS: usize = 100_000;
+/// Most ports one listener may name.
+const MAX_PORTS: u16 = 1000;
+/// Most values of one list, as the judge takes no more, and most words it may be written in.
+const MAX_VALUES: usize = 512;
+const MAX_WORDS: usize = 1024;
 
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
 /// The checks whose values can be names that only TLS 1.3 uses.
 pub(super) const TLS13_NAMES: [&str; 2] = ["tls.groups", "tls.signatures"];
+/// OpenSSL's classes of cipher suites, from `cipher_aliases` in its `ssl/ssl_ciph.c` and in 1.0.2's,
+/// each with the parts of an IANA name that put a suite in it.
+const CLASSES: &[(&str, &[&str])] = &[
+    ("aNULL", &["_ANON_"]),
+    ("ADH", &["_DH_ANON_"]),
+    ("AECDH", &["_ECDH_ANON_"]),
+    ("eNULL", &["_NULL_"]),
+    ("NULL", &["_NULL_"]),
+    ("EXP", &["_EXPORT_"]),
+    ("EXPORT", &["_EXPORT_"]),
+    ("EXPORT40", &["_EXPORT_"]),
+    ("SSLv2", &[]),
+    ("LOW", &["_DES_"]),
+    ("MEDIUM", &["_RC4_128_", "_SEED_", "_IDEA_", "_3DES_"]),
+    ("DES", &["_DES_"]),
+    ("3DES", &["_3DES_"]),
+    ("RC2", &["_RC2_"]),
+    ("RC4", &["_RC4_"]),
+    ("IDEA", &["_IDEA_"]),
+    ("SEED", &["_SEED_"]),
+    ("ARIA", &["_ARIA_"]),
+    ("ARIA128", &["_ARIA_128_"]),
+    ("ARIA256", &["_ARIA_256_"]),
+    ("ARIAGCM", &["_ARIA_128_GCM_", "_ARIA_256_GCM_"]),
+    ("CAMELLIA", &["_CAMELLIA_"]),
+    ("CAMELLIA128", &["_CAMELLIA_128_"]),
+    ("CAMELLIA256", &["_CAMELLIA_256_"]),
+    ("CHACHA20", &["_CHACHA20_"]),
+    ("AES", &["_AES_"]),
+    ("AES128", &["_AES_128_"]),
+    ("AES256", &["_AES_256_"]),
+    ("AESGCM", &["_AES_128_GCM_", "_AES_256_GCM_"]),
+    ("AESCCM", &["_CCM_"]),
+    ("AESCCM8", &["_CCM_8_"]),
+    ("CBC", &["_CBC_"]),
+    ("MD5", &["_MD5_"]),
+    ("SHA", &["_SHA_"]),
+    ("SHA1", &["_SHA_"]),
+    ("SHA256", &["_CBC_SHA256_", "_NULL_SHA256_"]),
+    ("SHA384", &["_CBC_SHA384_", "_NULL_SHA384_"]),
+    ("PSK", &["_PSK_"]),
+    ("aPSK", &["_TLS_PSK_", "_DHE_PSK_", "_ECDHE_PSK_"]),
+    ("kPSK", &["_TLS_PSK_"]),
+    ("kRSAPSK", &["_RSA_PSK_"]),
+    ("kDHEPSK", &["_DHE_PSK_"]),
+    ("kECDHEPSK", &["_ECDHE_PSK_"]),
+    ("SRP", &["_SRP_"]),
+    ("kSRP", &["_SRP_"]),
+    ("KRB5", &["_KRB5_"]),
+    ("DSS", &["_DSS_"]),
+    ("aDSS", &["_DSS_"]),
+    ("ECDSA", &["_ECDHE_ECDSA_"]),
+    ("aECDSA", &["_ECDHE_ECDSA_"]),
+    ("aRSA", &["_TLS_RSA_", "_DHE_RSA_", "_ECDHE_RSA_"]),
+    ("kRSA", &["_TLS_RSA_WITH_", "_TLS_RSA_EXPORT_"]),
+    ("RSA", &["_TLS_RSA_WITH_", "_TLS_RSA_EXPORT_"]),
+    ("DHE", &["_DHE_RSA_", "_DHE_DSS_"]),
+    ("EDH", &["_DHE_RSA_", "_DHE_DSS_"]),
+    ("DH", &["_DHE_RSA_", "_DHE_DSS_", "_DH_ANON_"]),
+    ("kDHE", &["_DHE_RSA_", "_DHE_DSS_", "_DH_ANON_"]),
+    ("kEDH", &["_DHE_RSA_", "_DHE_DSS_", "_DH_ANON_"]),
+    ("ECDHE", &["_ECDHE_RSA_", "_ECDHE_ECDSA_"]),
+    ("EECDH", &["_ECDHE_RSA_", "_ECDHE_ECDSA_"]),
+    ("ECDH", &["_ECDHE_RSA_", "_ECDHE_ECDSA_", "_ECDH_ANON_"]),
+    ("kECDHE", &["_ECDHE_RSA_", "_ECDHE_ECDSA_", "_ECDH_ANON_"]),
+    ("kEECDH", &["_ECDHE_RSA_", "_ECDHE_ECDSA_", "_ECDH_ANON_"]),
+    ("aECDH", &["_ECDH_RSA_", "_ECDH_ECDSA_"]),
+];
 /// The target of the library that services use.
 pub(super) const OPENSSL: &str = "os-openssl";
 /// The address of a server that names none.
-const NO_ADDRESS: &str = "*:80";
+const NO_ADDRESS: &str = "80";
 
 /// One entry of `compliance/services`.
 #[derive(Debug, Clone, Deserialize)]
@@ -239,6 +318,7 @@ struct Part {
     #[serde(default)]
     library_on: Vec<String>,
     relative_to: Option<Key>,
+    curve_in: Option<Key>,
     #[serde(default)]
     default: Vec<Row>,
 }
@@ -360,7 +440,7 @@ impl OnHost<'_> {
             Packages::new()
         });
         let library = library_of(os);
-        let ends = Instant::now() + live::SCAN;
+        let started = Instant::now();
         let own = if self.live {
             live::own_addresses()
         } else {
@@ -368,26 +448,22 @@ impl OnHost<'_> {
         };
         let mut facts = Vec::new();
         for (service, copies) in installed {
-            for (number, (instance, config)) in copies.iter().take(MAX_COPIES + 1).enumerate() {
-                // The first past the cap says that there are more.
-                let config = if number < MAX_COPIES {
-                    config.as_deref().map_err(|why| *why)
-                } else {
-                    Err(Unreadable::TooLarge)
-                };
+            // Another program can listen where a stopped service would.
+            let is_asked = self.live && service.live.is_some() && (self.is_running)(service);
+            for (instance, config) in &copies {
                 let copy = Copied {
                     instance: instance.as_deref(),
-                    config,
+                    config: config.as_deref().map_err(|why| *why),
                 };
-                let mut told = self::facts(service, shared, self.files, copy, &packages, &library);
+                let files = Snapshot::new(self.files, started + READING);
+                let mut told = self::facts(service, shared, &files, copy, &packages, &library);
                 if let Ok(config) = copy.config
-                    && self.live
-                    && service.live.is_some()
+                    && is_asked
                 {
                     let version = told.first().map(|fact| fact.target.version.as_str());
                     let version = version.and_then(Version::new);
-                    let doors = service.doors(shared, self.files, config, version.as_ref(), &own);
-                    told.extend(live::facts(shared, &told, &doors, ends));
+                    let doors = service.doors(shared, &files, config, version.as_ref(), &own);
+                    told.extend(live::facts(shared, &told, &doors, started + live::SCAN));
                 }
                 facts.append(&mut told);
             }
@@ -406,7 +482,8 @@ impl OnHost<'_> {
     }
 
     /// Each installed copy of `service` with its config, or None where there is none. One that
-    /// runs and that discovery can't place has the config a site gives it, or none found.
+    /// runs and that discovery can't place has the config a site gives it, or none found. The
+    /// first past the cap says that there are more.
     fn copies(&self, service: &Service) -> Option<Vec<FoundCopy>> {
         let one = self.found.iter().find(|one| one.id() == service.id)?;
         let site = self.overrides.get(&service.id);
@@ -416,7 +493,11 @@ impl OnHost<'_> {
             let config = given.cloned().ok_or(Unreadable::NotFound);
             return is_running.then(|| vec![(None, config)]);
         };
-        let copies = copies.into_iter().map(|copy| {
+        let copies = copies.into_iter().take(MAX_COPIES + 1).enumerate();
+        let copies = copies.map(|(number, copy)| {
+            if number == MAX_COPIES {
+                return (copy.instance, Err(Unreadable::TooLarge));
+            }
             let config = given.map_or_else(|| one.config_of(&copy), |path| Ok(path.clone()));
             let config = config.map_err(|why| {
                 tracing::debug!(
@@ -468,7 +549,7 @@ fn library_of(os: &[Fact]) -> Library {
     let mut versions = BTreeSet::new();
     for fact in os.iter().filter(|fact| fact.target.id.as_str() == OPENSSL) {
         all.entry(&fact.check).or_default().push(&fact.found);
-        versions.insert(Version::new(&fact.target.version));
+        versions.insert(library_version(&fact.target.version));
     }
     let version = versions.pop_first().flatten();
     let uses = (all.into_iter())
@@ -542,6 +623,12 @@ impl Piece {
             faults: Vec::new(),
         }
     }
+
+    fn note(&mut self, why: Unreadable) {
+        if !self.faults.contains(&why) {
+            self.faults.push(why);
+        }
+    }
 }
 
 /// Which TLS versions a block uses, as far as that is known.
@@ -569,17 +656,23 @@ pub fn read(
         folder: tree.folder.clone(),
     };
     let mut out = Facts::default();
-    let blocks = reader.blocks(&tree);
-    if blocks.is_empty() && reader.is_whole {
+    let (blocks, is_cut) = reader.blocks(&tree);
+    let mut faults = tree.faults;
+    faults.extend(is_cut.then_some(Unreadable::TooLarge));
+    if blocks.is_empty() && faults.is_empty() {
         for check in service.checks.keys() {
             out.add(check, Method::Config, Found::Off);
         }
     }
     for block in &blocks {
+        if let Err(why) = files.in_time() {
+            faults.push(why);
+            break;
+        }
         reader.judge(block, &mut out);
     }
     for check in service.checks.keys() {
-        for why in &tree.faults {
+        for why in &faults {
             out.add(check, Method::Config, Found::Unreadable(*why));
         }
     }
@@ -656,7 +749,8 @@ impl Service {
         let key = Key::from(key.to_owned());
         let settings = tree.every(section);
         let values = (settings.iter()).filter_map(|given| Some(key.value(given)?.join(" ")));
-        (values.collect(), tree.faults.first().copied())
+        let why = tree.faults.first().or_else(|| tree.idle_faults.first());
+        (values.collect(), why.copied())
     }
 
     /// Each address this host has where the config at `config` turns TLS on, in its order.
@@ -684,7 +778,7 @@ impl Service {
             folder: tree.folder.clone(),
         };
         let mut out: Vec<Door> = Vec::new();
-        for block in reader.blocks(&tree) {
+        for block in reader.blocks(&tree).0 {
             for door in reader.doors(&block, own) {
                 if out.len() == MAX_ADDRESSES {
                     return out;
@@ -812,6 +906,15 @@ impl Facts {
     }
 }
 
+/// One address a block listens at.
+struct At {
+    address: String,
+    /// Its own words turn TLS on.
+    is_secure: bool,
+    /// Its own words mark the block as the default there.
+    is_default: bool,
+}
+
 struct Reader<'a> {
     service: &'a Service,
     names: &'a Index,
@@ -823,31 +926,39 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// The blocks that are judged.
-    fn blocks(&self, tree: &Tree) -> Vec<Block> {
+    /// The blocks that are judged, and whether there are more than the caps let it look at.
+    fn blocks(&self, tree: &Tree) -> (Vec<Block>, bool) {
         let service = self.service;
-        let found = tree.blocks(service.each.as_deref());
-        let listens = |levels: &Vec<Level>| {
-            let key = service.listener.as_ref().map(|listener| &listener.key);
-            let given: Vec<Vec<String>> = (levels.last().into_iter())
-                .flat_map(|level| level.iter())
-                .filter_map(|given| Some(key?.value(given)?.to_vec()))
-                .collect();
-            if given.is_empty() && key.is_some() {
-                return vec![vec![NO_ADDRESS.to_owned()]];
-            }
-            given
+        let mut found = tree.blocks(service.each.as_deref());
+        let mut is_cut = found.len() > MAX_BLOCKS;
+        found.truncate(MAX_BLOCKS);
+        let mut left = MAX_LISTENERS;
+        let mut listeners = |levels: &Vec<Level>| {
+            let (listeners, is_whole) = self.listeners(levels, left);
+            left -= listeners.len();
+            is_cut |= !is_whole;
+            listeners
         };
-        let secure: BTreeSet<String> = (found.iter().flat_map(listens))
-            .filter(|words| self.turns_on(words))
-            .filter_map(|words| words.first().map(|word| address(word)))
-            .collect();
+        let listeners: Vec<Vec<At>> = found.iter().map(&mut listeners).collect();
+        let mut secure = BTreeSet::new();
+        // The first block on each address, or the one marked as its default.
+        let mut defaults: BTreeMap<&str, (usize, bool)> = BTreeMap::new();
+        for (i, (levels, all)) in found.iter().zip(&listeners).enumerate() {
+            let is_on = self.is_on_apart(levels);
+            for at in all {
+                if is_on || at.is_secure {
+                    secure.insert(at.address.as_str());
+                }
+                let held = defaults.entry(&at.address).or_insert((i, at.is_default));
+                if at.is_default && !held.1 {
+                    *held = (i, true);
+                }
+            }
+        }
         let mut out = Vec::new();
-        for levels in &found {
-            let secured: Vec<String> = (listens(levels).iter())
-                .filter_map(|words| words.first().map(|word| address(word)))
-                .filter(|address| secure.contains(address))
-                .collect();
+        for (levels, all) in found.iter().zip(&listeners) {
+            let addresses = all.iter().map(|at| at.address.as_str());
+            let secured: Vec<&str> = addresses.filter(|at| secure.contains(at)).collect();
             if secured.is_empty() && !self.is_on(levels) {
                 continue;
             }
@@ -855,18 +966,9 @@ impl Reader<'_> {
             if let Some(listener) = &service.listener
                 && self.at.version.is_none_or(|v| *v < listener.before)
             {
-                for wanted in &secured {
-                    let on_it = |levels: &&Vec<Level>, is_default: bool| {
-                        listens(levels).iter().any(|words| {
-                            words.first().is_some_and(|word| address(word) == *wanted)
-                                && (!is_default
-                                    || words.iter().any(|word| listener.default.contains(word)))
-                        })
-                    };
-                    let default = (found.iter().find(|one| on_it(one, true)))
-                        .or_else(|| found.iter().find(|one| on_it(one, false)));
-                    shared.extend(default.cloned());
-                }
+                let from = secured.iter().filter_map(|at| defaults.get(at));
+                let from: BTreeSet<usize> = from.map(|(i, _)| *i).collect();
+                shared.extend(from.into_iter().filter_map(|i| found.get(i).cloned()));
             }
             if shared.is_empty() || self.at.version.is_none() {
                 shared.push(levels.clone());
@@ -884,7 +986,39 @@ impl Reader<'_> {
                 levels: main,
             });
         }
-        out
+        (out, is_cut)
+    }
+
+    /// Up to `most` places the innermost of `levels` listens at, and whether that is all of them.
+    fn listeners(&self, levels: &[Level], most: usize) -> (Vec<At>, bool) {
+        let Some(listener) = &self.service.listener else {
+            return (Vec::new(), true);
+        };
+        let given = levels.last().into_iter().flat_map(|level| level.iter());
+        let mut uses: Vec<&[String]> = given
+            .filter_map(|given| listener.key.value(given))
+            .collect();
+        let none = [NO_ADDRESS.to_owned()];
+        if uses.is_empty() {
+            uses.push(&none);
+        }
+        let mut out = Vec::new();
+        for words in uses {
+            let addresses = words
+                .first()
+                .map_or(Some(Vec::new()), |word| addresses(word));
+            let Some(addresses) = addresses.filter(|more| out.len() + more.len() <= most) else {
+                return (out, false);
+            };
+            let is_secure = self.turns_on(words);
+            let is_default = words.iter().any(|word| listener.default.contains(word));
+            out.extend(addresses.into_iter().map(|address| At {
+                address,
+                is_secure,
+                is_default,
+            }));
+        }
+        (out, true)
     }
 
     /// Where `block` takes TLS connections, of the addresses in `own` and loopback.
@@ -957,6 +1091,14 @@ impl Reader<'_> {
         conditions
             .filter(|when| Some(&when.key) == key)
             .any(|when| words.iter().any(|word| is_one_of(word, &when.word)))
+    }
+
+    /// Whether a setting besides the listener's turns TLS on, which it does wherever the block
+    /// listens.
+    fn is_on_apart(&self, levels: &[Level]) -> bool {
+        let key = self.service.listener.as_ref().map(|listener| &listener.key);
+        let mut conditions = self.service.when.iter().flatten();
+        conditions.any(|when| Some(&when.key) != key && self.holds(when, levels))
     }
 
     fn is_said_on(&self, levels: &[Level]) -> bool {
@@ -1068,6 +1210,11 @@ impl Reader<'_> {
                         .flatten()
                         .for_each(|piece| self.keep_tls12(piece));
                 }
+                let is_silent = |piece: &Piece| piece.values.is_empty() && piece.faults.is_empty();
+                if self.is_whole && pieces.iter().flatten().all(is_silent) {
+                    let why = Found::Unreadable(Unreadable::Error);
+                    out.add(check, Method::Config, why);
+                }
                 // Each value of each part is in one of these at least.
                 let most = pieces.iter().map(Vec::len).max().unwrap_or_default();
                 for i in 0..most {
@@ -1162,49 +1309,116 @@ impl Reader<'_> {
     }
 
     fn lists(&self, check: &str, part: &Part, levels: &[Level]) -> Vec<Piece> {
-        let split: &str = part.split.as_deref().unwrap_or(" ");
         (self.values_of(levels, part).into_iter())
-            .map(|value| {
-                let Candidate::Words(words) = value else {
-                    return self.default(check, &part.default, part.suites);
-                };
-                let mut piece = Piece::set(Vec::new());
-                let (mut banned, mut is_cut) = (Vec::new(), false);
-                for name in words.join(" ").split(|c| split.contains(c)) {
-                    if let Some(sign) = name.chars().next().filter(|c| part.skip.contains(c)) {
-                        if matches!(sign, '!' | '-') {
-                            let out = self.suite(&name[1..]);
-                            let had = piece.values.len();
-                            piece.values.retain(|held| self.suite(held) != out);
-                            is_cut |= piece.values.len() < had;
-                            // What `!` takes out can't come back.
-                            banned.extend((sign == '!').then_some(out));
-                        }
-                        continue;
-                    }
-                    if name.is_empty() || is_one_of(name, &part.drop) {
-                        continue;
-                    }
-                    let mut names = vec![name.to_owned()];
-                    if is_one_of(name, &part.library) {
-                        let is_known = self.is_on_one_of(&part.library_on);
-                        let own = is_known.then(|| self.library(check, part.suites));
-                        names = own.flatten().unwrap_or_default();
-                        if names.is_empty() {
-                            piece.faults.push(Unreadable::NotSet);
-                        }
-                    }
-                    let had = names.len();
-                    names.retain(|name| !banned.contains(&self.suite(name)));
-                    is_cut |= names.len() < had;
-                    piece.values.append(&mut names);
-                }
-                if is_cut && piece.values.is_empty() && piece.faults.is_empty() {
-                    piece.faults.push(Unreadable::Error);
-                }
-                piece
+            .map(|value| match value {
+                Candidate::Words(words) => self.list(check, part, &words.join(" ")),
+                Candidate::Unset => match self.curve_in(part, levels) {
+                    Ok(false) => self.default(check, &part.default, part.suites),
+                    Ok(true) => Piece::fault(Unreadable::Error, true),
+                    Err(why) => Piece::fault(why, true),
+                },
             })
             .collect()
+    }
+
+    /// The names of one list, less those its own words take out. One with nothing left is an
+    /// error, as nobody knows what the service does with it.
+    fn list(&self, check: &str, part: &Part, text: &str) -> Piece {
+        let split: &str = part.split.as_deref().unwrap_or(" ");
+        let mut piece = Piece::set(Vec::new());
+        // What `!` takes out can't come back.
+        let mut banned: Vec<&str> = Vec::new();
+        let words = text.split(|c| split.contains(c));
+        let words = words.filter(|word| !word.is_empty() && !is_one_of(word, &part.drop));
+        for (count, word) in words.enumerate() {
+            if count == MAX_WORDS || piece.values.len() > MAX_VALUES {
+                return Piece::fault(Unreadable::TooLarge, true);
+            }
+            if word.starts_with(part.skip.as_slice()) {
+                if let Some(out) = word.strip_prefix(['!', '-']) {
+                    self.take_out(out, &mut piece);
+                    banned.extend(word.strip_prefix('!'));
+                }
+                continue;
+            }
+            let mut more = Piece::set(vec![word.to_owned()]);
+            if is_one_of(word, &part.library) {
+                let is_known = self.is_on_one_of(&part.library_on);
+                let own = is_known.then(|| self.library(check, part.suites));
+                more.values = own.flatten().unwrap_or_default();
+                if more.values.is_empty() {
+                    more.faults.push(Unreadable::NotSet);
+                }
+            }
+            for word in &banned {
+                self.take_out(word, &mut more);
+            }
+            piece.values.append(&mut more.values);
+            for why in more.faults {
+                piece.note(why);
+            }
+        }
+        if piece.values.is_empty() && piece.faults.is_empty() {
+            piece.note(Unreadable::Error);
+        }
+        piece
+    }
+
+    /// Takes each suite `word` stands for out of `piece`, and notes an error where nobody can tell
+    /// whether it stands for one of them.
+    fn take_out(&self, word: &str, piece: &mut Piece) {
+        let mut is_sure = true;
+        piece.values.retain(|name| {
+            let is_out = self.stands_for(word, name);
+            is_sure &= is_out.is_some();
+            is_out != Some(true)
+        });
+        if !is_sure {
+            piece.note(Unreadable::Error);
+        }
+    }
+
+    /// Whether OpenSSL's `word`, a suite, a class or several with a `+`, takes in the suite
+    /// `name`, or None where that isn't known.
+    fn stands_for(&self, word: &str, name: &str) -> Option<bool> {
+        if norm(word) == norm(name) {
+            return Some(true);
+        }
+        // A keyword such as HIGH stays, as the judge never passes it.
+        let Some(suite) = self.suite(name) else {
+            return Some(false);
+        };
+        if let Some(named) = self.suite(word) {
+            return Some(named == suite);
+        }
+        let suite = format!("_{}_", suite.to_ascii_uppercase());
+        let holds = |class: &str| {
+            let known = CLASSES.iter().find(|(name, _)| *name == class);
+            // No class has a dash, so this is a suite `names.yaml` doesn't have.
+            if known.is_none() && class.contains('-') {
+                return Some(false);
+            }
+            Some(known?.1.iter().any(|part| suite.contains(part)))
+        };
+        let each: Vec<Option<bool>> = word.split('+').map(holds).collect();
+        if each.contains(&Some(false)) {
+            return Some(false);
+        }
+        (!each.contains(&None)).then_some(true)
+    }
+
+    /// Whether the first certificate file the part names sets the one group in use.
+    fn curve_in(&self, part: &Part, levels: &[Level]) -> Result<bool, Unreadable> {
+        let Some(key) = &part.curve_in else {
+            return Ok(false);
+        };
+        let first = every(levels, std::slice::from_ref(key)).into_iter().next();
+        let Some(Candidate::Words(words)) = first else {
+            return Ok(false);
+        };
+        let path = words.first().map_or("", String::as_str);
+        let pem = self.certificate_file(&self.folder, path)?;
+        Ok(pem_label(&pem, &["EC PARAMETERS"]).is_some())
     }
 
     /// Whether the host is one of `distributions` or built from one, or there are none to be.
@@ -1219,14 +1433,14 @@ impl Reader<'_> {
             .any(|name| is_one_of(name, distributions))
     }
 
-    /// The one spelling of a cipher suite, to tell whether two names are the same.
-    fn suite(&self, name: &str) -> String {
+    /// The IANA name of a cipher suite.
+    fn suite(&self, name: &str) -> Option<String> {
         let own = Index::default();
         let names = Names {
             shared: self.names,
             own: &own,
         };
-        (names.find(Axis::Ciphers, name)).unwrap_or_else(|| norm(name))
+        names.find(Axis::Ciphers, name)
     }
 
     /// Names that are turned on and off, a bare one turning off all before it.
@@ -1309,6 +1523,9 @@ impl Reader<'_> {
                 })
             })
             .unwrap_or_else(|| self.folder.clone());
+        if given.len() > MAX_VALUES {
+            return Piece::fault(Unreadable::TooLarge, true);
+        }
         let mut out = Piece::nothing();
         for value in given {
             let paths = match value {
@@ -1333,6 +1550,10 @@ impl Reader<'_> {
     }
 
     fn certificate(&self, base: &Path, path: &str) -> Result<String, Unreadable> {
+        certificate_key(&self.certificate_file(base, path)?).ok_or(Unreadable::Error)
+    }
+
+    fn certificate_file(&self, base: &Path, path: &str) -> Result<Vec<u8>, Unreadable> {
         // `$name` is a variable, and `data:`, `engine:` and `pkcs11:` name no file.
         let has_scheme = path
             .split('/')
@@ -1341,8 +1562,7 @@ impl Reader<'_> {
         if path.contains('$') || has_scheme {
             return Err(Unreadable::Error);
         }
-        let pem = self.files.certificate(&joined(base, path)?)?;
-        certificate_key(&pem).ok_or(Unreadable::Error)
+        self.files.certificate(&joined(base, path)?)
     }
 
     /// The default of a setting nothing sets. Nothing at all when a file that could set it wasn't
@@ -1445,9 +1665,7 @@ fn between(low: &Piece, high: &Piece) -> Piece {
         faults: Vec::new(),
     };
     for why in low.faults.iter().chain(&high.faults) {
-        if !out.faults.contains(why) {
-            out.faults.push(*why);
-        }
+        out.note(*why);
     }
     let (Some(from), Some(to)) = (low.values.first(), high.values.first()) else {
         // A bound with no value is one a part that wasn't read could set.
@@ -1480,7 +1698,8 @@ fn is_one_of(word: &str, list: &[String]) -> bool {
 
 /// Whether a cipher suite is one of TLS 1.3's, whose names say nothing of the key exchange.
 pub(super) fn is_tls13(suite: &str) -> bool {
-    suite.starts_with("TLS_") && !suite.contains("_WITH_")
+    let suite = norm(suite);
+    suite.starts_with("tls_") && !suite.contains("_with_")
 }
 
 /// The address and port in one word of a setting. An address is None where it is any of the
@@ -1522,33 +1741,70 @@ fn is_host_name(name: &str) -> bool {
         && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
 }
 
-/// The address and port of a `listen` value, each spelled one way.
-fn address(word: &str) -> String {
-    if word.bytes().all(|b| b.is_ascii_digit()) {
-        return format!("*:{word}");
-    }
-    if let Some(port) = word.strip_prefix("0.0.0.0:") {
-        return format!("*:{port}");
-    }
-    let has_port = word.rfind(':') > word.rfind(']');
-    if has_port {
-        return word.to_ascii_lowercase();
-    }
-    format!("{}:80", word.to_ascii_lowercase())
+/// Each address and port of a `listen` value, spelled one way, or None for more than
+/// [`MAX_PORTS`].
+fn addresses(word: &str) -> Option<Vec<String>> {
+    let is_ports = |text: &str| {
+        text.starts_with(|c: char| c.is_ascii_digit())
+            && text.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    };
+    let (host, ports) = match word.rsplit_once(':') {
+        _ if is_ports(word) => ("*", word),
+        Some((host, ports)) if is_ports(ports) => (host, ports),
+        // The path of a socket has no port.
+        _ if word.starts_with("unix:") => return Some(vec![word.to_owned()]),
+        _ => (word, "80"),
+    };
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
+    let host = match bare.unwrap_or(host).parse() {
+        Ok(IpAddr::V4(ip)) if ip.is_unspecified() => "*".to_owned(),
+        Ok(ip) => ip.to_string(),
+        Err(_) => host.to_ascii_lowercase(),
+    };
+    let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
+    let (Ok(first), Ok(last)) = (first.parse::<u16>(), last.parse::<u16>()) else {
+        return Some(vec![format!("{host} {ports}")]);
+    };
+    let ports = first..=last;
+    (last.saturating_sub(first) < MAX_PORTS)
+        .then(|| ports.map(|port| format!("{host} {port}")).collect())
 }
 
-/// The key of the first certificate in `pem`, as a profile names it.
+/// `pem` from the first block that has one of `labels`.
+fn pem_label<'a>(pem: &'a [u8], labels: &[&str]) -> Option<&'a [u8]> {
+    let starts = std::iter::once(0).chain((1..).zip(pem).filter_map(|(next, b)| {
+        // The byte after a line's end starts the next.
+        (*b == b'\n').then_some(next)
+    }));
+    let mut blocks = starts.filter_map(|start| pem.get(start..));
+    blocks.find(|text| {
+        let label = text.strip_prefix(b"-----BEGIN ");
+        labels.iter().any(|one| {
+            let rest = label.and_then(|label| label.strip_prefix(one.as_bytes()));
+            rest.is_some_and(|rest| rest.starts_with(b"-----"))
+        })
+    })
+}
+
+/// The labels OpenSSL reads a certificate from.
+const CERTIFICATE_LABELS: [&str; 3] = ["CERTIFICATE", "X509 CERTIFICATE", "TRUSTED CERTIFICATE"];
+
+/// The key of the first certificate in `pem`, as a profile names it, or None where that one can't
+/// be read. A block before it, such as a private key, is never decoded.
 fn certificate_key(pem: &[u8]) -> Option<String> {
     use x509_parser::pem::Pem;
     use x509_parser::public_key::PublicKey;
 
-    let first = Pem::iter_from_buffer(pem)
-        .filter_map(Result::ok)
-        .find(|block| block.label == "CERTIFICATE")?;
+    let from = pem_label(pem, &CERTIFICATE_LABELS)?;
+    let first = Pem::iter_from_buffer(from).next()?.ok()?;
     let certificate = first.parse_x509().ok()?;
     let key = certificate.public_key();
     if let Ok(PublicKey::RSA(rsa)) = key.parsed() {
-        return Some(format!("RSA-{}", rsa.key_size()));
+        let mut bytes = rsa.modulus.iter().skip_while(|byte| **byte == 0);
+        let first = bytes.next()?.leading_zeros() as usize;
+        return Some(format!("RSA-{}", 8 * (bytes.count() + 1) - first));
     }
     let curve = || key.algorithm.parameters.as_ref()?.as_oid().ok();
     let known = |oid: String| {

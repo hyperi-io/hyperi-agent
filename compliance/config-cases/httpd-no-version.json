@@ -1,12 +1,12 @@
 {
-  "about": "A version nobody can tell, as on EL 8: -all needs no list of what all is.",
+  "about": "A version nobody can tell, as on EL 8: -all needs no list of what all is, and all alone does.",
   "service": "httpd",
   "version": "",
   "package": "",
   "config": "/etc/httpd/conf/httpd.conf",
   "files": {
     "/etc/httpd/conf/httpd.conf": "ServerRoot \"/etc/httpd\"\nListen 80\nInclude conf.modules.d/*.conf\nIncludeOptional conf.d/*.conf\n",
-    "/etc/httpd/conf.d/ssl.conf": "Listen 443 https\n<VirtualHost _default_:443>\nSSLEngine on\nSSLProtocol -all +TLSv1.3\nSSLCipherSuite TLSv1.3 TLS_AES_256_GCM_SHA384\nSSLCertificateFile conf/localhost.crt\nSSLCertificateKeyFile conf/localhost.key\nBrowserMatch \"MSIE [2-5]\" \\\n         nokeepalive ssl-unclean-shutdown\n</VirtualHost>\n",
+    "/etc/httpd/conf.d/ssl.conf": "Listen 443 https\n<VirtualHost _default_:443>\nSSLEngine on\nSSLProtocol -all +TLSv1.3\nSSLCipherSuite TLSv1.3 TLS_AES_256_GCM_SHA384\nSSLCertificateFile conf/localhost.crt\nSSLCertificateKeyFile conf/localhost.key\nBrowserMatch \"MSIE [2-5]\" \\\n         nokeepalive ssl-unclean-shutdown\n</VirtualHost>\n<VirtualHost _default_:444>\nSSLEngine on\nSSLProtocol all\nSSLCertificateFile conf/localhost.crt\n</VirtualHost>\n",
     "/etc/httpd/conf/localhost.crt": "-----BEGIN CERTIFICATE-----\nMIIDETCCAfmgAwIBAgIUDThzL4/z6EAT9uyC2yx4SudDbvowDQYJKoZIhvcNAQEL\nBQAwFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIw\nNTEwODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwggEiMA0GCSqG\nSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDNxNMEEnAXgKpkyx6R0HwXdY2Pp4nXGwhG\n8Wfkzo+N6dqrJXevFKTVqEAij3EDjBd/Vosw75w2QmNzicDla3plA5HY8AhbLVhd\nwZzyDo14CQGXJC9JRQ9UYqKQCflj3Swo3hxKoTTng4/5Te49LnuKW8sKA3VvDNXK\niBNJ3vHhzhL6bkGXIcvxd1oTz4NU5R50adnGYoweCCzEeP6F1lz1mgOK2l0aEACg\nTF0uXQZ9igDHczuzGepXOEF6SEzn0c24hRsoQhOm2EQiHgcrcO0nQ6/AbwyXdQwU\n8PbkTqsphJSDhx2Xznscr4QZ2bID0lOTCux/8TIjD0N09lcbUARfAgMBAAGjUzBR\nMB0GA1UdDgQWBBSUmM+/RMD+QMK+zdS3icDTfGybTzAfBgNVHSMEGDAWgBSUmM+/\nRMD+QMK+zdS3icDTfGybTzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA\nA4IBAQCfYnP4mQEZsojizqp9vCWgeIbOZICXTcBhyHNqBWsueBMVjylFDejptM04\n9ipP9WoeNt7EkzlO40+Hl4YSGl5TUF0wE130TtXs6fJhwCiL2aAGVqM7+UFhyFk6\nOYExPZBSMgw162G9BlwNodw2hCDHviAEpfNcmp9oDA9UWD71F5Y26ic7hfBsgAxY\nSqXMmE5+zWEpyHepisXU8n3qgqqZu5snTz2UP1XCD3nzxzOAiWYxOvMXwQZ0mfeQ\nHUJUlt/t87sDbxkgWj3oiziFuQiHGMY+SE5gVFS90a2G/84ufLVU/oxBluXobU9S\n5ey9muw/tBRftUjrZWST6OS8H+sO\n-----END CERTIFICATE-----\n"
   },
   "library": {
@@ -69,6 +69,21 @@
       "method": "config",
       "values": [
         "RSA-2048"
+      ]
+    },
+    {
+      "check": "tls.versions",
+      "method": "default",
+      "unreadable": "not_set"
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "DEFAULT",
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_AES_128_GCM_SHA256"
       ]
     }
   ]

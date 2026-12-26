@@ -43,15 +43,14 @@ checks:
     - key: SSLCipherSuite
       over: [SSLOpenSSLConfCmd CipherString]
       unless: TLSv1.3
-      split: ":, "
+      split: ":,; "
       skip: ["!", "+", "-", "@"]
       drop: [SSL]
       suites: tls12
       library: [PROFILE=SYSTEM]
       library_on: [fedora]
       default:
-        # Red Hat's builds use OpenSSL's DEFAULT here, which isn't the crypto policy.
-        - { package: [apache2, apache2-bin], library: true }
+        # mod_ssl sets this itself, so a CipherString in OpenSSL's own config doesn't count.
         - { values: [DEFAULT] }
     - key: SSLCipherSuite TLSv1.3
       over: [SSLOpenSSLConfCmd Ciphersuites]
@@ -62,6 +61,7 @@ checks:
   tls.groups:
     - key: [SSLOpenSSLConfCmd Groups, SSLOpenSSLConfCmd Curves, SSLOpenSSLConfCmd ECDHParameters]
       split: ":"
+      curve_in: SSLCertificateFile
       default:
         - { library: true }
   tls.signatures:

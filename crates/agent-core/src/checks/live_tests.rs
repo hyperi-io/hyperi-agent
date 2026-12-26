@@ -200,7 +200,7 @@ fn a_server_says_what_it_accepts_and_what_its_config_left_out() {
 }
 
 #[test]
-fn a_check_has_a_live_fact_where_its_config_has_one_list_of_known_names() {
+fn a_check_has_a_live_fact_for_one_list_of_known_names_or_a_version_no_list_has() {
     let groups: KxGroups<'_> = &[kx_group::X25519];
     let at = serve(&[&V13], &[AES_256], groups, None);
     let versions = || fact("tls.versions", &["TLSv1.3"]);
@@ -216,7 +216,19 @@ fn a_check_has_a_live_fact_where_its_config_has_one_list_of_known_names() {
         ),
         (vec![versions(), fact("tls.versions", &["TLSv1.2"])], vec![]),
         (vec![versions(), unread()], vec![]),
-        (vec![unread()], vec![]),
+        // One that no list has is told whatever the config says.
+        (vec![unread()], vec!["tls.versions TLSv1.3"]),
+        (
+            vec![fact("tls.versions", &["?"])],
+            vec!["tls.versions ? TLSv1.3"],
+        ),
+        (
+            vec![
+                fact("tls.versions", &["TLSv1.1"]),
+                fact("tls.versions", &["TLSv1.2"]),
+            ],
+            vec!["tls.versions TLSv1.1 TLSv1.2 TLSv1.3"],
+        ),
         (vec![with("tls.versions", Found::Off)], vec![]),
         (vec![fact("tls.signatures", &["ed25519"])], vec![]),
     ] {
@@ -252,31 +264,48 @@ fn a_service_that_does_what_its_config_says_has_seven_connections() {
 
 /// A fatal and a warning alert, and the start of a hello that never ends.
 const REFUSES: &[u8] = &[21, 3, 3, 0, 2, 2, 70];
+const UNKNOWN_NAME: &[u8] = &[21, 3, 3, 0, 2, 2, 112];
 const WARNS: &[u8] = &[21, 3, 3, 0, 2, 1, 112];
 const CUT: &[u8] = &[22, 3, 3, 0, 90, 2, 0, 0, 86, 3, 3];
 
 #[test]
 fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refused() {
-    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let nothing_there = closed.local_addr().unwrap();
-    drop(closed);
+    // Held and never listened on, so that no other test gets the port.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let nothing_there = held.local_addr().unwrap();
     // It takes the connection and never answers.
     let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let limit = |why: &str| Duration::from_millis(if why == "!timeout" { 300 } else { 10_000 });
     let works = serve(&[&V13], &[AES_256], &[kx_group::X25519], None);
-    let read = [fact("tls.versions", &["TLSv1", "TLSv1.3"])];
+    let old: &[u8] = Box::leak(hello(0x0301, &[]).into_boxed_slice());
+    let answers: &[&[u8]] = Box::leak(Box::new([old, REFUSES, b""]));
+    let old_then_nothing = || say(answers);
+    let read = [fact("tls.versions", &["TLSv1.1", "TLSv1.3"])];
     for (doors, why) in [
         (vec![], "!error"),
         (vec![nothing_there], "!error"),
         (vec![silent.local_addr().unwrap()], "!timeout"),
         (vec![say(&[REFUSES])], "!error"),
         (vec![say(&[REFUSES, REFUSES, b""])], "!error"),
+        (vec![say(&[UNKNOWN_NAME])], "!error"),
+        (vec![say(&[UNKNOWN_NAME, REFUSES])], "!error"),
         (vec![say(&[WARNS])], "!error"),
         (vec![say(&[CUT])], "!error"),
         (vec![say(&[b"HTTP/1.1 400 Bad Request\r\n\r\n"])], "!error"),
         // One address that works says nothing of the other.
         (vec![works, nothing_there], "!error"),
         (vec![nothing_there, works], "!error"),
+        // What one took that the config leaves out stands, and nothing is said to be refused.
+        (vec![old_then_nothing()], "TLSv1.1 TLSv1.3 TLSv1.0"),
+        (
+            vec![old_then_nothing(), nothing_there],
+            "TLSv1.1 TLSv1.3 TLSv1.0",
+        ),
+        (
+            vec![nothing_there, old_then_nothing()],
+            "TLSv1.1 TLSv1.3 TLSv1.0",
+        ),
     ] {
         // Windows takes about 2 s to say nothing listens on a port, as long as a connection may.
         let is_slow = cfg!(windows) && doors.contains(&nothing_there);
@@ -322,6 +351,15 @@ fn hello(version: u16, extensions: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn a_hello_before_tls_1_3_offers_extended_master_secret() {
+    for version in ASKED {
+        let hello = client_hello(version, &[0x1301], &[29], &[0x0403], None);
+        let has = hello.windows(4).any(|part| part == [0, 23, 0, 0]);
+        assert_eq!(has, version < TLS13, "{version:x}");
+    }
+}
+
+#[test]
 fn an_answer_is_read_whole_in_parts_and_never_past_its_end() {
     let retry = [0, 43, 0, 2, 3, 4, 0, 51, 0, 2, 0x11, 0xec];
     let chose = |version, group| {
@@ -342,6 +380,8 @@ fn an_answer_is_read_whole_in_parts_and_never_past_its_end() {
         (parts.concat(), chose(TLS13, Some(0x11ec))),
         (warned, chose(TLS13, Some(0x11ec))),
         (REFUSES.to_vec(), Ok(Answer::Refused)),
+        (vec![21, 3, 3, 0, 2, 2, 40], Ok(Answer::Refused)),
+        (vec![21, 3, 3, 0, 2, 2, 71], Ok(Answer::Refused)),
     ] {
         assert_eq!(read_answer(&bytes), wanted, "{bytes:x?}");
         for end in 0..bytes.len() {
@@ -354,6 +394,7 @@ fn an_answer_is_read_whole_in_parts_and_never_past_its_end() {
         b"HTTP/1.1 400".to_vec(),
         vec![21, 3, 3, 0, 1, 2],
         vec![21, 3, 3, 0, 2, 9, 9],
+        UNKNOWN_NAME.to_vec(),
         // A message that is not a ServerHello, and one that ends in its random.
         vec![22, 3, 3, 0, 4, 1, 0, 0, 0],
         vec![22, 3, 3, 0, 6, 2, 0, 0, 2, 3, 3],
@@ -436,22 +477,24 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
     );
     let shared = Shared::built_in().unwrap();
     let nginx: [Arc<dyn discover::Service>; 1] = [Arc::new(Nginx)];
-    let live = |live| {
+    let live = |live, is_running| {
         let host = OnHost {
             live,
             found: &nginx,
             overrides: &BTreeMap::new(),
             files: &OneText(text.clone().leak()),
             packages: &|_| Ok(Packages::new()),
-            is_running: &|_| false,
+            is_running: &|_| is_running,
         };
         let facts = host.facts(&shared, &[]).into_iter();
         facts
             .filter(|fact| fact.method == Method::Live)
             .collect::<Vec<_>>()
     };
-    assert_eq!(live(false), []);
-    let told = live(true);
+    assert_eq!(live(false, true), []);
+    // Another program can have the port of a service that is stopped.
+    assert_eq!(live(true, false), []);
+    let told = live(true, true);
     let versions = told.iter().find(|fact| fact.check == "tls.versions");
     let versions = versions.unwrap();
     assert_eq!(versions.found, Found::Values(vec!["TLSv1.3".to_owned()]));

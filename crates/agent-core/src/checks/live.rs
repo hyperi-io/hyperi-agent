@@ -63,8 +63,48 @@ pub(super) fn own_addresses() -> Vec<IpAddr> {
     addresses.map(|one| one.addr).collect()
 }
 
+/// What the addresses of a service took of one check, and why some of it isn't known.
+#[derive(Debug, Clone, Default)]
+struct Heard {
+    codes: Vec<u16>,
+    why: Option<Unreadable>,
+}
+
+impl Heard {
+    fn note(&mut self, why: Unreadable) {
+        self.why.get_or_insert(why);
+    }
+
+    /// Adds `first`, which the server chose from `all`, then each code it takes that `listed`
+    /// lacks.
+    fn more(
+        &mut self,
+        first: u16,
+        listed: &[u16],
+        mut all: Vec<u16>,
+        ask: impl Fn(&[u16]) -> Result<Option<u16>, Unreadable>,
+    ) {
+        self.codes.push(first);
+        all.retain(|code| *code != first && !listed.contains(code));
+        for _ in 0..MAX_EXTRAS {
+            if all.is_empty() {
+                return;
+            }
+            match ask(&all) {
+                Ok(Some(extra)) => {
+                    self.codes.push(extra);
+                    all.retain(|code| *code != extra);
+                }
+                Ok(None) => return,
+                Err(why) => return self.note(why),
+            }
+        }
+    }
+}
+
 /// The live facts beside `read`, the facts of the config of one copy of a service that listens at
-/// `doors`. A check has one where the config gives it a single list, all of known names.
+/// `doors`. Suites and groups need a config with a single list, all of known names. Versions the
+/// service takes that no list has are told whatever the config says.
 pub(super) fn facts(
     shared: &Shared,
     read: &[Fact],
@@ -76,64 +116,70 @@ pub(super) fn facts(
         shared: &shared.names,
         own: &own,
     };
-    let listed = |(axis, check): (Axis, &str)| {
-        let mut facts = read.iter().filter(|fact| fact.check == check);
+    let of = |check: &'static str| read.iter().filter(move |fact| fact.check == check);
+    let listed = |(axis, check): (Axis, &'static str)| {
+        let mut facts = of(check);
         let (Some(fact), None) = (facts.next(), facts.next()) else {
             return None;
         };
-        match &fact.found {
-            Found::Values(values) if !values.is_empty() => {
-                let is_known = |value: &String| names.find(axis, value).is_some();
-                values.iter().all(is_known).then_some((fact, values))
-            }
-            _ => None,
-        }
+        let is_known = |value: &String| names.find(axis, value).is_some();
+        let values = values_of(fact);
+        (!values.is_empty() && values.iter().all(is_known)).then_some(values)
     };
-    let config = [VERSIONS, CIPHERS, GROUPS].map(|asked| Some((asked, listed(asked)?)));
-    if config.iter().all(Option::is_none) {
+    let config = [VERSIONS, CIPHERS, GROUPS].map(listed);
+    let is_on = of(VERSIONS.1).any(|fact| fact.found != Found::Off);
+    if !is_on && config.iter().all(Option::is_none) {
         return Vec::new();
     }
     let offer = Offer::new(&shared.names);
-    let codes = |asked: (Axis, &str)| {
-        let (_, values) = listed(asked)?;
-        Some(offer.codes_of(names, asked.0, values))
-    };
-    let (suites, groups) = (codes(CIPHERS), codes(GROUPS));
+    let [_, suites, groups] = config;
+    let suites = suites.map(|values| offer.codes_of(names, Axis::Ciphers, values));
+    let groups = groups.map(|values| offer.codes_of(names, Axis::Groups, values));
     let ends = scan_ends.min(Instant::now() + SERVICE);
-    let start = if doors.is_empty() {
-        Err(Unreadable::Error)
-    } else {
-        Ok(Vec::new())
-    };
-    let mut heard: [Result<Vec<u16>, _>; 3] = [start.clone(), start.clone(), start];
+    let mut heard: [Heard; 3] = Default::default();
+    if doors.is_empty() {
+        for held in &mut heard {
+            held.note(Unreadable::Error);
+        }
+    }
     for door in doors.iter().take(MAX_DOORS) {
         let caller = Caller {
             offer: &offer,
             door,
             ends,
         };
-        for (held, answer) in heard
-            .iter_mut()
-            .zip(caller.ask_all(suites.as_deref(), groups.as_deref()))
-        {
-            let before = std::mem::replace(held, Err(Unreadable::Error));
-            *held = before.and_then(|before| Ok([before, answer?].concat()));
-        }
+        caller.ask_all(suites.as_deref(), groups.as_deref(), &mut heard);
     }
+    let asked = [VERSIONS, CIPHERS, GROUPS].into_iter().zip(config);
     let mut out = Vec::new();
-    for (config, heard) in config.into_iter().zip(heard) {
-        let Some(((axis, check), (fact, values))) = config else {
+    for (((axis, check), listed), heard) in asked.zip(heard) {
+        let Some(fact) = of(check).next() else {
             continue;
         };
-        let found = match heard {
-            // It has no version the test is for.
-            Ok(codes) if codes.is_empty() => continue,
-            Ok(codes) => Found::Values(offer.spell(names, axis, &codes, values)),
-            Err(why) => Found::Unreadable(why),
+        let all: Vec<String> = of(check).flat_map(values_of).cloned().collect();
+        let seen = offer.spell(names, axis, &heard.codes, &all);
+        let is_new = !seen.iter().all(|name| all.contains(name));
+        let found = match (listed, heard.why) {
+            (Some(_), None) if !seen.is_empty() => Found::Values(seen),
+            // What the config has stays, as nobody can say the service refused it.
+            _ if is_new && (listed.is_some() || axis == Axis::Versions) => {
+                let new = seen.into_iter().filter(|name| !all.contains(name));
+                Found::Values(all.iter().cloned().chain(new).collect())
+            }
+            (Some(_), Some(why)) => Found::Unreadable(why),
+            // It has no version the test is for, or no one list to set beside what it takes.
+            _ => continue,
         };
         out.push(Fact::new(fact.target.clone(), check, Method::Live, found));
     }
     out
+}
+
+fn values_of(fact: &Fact) -> &[String] {
+    match &fact.found {
+        Found::Values(values) => values,
+        _ => &[],
+    }
 }
 
 /// Every code point this release has a name for.
@@ -214,61 +260,67 @@ struct Caller<'a> {
 }
 
 impl Caller<'_> {
-    /// The versions, suites and groups the server accepts. The last two have what it chose and
-    /// what it takes that `suites` and `groups`, the config's, don't have. One with no list from
-    /// the config isn't asked for.
-    fn ask_all(
-        &self,
-        suites: Option<&[u16]>,
-        groups: Option<&[u16]>,
-    ) -> [Result<Vec<u16>, Unreadable>; 3] {
-        let accepted = match self.versions() {
-            Ok(accepted) => accepted,
-            Err(why) => return [Err(why), Err(why), Err(why)],
-        };
+    /// Adds the versions, suites and groups the server accepts to `heard`. The last two have what
+    /// it chose and what it takes that `suites` and `groups`, the config's, don't have. One with
+    /// no list from the config isn't asked for.
+    fn ask_all(&self, suites: Option<&[u16]>, groups: Option<&[u16]>, heard: &mut [Heard; 3]) {
+        let [versions, ciphers, exchanges] = heard;
         let all_groups = codes(&self.offer.groups);
-        let mut ciphers = Ok(Vec::new());
-        let mut exchanges = Ok(Vec::new());
-        for chosen in &accepted {
+        for chosen in self.versions(versions) {
             let version = chosen.version;
             if let Some(suites) = suites
                 && version >= TLS12
             {
-                let more = more(chosen.suite, suites, self.offer.suites(version), |left| {
+                ciphers.more(chosen.suite, suites, self.offer.suites(version), |left| {
                     let chosen = self.ask(version, left, &all_groups)?;
                     Ok(chosen.map(|chosen| chosen.suite))
                 });
-                ciphers = ciphers.and_then(|held| Ok([held, more?].concat()));
             }
             if let Some(groups) = groups
                 && version == TLS13
             {
                 let suites = self.offer.suites(version);
-                exchanges = chosen.group.ok_or(Unreadable::Error).and_then(|first| {
-                    more(first, groups, all_groups.clone(), |left| {
-                        let chosen = self.ask(version, &suites, left)?;
-                        let group = |chosen: Chosen| chosen.group.ok_or(Unreadable::Error);
-                        chosen.map(group).transpose()
-                    })
+                let Some(first) = chosen.group else {
+                    exchanges.note(Unreadable::Error);
+                    continue;
+                };
+                exchanges.more(first, groups, all_groups.clone(), |left| {
+                    let chosen = self.ask(version, &suites, left)?;
+                    let group = |chosen: Chosen| chosen.group.ok_or(Unreadable::Error);
+                    chosen.map(group).transpose()
                 });
             }
         }
-        let versions = accepted.iter().map(|chosen| chosen.version).collect();
-        [Ok(versions), ciphers, exchanges]
+        // A version that wasn't asked for to the end may have more of both.
+        if let Some(why) = versions.why {
+            ciphers.note(why);
+            exchanges.note(why);
+        }
     }
 
-    /// What the server chose for each version it accepts. One that refuses all four has said
-    /// nothing of its versions.
-    fn versions(&self) -> Result<Vec<Chosen>, Unreadable> {
+    /// What the server chose for each version it accepts, which `heard` gets too. One that refuses
+    /// all four has said nothing of its versions.
+    fn versions(&self, heard: &mut Heard) -> Vec<Chosen> {
         let groups = codes(&self.offer.groups);
         let mut accepted = Vec::new();
         for version in ASKED {
-            accepted.extend(self.ask(version, &self.offer.suites(version), &groups)?);
+            match self.ask(version, &self.offer.suites(version), &groups) {
+                Ok(chosen) => accepted.extend(chosen),
+                Err(why) => {
+                    heard.note(why);
+                    if why == Unreadable::Timeout {
+                        break;
+                    }
+                }
+            }
         }
         if accepted.is_empty() {
-            return Err(Unreadable::Error);
+            heard.note(Unreadable::Error);
         }
-        Ok(accepted)
+        heard
+            .codes
+            .extend(accepted.iter().map(|chosen| chosen.version));
+        accepted
     }
 
     /// What the server chooses from these, or None when it refuses them.
@@ -316,7 +368,11 @@ impl Caller<'_> {
         let mut part = [0; 2048];
         while answer.len() < MAX_ANSWER {
             stream.set_read_timeout(Some(left()?)).map_err(failed)?;
-            let count = stream.read(&mut part).map_err(failed)?;
+            let mut rest = (&mut stream).take((MAX_ANSWER - answer.len()) as u64);
+            let count = match rest.read(&mut part) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                read => read.map_err(failed)?,
+            };
             answer.extend_from_slice(part.get(..count).unwrap_or_default());
             match read_answer(&answer) {
                 Ok(Answer::Chose(chosen)) => return Ok(Some(chosen)),
@@ -327,28 +383,6 @@ impl Caller<'_> {
         }
         Err(Unreadable::TooLarge)
     }
-}
-
-/// `first`, which the server chose from `all`, then each code it takes that `listed` lacks.
-fn more(
-    first: u16,
-    listed: &[u16],
-    mut all: Vec<u16>,
-    ask: impl Fn(&[u16]) -> Result<Option<u16>, Unreadable>,
-) -> Result<Vec<u16>, Unreadable> {
-    let mut found = vec![first];
-    all.retain(|code| *code != first && !listed.contains(code));
-    for _ in 0..MAX_EXTRAS {
-        if all.is_empty() {
-            break;
-        }
-        let Some(extra) = ask(&all)? else {
-            break;
-        };
-        found.push(extra);
-        all.retain(|code| *code != extra);
-    }
-    Ok(found)
 }
 
 /// A TLS record with a `ClientHello` for `version` alone. TLS 1.3's offers no key share, so a
@@ -383,7 +417,10 @@ fn client_hello(
         extend(13, &list(signatures));
     }
     extend(0xff01, &[0]);
-    if version == TLS13 {
+    if version < TLS13 {
+        // Extended master secret, which a server may insist on.
+        extend(23, &[]);
+    } else {
         extend(43, &[&[2], &version.to_be_bytes()[..]].concat());
         extend(51, &sized(&[]));
     }
@@ -407,6 +444,9 @@ fn sized(body: &[u8]) -> Vec<u8> {
     [&length.to_be_bytes(), body].concat()
 }
 
+/// The fatal alerts that turn down what a hello offers: `handshake_failure`, `protocol_version` and
+/// `insufficient_security`. Any other says something else went wrong.
+const REFUSALS: [u8; 3] = [40, 70, 71];
 /// The kinds of TLS record that can answer a `ClientHello`.
 const ALERT: u8 = 21;
 const HANDSHAKE: u8 = 22;
@@ -416,7 +456,7 @@ const HANDSHAKE: u8 = 22;
 pub enum Answer {
     /// A `ServerHello` or a `HelloRetryRequest`.
     Chose(Chosen),
-    /// A fatal alert.
+    /// One of [`REFUSALS`].
     Refused,
     /// The start of either.
     Unfinished,
@@ -439,7 +479,7 @@ pub fn read_answer(bytes: &[u8]) -> Result<Answer, Unreadable> {
         };
         if *kind == ALERT {
             match body {
-                [2, _] => return Ok(Answer::Refused),
+                [2, code] if REFUSALS.contains(code) => return Ok(Answer::Refused),
                 // A warning, such as one that the name isn't known, comes before the hello.
                 [1, _] => continue,
                 _ => return Err(Unreadable::Error),
