@@ -10,6 +10,38 @@ After setup the ssh user can run the helper as root with no password and no key.
 - `host-setup.sh` and `vm.sh` install tart on a Mac and run a macOS VM on it.
 - `test-helper.sh` checks that the helper accepts only its verbs. It needs no Mac and no root.
 
+Your normal ssh login copies files and never runs the root helper. The lab key runs the helper and can't do anything else.
+
+```mermaid
+flowchart LR
+    accTitle: L4 Detail -- macOS lab logins
+    accDescr: Your machine reaches the lab two ways. The normal login copies files into the staged folder. The lab key runs the root helper, which acts on the agent.
+
+    machine["Your machine"]
+    login["Normal login"]
+    key["Lab key"]
+
+    subgraph lab["Lab: a VM or the Mac"]
+        staged[("Staged files")]
+        helper["Root helper"]
+        agent["Agent"]
+    end
+
+    machine --> login
+    machine --> key
+    login -->|files| staged
+    key -->|root verbs| helper
+    helper --> agent
+
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef store fill:#DDF3EC,stroke:#00785A,stroke-width:1px,color:#0B3327
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
+    class staged store
+    class lab group
+```
+
+*Figure 1. L4 Detail -- macOS lab logins. For a VM, both ways go through the host Mac's normal login: files by `tart exec`, the lab key's ssh by a proxy.* Up: [L3 Components -- hyperi-agent](../../docs/architecture.md).
+
 ## Settings
 
 Set these in the environment, or as `KEY=value` lines in `.hyperi-ai/lab/mac.conf` in the main checkout. `HYPERI_AGENT_MAC_CONF` names a different file:
