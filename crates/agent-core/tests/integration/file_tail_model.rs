@@ -202,12 +202,6 @@ impl Model {
         }
     }
 
-    /// Whether a line of `group` has arrived.
-    fn has_any(&self, group: &str, delivered: &[String]) -> bool {
-        let mut entries = delivered.iter().filter_map(|text| self.index.get(text));
-        entries.any(|i| self.entries[*i].group == group)
-    }
-
     /// The lines that must have arrived and have not, optionally of one group.
     fn missing(&self, group: Option<&str>, delivered: &HashSet<&str>) -> Vec<&str> {
         self.index
@@ -271,6 +265,37 @@ fn handles_on(path: &Path) -> Option<usize> {
             .filter(|fd| fs::read_link(fd.path()).is_ok_and(|target| target.starts_with(path)))
             .count(),
     )
+}
+
+/// Whether this process holds a handle on the file at `path` that is past its start.
+///
+/// The agent checks a file it has opened before it moves the handle, so one it is about to refuse
+/// doesn't count.
+#[cfg(target_os = "linux")]
+fn is_read_from(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let Ok(inode) = fs::metadata(path).map(|meta| meta.ino()) else {
+        return false;
+    };
+    let Ok(handles) = fs::read_dir("/proc/self/fdinfo") else {
+        return false;
+    };
+    handles
+        .filter_map(|handle| fs::read_to_string(handle.ok()?.path()).ok())
+        .any(|info| {
+            let field = |name: &str| -> Option<u64> {
+                let value = info.lines().find_map(|line| line.strip_prefix(name))?;
+                value.trim().parse().ok()
+            };
+            field("ino:") == Some(inode) && field("pos:").is_some_and(|pos| pos > 0)
+        })
+}
+
+/// The other systems don't list a handle's position.
+#[cfg(not(target_os = "linux"))]
+const fn is_read_from(_path: &Path) -> bool {
+    false
 }
 
 /// Runs `op` until it succeeds. Windows keeps a removed name, and refuses to open it, until the
@@ -367,12 +392,7 @@ impl Case {
                 let path = self.path(FILES[file]);
                 let rotated = self.fixture.log(&format!("{group}.rotated"));
                 until_free("rename", || fs::rename(&path, &rotated)).await?;
-                let messages = delivered(&self.fixture);
-                // An open one with nothing delivered may be one the agent is about to refuse, as
-                // its name changed under the open.
-                let is_read = self.model.has_any(&group, &messages)
-                    && handles_on(&rotated).is_some_and(|held| held > 0);
-                if is_read {
+                if is_read_from(&rotated) {
                     self.renamed.push(group.clone());
                 } else {
                     // Closed or not found yet, it can't be read under the name it has now.
@@ -546,6 +566,22 @@ fn run_case(ops: &[Op]) -> Result<(), String> {
         }
         outcome
     })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_handle_counts_as_read_from_once_it_is_past_the_start() {
+    use std::io::Read as _;
+
+    let fixture = Fixture::new();
+    let path = fixture.log("held.log");
+    fs::write(&path, "one\n").unwrap();
+    let mut held = File::open(&path).unwrap();
+    assert!(!is_read_from(&path));
+    held.read_exact(&mut [0]).unwrap();
+    assert!(is_read_from(&path));
+    drop(held);
+    assert!(!is_read_from(&path));
 }
 
 /// A partial line left on a file that goes quiet, finished after other files rotate and burst.
