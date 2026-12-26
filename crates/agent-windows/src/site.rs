@@ -137,7 +137,7 @@ impl SiteHost for WindowsHost {
         let mut found = BTreeMap::new();
         for name in names {
             if let Some(versions) = programs.versions(name)? {
-                found.insert((*name).to_owned(), versions);
+                found.insert((*name).to_owned(), versions.clone());
             }
         }
         Ok(found)
@@ -163,7 +163,7 @@ impl SiteHost for WindowsHost {
 #[derive(Default)]
 struct Programs {
     /// The versions of each, by the exact name Installed apps has for it.
-    found: BTreeMap<String, Result<Vec<String>, Unreadable>>,
+    found: BTreeMap<String, Vec<String>>,
     /// Why one that could have any name was not read.
     unread: Option<Unreadable>,
 }
@@ -206,21 +206,17 @@ impl Programs {
                 return;
             }
         };
-        let versions = self.found.entry(name).or_insert_with(|| Ok(Vec::new()));
-        match version {
-            Ok(Some(Data::Text(version))) if is_version(&version) => {
-                if let Ok(versions) = versions {
-                    versions.push(version);
-                }
-            }
-            version => *versions = Err(version.err().unwrap_or(Unreadable::Error)),
-        }
+        let version = match version {
+            Ok(Some(Data::Text(version))) if !version.is_empty() => version,
+            _ => "unknown".to_owned(),
+        };
+        self.found.entry(name).or_default().push(version);
     }
 
     /// The versions of the program `name`, or None where it is not installed.
-    fn versions(&self, name: &str) -> Result<Option<Vec<String>>, Unreadable> {
+    fn versions(&self, name: &str) -> Result<Option<&Vec<String>>, Unreadable> {
         match (self.found.get(name), self.unread) {
-            (Some(versions), _) => versions.clone().map(Some),
+            (Some(versions), _) => Ok(Some(versions)),
             (None, Some(why)) => Err(why),
             (None, None) => Ok(None),
         }
@@ -238,12 +234,6 @@ fn program_keys() -> Result<Vec<String>, Unreadable> {
         }
     }
     is_there.then_some(paths).ok_or(Unreadable::NotFound)
-}
-
-/// Whether `text` is numbers and dots alone.
-fn is_version(text: &str) -> bool {
-    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    text.split('.').all(is_number)
 }
 
 #[cfg(test)]
@@ -428,7 +418,7 @@ mod tests {
         for (name, version) in [
             (text("One"), text("1.0")),
             (text("One"), text("2.0")),
-            (text("Odd"), text("1.0 beta")),
+            (text("Odd"), text("1.0beta")),
             (text("None"), Ok(None)),
             (text("Number"), Ok(Some(Data::Number(1)))),
             (text("Large"), Err(Unreadable::TooLarge)),
@@ -438,18 +428,18 @@ mod tests {
         ] {
             programs.add(name, version);
         }
-        let error = Err(Unreadable::Error);
-        let versions = Ok(Some(vec!["1.0".to_owned(), "2.0".to_owned()]));
         for (name, expected) in [
-            ("One", versions.clone()),
-            ("Odd", error.clone()),
-            ("None", error.clone()),
-            ("Number", error.clone()),
-            ("Large", Err(Unreadable::TooLarge)),
-            ("Two", error),
-            ("absent", Ok(None)),
+            ("One", Some("1.0 2.0")),
+            ("Odd", Some("1.0beta")),
+            ("None", Some("unknown")),
+            ("Number", Some("unknown")),
+            ("Large", Some("unknown")),
+            ("Two", Some("unknown 1.0")),
+            ("absent", None),
         ] {
-            assert_eq!(programs.versions(name), expected, "{name}");
+            let told = programs.versions(name).unwrap();
+            let told = told.map(|versions| versions.join(" "));
+            assert_eq!(told.as_deref(), expected, "{name}");
         }
         // One whose name is not known could be any that wasn't found.
         for (name, why) in [
@@ -458,7 +448,7 @@ mod tests {
         ] {
             programs.add(name, text("1.0"));
             assert_eq!(programs.versions("absent"), Err(why));
-            assert_eq!(programs.versions("One"), versions);
+            assert_eq!(programs.versions("One").unwrap().unwrap().len(), 2);
         }
     }
 }

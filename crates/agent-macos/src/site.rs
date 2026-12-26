@@ -91,7 +91,7 @@ impl SiteHost for MacHost {
 /// folder `receipts` is there and has none for it.
 fn version_of(receipts: &Path, name: &str) -> Result<Option<String>, Unreadable> {
     match list(&receipts.join(format!("{name}.plist"))) {
-        Ok(receipt) => receipt.version().map(Some),
+        Ok(receipt) => Ok(Some(receipt.version())),
         Err(Unreadable::NotFound) if receipts.is_dir() => Ok(None),
         Err(why) => Err(why),
     }
@@ -256,13 +256,12 @@ impl List {
         flag.map(Some).ok_or(Unreadable::Error)
     }
 
-    /// `PackageVersion`, which is unknown unless it is numbers and dots alone.
-    fn version(&self) -> Result<String, Unreadable> {
-        let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    /// `PackageVersion`, or `unknown` where it has none.
+    fn version(&self) -> String {
         let version = self.text("PackageVersion");
         version
-            .filter(|version| version.split('.').all(is_number))
-            .ok_or(Unreadable::Error)
+            .filter(|version| !version.is_empty())
+            .unwrap_or_else(|| "unknown".to_owned())
     }
 
     fn text(&self, key: &str) -> Option<String> {
@@ -363,20 +362,20 @@ mod tests {
     }
 
     #[test]
-    fn a_package_has_a_plain_version_or_is_unknown_and_an_absent_one_has_none() {
+    fn a_package_has_a_version_or_unknown_and_an_absent_one_has_none() {
         for (version, expected) in [
             (
                 "<string>26.2.0.1.1770628492</string>",
-                Some("26.2.0.1.1770628492"),
+                "26.2.0.1.1770628492",
             ),
-            ("<string>0.5-218</string>", None),
-            ("<string></string>", None),
-            ("<integer>1</integer>", None),
+            ("<string>0.5-218</string>", "0.5-218"),
+            ("<string></string>", "unknown"),
+            ("<integer>1</integer>", "unknown"),
         ] {
             let receipt = with(&format!("<key>PackageVersion</key>{version}"));
-            assert_eq!(receipt.version().ok().as_deref(), expected, "{version}");
+            assert_eq!(receipt.version(), expected, "{version}");
         }
-        assert_eq!(with("").version(), Err(Unreadable::Error));
+        assert_eq!(with("").version(), "unknown");
 
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(version_of(dir.path(), "a.none"), Ok(None));

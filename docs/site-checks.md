@@ -51,13 +51,16 @@ A value is a text in every case, spelled as each OS has it:
 
 | `read` | Linux | Windows | macOS |
 |---|---|---|---|
-| `file` `owner`, `group` | Name, or number | SID of the owner | Name, or number |
+| `file` `owner` | Name, or number | SID | Name, or number |
+| `file` `group` | Name, or number | `error` | Name, or number |
 | `file` `mode` | `0640` | `error` | `0640` |
 | `service` name | systemd unit | Service name | launchd label |
 | `service` `running` | A `.service` unit's cgroup, `error` for any other unit | Service manager | `error` |
 | `service` `enabled` | Another unit wants it | Not manual or disabled | Not disabled |
 | `package` name | Package | Name in Installed apps | Installer identifier |
 
-Where a path is a link, `file` tells of the file it leads to. A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
+Where a path is a link, `file` tells of the file it leads to. On Windows that takes a link administrators alone can change, and any other is `untrusted`. A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
+
+A version that isn't numbers and dots is `unrecognized`, and `present` still tells whether the package is there. On Windows `package` covers programs installed for every user. One a user installed for themselves, or a Store app, isn't seen.
 
 There is no reader that runs a command. A site with a script runs it from its own scheduler and logs the result for the agent to collect. The rest is in [the checks schema](../compliance/schema/checks.schema.json).

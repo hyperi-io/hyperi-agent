@@ -1,5 +1,5 @@
 {
-  "about": "A package version that isn't plain numbers is unknown, but there.",
+  "about": "A package version that isn't plain numbers is unknown to a check of the version alone.",
   "set": "site",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
@@ -42,6 +42,45 @@
       "want": {
         "present": true
       }
+    },
+    {
+      "id": "site.one",
+      "title": "One",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "one_of": [
+          "1.1",
+          "1.2"
+        ]
+      }
+    },
+    {
+      "id": "site.gone",
+      "title": "Gone",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "present": false
+      }
+    },
+    {
+      "id": "site.none",
+      "title": "None",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "at_least": "1.2"
+      }
     }
   ],
   "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -70,6 +109,45 @@
       "method": "config",
       "values": [
         "1.2rc1"
+      ]
+    },
+    {
+      "target": {
+        "id": "one",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.one",
+      "method": "config",
+      "values": [
+        "1.2rc1"
+      ]
+    },
+    {
+      "target": {
+        "id": "gone",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.gone",
+      "method": "config",
+      "values": [
+        "1.2rc1"
+      ]
+    },
+    {
+      "target": {
+        "id": "none",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.none",
+      "method": "config",
+      "values": [
+        "unknown"
       ]
     }
   ],
@@ -216,7 +294,208 @@
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 2,
-      "message": "Site checks: 2 checked, 1 passed, 0 warned, 0 failed, 1 could not be checked, 0 not applicable",
+      "message": "App, One: could not be checked (its value is not a plain version number)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/one/site.one",
+        "title": "One"
+      },
+      "compliance": {
+        "control": "site.one",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "its value is not a plain version number"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-odd-version",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "one",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "1.2rc1",
+        "wanted": "1.1, 1.2",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "App, Gone: does not meet Site checks (found present, wanted absent)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/gone/site.gone",
+        "title": "Gone"
+      },
+      "compliance": {
+        "control": "site.gone",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found present, wanted absent"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-odd-version",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "gone",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "present",
+        "wanted": "absent",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "App, None: could not be checked (its value is not a plain version number)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/none/site.none",
+        "title": "None"
+      },
+      "compliance": {
+        "control": "site.none",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "its value is not a plain version number"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-odd-version",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "none",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "unknown",
+        "wanted": "at least 1.2",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Site checks: 5 checked, 1 passed, 0 warned, 1 failed, 3 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -242,9 +521,9 @@
         "standards": [
           "Site checks"
         ],
-        "status_id": 0,
-        "status": "Unknown",
-        "status_code": "unknown",
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
         "status_detail": ""
       },
       "profile": {
@@ -258,11 +537,11 @@
         "scan_uid": "scan-site-package-odd-version",
         "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "interval_secs": 3600,
-        "checks": 2,
+        "checks": 5,
         "passed": 1,
         "warned": 0,
-        "failed": 0,
-        "unreadable": 1,
+        "failed": 1,
+        "unreadable": 3,
         "not_in_use": 0
       }
     }
@@ -283,6 +562,27 @@
         "status_id": 1,
         "status_code": "met",
         "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "name": "App",
+        "kind": "site"
+      },
+      "one/site.one": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "name": "App",
+        "kind": "site"
+      },
+      "gone/site.gone": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "name": "App",
+        "kind": "site"
+      },
+      "none/site.none": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "b23a6a8439c0dde5515893e7c90c1e3233b8616e634470f20dc4928bcf3609bc",
         "name": "App",
         "kind": "site"
       }

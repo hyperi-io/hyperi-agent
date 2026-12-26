@@ -25,10 +25,12 @@ The host's own libraries are read from:
 
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
 - GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library. So is a setting in Ubuntu's `/var/lib/crypto-config/profiles/current/gnutls.conf`.
-- Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build.
-- macOS: the values measured on that exact version. LibreSSL goes by its own version.
+- Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build. Suites turned off under Schannel's `Ciphers`, `Hashes` or `KeyExchangeAlgorithms` keys still count as on.
+- macOS: the values measured on that exact version. LibreSSL goes by its own version. From macOS 26 the versions are those of a program built with that release's SDK. Apple's notes don't raise the minimum from TLS 1.0 for one built with an older SDK.
 
 The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Where `/proc` is mounted with `hidepid`, the agent can't see such a service and says nothing of it. Options on a service's command line, such as PostgreSQL's `-c`, aren't read and neither is a second copy started by hand beside the package's. Turn on the live test to see what the options change.
+
+## What an unset value counts as
 
 What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. `PROFILE=SYSTEM` is `not_set` outside Red Hat's distributions and those built from them, as openSUSE's OpenSSL reads the name as `DEFAULT`.
 

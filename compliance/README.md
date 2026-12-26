@@ -34,8 +34,8 @@ A judge passes when each case gives the same records, whatever the key order and
 - A running service with a config that can't be read gives an unreadable fact, never none.
 - Two facts on one target and check make one record, the worst: a failure, an unknown, a warning, a pass, then nothing to check. Of two unknowns a `not_set` is the lesser, of two warnings the one with the later date, and otherwise the first counts. A change in any is a change. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings. Live facts, one for each address asked, count as one with every value any of them has.
 - A default comes from `defaults/` by the version of the OS, or of the library where `by` says so. On Linux it's by both and the config it was measured with, as `services/README.md` says. Windows has no file, and its reporter holds them by build number. A row's version is matched number by number, so `9` fits 9.9 and not 90. No row is `not_set`.
-- A package version has no epoch or distro revision, and is unknown unless it's plain numbers and dots. One that isn't is `unrecognized` against `at_least`.
-- More than 512 values, or a file over 4 MiB, is `too_large` and never judged in part.
+- A package version has no epoch or distro revision, and is `unknown` where the package gives none. One that isn't plain numbers and dots is `unrecognized`, unless `none_of` lists it. `present` asks only whether the package is there.
+- More than 512 values, a file over 4 MiB or a registry value over 256 KiB, is `too_large` and never judged in part.
 - An OS target's id and name are in `checks.yaml`. The target id of a site's own check is its check id without `site.`.
 
 ## Profiles
