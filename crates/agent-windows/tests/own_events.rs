@@ -82,11 +82,12 @@ impl Drop for Source {
     }
 }
 
-/// `Id|Level|Message` of each Application event from `source`, oldest first.
+/// `Id|Level|Message` of each Application event from `source`, by id: one the Event Log refused at
+/// first is written after those that follow it.
 fn read_back(source: &str) -> Vec<String> {
     let script = format!(
         "Get-WinEvent -FilterHashtable @{{LogName='Application'; ProviderName='{source}'}} \
-         -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object {{ \
+         -ErrorAction SilentlyContinue | Sort-Object Id | ForEach-Object {{ \
          \"$($_.Id)|$($_.LevelDisplayName)|$($_.Message)\" }}"
     );
     let output = Command::new("powershell.exe")
