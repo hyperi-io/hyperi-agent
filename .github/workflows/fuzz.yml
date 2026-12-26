@@ -57,7 +57,9 @@ jobs:
           failed=""
           for target in $(cargo fuzz list); do
             mkdir -p "fuzz/corpus/$target"
-            cargo fuzz run --target "$TARGET" "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- "-max_total_time=$SECONDS_EACH" || failed="$failed $target"
+            seeds=("fuzz/seeds/$target")
+            if [ "$target" = definition ]; then seeds+=(catalogue/linux catalogue/windows); fi
+            cargo fuzz run --target "$TARGET" "$target" "fuzz/corpus/$target" "${seeds[@]}" -- "-max_total_time=$SECONDS_EACH" || failed="$failed $target"
           done
           if [ -n "$failed" ]; then echo "::error::fuzz targets failed:$failed"; exit 1; fi
 
