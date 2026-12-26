@@ -5,7 +5,7 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# HAProxy writes no log file. Debian's package sets chroot and has rsyslog own
+# HAProxy reads each -f in turn, a folder by its *.cfg files. It writes no log file. Debian's package sets chroot and has rsyslog own
 # /var/lib/haproxy/dev/log, so the entries then reach rsyslog's own file and not the journal. The
 # config does not name that file, so it needs discover.overrides.haproxy.paths.
 
@@ -16,7 +16,7 @@ installed:
   - unit: haproxy.service
   - file: /etc/haproxy/haproxy.cfg
 config:
-  - unit_arg: { unit: haproxy.service, flag: -f }
+  - unit_arg: { unit: haproxy.service, flag: -f, every: "*.cfg" }
   - file: /etc/haproxy/haproxy.cfg
 format: keyvalue
 logs:

@@ -440,6 +440,171 @@ fn node_services_read_their_journal_files_and_pod_logs() {
     }
 }
 
+/// The log files of real pods, as the kubelet names them: `<namespace>_<pod>_<uid>/<container>`.
+#[test]
+fn each_pod_log_pattern_matches_the_folders_a_kubelet_makes() {
+    const UID: &str = "3f1b8c1e-5d0a-4b7e-9c55-0d8f6a2b7c11";
+    let pods = [
+        (
+            "coredns",
+            "pods",
+            "kube-system_coredns-6799fbcd5-x2lqv",
+            "coredns",
+        ),
+        (
+            "coredns",
+            "pods",
+            "kube-system_rke2-coredns-rke2-coredns-84b9cb946c-r8b2j",
+            "coredns",
+        ),
+        (
+            "calico",
+            "operator",
+            "calico-system_calico-node-7jgxs",
+            "calico-node",
+        ),
+        (
+            "calico",
+            "manifest",
+            "kube-system_calico-node-k9d4c",
+            "calico-node",
+        ),
+        ("calico", "canal", "kube-system_canal-pq5rt", "calico-node"),
+        (
+            "calico",
+            "canal",
+            "kube-system_rke2-canal-zw8mm",
+            "calico-node",
+        ),
+        (
+            "cilium",
+            "agent",
+            "kube-system_cilium-4hrvn",
+            "cilium-agent",
+        ),
+        (
+            "cilium",
+            "operator",
+            "kube-system_cilium-operator-5d9b8f7c6-abcde",
+            "cilium-operator",
+        ),
+        (
+            "flannel",
+            "pods",
+            "kube-flannel_kube-flannel-ds-t6k2p",
+            "kube-flannel",
+        ),
+        ("flannel", "pods", "kube-system_canal-pq5rt", "kube-flannel"),
+        (
+            "flannel",
+            "pods",
+            "kube-system_rke2-canal-zw8mm",
+            "kube-flannel",
+        ),
+        (
+            "ingress-nginx",
+            "controller",
+            "ingress-nginx_ingress-nginx-controller-7d4db76476-2kq9f",
+            "controller",
+        ),
+        (
+            "ingress-nginx",
+            "controller",
+            "kube-system_rke2-ingress-nginx-controller-lm4nd",
+            "rke2-ingress-nginx-controller",
+        ),
+        (
+            "kube-control-plane",
+            "apiserver",
+            "kube-system_kube-apiserver-cp1.example",
+            "kube-apiserver",
+        ),
+        (
+            "kube-control-plane",
+            "controller-manager",
+            "kube-system_kube-controller-manager-cp1",
+            "kube-controller-manager",
+        ),
+        (
+            "kube-control-plane",
+            "scheduler",
+            "kube-system_kube-scheduler-cp1",
+            "kube-scheduler",
+        ),
+        ("kube-control-plane", "etcd", "kube-system_etcd-cp1", "etcd"),
+        (
+            "kube-proxy",
+            "pods",
+            "kube-system_kube-proxy-9xq2z",
+            "kube-proxy",
+        ),
+        (
+            "rancher",
+            "pods",
+            "cattle-system_rancher-6b8c5f6d9b-7r2vh",
+            "rancher",
+        ),
+        (
+            "traefik",
+            "pods",
+            "kube-system_traefik-f4564c4f4-9mfq8",
+            "traefik",
+        ),
+        (
+            "traefik",
+            "pods",
+            "kube-system_rke2-traefik-hq7ld",
+            "rke2-traefik",
+        ),
+    ];
+    let path = |pod: &str, container: &str| format!("/var/log/pods/{pod}_{UID}/{container}/0.log");
+    // A container of a pod read for its other one, and pods no service names.
+    let others = [
+        path("kube-system_calico-node-k9d4c", "install-cni"),
+        path(
+            "kube-system_metrics-server-67c658944b-q8xnl",
+            "metrics-server",
+        ),
+        path("default_coredns-6799fbcd5-x2lqv", "coredns"),
+    ];
+    let units = [
+        "kubelet.service",
+        "k3s.service",
+        "k3s-agent.service",
+        "rke2-server.service",
+        "rke2-agent.service",
+    ];
+    for unit in units {
+        let files = pods
+            .iter()
+            .map(|(_, _, pod, container)| path(pod, container));
+        let fs = files
+            .chain(others.clone())
+            .fold(Fs::default().unit(unit, ""), |fs, file| fs.file(&file, ""));
+        let host = fs.host();
+        let mut read: Vec<(&str, String, String)> = Vec::new();
+        for id in pods.iter().map(|(id, ..)| *id).collect::<BTreeSet<&str>>() {
+            for log in logs_of(svc(&host, id).as_ref()) {
+                let SourceSection::File(file) = &log.section else {
+                    panic!("{id} {} is no file", log.part)
+                };
+                for glob in &file.paths {
+                    let found = agent_core::catalogue::conf::expand(host.as_ref(), Path::new(glob));
+                    let shown = found.iter().map(|path| path.display().to_string());
+                    read.extend(shown.map(|path| (id, log.part.clone(), path)));
+                }
+            }
+        }
+        let mut want: Vec<(&str, String, String)> = pods
+            .iter()
+            .map(|(id, part, pod, container)| (*id, (*part).to_owned(), path(pod, container)))
+            .collect();
+        read.sort();
+        want.sort();
+        assert_eq!(read, want, "{unit}");
+    }
+}
+
 #[test]
 fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
     const MANIFEST: &str = "/etc/kubernetes/manifests/kube-apiserver.yaml";
@@ -1695,14 +1860,21 @@ fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
         .filter(|entry| entry.os == "linux")
     {
         let prefix = format!("{}-", entry.id);
-        let found = report
-            .found
-            .iter()
-            .any(|d| d.section.name().starts_with(&prefix));
-        let skipped = report
-            .skipped
-            .iter()
-            .any(|line| line.starts_with(&entry.id));
+        // `docker-snap` stands for no `docker`.
+        let longer = |name: &str| {
+            catalogue.entries().iter().any(|other| {
+                let rest = name.strip_prefix(other.id.as_str());
+                other.id.starts_with(&prefix) && rest.is_some_and(|r| r.starts_with([':', '-']))
+            })
+        };
+        let found = report.found.iter().any(|d| {
+            let name = d.section.name();
+            name.starts_with(&prefix) && !longer(name)
+        });
+        let skipped = report.skipped.iter().any(|line| {
+            let rest = line.strip_prefix(entry.id.as_str());
+            rest.is_some_and(|rest| rest.starts_with([':', '-'])) && !longer(line)
+        });
         assert!(
             found || skipped,
             "{} is neither found nor skipped",
@@ -1858,10 +2030,427 @@ fn each_condition_of_a_service_decides_what_is_read() {
             &["access_log `udp://192.0.2.1:514` is not a file the agent can read"],
         ),
     ];
+    check_reads(rows);
+}
+
+fn check_reads(rows: Vec<Read>) {
     for (case, id, fs, want, passed_over) in rows {
         let logs = logs_beside(svc(&fs.host(), id).as_ref(), passed_over);
         assert_eq!(shape(&logs), want, "{id}: {case}");
     }
+}
+
+#[test]
+fn a_flag_in_a_container_hosts_unit_is_read_as_the_service_does() {
+    let with = |unit: &str, path: &str, conf: &str| Fs::default().unit(unit, "").file(path, conf);
+    let journal = |unit: &str| ("journal", strings(&[unit]));
+    let rows: Vec<Read> = vec![
+        (
+            "k3s flags in the unit, which win over its config",
+            "k3s",
+            with(
+                "k3s.service",
+                "/etc/rancher/k3s/config.yaml",
+                "data-dir: /srv/other\n",
+            )
+            .unit(
+                "k3s.service",
+                "ExecStart=/usr/local/bin/k3s \\\n    server \\\n\t'--data-dir' \\\n\t'/srv/k3s' \\\n\t'--kube-apiserver-arg=audit-log-path=/srv/audit.log' \\\n\t'--kube-apiserver-arg=v=2'\n",
+            ),
+            vec![
+                journal("k3s.service"),
+                (
+                    "containerd",
+                    strings(&["/srv/k3s/agent/containerd/containerd.log"]),
+                ),
+                ("audit", strings(&["/srv/audit.log"])),
+            ],
+            &[],
+        ),
+        (
+            "a k3s agent's config from its unit, with an empty data-dir",
+            "k3s",
+            Fs::default()
+                .unit("k3s-agent.service", "ExecStart=/usr/local/bin/k3s agent -c /srv/k.yaml\n")
+                .file("/srv/k.yaml", "data-dir: ''\n")
+                .file("/etc/rancher/k3s/config.yaml", "data-dir: /srv/unused\n"),
+            vec![
+                journal("k3s-agent.service"),
+                (
+                    "containerd",
+                    strings(&["/var/lib/rancher/k3s/agent/containerd/containerd.log"]),
+                ),
+            ],
+            &[],
+        ),
+        (
+            "an RKE2 server's config from its unit, beside an agent unit that isn't enabled",
+            "rke2",
+            Fs::default()
+                .unit(
+                    "rke2-server.service",
+                    "ExecStart=/x server --config=/srv/r.yaml\n",
+                )
+                .unit(
+                    "rke2-agent.service",
+                    "ExecStart=/x agent -c /srv/old.yaml -d /srv/old\n",
+                )
+                .file(
+                    "/etc/systemd/system/multi-user.target.wants/rke2-server.service",
+                    "",
+                )
+                .file("/srv/r.yaml", "data-dir: /srv/r\n")
+                .file("/srv/old.yaml", "data-dir: /srv/older\n"),
+            vec![
+                (
+                    "journal",
+                    strings(&["rke2-server.service", "rke2-agent.service"]),
+                ),
+                ("kubelet", strings(&["/srv/r/agent/logs/kubelet.log"])),
+                (
+                    "containerd",
+                    strings(&["/srv/r/agent/containerd/containerd.log"]),
+                ),
+            ],
+            &[],
+        ),
+        (
+            "a k3s config that isn't there",
+            "k3s",
+            Fs::default().unit(
+                "k3s.service",
+                "ExecStart=/x server --config /srv/gone.yaml\n",
+            ),
+            vec![
+                journal("k3s.service"),
+                (
+                    "containerd",
+                    strings(&["/var/lib/rancher/k3s/agent/containerd/containerd.log"]),
+                ),
+            ],
+            &["config /srv/gone.yaml not read: it does not exist"],
+        ),
+        (
+            "an RKE2 server's data-dir and audit log from its unit",
+            "rke2",
+            Fs::default()
+                .unit(
+                    "rke2-server.service",
+                    "ExecStart=/usr/local/bin/rke2 server -d /srv/r --kube-apiserver-arg audit-log-path=/srv/audit.log\n",
+                ),
+            vec![
+                journal("rke2-server.service"),
+                ("kubelet", strings(&["/srv/r/agent/logs/kubelet.log"])),
+                (
+                    "containerd",
+                    strings(&["/srv/r/agent/containerd/containerd.log"]),
+                ),
+                ("audit", strings(&["/srv/audit.log"])),
+            ],
+            &[],
+        ),
+        (
+            "dockerd's data-root flag, and a driver with no file",
+            "docker",
+            Fs::default()
+                .unit(
+                    "docker.service",
+                    "ExecStart=/usr/bin/dockerd --data-root=/srv/d --config-file /srv/d.json\n",
+                )
+                .file("/srv/d.json", "{\"log-driver\": \"local\"}"),
+            vec![
+                journal("docker.service"),
+                ("containers", strings(&["/srv/d/containers/*/*-json.log"])),
+            ],
+            &["log_driver `local` writes no file"],
+        ),
+        (
+            "dockerd's log-driver flag, and a daemon.json that isn't there",
+            "docker",
+            Fs::default().unit(
+                "docker.service",
+                "ExecStart=/usr/bin/dockerd --log-driver=syslog --config-file /srv/gone.json\n",
+            ),
+            vec![
+                journal("docker.service"),
+                (
+                    "containers",
+                    strings(&["/var/lib/docker/containers/*/*-json.log"]),
+                ),
+            ],
+            &[
+                "log_driver `syslog` writes no file",
+                "config /srv/gone.json not read: it does not exist",
+            ],
+        ),
+        (
+            "the Docker snap's driver, and its empty data-root",
+            "docker-snap",
+            with(
+                "snap.docker.dockerd.service",
+                "/var/snap/docker/current/config/daemon.json",
+                "{\"data-root\": \"\", \"log-driver\": \"local\"}",
+            ),
+            vec![
+                journal("snap.docker.dockerd.service"),
+                (
+                    "containers",
+                    strings(&["/var/snap/docker/common/var-lib-docker/containers/*/*-json.log"]),
+                ),
+            ],
+            &["log_driver `local` writes no file"],
+        ),
+        (
+            "an empty data-root and the journald driver",
+            "docker",
+            with(
+                "docker.service",
+                "/etc/docker/daemon.json",
+                "{\"data-root\": \"\"}",
+            )
+            .unit(
+                "docker.service",
+                "ExecStart=/usr/bin/dockerd --log-driver journald\n",
+            ),
+            vec![
+                journal("docker.service"),
+                (
+                    "containers",
+                    strings(&["/var/lib/docker/containers/*/*-json.log"]),
+                ),
+            ],
+            &[],
+        ),
+    ];
+    check_reads(rows);
+}
+
+#[test]
+fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
+    let with = |unit: &str, path: &str, conf: &str| Fs::default().unit(unit, "").file(path, conf);
+    let journal = |unit: &str| ("journal", strings(&[unit]));
+    let log = |path: &str| ("log", strings(&[path]));
+    let include_dir = "include_dir = 'conf.d'\nlogging_collector = on\nlog_directory = '/srv/pg'\nlog_filename = 'pg.log'\n";
+    let rows: Vec<Read> = vec![
+        (
+            "a logging block's own include",
+            "bind",
+            with(
+                "named.service",
+                "/etc/named.conf",
+                "options { include \"/etc/named.dir\"; };\nlogging { include \"/etc/named.log\"; };\n",
+            )
+            .file("/etc/named.dir", "directory \"/srv/n\";\n")
+            .file(
+                "/etc/named.log",
+                "channel q { file \"q.log\"; };\ncategory default { q; };\n",
+            ),
+            vec![log("/srv/n/q.log")],
+            &[],
+        ),
+        (
+            "comments after Dovecot's braces, and one in quotes",
+            "dovecot",
+            with(
+                "dovecot.service",
+                "/etc/dovecot/dovecot.conf",
+                "log_timestamp = \"%H { # \"\nlog_path = /srv/d.log\nnamespace a { # one\n  log_path = /srv/no.log\n} # a\ninfo_log_path = /srv/i.log\n",
+            ),
+            vec![("log", strings(&["/srv/d.log", "/srv/i.log"]))],
+            &[],
+        ),
+        (
+            "an empty value of Dovecot's, which unsets the one before it",
+            "dovecot",
+            with(
+                "dovecot.service",
+                "/etc/dovecot/dovecot.conf",
+                "log_path = /srv/d.log\ninfo_log_path = /srv/old.log\ninfo_log_path =\ndebug_log_path =\n",
+            ),
+            vec![log("/srv/d.log")],
+            &[],
+        ),
+        (
+            "httpd logging to its own stderr",
+            "httpd",
+            with(
+                "httpd.service",
+                "/srv/h.conf",
+                "ErrorLog /dev/stderr\nTransferLog /srv/t.log\n",
+            )
+            .unit("httpd.service", "ExecStart=/usr/sbin/httpd -f /srv/h.conf\n"),
+            vec![
+                journal("httpd.service"),
+                ("access", strings(&["/srv/t.log"])),
+            ],
+            &[],
+        ),
+        (
+            "httpd logging to its own stdout",
+            "httpd",
+            with(
+                "httpd.service",
+                "/etc/httpd/conf/httpd.conf",
+                "ErrorLog /dev/stdout\n",
+            ),
+            vec![journal("httpd.service")],
+            &[],
+        ),
+        (
+            "a `;` after a value of envvars",
+            "httpd",
+            with(
+                "apache2.service",
+                "/etc/apache2/apache2.conf",
+                "ErrorLog ${LOGS}/error.log\nCustomLog ${MORE}/a.log combined\n",
+            )
+            .file(
+                "/etc/apache2/envvars",
+                "export LOGS=/srv/a;\nexport MORE=/srv/c; export X=1\n",
+            ),
+            vec![
+                ("error", strings(&["/srv/a/error.log"])),
+                ("access", strings(&["/srv/c/a.log"])),
+            ],
+            &[],
+        ),
+        (
+            "a comment after a value of envvars",
+            "httpd",
+            with(
+                "apache2.service",
+                "/etc/apache2/apache2.conf",
+                "ErrorLog ${APACHE_LOG_DIR}/error.log\n",
+            )
+            .file(
+                "/etc/apache2/envvars",
+                "export APACHE_LOG_DIR=/srv/a # moved\n",
+            ),
+            vec![("error", strings(&["/srv/a/error.log"]))],
+            &[],
+        ),
+        (
+            "every -f of HAProxy, one of them a folder",
+            "haproxy",
+            with("haproxy.service", "/srv/h/a.cfg", "global\n  daemon\n")
+                .unit(
+                    "haproxy.service",
+                    "Environment=\"DIR=/srv/h.d\"\nExecStart=/usr/sbin/haproxy -Ws -f /srv/h/a.cfg -f $DIR\n",
+                )
+                .file("/srv/h.d/b.cfg", "global\n  log /dev/log local0\n")
+                .file("/srv/h.d/c.txt", "global\n  log 192.0.2.1 local0\n"),
+            vec![journal("haproxy.service")],
+            &[],
+        ),
+        (
+            "a relative -f of HAProxy",
+            "haproxy",
+            with(
+                "haproxy.service",
+                "/srv/a.cfg",
+                "global\n  log /dev/log local0\n",
+            )
+            .unit(
+                "haproxy.service",
+                "ExecStart=/usr/sbin/haproxy -f /srv/a.cfg -f extra.cfg\n",
+            ),
+            vec![journal("haproxy.service")],
+            &["config extra.cfg not read: it is relative"],
+        ),
+        (
+            "a comment after a section header",
+            "mysql",
+            with(
+                "mysql.service",
+                "/etc/mysql/my.cnf",
+                "[client]\n[mysqld] # the server\nlog_error = /srv/m.err\n",
+            ),
+            vec![("error", strings(&["/srv/m.err"]))],
+            &[],
+        ),
+        (
+            "PostgreSQL's conf.d with no config in it",
+            "postgresql",
+            Fs::default()
+                .file("/etc/postgresql/16/main/postgresql.conf", include_dir)
+                .file("/etc/postgresql/16/main/conf.d/README", ""),
+            vec![("stderr", strings(&["/srv/pg/pg.log"]))],
+            &[],
+        ),
+        (
+            "a conf.d of PostgreSQL's that isn't there",
+            "postgresql",
+            Fs::default().file("/etc/postgresql/16/main/postgresql.conf", include_dir),
+            vec![("stderr", strings(&["/srv/pg/pg.log"]))],
+            &["an include matches no file: /etc/postgresql/16/main/conf.d/*.conf"],
+        ),
+        (
+            "a clusters' folder that can't be listed, beside a unit of its own",
+            "postgresql",
+            with(
+                "postgresql.service",
+                "/srv/data/postgresql.conf",
+                "logging_collector = on\nlog_directory = '/srv/pg'\nlog_filename = 'pg.log'\n",
+            )
+            .unit("postgresql.service", "Environment=PGDATA=/srv/data\n")
+            .file("/etc/postgresql", ""),
+            vec![("stderr", strings(&["/srv/pg/pg.log"]))],
+            &["/etc/postgresql: cannot be listed"],
+        ),
+    ];
+    check_reads(rows);
+}
+
+#[test]
+fn a_haproxy_folder_of_more_configs_than_are_read_says_so() {
+    let mut fs = Fs::default().unit("haproxy.service", "ExecStart=/usr/sbin/haproxy -f /srv/h\n");
+    for n in 0..=2000 {
+        fs = fs.file(&format!("/srv/h/{n:04}.cfg"), "");
+    }
+    let fs = fs.file("/srv/h/0000.cfg", "global\n  log /dev/log local0\n");
+    let cut = "/srv/h/*.cfg names more than 2000 files: the rest are not read";
+    let logs = logs_beside(svc(&fs.host(), "haproxy").as_ref(), &[cut]);
+    assert_eq!(shape(&logs), [("journal", strings(&["haproxy.service"]))]);
+}
+
+/// Two logs of one part, a file and the journal, are two sources.
+#[test]
+fn logs_that_share_a_part_name_are_each_read() {
+    let text = "id: site\nname: Site\nos: linux\ninstalled:\n  - unit: site.service\nvalues:\n  dir:\n    unit_arg: { unit: site.service, flag: -d }\n    default: /srv\nlogs:\n  - part: main\n    file: '{dir}/site.log'\n  - part: main\n    each: { const: x }\n    rules:\n      - { journal: true }\n  - part: journal\n    file: /srv/other.log\n";
+    let definition = agent_core::catalogue::parse(text, "site.yaml").unwrap();
+    // A folder in the drop-in's place fails the read.
+    let drop_in = "/etc/systemd/system/site.service.d/x.conf";
+    let host = Fs::default()
+        .unit("site.service", "")
+        .file(&format!("{drop_in}/y"), "")
+        .host();
+    let service: Arc<dyn Service> = Arc::new(agent_core::catalogue::DefinedService::new(
+        Arc::new(definition),
+        host,
+        None,
+    ));
+    let section = DiscoverSection {
+        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        ..DiscoverSection::default()
+    };
+    let report = discover(&Catalogue::default(), &[service], &section);
+    let names: Vec<(&str, bool)> = report
+        .found
+        .iter()
+        .map(|d| {
+            let file = matches!(d.section, SourceSection::File(_));
+            (d.section.name(), file)
+        })
+        .collect();
+    // The last one keeps the plain name, and the positions stored under it.
+    let want = [
+        ("site-main", true),
+        ("site-journal-2", false),
+        ("site-journal", true),
+    ];
+    assert_eq!(names, want);
+    let unread = |line: &String| line.contains(drop_in);
+    assert!(report.skipped.iter().any(unread), "{:?}", report.skipped);
 }
 
 #[test]

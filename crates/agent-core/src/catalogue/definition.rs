@@ -162,6 +162,10 @@ pub enum ConfigLookup {
         /// A file name under the folder the flag names.
         #[serde(default)]
         file: Option<String>,
+        /// With `format: keyvalue`: read the file each use of the flag names, in order, and in a
+        /// folder those this glob names, such as `*.cfg`. Left out, only the first use is read.
+        #[serde(default)]
+        every: Option<String>,
     },
     /// A variable a systemd unit's `Environment` sets, joined with `file` when given.
     UnitEnv {
@@ -224,12 +228,16 @@ pub enum ConfigFormat {
 
 /// A selector, what is done with what it reads, and in a `when`, the test.
 ///
-/// Exactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,
-/// `registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and
+/// Exactly one selector is given: `directive`, `setting`, `unit_arg`, `registry`,
+/// `registry_matching`, `registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and
 /// `when_any`, and its default and transforms go on the named value. A `setting` name matches without regard to case, `-`, `_` and spaces,
 /// and a `section` name without regard to case.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a key a definition may set"
+)]
 pub struct Lookup {
     /// A brace format statement: its first word after the name.
     pub directive: Option<String>,
@@ -240,6 +248,8 @@ pub struct Lookup {
     pub setting: Option<String>,
     /// With `setting`: the `ini` section it must sit in, or the sections it may.
     pub section: Option<OneOrMany>,
+    /// Each argument a flag has in the start command of the service's systemd units.
+    pub unit_arg: Option<UnitFlag>,
     /// A string value of the registry key step 2 found.
     pub registry: Option<String>,
     /// Every string value of the registry key step 2 found whose name fits this glob, without
@@ -263,6 +273,9 @@ pub struct Lookup {
     pub host: Option<HostName>,
     /// Used when the selector reads nothing. It may be a template.
     pub default: Option<Scalar>,
+    /// Take an empty value as none read, so `default` is used.
+    #[serde(default)]
+    pub empty_is_unset: bool,
     /// With `directive` or `setting`: used when the config sets none, the default the config
     /// documents in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the
     /// name and its value, as `squid.conf` writes them.
@@ -300,6 +313,16 @@ pub struct Lookup {
     pub contains: Option<String>,
     /// In a `when`: the value is unset or not this, without regard to case.
     pub not: Option<Scalar>,
+}
+
+/// A flag in the `ExecStart` of a service's systemd units.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnitFlag {
+    /// The unit, or several, each read where this host has it.
+    pub unit: OneOrMany,
+    /// Such as `--data-dir`, or several of one meaning.
+    pub flag: OneOrMany,
 }
 
 /// How much of the host's name a `host` lookup reads.
@@ -430,7 +453,7 @@ impl Log {
 }
 
 /// One string or several.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum OneOrMany {
     /// One.
@@ -506,6 +529,8 @@ pub enum Selector<'a> {
     Directive(&'a str, &'a [String]),
     /// A setting and the sections it may sit in, any when empty.
     Setting(&'a str, &'a [String]),
+    /// The arguments of a flag in a unit's start command.
+    UnitArg(&'a UnitFlag),
     /// A registry string value.
     Registry(&'a str),
     /// The registry string values whose names fit a glob.
@@ -537,6 +562,7 @@ impl Selector<'_> {
             | Self::Env(name)
             | Self::Path(name)
             | Self::Value(name) => (*name).to_owned(),
+            Self::UnitArg(from) => from.flag.all().first().cloned().unwrap_or_default(),
             Self::Const(text) => text.text(),
             Self::Host(_) => "host".to_owned(),
         }
@@ -558,6 +584,7 @@ impl Lookup {
                 let sections = self.section.as_ref().map_or(&[][..], OneOrMany::all);
                 Selector::Setting(s, sections)
             }),
+            self.unit_arg.as_ref().map(Selector::UnitArg),
             self.registry.as_deref().map(Selector::Registry),
             self.registry_matching
                 .as_deref()
@@ -572,7 +599,7 @@ impl Lookup {
         let mut given = given.into_iter().flatten();
         match (given.next(), given.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err("names no selector: give one of directive, setting, registry, registry_matching, registry_dword, env, const, path, value, host".into()),
+            (None, _) => Err("names no selector: give one of directive, setting, unit_arg, registry, registry_matching, registry_dword, env, const, path, value, host".into()),
             (Some(_), Some(_)) => Err("names more than one selector".into()),
         }
     }
